@@ -17,6 +17,7 @@
 #include "W3dLang.h"
 #include <cmath>               // sqrt (skindump)
 #include "audio/W3dAudio.h"   // audiograbar / audionivel: el mixer sin dispositivo
+#include "audio/W3dSynth.h"   // songwav: una cancion del sintetizador a WAV
 #include <ctime>               // nombresperf: clock() para la cota de tiempo
 #include <thread>              // compjobs: hardware_concurrency (la cota del -j del build)
 #include "objects/Objects.h"   // ActiveObj, g_editMesh, EditSelectMode, Sel*, DeselectAll
@@ -10140,6 +10141,41 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
         CurrentFrame=1;  o->SetRotEuler(Vector3(0,0,0));   InsertKeyframeObject();
         CurrentFrame=20; o->SetRotEuler(Vector3(0,deg,0)); InsertKeyframeObject();
         CurrentFrame=1;  return true;
+    }
+    // ---- songwav <cancion.w3dsong> <banco.w3dbank | -> <salida.wav> [segundos] : la cancion tocada por el SINTETIZADOR
+    //      (W3dSynth) a un WAV, sin el juego ni el dispositivo. Con un banco suena con sus instrumentos (la misma cancion
+    //      "NES" o "Sega Genesis"); con "-", con los suyos. Sin segundos: una vuelta (sin costura, la cola del final
+    //      suena al empezar). Escribe el WAV y dice su largo y su pico ----
+    if (cmd == "songwav") {
+        using namespace w3dEngine;
+        std::string song, bank, out; float secs = 0.0f; ss >> song >> bank >> out >> secs;
+        if (song.empty() || bank.empty() || out.empty()) { err = "songwav: <cancion> <banco|-> <salida.wav> [segundos]"; return false; }
+        W3dSong* s = W3dSongLoad(song.c_str());
+        if (!s) { err = "songwav: no pude cargar la cancion '" + song + "'"; return false; }
+        W3dBank* b = 0;
+        if (bank != "-") {
+            b = W3dBankLoad(bank.c_str());
+            if (!b) { W3dSongFree(s); err = "songwav: no pude cargar el banco '" + bank + "'"; return false; }
+        }
+        const bool ok = W3dSongRenderWav(s, b, out.c_str(), secs, 44100);
+        W3dBankFree(b);
+        W3dSongFree(s);
+        if (!ok) { err = "songwav: no pude escribir '" + out + "'"; return false; }
+        // el pico y el largo, para las pruebas (un WAV mudo o saturado se ve aca)
+        FILE* f = fopen(out.c_str(), "rb");
+        long frames = 0; int peak = 0;
+        if (f) {
+            fseek(f, 44, SEEK_SET);
+            short buf[2048]; size_t n;
+            while ((n = fread(buf, 2, 2048, f)) > 0) {
+                for (size_t i = 0; i < n; i++) { const int a = buf[i] < 0 ? -buf[i] : buf[i]; if (a > peak) peak = a; }
+                frames += (long)n / 2;
+            }
+            fclose(f);
+        }
+        printf("      [songwav] %s: %.1f s, pico %.2f\n", out.c_str(), frames / 44100.0, peak / 32767.0);
+        if (peak == 0) { err = "songwav: el WAV salio MUDO"; return false; }
+        return true;
     }
     // ---- keygame <nombre> <on|off> : setea una TECLA DE JUEGO como la ve lua
     //      (key("espacio"), key("2")...) via W3dScriptKey, el MISMO camino del

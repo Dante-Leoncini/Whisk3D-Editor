@@ -1,0 +1,55 @@
+{
+ "name": "prueba",
+ "instruments": {
+  "chips.pulso": {
+   "type": "fm",
+   "algorithm": 4,
+   "feedback": 6,
+   "ops": [
+    {
+     "mul": 1,
+     "tl": 30,
+     "ar": 31,
+     "d1r": 8,
+     "d1l": 2,
+     "rr": 9
+    },
+    {
+     "mul": 1,
+     "tl": 2,
+     "ar": 31,
+     "d1r": 6,
+     "d1l": 2,
+     "rr": 9
+    },
+    {
+     "mul": 2,
+     "tl": 34,
+     "ar": 31,
+     "d1r": 8,
+     "d1l": 3,
+     "rr": 9
+    },
+    {
+     "mul": 1,
+     "tl": 4,
+     "ar": 31,
+     "d1r": 6,
+     "d1l": 2,
+     "rr": 9
+    }
+   ]
+  },
+  "sierra": {
+   "type": "sample",
+   "file": "golpe.wav",
+   "root": 60,
+   "bits": 4
+  },
+  "chips.triangulo": {
+   "type": "pulse",
+   "duty": 0.5,
+   "logSteps": true
+  }
+ }
+}

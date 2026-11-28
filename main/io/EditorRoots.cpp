@@ -427,23 +427,30 @@ namespace {
 bool ClipInScreen(Armature* a, int& clip, float& playhead) {
     if (!a->layers.empty()) return false;
     int c = -1, f = CurrentFrame;
+    float fTrack = -1.0f;   // (el cuadro del clip de su tira: con escala y repeticiones, con fraccion)
     if (ActiveAnimKind == 1 && ActiveAnimArm == a) c = a->activeAnim;   // el clip que se edita en el timeline
     else if (ActiveAnimKind == 0 && ActiveSceneAnim >= 0 && ActiveSceneAnim < (int)SceneAnimations.size()) {
         // su TIRA en la animacion de escena activa: el frame 'frame' de la escena es el primero del clip
         const SceneAnimation* e = SceneAnimations[(size_t)ActiveSceneAnim];
         if (e && !e->isClip)
             for (size_t t = 0; t < e->skeletons.size(); t++) {
-                if (e->skeletons[t].armature != a->name) continue;
-                c = W3dArmatureClipByName(a, e->skeletons[t].clip);
-                if (c >= 0) f = a->animations[(size_t)c]->startFrame + (CurrentFrame - e->skeletons[t].frame);
+                const SceneAnimation::SkeletonTrack& tr = e->skeletons[t];
+                if (!W3dSkeletonTrackIs(tr.armature, a)) continue;
+                c = W3dArmatureClipByName(a, tr.clip);
+                if (c >= 0 && a->animations[(size_t)c]) {
+                    const SkeletalAnimation* cl = a->animations[(size_t)c];
+                    fTrack = W3dSkeletonTrackClipFrame(tr.frame, tr.scale, tr.repeat, cl->startFrame, cl->endFrame,
+                                                       (float)CurrentFrame);
+                }
                 break;
             }
     }
     if (c < 0 || c >= (int)a->animations.size() || !a->animations[(size_t)c]) return false;
     const SkeletalAnimation* cl = a->animations[(size_t)c];
+    clip = c;
+    if (fTrack >= 0.0f) { playhead = fTrack - (float)cl->startFrame; return true; }
     if (f > cl->endFrame) f = cl->endFrame;
     if (f < cl->startFrame) f = cl->startFrame;
-    clip = c;
     playhead = (float)(f - cl->startFrame);
     return true;
 }

@@ -299,7 +299,7 @@ SOURCEPATH      ..\..\..\libs\Whisk3DCore\audio
 // W3dVolume.cpp = volumen maestro + el volumen inicial por-proyecto del .w3d (VolumenAplicarProyecto,
 // lo llama import_w3d.cpp). W3dMusic.cpp entra por el dispatcher (W3dMusicRefrescarVolumenes SIEMPRE
 // compila, fuera de W3D_ENABLE_MUSIC): sin el flag son stubs no-op, no arrastra backend de musica.
-SOURCE          W3dAudio.cpp W3dAudioSymbian.cpp W3dVolume.cpp W3dMusic.cpp
+SOURCE          W3dAudio.cpp W3dAudioSymbian.cpp W3dVolume.cpp W3dMusic.cpp W3dSynth.cpp
 // subsistemas del Core que el link pedia (todos C++03, portables): sistema de
 // recursos, zip (.w3d/.w3dpack), almacen, config, visibilidad/PVS, atlas de skin.
 SOURCEPATH      ..\..\..\libs\Whisk3DCore\io

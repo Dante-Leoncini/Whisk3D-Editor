@@ -52,7 +52,7 @@ SRC="$SRC $CORE/net/W3dNet.cpp"          # binds red* (en el navegador: sin red 
 SRC="$SRC $CORE/audio/W3dVolume.cpp $CORE/audio/W3dMusic.cpp"
 # audio: el beep() de los juegos (efectos estilo WhiskPaddle). SDL2 audio anda en emscripten (-sUSE_SDL=2).
 # Sin estas fuentes el link falla: W3dScript/main referencian W3dSoundBeep/W3dSoundPlay/W3dAudioInit.
-SRC="$SRC $CORE/audio/W3dAudio.cpp $CORE/audio/W3dAudioSDL.cpp"
+SRC="$SRC $CORE/audio/W3dAudio.cpp $CORE/audio/W3dAudioSDL.cpp $CORE/audio/W3dSynth.cpp"
 # portapapeles del sistema (Core): backend SDL (mapea al del navegador en emscripten)
 SRC="$SRC $CORE/input/W3dClipboardSDL.cpp"
 # la vibracion (navigator.vibrate o el "tic" de iOS): controls.cpp la llama al agarrar algo en la biblioteca

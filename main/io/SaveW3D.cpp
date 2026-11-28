@@ -3040,7 +3040,10 @@ static void WriteAnimationsScene(std::string& s) {
             for (size_t q = 0; q < e->skeletons.size(); q++) {
                 if (q) s += ", ";
                 s += "{ \"armature\": "; JEsc(s, e->skeletons[q].armature); s += ", \"clip\": "; JEsc(s, e->skeletons[q].clip);
-                s += ", \"frame\": "; JInt(s, e->skeletons[q].frame); s += " }";
+                s += ", \"frame\": "; JInt(s, e->skeletons[q].frame);
+                if (e->skeletons[q].scale != 1.0f) { s += ", \"scale\": "; JNum(s, e->skeletons[q].scale); }
+                if (e->skeletons[q].repeat != 1.0f) { s += ", \"repeat\": "; JNum(s, e->skeletons[q].repeat); }
+                s += " }";
             }
             s += "]";
         }

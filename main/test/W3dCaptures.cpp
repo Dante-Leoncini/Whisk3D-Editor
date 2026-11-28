@@ -1447,6 +1447,54 @@ bool W3dCapturesCmd(const std::string& cmd, std::istringstream& ss, std::string&
         if (bad != want) { err = "windingcheck: hay caras dadas vuelta respecto de su vecina"; return false; }
         return true;
     }
+    // 'proxyfit <proxy> <adentro> <objeto>': pone el PROXY (o cualquier objeto) donde su objeto generado <adentro> (buscado
+    // en lo que cuelga de el) quede EXACTO donde esta <objeto> de la escena: P = S * L^-1, con L = la matriz de <adentro>
+    // relativa al proxy. Para armar una escena con PROXIES de assets en el lugar de los objetos locales (la Scene_7 de
+    // Bongo Cat, 2026-11-28). Escala por eje (sin cizalla). Imprime el error que queda (en metros)
+    if (cmd == "proxyfit") {
+        std::string pn, in, tn, mode; ss >> pn >> in >> tn >> mode;
+        const bool onlyCheck = (mode == "check");   // (solo mide cuanto difieren: no mueve nada)
+        Object* px = SceneCollection ? FindObjectByName(SceneCollection, pn) : NULL;
+        Object* tg = SceneCollection ? FindObjectByName(SceneCollection, tn) : NULL;
+        if (!px || !tg) { err = "proxyfit: no encuentro '" + pn + "' o '" + tn + "'"; return false; }
+        struct F { static Object* Find(Object* o, const std::string& n) {
+            for (size_t i = 0; i < o->Childrens.size(); i++) { Object* c = o->Childrens[i];
+                if (c->name == n) return c; Object* r = Find(c, n); if (r) return r; }
+            return NULL; } };
+        Object* g = F::Find(px, in);
+        if (!g) { err = "proxyfit: '" + pn + "' no genera '" + in + "'"; return false; }
+        Matrix4 Pw, Gw, Sw; px->GetWorldMatrix(Pw); g->GetWorldMatrix(Gw); tg->GetWorldMatrix(Sw);
+        if (onlyCheck) {
+            float e = 0.0f;
+            for (int k = 0; k < 4; k++) { const Vector3 v(k == 1 ? 1.0f : 0.0f, k == 2 ? 1.0f : 0.0f, k == 3 ? 1.0f : 0.0f);
+                const float dd = ((Gw * v) - (Sw * v)).Length(); if (dd > e) e = dd; }
+            printf("      [proxyfit] '%s' -> '%s' contra '%s': error %.5f (rot %.2f %.2f %.2f escala %.4f)\n", pn.c_str(), in.c_str(),
+                   tn.c_str(), e, px->rotEuler.x, px->rotEuler.y, px->rotEuler.z, px->scale.x);
+            return true;
+        }
+        const Matrix4 L = Pw.Inverse() * Gw;
+        Matrix4 Pn = Sw * L.Inverse();
+        if (px->Parent) { Matrix4 Q; px->Parent->GetWorldMatrix(Q); Pn = Q.Inverse() * Pn; }
+        const float sx = sqrtf(Pn.m[0]*Pn.m[0] + Pn.m[1]*Pn.m[1] + Pn.m[2]*Pn.m[2]);
+        const float sy = sqrtf(Pn.m[4]*Pn.m[4] + Pn.m[5]*Pn.m[5] + Pn.m[6]*Pn.m[6]);
+        const float sz = sqrtf(Pn.m[8]*Pn.m[8] + Pn.m[9]*Pn.m[9] + Pn.m[10]*Pn.m[10]);
+        if (sx < 1e-12f || sy < 1e-12f || sz < 1e-12f) { err = "proxyfit: escala nula"; return false; }
+        Matrix4 R = Pn;
+        for (int k = 0; k < 3; k++) { R.m[k] /= sx; R.m[4 + k] /= sy; R.m[8 + k] /= sz; }
+        R.m[12] = R.m[13] = R.m[14] = 0.0f;
+        px->pos = Vector3(Pn.m[12], Pn.m[13], Pn.m[14]);
+        px->scale = Vector3(sx, sy, sz);
+        px->SetRot(Quaternion::FromMatrix(R));
+        // el error que queda: el origen y un punto a 1 m del generado contra el objeto
+        Matrix4 Gw2; g->GetWorldMatrix(Gw2);
+        float e = 0.0f;
+        for (int k = 0; k < 4; k++) { const Vector3 v(k == 1 ? 1.0f : 0.0f, k == 2 ? 1.0f : 0.0f, k == 3 ? 1.0f : 0.0f);
+            const Vector3 a = Gw2 * v, b = Sw * v; const float d = (a - b).Length(); if (d > e) e = d; }
+        printf("      [proxyfit] '%s' -> '%s' sobre '%s': pos (%.3f %.3f %.3f) escala (%.4f %.4f %.4f) error %.5f\n",
+               pn.c_str(), in.c_str(), tn.c_str(), px->pos.x, px->pos.y, px->pos.z, sx, sy, sz, e);
+        g_redraw = true;
+        return true;
+    }
     // 'paktest <archivo>...': EL PAK de un juego compilado (Assets: Empaquetados). Arma uno con el escritor de verdad
     // (W3dPakBuildBytes, CompileGame.cpp) con esos archivos como "assets/<nombre>", lo registra en el Core y compara
     // contra los originales: leer entero, leer TRAMOS (de a pedacitos, en offsets que no caen en multiplos de 4, el

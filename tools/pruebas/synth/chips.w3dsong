@@ -1,0 +1,669 @@
+{
+ "name": "chips",
+ "bpm": 140,
+ "beats": 12,
+ "instruments": {
+  "pulso": {
+   "type": "pulse",
+   "duty": 0.125,
+   "pwm": 0.3,
+   "pwmRate": 2,
+   "steps": 16,
+   "vibrato": 0.2,
+   "vibratoDelay": 0.05
+  },
+  "triangulo": {
+   "type": "triangle",
+   "sweep": -24
+  },
+  "sierra": {
+   "type": "saw",
+   "cutoff": 900,
+   "resonance": 0.6,
+   "cutoffEnv": 2,
+   "decay": 0.1,
+   "sustain": 0.4
+  },
+  "ruido_largo": {
+   "type": "noise",
+   "noise": "long",
+   "decay": 0.05,
+   "sustain": 0
+  },
+  "ruido_corto": {
+   "type": "noise",
+   "noise": "short",
+   "decay": 0.05,
+   "sustain": 0
+  },
+  "ruido_blanco": {
+   "type": "noise",
+   "noise": "white",
+   "logSteps": true,
+   "decay": 0.05,
+   "sustain": 0
+  },
+  "ruido_periodico": {
+   "type": "noise",
+   "noise": "periodic",
+   "decay": 0.05,
+   "sustain": 0
+  },
+  "sample": {
+   "type": "sample",
+   "file": "golpe.wav",
+   "root": "C4",
+   "bits": 8,
+   "rate": 11025,
+   "oneShot": true
+  },
+  "fm0": {
+   "type": "fm",
+   "algorithm": 0,
+   "feedback": 0,
+   "ops": [
+    {
+     "mul": 1,
+     "tl": 30,
+     "ar": 31,
+     "d1r": 8,
+     "d1l": 2,
+     "rr": 9
+    },
+    {
+     "mul": 1,
+     "tl": 20,
+     "ar": 31,
+     "d1r": 6,
+     "d1l": 2,
+     "rr": 9
+    },
+    {
+     "mul": 2,
+     "tl": 34,
+     "ar": 31,
+     "d1r": 8,
+     "d1l": 3,
+     "rr": 9
+    },
+    {
+     "mul": 1,
+     "tl": 4,
+     "ar": 31,
+     "d1r": 6,
+     "d1l": 2,
+     "rr": 9
+    }
+   ]
+  },
+  "fm1": {
+   "type": "fm",
+   "algorithm": 1,
+   "feedback": 1,
+   "ops": [
+    {
+     "mul": 1,
+     "tl": 30,
+     "ar": 31,
+     "d1r": 8,
+     "d1l": 2,
+     "rr": 9
+    },
+    {
+     "mul": 1,
+     "tl": 20,
+     "ar": 31,
+     "d1r": 6,
+     "d1l": 2,
+     "rr": 9
+    },
+    {
+     "mul": 2,
+     "tl": 34,
+     "ar": 31,
+     "d1r": 8,
+     "d1l": 3,
+     "rr": 9
+    },
+    {
+     "mul": 1,
+     "tl": 4,
+     "ar": 31,
+     "d1r": 6,
+     "d1l": 2,
+     "rr": 9
+    }
+   ]
+  },
+  "fm2": {
+   "type": "fm",
+   "algorithm": 2,
+   "feedback": 2,
+   "ops": [
+    {
+     "mul": 1,
+     "tl": 30,
+     "ar": 31,
+     "d1r": 8,
+     "d1l": 2,
+     "rr": 9
+    },
+    {
+     "mul": 1,
+     "tl": 20,
+     "ar": 31,
+     "d1r": 6,
+     "d1l": 2,
+     "rr": 9
+    },
+    {
+     "mul": 2,
+     "tl": 34,
+     "ar": 31,
+     "d1r": 8,
+     "d1l": 3,
+     "rr": 9
+    },
+    {
+     "mul": 1,
+     "tl": 4,
+     "ar": 31,
+     "d1r": 6,
+     "d1l": 2,
+     "rr": 9
+    }
+   ]
+  },
+  "fm3": {
+   "type": "fm",
+   "algorithm": 3,
+   "feedback": 3,
+   "ops": [
+    {
+     "mul": 1,
+     "tl": 30,
+     "ar": 31,
+     "d1r": 8,
+     "d1l": 2,
+     "rr": 9
+    },
+    {
+     "mul": 1,
+     "tl": 20,
+     "ar": 31,
+     "d1r": 6,
+     "d1l": 2,
+     "rr": 9
+    },
+    {
+     "mul": 2,
+     "tl": 34,
+     "ar": 31,
+     "d1r": 8,
+     "d1l": 3,
+     "rr": 9
+    },
+    {
+     "mul": 1,
+     "tl": 4,
+     "ar": 31,
+     "d1r": 6,
+     "d1l": 2,
+     "rr": 9
+    }
+   ]
+  },
+  "fm4": {
+   "type": "fm",
+   "algorithm": 4,
+   "feedback": 4,
+   "ops": [
+    {
+     "mul": 1,
+     "tl": 30,
+     "ar": 31,
+     "d1r": 8,
+     "d1l": 2,
+     "rr": 9
+    },
+    {
+     "mul": 1,
+     "tl": 4,
+     "ar": 31,
+     "d1r": 6,
+     "d1l": 2,
+     "rr": 9
+    },
+    {
+     "mul": 2,
+     "tl": 34,
+     "ar": 31,
+     "d1r": 8,
+     "d1l": 3,
+     "rr": 9
+    },
+    {
+     "mul": 1,
+     "tl": 4,
+     "ar": 31,
+     "d1r": 6,
+     "d1l": 2,
+     "rr": 9
+    }
+   ]
+  },
+  "fm5": {
+   "type": "fm",
+   "algorithm": 5,
+   "feedback": 5,
+   "ops": [
+    {
+     "mul": 1,
+     "tl": 30,
+     "ar": 31,
+     "d1r": 8,
+     "d1l": 2,
+     "rr": 9
+    },
+    {
+     "mul": 1,
+     "tl": 4,
+     "ar": 31,
+     "d1r": 6,
+     "d1l": 2,
+     "rr": 9
+    },
+    {
+     "mul": 2,
+     "tl": 34,
+     "ar": 31,
+     "d1r": 8,
+     "d1l": 3,
+     "rr": 9
+    },
+    {
+     "mul": 1,
+     "tl": 4,
+     "ar": 31,
+     "d1r": 6,
+     "d1l": 2,
+     "rr": 9
+    }
+   ]
+  },
+  "fm6": {
+   "type": "fm",
+   "algorithm": 6,
+   "feedback": 6,
+   "ops": [
+    {
+     "mul": 1,
+     "tl": 30,
+     "ar": 31,
+     "d1r": 8,
+     "d1l": 2,
+     "rr": 9
+    },
+    {
+     "mul": 1,
+     "tl": 4,
+     "ar": 31,
+     "d1r": 6,
+     "d1l": 2,
+     "rr": 9
+    },
+    {
+     "mul": 2,
+     "tl": 34,
+     "ar": 31,
+     "d1r": 8,
+     "d1l": 3,
+     "rr": 9
+    },
+    {
+     "mul": 1,
+     "tl": 4,
+     "ar": 31,
+     "d1r": 6,
+     "d1l": 2,
+     "rr": 9
+    }
+   ]
+  },
+  "fm7": {
+   "type": "fm",
+   "algorithm": 7,
+   "feedback": 7,
+   "ops": [
+    {
+     "mul": 1,
+     "tl": 30,
+     "ar": 31,
+     "d1r": 8,
+     "d1l": 2,
+     "rr": 9
+    },
+    {
+     "mul": 1,
+     "tl": 4,
+     "ar": 31,
+     "d1r": 6,
+     "d1l": 2,
+     "rr": 9
+    },
+    {
+     "mul": 2,
+     "tl": 34,
+     "ar": 31,
+     "d1r": 8,
+     "d1l": 3,
+     "rr": 9
+    },
+    {
+     "mul": 1,
+     "tl": 4,
+     "ar": 31,
+     "d1r": 6,
+     "d1l": 2,
+     "rr": 9
+    }
+   ]
+  }
+ },
+ "tracks": [
+  {
+   "name": "pulso",
+   "instrument": "pulso",
+   "volume": 0.5,
+   "notes": [
+    [
+     0.0,
+     "C4",
+     0.5
+    ],
+    [
+     0.25,
+     67,
+     0.25,
+     0.7
+    ]
+   ],
+   "echo": {
+    "delay": 0.75,
+    "level": 0.4,
+    "feedback": 0.5,
+    "repeats": 3
+   }
+  },
+  {
+   "name": "triangulo",
+   "instrument": "triangulo",
+   "volume": 0.5,
+   "notes": [
+    [
+     0.5,
+     "C4",
+     0.5
+    ],
+    [
+     0.75,
+     67,
+     0.25,
+     0.7
+    ]
+   ]
+  },
+  {
+   "name": "sierra",
+   "instrument": "sierra",
+   "volume": 0.5,
+   "notes": [
+    [
+     1.0,
+     "C4",
+     0.5
+    ],
+    [
+     1.25,
+     67,
+     0.25,
+     0.7
+    ]
+   ]
+  },
+  {
+   "name": "ruido_largo",
+   "instrument": "ruido_largo",
+   "volume": 0.5,
+   "notes": [
+    [
+     1.5,
+     "C4",
+     0.5
+    ],
+    [
+     1.75,
+     67,
+     0.25,
+     0.7
+    ]
+   ]
+  },
+  {
+   "name": "ruido_corto",
+   "instrument": "ruido_corto",
+   "volume": 0.5,
+   "notes": [
+    [
+     2.0,
+     "C4",
+     0.5
+    ],
+    [
+     2.25,
+     67,
+     0.25,
+     0.7
+    ]
+   ]
+  },
+  {
+   "name": "ruido_blanco",
+   "instrument": "ruido_blanco",
+   "volume": 0.5,
+   "notes": [
+    [
+     2.5,
+     "C4",
+     0.5
+    ],
+    [
+     2.75,
+     67,
+     0.25,
+     0.7
+    ]
+   ]
+  },
+  {
+   "name": "ruido_periodico",
+   "instrument": "ruido_periodico",
+   "volume": 0.5,
+   "notes": [
+    [
+     3.0,
+     "C4",
+     0.5
+    ],
+    [
+     3.25,
+     67,
+     0.25,
+     0.7
+    ]
+   ]
+  },
+  {
+   "name": "sample",
+   "instrument": "sample",
+   "volume": 0.5,
+   "notes": [
+    [
+     3.5,
+     "C4",
+     0.5
+    ],
+    [
+     3.75,
+     67,
+     0.25,
+     0.7
+    ]
+   ]
+  },
+  {
+   "name": "fm0",
+   "instrument": "fm0",
+   "volume": 0.5,
+   "notes": [
+    [
+     4.0,
+     "C4",
+     0.5
+    ],
+    [
+     4.25,
+     67,
+     0.25,
+     0.7
+    ]
+   ]
+  },
+  {
+   "name": "fm1",
+   "instrument": "fm1",
+   "volume": 0.5,
+   "notes": [
+    [
+     4.5,
+     "C4",
+     0.5
+    ],
+    [
+     4.75,
+     67,
+     0.25,
+     0.7
+    ]
+   ]
+  },
+  {
+   "name": "fm2",
+   "instrument": "fm2",
+   "volume": 0.5,
+   "notes": [
+    [
+     5.0,
+     "C4",
+     0.5
+    ],
+    [
+     5.25,
+     67,
+     0.25,
+     0.7
+    ]
+   ]
+  },
+  {
+   "name": "fm3",
+   "instrument": "fm3",
+   "volume": 0.5,
+   "notes": [
+    [
+     5.5,
+     "C4",
+     0.5
+    ],
+    [
+     5.75,
+     67,
+     0.25,
+     0.7
+    ]
+   ]
+  },
+  {
+   "name": "fm4",
+   "instrument": "fm4",
+   "volume": 0.5,
+   "notes": [
+    [
+     6.0,
+     "C4",
+     0.5
+    ],
+    [
+     6.25,
+     67,
+     0.25,
+     0.7
+    ]
+   ]
+  },
+  {
+   "name": "fm5",
+   "instrument": "fm5",
+   "volume": 0.5,
+   "notes": [
+    [
+     6.5,
+     "C4",
+     0.5
+    ],
+    [
+     6.75,
+     67,
+     0.25,
+     0.7
+    ]
+   ]
+  },
+  {
+   "name": "fm6",
+   "instrument": "fm6",
+   "volume": 0.5,
+   "notes": [
+    [
+     7.0,
+     "C4",
+     0.5
+    ],
+    [
+     7.25,
+     67,
+     0.25,
+     0.7
+    ]
+   ]
+  },
+  {
+   "name": "fm7",
+   "instrument": "fm7",
+   "volume": 0.5,
+   "notes": [
+    [
+     7.5,
+     "C4",
+     0.5
+    ],
+    [
+     7.75,
+     67,
+     0.25,
+     0.7
+    ]
+   ]
+  }
+ ]
+}

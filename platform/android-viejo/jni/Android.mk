@@ -52,6 +52,7 @@ SRC_FILES += $(PROJECT_ROOT)/libs/$(CORE)/script/W3dScript.cpp
 SRC_FILES += $(PROJECT_ROOT)/libs/$(CORE)/physics/W3dPhysics.cpp
 SRC_FILES += $(PROJECT_ROOT)/libs/$(CORE)/audio/W3dAudio.cpp
 SRC_FILES += $(PROJECT_ROOT)/libs/$(CORE)/audio/W3dAudioSDL.cpp
+SRC_FILES += $(PROJECT_ROOT)/libs/$(CORE)/audio/W3dSynth.cpp
 SRC_FILES += $(PROJECT_ROOT)/libs/$(CORE)/audio/W3dVolume.cpp
 SRC_FILES += $(PROJECT_ROOT)/libs/$(CORE)/input/W3dClipboardSDL.cpp
 SRC_FILES += $(PROJECT_ROOT)/libs/$(CORE)/physics/W3dRigid.cpp

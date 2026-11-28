@@ -1945,8 +1945,8 @@ static bool WriteCMake(const std::string& path, const std::string& name,
     if (usePhysics) fputs("  ${CORE}/physics/W3dPhysics.cpp\n", f);
     // W3dAudio.cpp SIEMPRE (sin W3D_ENABLE_AUDIO es el dispatcher stub que hace linkear
     // a beep()); el backend SDL solo con el checkbox "Usar sonido" tildado
-    if (useSound) fputs("  ${CORE}/audio/W3dAudio.cpp ${CORE}/audio/W3dAudioSDL.cpp\n", f);
-    else            fputs("  ${CORE}/audio/W3dAudio.cpp\n", f);
+    if (useSound) fputs("  ${CORE}/audio/W3dAudio.cpp ${CORE}/audio/W3dAudioSDL.cpp ${CORE}/audio/W3dSynth.cpp\n", f);
+    else            fputs("  ${CORE}/audio/W3dAudio.cpp ${CORE}/audio/W3dSynth.cpp\n", f);
     // JUEGO 3D: el lector de proyecto + los objetos de escena + el pase 3D (kSources3D,
     // la MISMA lista que usa el generador de Android). Un juego 2D no las compila.
     if (with3D)
@@ -2190,8 +2190,8 @@ static bool WriteBuildAndroid(const std::string& path, const std::string& repo,
     else                   fputs("  $(CORE)/graphics/gles2/w3dGraphicsGLES2.cpp \\\n", f);
     for (int i = 0; kSourcesBase[i]; i++) fprintf(f, "  %s \\\n", AMk(kSourcesBase[i]).c_str());
     if (usePhysics) fputs("  $(CORE)/physics/W3dPhysics.cpp \\\n", f);
-    if (useSound) fputs("  $(CORE)/audio/W3dAudio.cpp $(CORE)/audio/W3dAudioSDL.cpp \\\n", f);
-    else            fputs("  $(CORE)/audio/W3dAudio.cpp \\\n", f);
+    if (useSound) fputs("  $(CORE)/audio/W3dAudio.cpp $(CORE)/audio/W3dAudioSDL.cpp $(CORE)/audio/W3dSynth.cpp \\\n", f);
+    else            fputs("  $(CORE)/audio/W3dAudio.cpp $(CORE)/audio/W3dSynth.cpp \\\n", f);
     if (with3D)
         for (int i = 0; kSources3D[i]; i++) fprintf(f, "  %s \\\n", AMk(kSources3D[i]).c_str());
     fputs("  $(filter-out %/lua.c %/luac.c,$(wildcard $(W3D)/libs/Whisk3DCore/thirdparty/lua/src/*.c))\n", f);
@@ -2365,8 +2365,8 @@ static bool WriteBuildAndroidOld(const std::string& path, const std::string& rep
     fputs("  $(W3D)/libs/Whisk3DCore/game/w3drun.cpp \\\n  $(CORE)/graphics/gles2/w3dGraphicsGLES2.cpp \\\n", f);
     for (int i = 0; kSourcesBase[i]; i++) fprintf(f, "  %s \\\n", AMk(kSourcesBase[i]).c_str());
     if (usePhysics) fputs("  $(CORE)/physics/W3dPhysics.cpp \\\n", f);
-    if (useSound) fputs("  $(CORE)/audio/W3dAudio.cpp $(CORE)/audio/W3dAudioSDL.cpp \\\n", f);
-    else            fputs("  $(CORE)/audio/W3dAudio.cpp \\\n", f);
+    if (useSound) fputs("  $(CORE)/audio/W3dAudio.cpp $(CORE)/audio/W3dAudioSDL.cpp $(CORE)/audio/W3dSynth.cpp \\\n", f);
+    else            fputs("  $(CORE)/audio/W3dAudio.cpp $(CORE)/audio/W3dSynth.cpp \\\n", f);
     if (with3D)
         for (int i = 0; kSources3D[i]; i++) fprintf(f, "  %s \\\n", AMk(kSources3D[i]).c_str());
     fputs("  $(filter-out %/lua.c %/luac.c,$(wildcard $(W3D)/libs/Whisk3DCore/thirdparty/lua/src/*.c))\n", f);
@@ -2688,8 +2688,8 @@ static bool WriteMakefileConsole(const std::string& path, int plat, const std::s
     fputs("  $(GAME)/w3drun.cpp $(GAME)/w3dconsola.cpp $(BACKEND) \\\n", f);
     for (int i = 0; kSourcesBase[i]; i++) fprintf(f, "  %s \\\n", AMk(kSourcesBase[i]).c_str());
     if (usePhysics) fputs("  $(CORE)/physics/W3dPhysics.cpp \\\n", f);
-    if (useSound) fputs("  $(CORE)/audio/W3dAudio.cpp $(CORE)/audio/W3dAudioSDL.cpp \\\n", f);
-    else            fputs("  $(CORE)/audio/W3dAudio.cpp \\\n", f);
+    if (useSound) fputs("  $(CORE)/audio/W3dAudio.cpp $(CORE)/audio/W3dAudioSDL.cpp $(CORE)/audio/W3dSynth.cpp \\\n", f);
+    else            fputs("  $(CORE)/audio/W3dAudio.cpp $(CORE)/audio/W3dSynth.cpp \\\n", f);
     if (with3D)
         for (int i = 0; kSources3D[i]; i++) fprintf(f, "  %s \\\n", AMk(kSources3D[i]).c_str());
     fputs("\nSOURCES_C := $(filter-out %/lua.c %/luac.c,$(wildcard $(LUA)/*.c))\n", f);
@@ -3886,8 +3886,8 @@ bool CompileGame(UI* u, int platform, int windowMode, int orientation,
         for (int i = 0; kIncludesBase[i]; i++) incW += "-I" + AEmcc(kIncludesBase[i]) + " ";
         if (with3D) for (int i = 0; kIncludes3D[i]; i++) incW += "-I" + AEmcc(kIncludes3D[i]) + " ";
         const char* physSrc = usePhysics ? "$CORE/physics/W3dPhysics.cpp " : "";
-        const char* audSrc  = useSound ? "$CORE/audio/W3dAudio.cpp $CORE/audio/W3dAudioSDL.cpp "
-                                        : "$CORE/audio/W3dAudio.cpp ";
+        const char* audSrc  = useSound ? "$CORE/audio/W3dAudio.cpp $CORE/audio/W3dAudioSDL.cpp $CORE/audio/W3dSynth.cpp "
+                                        : "$CORE/audio/W3dAudio.cpp $CORE/audio/W3dSynth.cpp ";
         const char* defsOpt = useSound ? (usePhysics ? "-DW3D_ENABLE_AUDIO"
                                                        : "-DW3D_ENABLE_AUDIO -DW3D_NO_PHYSICS")
                                          : (usePhysics ? "" : "-DW3D_NO_PHYSICS");

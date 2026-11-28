@@ -1,0 +1,18 @@
+# ==========================================================================
+#  EL SINTETIZADOR (audio/W3dSynth): los chips y las canciones
+#  Correr DESDE ESTA CARPETA:
+#    cd <motor>/tools/pruebas
+#    ../../platform/linux/build/whisk3d --script prueba_synth.w3s
+#
+#  synth/chips.w3dsong toca una nota con CADA chip: pulso (con PWM, 16 escalones y vibrato), triangulo (con
+#  barrido), sierra (con el filtro con resonancia), los 4 ruidos (NES largo y corto, SN76489 blanco con escalones
+#  de 2 dB y periodico), los 8 algoritmos del FM (con realimentacion) y un sample a 8 bits retenido a 11 kHz; la
+#  primera pista con eco. songwav la renderiza a WAV sin el dispositivo y FALLA si sale muda.
+#  Despues la misma cancion con synth/consola.w3dbank: reemplaza instrumentos por nombre ("chips.pulso" -> FM,
+#  "sierra" -> sample a 4 bits, "chips.triangulo" -> pulso): la busqueda del banco.
+#  Una vuelta (sin segundos) y 3 segundos fijos (mas largo que la cancion: el loop).
+# ==========================================================================
+
+songwav synth/chips.w3dsong - /tmp/w3d_synth_chips.wav
+songwav synth/chips.w3dsong synth/consola.w3dbank /tmp/w3d_synth_banco.wav
+songwav synth/chips.w3dsong synth/consola.w3dbank /tmp/w3d_synth_loop.wav 9

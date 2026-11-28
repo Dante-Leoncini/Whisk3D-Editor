@@ -126,6 +126,8 @@ list(APPEND SRC_FILES
     # todo es stub no-op, asi que agregarlos no cambia nada hasta habilitar el flag (abajo).
     ${CMAKE_SOURCE_DIR}/libs/Whisk3DCore/audio/W3dAudio.cpp
     ${CMAKE_SOURCE_DIR}/libs/Whisk3DCore/audio/W3dAudioSDL.cpp
+    # SINTETIZADOR (los chips de las consolas: pulso, triangulo, sierra, ruido, FM de la Genesis, samples) y sus canciones
+    ${CMAKE_SOURCE_DIR}/libs/Whisk3DCore/audio/W3dSynth.cpp
     # VOLUMEN maestro + volumen inicial por-proyecto (VolumenAplicarProyecto, lo llama import_w3d.cpp) y el
     # dispatcher de musica (W3dMusicRefrescarVolumenes, que W3dVolumen usa). Sin W3D_ENABLE_MUSIC = stubs no-op.
     ${CMAKE_SOURCE_DIR}/libs/Whisk3DCore/audio/W3dVolume.cpp

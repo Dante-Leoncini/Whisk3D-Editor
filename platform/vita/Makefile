@@ -58,6 +58,7 @@ FUENTES_CPP += \
     libs/Whisk3DCore/math/Matrix4.cpp \
     libs/Whisk3DCore/audio/W3dAudio.cpp \
     libs/Whisk3DCore/audio/W3dAudioSDL.cpp \
+    libs/Whisk3DCore/audio/W3dSynth.cpp \
     libs/Whisk3DCore/audio/W3dVolume.cpp \
     libs/Whisk3DCore/audio/W3dMusic.cpp \
     libs/Whisk3DCore/input/W3dClipboardSDL.cpp \
