@@ -231,6 +231,7 @@ Bakes the light of the static objects into the texture, through the UV of the me
 Baking here overwrites where their UVs overlap	Burada hesaplamak UV'lerin çakıştığı yerlerin üzerine yazar
 Base Color	Temel Renk
 Base velocity	Temel hız
+Basic	Temel
 Before Mode	Önceki mod
 Bevel	Pah
 Bevel Edges	Kenarlara Pah Kır
@@ -284,6 +285,7 @@ Branch %d	Dal %d
 Branches	Dallar
 Branches: %d (all)	Dallar: %d (tümü)
 Branches: %d/%d	Dallar: %d/%d
+Brush	Fırça
 Build game	Oyunu derle
 Build: Symbian packs the saved project: save it first (File > Save)	Derle: Symbian kayıtlı projeyi paketler: önce kaydedin (Dosya > Kaydet)
 Build: a build is already running	Derle: zaten bir derleme sürüyor
@@ -365,6 +367,7 @@ Clear UV Group Weights	UV Grubu Ağırlıklarını Temizle
 Clear and Keep Transformation	Temizle ve Dönüşümü Koru
 Clear color	Temizleme rengi
 Clear depth	Derinliği temizle
+Clear history	Geçmişi temizle
 Clear screen	Ekranı temizle
 Clear with color	Renkle temizle
 Click the game to capture the mouse (Esc releases it)	Fareyi yakalamak için oyuna tıklayın (Esc bırakır)
@@ -372,7 +375,10 @@ Clip default	Klip varsayılanı
 Clip to rect	Dikdörtgene kırp
 Clipping	Kırpma
 Clips	Klipler
+Clone	Klonla
 Clone screen	Ekranı klonla
+Clone: Ctrl + click where to copy from	Klonla: kopyalanacak yere Ctrl + tıkla
+Clone: copying from here	Klonla: buradan kopyalanıyor
 Close	Kapat
 Close Viewport	Görünümü kapat
 Close Whisk3D?	Whisk3D kapatılsın mı?
@@ -391,6 +397,7 @@ Color buffer	Renk tamponu
 Color pointer	Renk işaretçisi
 Colored grain	Renkli gren
 Colors	Renkler
+Colors: history or a palette	Renkler: geçmiş veya bir palet
 Columns	Sütunlar
 Compile	Derle
 Compiled	Derlendi
@@ -489,6 +496,7 @@ Cutoff	Kesim
 Cycles	Döngüler
 Cylinder	Silindir
 Cylinder Projection	Silindir İzdüşümü
+Darken	Koyulaştır
 Debug mode	Hata ayıklama modu
 Decal	Çıkartma
 Decal pass	Çıkartma geçişi
@@ -672,6 +680,7 @@ Extrude Bone	Kemiği Ekstrüde Et
 Extrude Edges	Kenarları Ekstrüde Et
 Extrude Faces	Yüzleri Ekstrüde Et
 Extrude Vertices	Köşeleri Ekstrüde Et
+Eyedropper: pick a color from the screen	Damlalık: ekrandan bir renk al
 F-stop	Diyafram (f)
 FBX export: not available yet	FBX dışa aktarma: henüz yok
 FBX imported successfully!	FBX içe aktarıldı!
@@ -817,6 +826,7 @@ Hide Unselected	Seçili olmayanı gizle
 Hide/Show	Gizle/Göster
 Hierarchy Clip	Hiyerarşi klibi
 Hierarchy Clips	Hiyerarşi klipleri
+History	Geçmiş
 Hitbox	Hitbox
 Hover	Üzerindeyken
 Hue	Ton
@@ -825,9 +835,11 @@ IDE: could not save inside the project:	IDE: proje içine kaydedilemedi:
 IDE: could not write	IDE: yazılamadı:
 IDE: saving failed:	IDE: kaydetme başarısız:
 IOR	IOR
+IOR Map	IOR haritası
 Icon	Simge
 Ignore order	Sırayı yoksay
 Image	Görüntü
+Image of	Görseli:
 Import	İçe aktar
 Import 3D model	3D Model İçe Aktar
 Import FBX	FBX İçe Aktar
@@ -933,6 +945,7 @@ Keyframes	Anahtar kareler
 Knife	Bıçak
 Knife (cutting through): click = point, Enter = cut, Esc = cancel, Backspace = undo point, Z = only what you see	Bıçak (içinden): tık = nokta, Enter = kes, Esc = iptal, Geri = noktayı sil, Z = sadece görünen
 Knife: click = point, Enter = cut, Esc = cancel, Backspace = undo point, Z = cut through	Bıçak: tık = nokta, Enter = kes, Esc = iptal, Geri = noktayı sil, Z = içinden kes
+Knife: drag the finger to place the point, "Next point" fixes it, the tick cuts, the monitor moves the view	Bıçak: noktayı yerleştirmek için parmağınızı sürükleyin, "Sonraki nokta" sabitler, onay işareti keser, monitör görünümü taşır
 Knife: enter Edit Mode first	Bıçak: önce Düzenleme Moduna girin
 Knife: the cut does not cross any face	Bıçak: kesim hiçbir yüzeyi geçmiyor
 LOD	LOD
@@ -970,6 +983,7 @@ Light color	Işık rengi
 Light on/off	Işık aç/kapat
 Light position	Işık konumu
 Light probe baked: %d points	Işık sondası pişirildi: %d nokta
+Lighten	Açıklaştır
 Lighting	Aydınlatma
 Lighting baked	Aydınlatma pişirildi
 Lighting on/off	Aydınlatma aç/kapat
@@ -991,6 +1005,7 @@ Linking	Bağlanıyor
 List	Liste
 Load (camera x object)	Yükle (kamera x nesne)
 Load .lua...	.lua yükle...
+Load Image...	Görsel yükle...
 Load Texture	Doku Yükle
 Load UI	UI Yükle
 Load font	Yazı tipi yükle
@@ -1043,6 +1058,8 @@ MKV and MP4 need ffmpeg installed	MKV ve MP4 için ffmpeg kurulu olmalı
 Make External...	Harici Yap...
 Make Internal	Dahili Yap
 Make Single User	Tek Kullanıcılı Yap
+Make the texture RGBA (not indexed)	Dokuyu RGBA yap (indeksli değil)
+Make the texture indexed (this palette)	Dokuyu indeksli yap (bu palet)
 Manual range	Elle aralık
 Margin	Kenar boşluğu
 Margin bottom	Alt boşluk
@@ -1128,6 +1145,7 @@ Move the current frame inside the sound to cut it	Kesmek için mevcut kareyi ses
 Move the view	Görünümü taşı
 Move to	Hedef klasör
 Move to Folder	Klasöre taşı
+Move, rotate and scale the stencil (G / R / S)	Şablonu taşı, döndür ve ölçekle (G / R / S)
 Move: %d frames	Taşı: %d kare
 Move: %d frames, %.3f value%s	Taşı: %d kare, %.3f değer%s
 Multiply	Çarp
@@ -1167,6 +1185,8 @@ New Texture: could not save	Yeni Doku: kaydedilemedi
 New Texture: invalid size	Yeni Doku: geçersiz boyut
 New UV Map	Yeni UV haritası
 New W3D proxy of this element	Bu öğenin yeni W3D proxy'si
+New color (the brush color)	Yeni renk (fırçanın rengi)
+New color palette	Yeni renk paleti
 New controller detected: %s	Yeni oyun kumandası algılandı: %s
 New file	Yeni dosya
 New instance of this prefab	Bu prefabın yeni örneği
@@ -1185,6 +1205,7 @@ Next Keyframe	Sonraki Anahtar
 Next Viewport Shading	Sonraki görünüm gölgelemesi
 Next frame	Sonraki kare
 Next keyframe	Sonraki anahtar kare
+Next point	Sonraki nokta
 No	Hayır
 No Cycles	Döngü yok
 No Normal Map	Normal Haritası Yok
@@ -1208,6 +1229,7 @@ No other scenes	Başka sahne yok
 No prefabs yet	Henüz prefab yok
 No results	Sonuç yok
 No source: this constraint does nothing.	Kaynak yok: bu kısıtlama hiçbir şey yapmaz.
+No stencil	Şablon yok
 No sun light in the scene: shadows come from the first sun light	Sahnede güneş ışığı yok: gölgeleri ilk güneş ışığı verir
 Noise	Gürültü
 None	Hiçbiri
@@ -1315,6 +1337,7 @@ Outliner	Outliner
 Outset	Dışa
 Overflow X	Taşma X
 Overflow Y	Taşma Y
+Overlay	Bindirme
 Overlays	Bindirmeler
 Overrides	Override'lar
 Overwrite	Üzerine yaz
@@ -1372,6 +1395,9 @@ Pick Shortest Path: click the first	En Kısa Yol: ilkine tıklayın:
 Pictures	Resimler
 Pitch	Perde
 Pivot	Pivot
+Pixel Art	Piksel Sanatı
+Pixel Art size	Piksel Sanatı boyutu
+Pixel size	Piksel boyutu
 Pixels	Piksel
 Plane	Düzlem
 Platform	Platform
@@ -1394,6 +1420,8 @@ Pos Z	Konum Z
 Pose	Poz
 Pose Mode	Poz Modu
 Position	Konum
+Position X	Konum X
+Position Y	Konum Y
 Positional (3D)	Konumsal (3D)
 Post Processing	Son İşleme
 Prefab	Prefab
@@ -1786,7 +1814,10 @@ Starts with	Başlangıç
 State	Durum
 Static	Statik
 Statistics	İstatistikler
+Stencil	Şablon
+Stencil blend	Şablon karışımı
 Stencil buffer	Stencil tamponu
+Stencil: an image the brush paints through	Şablon: fırçanın içinden boyadığı bir görsel
 Step Size	Adım boyutu
 Stepped	Basamaklı
 Steps	Adımlar
@@ -1808,6 +1839,7 @@ String	Metin
 Subdivision Surface	Alt Bölüm Yüzeyi
 Subtract	Çıkar
 Subtract (darkens)	Çıkar (koyulaştırır)
+Sum	Topla
 Summary	Özet
 Sun	Güneş
 Superellipse	Süperelips
@@ -1822,6 +1854,8 @@ Target	Hedef
 Test	Test
 Test + Write (opaque)	Test + yazma (opak)
 Test, no Write (decal)	Test, yazma yok (çıkartma)
+Texel	Teksel
+Texel view: the exact texel the brush will paint	Teksel görünümü: fırçanın boyayacağı tam teksel
 Text	Metin
 Text Color	Metin rengi
 Texture	Doku
@@ -1852,6 +1886,7 @@ The armature has its own clips	İskeletin kendi klipleri var
 The button's function failed	Düğmenin işlevi başarısız oldu
 The cambiarEscena() calls in its .lua still point to the first one: edit them by hand.	.lua dosyasındaki cambiarEscena() çağrıları halen ilkini gösteriyor: elle düzenleyin.
 The clip library could not be read	Klip kütüphanesi okunamadı
+The clipboard has no color	Panoda renk yok
 The clipboard has no hex color	Panoda hex renk yok
 The default material can not be edited. Create a new material.	Varsayılan malzeme düzenlenemez. Yeni bir malzeme oluşturun.
 The default material can't be edited	Varsayılan malzeme düzenlenemez
@@ -1940,6 +1975,7 @@ Transform UV	UV Dönüştür
 Translate	Ötele
 Translation	Öteleme
 Transmission	Geçirgenlik
+Transmission Map	Geçirgenlik haritası
 Transparency layers	Saydam katmanlar
 Transparent	Saydam
 Transparent pass	Saydam geçişi
@@ -2006,6 +2042,7 @@ Use new viewport	Yeni görünüm kullan
 Use physics engine	Fizik motorunu kullan
 Use sound	Ses kullan
 Use system keyboard	Sistem klavyesini kullan
+Use the brush color	Fırçanın rengini kullan
 Use the material's UV index	Malzemenin UV indeksini kullan
 Use this file	Bu dosyayı kullan
 Use this folder	Bu klasörü kullan

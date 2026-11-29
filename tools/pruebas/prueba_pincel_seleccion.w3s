@@ -1,0 +1,111 @@
+# ===========================================================================
+#  EL PINCEL DE SELECCION (tecla C, edit/CircleSelect.h; pedido del duenio, 2026-11-28: "apretar C y que salga un
+#  pincel de seleccion de bordes, caras, vertices y que con la rueda lo puedas agrandar o achicar. mantenes haciendo
+#  click y seleccionando y con enter paras"). Todo con eventos de verdad (tecla, rueda y mouse por InputUserSDL3).
+#   1) Modo Edicion, vertices: un circulo CHICO lejos del cubo no agarra nada; agrandado con la rueda y arrastrado
+#      sobre el cubo, agarra los vertices que se ven (sin Rayos X, el de atras no)
+#   2) suma a lo que estaba (nunca deselecciona solo) y Shift + arrastrar SACA
+#   3) caras y aristas
+#   4) Enter termina: un click despues ya no selecciona con el pincel
+#   5) Modo Objeto: agarra objetos
+#  Correr DESDE ESTA CARPETA:
+#    ../../platform/linux/build/whisk3d --script prueba_pincel_seleccion.w3s
+# ===========================================================================
+window 1000 800
+selobj Cubo
+mode edit
+selmode vertex
+select none
+selcount 0
+
+# --- 1) C: el circulo. Un toque en un lugar vacio (abajo a la izquierda) no agarra nada
+mouse move 300 300
+key c
+mouse move 80 470
+mouse down 80 470
+mouse up 80 470
+selcount 0
+# la rueda lo agranda (y se ve en la captura)
+wheel 12 80 470
+mouse move 360 350
+uishot /tmp/w3d_prueba_pincel_seleccion.png
+# arrastrar por el borde del cubo (en pantalla): los 7 vertices que se ven (el de atras queda tapado)
+mouse down 247 255
+mouse move 405 235
+mouse move 484 295
+mouse move 470 447
+mouse move 312 490
+mouse move 258 398
+mouse move 247 255
+mouse move 306 330
+mouse up 306 330
+selcount 7
+
+# --- 2) SHIFT + arrastrar saca lo que toca (todo el recorrido de antes: queda vacio)
+mod shift
+mouse down 247 255
+mouse move 405 235
+mouse move 484 295
+mouse move 470 447
+mouse move 312 490
+mouse move 258 398
+mouse move 247 255
+mouse move 306 330
+mouse up 306 330
+mod
+selcount 0
+# un toque en el centro suma solo lo que agarra (sin borrar nada de antes)
+select vert 0
+mouse down 360 350
+mouse up 360 350
+mouse down 80 470
+mouse up 80 470
+
+# --- 3) CARAS: el mismo pincel en modo caras agarra las caras que toca (las 3 que se ven)
+key Return
+selmode face
+select none
+mouse move 300 300
+key c
+mouse down 247 255
+mouse move 405 235
+mouse move 484 295
+mouse move 470 447
+mouse move 312 490
+mouse move 258 398
+mouse move 247 255
+mouse move 306 330
+mouse up 306 330
+selcount 3
+# ARISTAS: las 9 que se ven
+selmode edge
+select none
+mouse down 247 255
+mouse move 405 235
+mouse move 484 295
+mouse move 470 447
+mouse move 312 490
+mouse move 258 398
+mouse move 247 255
+mouse move 306 330
+mouse up 306 330
+selcount 9
+
+# --- 4) ENTER termina: el arrastre de despues (en un lugar vacio) es la caja de siempre y reemplaza
+key Return
+mouse down 80 430
+mouse move 100 450
+mouse move 120 470
+mouse up 120 470
+selcount 0
+
+# --- 5) MODO OBJETO: el pincel agarra el cubo, suma a la luz que estaba elegida y Esc termina
+mode object
+selobj Luz
+selection n 1 has Luz
+mouse move 300 300
+key c
+mouse down 360 350
+mouse up 360 350
+selection n 2 has Luz has Cubo
+key Escape

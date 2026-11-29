@@ -28,6 +28,8 @@
 #include "objects/Materials.h"
 #include "objects/Textures.h"
 #include "objects/Armature.h"
+#include "objects/Empty.h"           // soltar una imagen en una REFERENCIA (un Vacio con imagen)
+#include "io/ProjectChanges.h"        // W3dTouchedChanges (la imagen de una referencia cambio)
 #include "objects/ObjectMode.h"
 #include "animation/W3dAnimSet.h"
 #include "io/PrefabsEditor.h"          // soltar un prefab = una instancia nueva
@@ -48,7 +50,8 @@
 // ---- EL RAYO ----
 namespace {
 struct Ray { Vector3 o, d; };
-struct TouchState { Mesh* m; int part; float t; Vector3 p; TouchState() : m(NULL), part(-1), t(FLT_MAX) {} };
+// m = la malla tocada (y su parte); e = el cuadro de una REFERENCIA (un Vacio con imagen, aunque todavia no la tenga)
+struct TouchState { Mesh* m; Empty* e; int part; float t; Vector3 p; TouchState() : m(NULL), e(NULL), part(-1), t(FLT_MAX) {} };
 }
 static Ray RayFromPixel(Viewport3D* vp, int mx, int my) {
     const Viewport3D::Lens L = vp->CurrentLens();
@@ -94,7 +97,7 @@ static void TouchTree(Object* o, const Ray& r, TouchState& best) {
                     const Vector3 c = W * Vector3(m->vertex[ic * 3], m->vertex[ic * 3 + 1], m->vertex[ic * 3 + 2]);
                     float t;
                     if (!RayTri(r, a, b, c, t) || t >= best.t) continue;
-                    best.t = t; best.m = m; best.p = r.o + r.d * t;
+                    best.t = t; best.m = m; best.e = NULL; best.p = r.o + r.d * t;
                     best.part = -1;
                     for (size_t g = 0; g < m->materialsGroup.size(); g++) {
                         const MaterialGroup& mg = m->materialsGroup[g];
@@ -102,6 +105,18 @@ static void TouchTree(Object* o, const Ray& r, TouchState& best) {
                     }
                     if (best.part < 0 && !m->materialsGroup.empty()) best.part = 0;
                 }
+            }
+        } else if (h->getType() == ObjectType::empty && ((Empty*)h)->shape == EmptyImage) {
+            // el CUADRO de la referencia (los dos triangulos de su imagen): soltar una imagen ahi se la pone
+            Empty* e = (Empty*)h;
+            float c[12]; e->ImageCorners(c);
+            Matrix4 W; e->GetWorldMatrix(W);
+            Vector3 q[4];
+            for (int k = 0; k < 4; k++) q[k] = W * Vector3(c[k * 3], c[k * 3 + 1], c[k * 3 + 2]);
+            float t;
+            if ((RayTri(r, q[0], q[1], q[2], t) || RayTri(r, q[2], q[1], q[3], t) ||
+                 RayTri(r, q[2], q[1], q[0], t) || RayTri(r, q[3], q[1], q[2], t)) && t < best.t) {
+                best.t = t; best.m = NULL; best.e = e; best.part = -1; best.p = r.o + r.d * t;
             }
         }
         TouchTree(h, r, best);
@@ -116,7 +131,7 @@ static TouchState Touch(Viewport3D* vp, int mx, int my, Ray* ray) {
 }
 // el punto donde va un objeto nuevo: lo tocado, o el rayo contra el plano HORIZONTAL del cursor 3D, o el cursor
 static Vector3 PointOfRelease(const TouchState& t, const Ray& r) {
-    if (t.m) return t.p;
+    if (t.m || t.e) return t.p;
     const float y0 = cursor3D.pos.y;
     if (fabsf(r.d.y) > 1e-5f) {
         const float k = (y0 - r.o.y) / r.d.y;
@@ -147,10 +162,51 @@ struct UndoTexMat { Material* m; Texture* other; bool onOther; int map; };   // 
 // los pasos VIVOS (en el historial): una textura PURGADA que revive le devuelve su referencia a cada paso que la
 // guarda (W3dUndoTextureOwners; la purga las habia cerrado todas, y el paso la suelta igual al caerse)
 static std::vector<UndoTexMat*> gUndoTexMats;
+// la IMAGEN de una referencia (un Vacio con imagen), ida y vuelta: el paso es dueno de una referencia a 'other', como el
+// de arriba. El Vacio va por su SERIAL (borrarlo y deshacer lo trae con el mismo)
+struct UndoEmptyImg { unsigned serial; Texture* other; int w, h, shape; };
+static std::vector<UndoEmptyImg*> gUndoEmptyImgs;
 int W3dUndoTextureOwners(const Texture* t) {
     int n = 0;
     for (size_t i = 0; i < gUndoTexMats.size(); i++) if (t && gUndoTexMats[i]->other == t) n++;
+    for (size_t i = 0; i < gUndoEmptyImgs.size(); i++) if (t && gUndoEmptyImgs[i]->other == t) n++;
     return n;
+}
+static Empty* EmptyOfSerial(Object* o, unsigned s) {
+    if (!o) return NULL;
+    if (o->serial == s && o->getType() == ObjectType::empty) return (Empty*)o;
+    for (size_t i = 0; i < o->Childrens.size(); i++) { Empty* e = EmptyOfSerial(o->Childrens[i], s); if (e) return e; }
+    return NULL;
+}
+static void UndoEmptyImgApply(void* d) {
+    UndoEmptyImg* u = (UndoEmptyImg*)d;
+    Empty* e = EmptyOfSerial(SceneCollection, u->serial);
+    if (!e) return;
+    Texture* t = e->ImageAlive(); const int w = e->imageW, h = e->imageH, sh = e->shape;
+    e->image = u->other; e->imageW = u->w; e->imageH = u->h; e->shape = u->shape;   // (las dos referencias cambian de dueno)
+    u->other = t; u->w = w; u->h = h; u->shape = sh;
+    W3dResourcesCheckPurged();
+    W3dTouchedChanges();
+    g_redraw = true;
+}
+static void UndoEmptyImgFree(void* d) {
+    UndoEmptyImg* u = (UndoEmptyImg*)d;
+    for (size_t i = 0; i < gUndoEmptyImgs.size(); i++) if (gUndoEmptyImgs[i] == u) { gUndoEmptyImgs.erase(gUndoEmptyImgs.begin() + (long)i); break; }
+    if (u->other) TextureRelease(u->other);
+    delete u;
+}
+void W3dEmptySetImage(Empty* e, Texture* tex, int w, int h) {
+    if (!e) return;
+    UndoEmptyImg* u = new UndoEmptyImg();
+    u->serial = e->serial; u->other = e->ImageAlive(); u->w = e->imageW; u->h = e->imageH; u->shape = e->shape;   // (la del Vacio pasa al paso)
+    if (tex) TextureRetain(tex);   // (y el Vacio toma una de la nueva)
+    e->image = tex; e->imageW = w; e->imageH = h;
+    if (tex) e->shape = EmptyImage;
+    UndoExternal f; f.apply = UndoEmptyImgApply; f.free = UndoEmptyImgFree;
+    gUndoEmptyImgs.push_back(u);
+    UndoPushExternal(f, u);
+    W3dTouchedChanges();
+    g_redraw = true;
 }
 static void UndoTexMatApply(void* d) {
     UndoTexMat* u = (UndoTexMat*)d;
@@ -380,6 +436,18 @@ bool W3dReleaseResourceIn3D(Viewport3D* vp, int mx, int my, int type, const std:
             return true;
         }
         case W3D_VIEW_TEXTURES: {
+            if (t.e) {   // una REFERENCIA: la imagen pasa a ser esta (con Ctrl+Z)
+                if (FromLib(t.e)) { if (that) *that = T("read-only library"); return false; }
+                if (that) *that = std::string(T("Image of")) + " " + t.e->name;
+                if (onlyTest) return true;
+                Texture* tex = W3dLoadedTextureOf(id);
+                const bool taken = (tex == NULL);
+                if (!tex) tex = TextureTake(id);
+                if (!tex) { if (that) *that = T("The texture couldn't be loaded"); return false; }
+                W3dEmptySetImage(t.e, tex, 0, 0);   // (el Vacio toma la suya)
+                if (taken) TextureRelease(tex);
+                return true;
+            }
             if (!t.m || t.part < 0) { if (that) *that = T("Drop it on a mesh"); return false; }
             Material* mat = t.m->materialsGroup[(size_t)t.part].material;
             if (FromLib(t.m) || (mat && !mat->lib.empty())) { if (that) *that = T("read-only library"); return false; }

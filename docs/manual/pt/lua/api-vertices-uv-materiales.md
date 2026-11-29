@@ -8,3 +8,4 @@
 | `setVertexColor`, `setVerticesColor` | Pintar vértices por código. |
 | `setVertexUV`, `scrollUV(m, du, dv)`, `copyUV` | Mover as UV (água, esteiras transportadoras…). |
 | `setTextureB`, `setTextureMix`, `getTextureMix` | Misturar duas texturas em um material. |
+| `setMaterial(mat, prop, valor)`, `getMaterial(mat, prop)` | Os números e caixas de seleção de um material: `ior`, `transmission`, `alphaTest`, `roughness`, `metallic`, `alpha`, `emissionStrength`, `lineWidth`; caixas `lighting`, `indirectLight`, `vertexColor`, `filtering`, `repeat`, `reflection`, `lines`, `culling`, `ssr` (true/false). Os mesmos que a linha do tempo anima. |

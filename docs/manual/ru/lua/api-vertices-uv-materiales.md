@@ -8,3 +8,4 @@
 | `setVertexColor`, `setVerticesColor` | Раскрашивать вершины из кода. |
 | `setVertexUV`, `scrollUV(m, du, dv)`, `copyUV` | Сдвигать UV (вода, конвейерные ленты…). |
 | `setTextureB`, `setTextureMix`, `getTextureMix` | Смешивать две текстуры в материале. |
+| `setMaterial(mat, prop, значение)`, `getMaterial(mat, prop)` | Числа и флажки материала: `ior`, `transmission`, `alphaTest`, `roughness`, `metallic`, `alpha`, `emissionStrength`, `lineWidth`; флажки `lighting`, `indirectLight`, `vertexColor`, `filtering`, `repeat`, `reflection`, `lines`, `culling`, `ssr` (true/false). Те же, что анимирует шкала времени. |

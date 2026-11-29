@@ -8,3 +8,4 @@
 | `setVertexColor`, `setVerticesColor` | कोड से वर्टेक्स पेंट करना। |
 | `setVertexUV`, `scrollUV(m, du, dv)`, `copyUV` | UV को मूव करना (पानी, कन्वेयर बेल्ट…)। |
 | `setTextureB`, `setTextureMix`, `getTextureMix` | किसी मटीरियल में दो टेक्सचर मिलाना। |
+| `setMaterial(mat, prop, मान)`, `getMaterial(mat, prop)` | मटेरियल की संख्याएँ और चेकबॉक्स: `ior`, `transmission`, `alphaTest`, `roughness`, `metallic`, `alpha`, `emissionStrength`, `lineWidth`; चेकबॉक्स `lighting`, `indirectLight`, `vertexColor`, `filtering`, `repeat`, `reflection`, `lines`, `culling`, `ssr` (true/false)। वही जिन्हें टाइमलाइन एनिमेट करती है। |

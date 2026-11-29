@@ -1,0 +1,19 @@
+PINCELES DE MYPAINT (res/brushes)
+=================================
+
+Estos pinceles son los de MyPaint (https://github.com/mypaint/mypaint-brushes, version 2.x). Whisk3D los lee
+con su propio motor de pinceles (main/edit/BrushEngine.cpp): el archivo .myb de cada uno (los ajustes y las curvas
+por presion, velocidad, inclinacion, random...) y su miniatura _prev.png. order.conf da los grupos y el orden.
+
+LICENCIA: por la politica de MyPaint, los pinceles estan en el DOMINIO PUBLICO (CC0 1.0 Universal,
+https://creativecommons.org/publicdomain/zero/1.0/). Asi lo dice su Licenses.dep5:
+  - brushes/*             Martin Renold y el equipo de MyPaint (CC0-1.0)
+  - brushes/ramon         Ramon Miranda (CC0-1.0)
+  - brushes/tanda         Marcelo "Tanda" Cervino (CC0-1.0)
+  - brushes/deevad        David Revoy (CC0-1.0)
+  - brushes/kaerhon_v1    Guillaume Loussarevian (CC0-1.0)
+  - brushes/Dieterle      Brien Dieterle (CC0-1.0)
+Gracias a todos ellos.
+
+PINCELES PROPIOS: un .myb en ~/.local/share/Whisk3D/Whisk3D/brushes/<grupo>/ aparece en el editor, en su grupo
+(se pueden copiar de MyPaint o de cualquier pack libre para MyPaint).

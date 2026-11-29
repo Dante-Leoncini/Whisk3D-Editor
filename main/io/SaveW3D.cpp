@@ -3043,6 +3043,10 @@ static void WriteAnimationsScene(std::string& s) {
                 s += ", \"frame\": "; JInt(s, e->skeletons[q].frame);
                 if (e->skeletons[q].scale != 1.0f) { s += ", \"scale\": "; JNum(s, e->skeletons[q].scale); }
                 if (e->skeletons[q].repeat != 1.0f) { s += ", \"repeat\": "; JNum(s, e->skeletons[q].repeat); }
+                if (e->skeletons[q].clipEnd >= e->skeletons[q].clipStart) {
+                    s += ", \"clipStart\": "; JInt(s, e->skeletons[q].clipStart);
+                    s += ", \"clipEnd\": "; JInt(s, e->skeletons[q].clipEnd);
+                }
                 s += " }";
             }
             s += "]";
@@ -4069,7 +4073,8 @@ bool SaveW3D(const std::string& path) {
             W3dClipsActiveViewCheck();
         W3dRootsSaved(entriesRoots);   // cada escena/prefab nombra su entrada nueva
         W3dResourcesSavedView();  // lo purgado ya no esta; el listado del contenedor cambio
-        TexEditSavedProject();    // las texturas que vivian en memoria ya estan adentro del .w3d
+        TexEditSavedProject();    // las texturas que vivian en memoria (o pintadas) ya estan adentro del .w3d
+        { std::string tmsg; if (!TexEditSaveModifiedExternals(tmsg)) w3dLogE(tmsg.c_str()); }   // y las de afuera pintadas, en su PNG
         { extern void W3dChangesSnapshot(); W3dChangesSnapshot(); }   // todo guardado: se apagan los '*' (CambiosProyecto)
         esc.MissingExternals(g_w3dExternalMissing);   // (la biblioteca: "Archivos que faltan")
         // EL ORIGINAL DE UNA MALLA IMPORTADA (el .glb/.obj de donde vino) es SOLO PROCEDENCIA: la geometria, las

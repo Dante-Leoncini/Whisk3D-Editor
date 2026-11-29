@@ -363,6 +363,15 @@ add_custom_command(
 # ---------------------------------------------------
 
 if(UNIX AND NOT APPLE AND NOT ANDROID)
+    # el LAPIZ de la tableta (presion, inclinacion, goma): XInput2 (main/app/W3dPen.cpp)
+    find_package(X11)
+    if(X11_FOUND AND X11_Xi_FOUND)
+        target_include_directories(whisk3d PRIVATE ${X11_INCLUDE_DIR})
+        target_link_libraries(whisk3d PRIVATE ${X11_Xi_LIB} ${X11_LIBRARIES})
+    else()
+        target_compile_definitions(whisk3d PRIVATE W3D_NO_XINPUT2)
+        message(STATUS "Sin libXi: el editor no lee la presion del lapiz")
+    endif()
     install(TARGETS whisk3d
         RUNTIME DESTINATION bin
     )
@@ -372,6 +381,8 @@ if(UNIX AND NOT APPLE AND NOT ANDROID)
         DESTINATION share/Whisk3d/res
         FILES_MATCHING
         PATTERN "*.png"
+        PATTERN "*.myb"
+        PATTERN "*.conf"
         PATTERN "*.svg"
         PATTERN "*.ini"
         PATTERN "*.txt"
@@ -447,7 +458,7 @@ if(UNIX AND NOT APPLE AND NOT ANDROID)
     set(CPACK_DEBIAN_PACKAGE_DESCRIPTION "Whisk3D - editor y motor 3D retro multiplataforma")
     set(CPACK_DEBIAN_PACKAGE_SECTION "graphics")
     set(CPACK_DEBIAN_PACKAGE_PRIORITY "optional")
-    set(CPACK_DEBIAN_PACKAGE_DEPENDS "libgl1, libglu1-mesa, libsdl2-2.0-0, libsdl2-image-2.0-0")
+    set(CPACK_DEBIAN_PACKAGE_DEPENDS "libgl1, libglu1-mesa, libsdl2-2.0-0, libsdl2-image-2.0-0, libxi6, libx11-6")
     set(CPACK_DEBIAN_PACKAGE_ARCHITECTURE "amd64")
 
     # postinst/postrm: refrescan las caches de mime/desktop/iconos al instalar y
@@ -492,6 +503,8 @@ if(WIN32)
         DESTINATION res
         FILES_MATCHING
         PATTERN "*.png"
+        PATTERN "*.myb"
+        PATTERN "*.conf"
         PATTERN "*.svg"
         PATTERN "*.ico"
         PATTERN "*.ini"

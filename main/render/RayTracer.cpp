@@ -92,6 +92,7 @@ struct RTTri { int v0, v1, v2; int mat; unsigned char fl; RTTri() : v0(0), v1(0)
 // convencion que el pase DOT3 del render GL), -1 = sin normal map.
 struct RTMaterial { float diffuse[3]; float emission[3]; int tex; int nmTex; bool noLight; bool transparent; bool additive; float alpha; float roughness; float metallic;
                    int emTex, rugTex, metTex, alphaTex;   // los MAPAS del material (texturas; -1 = el numero)
+                   int transTex, iorTex;                  // (transmision: su R; IOR = 1 + 2 x su R. Ver W3dMatMap)
                    float f0;                              // reflejo de frente del dielectrico (del IOR: ((n-1)/(n+1))^2)
                    float clip;                            // > 0: RECORTADO por alfa (como GL: el texel con alfa menor no esta)
                    float ior;                             // > 1: lo transparente REFRACTA (1.33 agua, 1.5 vidrio)
@@ -405,11 +406,12 @@ static int MaterialIdx(RTScene& e, Material* mt, std::vector<Material*>& seen) {
     for (int c = 0; c < 3; c++) rm.emission[c] *= rm.emK;
     rm.tex = -1; rm.nmTex = -1;
     rm.emTex = rm.rugTex = rm.metTex = rm.alphaTex = -1;
+    rm.transTex = rm.iorTex = -1;
     // el reflejo de frente (f0) sale del IOR; con IOR 1 (sin refraccion) el de un dielectrico comun (0.04)
     { const float n = mt ? (mt->ior < 1.0f ? 1.0f : mt->ior) : 1.0f; const float q = (n - 1.0f) / (n + 1.0f); rm.f0 = (n > 1.0001f) ? q * q : ((mt && mt->transmission > 0.0f) ? 0.0f : 0.04f); rm.ior = n; }   // (con transmision, IOR 1 = sin reflejo: transparente perfecto)
     // los MAPAS en modo textura (emision, rugosidad, metalico, alfa): sus pixeles CPU, como la base
     if (mt) {
-        int* dst[W3D_MAPS] = { 0, 0, &rm.emTex, &rm.rugTex, &rm.metTex, &rm.alphaTex };
+        int* dst[W3D_MAPS] = { 0, 0, &rm.emTex, &rm.rugTex, &rm.metTex, &rm.alphaTex, &rm.transTex, &rm.iorTex };
         for (int k = W3D_MAP_EMISSION; k < W3D_MAPS; k++) {
             if (!mt->mapWithTexture[k] || !mt->mapTex[k] || !mt->mapTex[k]->iID) continue;
             TextureEditable* tm = TexEditGetPinned(mt->mapTex[k]);
@@ -433,6 +435,11 @@ static int MaterialIdx(RTScene& e, Material* mt, std::vector<Material*>& seen) {
     if (mt && mt->alphaTest > 0.0f && !rm.additive) { if (!rm.transparent) { rm.transparent = true; rm.alpha = 1.0f; } rm.clip = mt->alphaTest; }
     // TRANSMISION: la parte que es vidrio deja pasar la luz doblada por el IOR (las sombras tambien pasan)
     rm.trans = (mt && !rm.additive) ? mt->transmission : 0.0f; if (rm.trans < 0.0f) rm.trans = 0.0f; if (rm.trans > 1.0f) rm.trans = 1.0f;
+    // CON SU MAPA la transmision y el IOR se leen en cada impacto (MaterialIn); aca queda lo MAS que pueden valer, asi lo
+    // que pregunta "¿hay vidrio?" sin mirar el impacto (las sombras que atraviesan, la esfera de las causticas) lo cuenta
+    if (rm.additive) rm.transTex = -1;
+    if (rm.transTex >= 0) rm.trans = 1.0f;
+    if (rm.iorTex >= 0) rm.ior = 3.0f;
     if (rm.transparent || rm.trans > 0.0f) e.hasTransparent = true;
     if (mt && mt->textureOn && mt->texture && mt->texture->iID) {
         TextureEditable* te = TexEditGetPinned(mt->texture);   // los pixeles CPU (se decodifican una vez)
@@ -1217,12 +1224,18 @@ static inline void UVIn(const RTScene& e, const RTHit& h, float& u, float& v) {
 // y el alfa leidos de su textura en el UV del impacto)
 static inline RTMaterial MaterialIn(const RTScene& e, const RTHit& h, const RTMaterial& m0) {
     RTMaterial m = m0;
-    if (m.emTex < 0 && m.rugTex < 0 && m.metTex < 0 && m.alphaTex < 0) return m;
+    if (m.emTex < 0 && m.rugTex < 0 && m.metTex < 0 && m.alphaTex < 0 && m.transTex < 0 && m.iorTex < 0) return m;
     float u, v, tx[4]; UVIn(e, h, u, v);
     if (m.emTex >= 0) { Sample(e.texs[(size_t)m.emTex], u, v, tx); m.emission[0] = tx[0] * m.emK; m.emission[1] = tx[1] * m.emK; m.emission[2] = tx[2] * m.emK; }
     if (m.rugTex >= 0) { Sample(e.texs[(size_t)m.rugTex], u, v, tx); m.roughness = tx[0]; }
     if (m.metTex >= 0) { Sample(e.texs[(size_t)m.metTex], u, v, tx); m.metallic = tx[0]; }
     if (m.alphaTex >= 0) { Sample(e.texs[(size_t)m.alphaTex], u, v, tx); m.alpha = (tx[3] < 0.999f) ? tx[3] : tx[0]; m.transparent = true; }
+    if (m.transTex >= 0) { Sample(e.texs[(size_t)m.transTex], u, v, tx); m.trans = tx[0]; }
+    if (m.iorTex >= 0) { Sample(e.texs[(size_t)m.iorTex], u, v, tx); m.ior = 1.0f + 2.0f * tx[0]; }
+    if (m.transTex >= 0 || m.iorTex >= 0) {   // (el reflejo de frente sale del IOR, como en MaterialIdx)
+        const float q = (m.ior - 1.0f) / (m.ior + 1.0f);
+        m.f0 = (m.ior > 1.0001f) ? q * q : (m.trans > 0.0f ? 0.0f : 0.04f);
+    }
     return m;
 }
 // cuanto TAPA la superficie en ese impacto: 1 = opaca; transparente = alpha del color x alpha de la textura;
@@ -1943,7 +1956,8 @@ static bool SceneToGpu(const RTScene& e) {
         d[12] = (float)m.tex; d[13] = (float)m.nmTex; d[14] = (float)m.emTex; d[15] = (float)m.rugTex;
         d[11] = m.ior;
         d[16] = (float)m.metTex; d[17] = (float)m.alphaTex; d[18] = m.clip; d[19] = m.trans;
-        // m6.w: la fuerza de la emision (m5 y m6.xyz sin uso)
+        // m5.xy: los mapas de la transmision y del IOR (-1 = el numero); m6.w: la fuerza de la emision (m5.zw y m6.xyz sin uso)
+        d[20] = (float)m.transTex; d[21] = (float)m.iorTex;
         d[27] = m.emK;
     }
     // el FONDO 360: un material extra al final (la rotacion en d[0..8], la textura en d[12]); ningun triangulo lo usa
@@ -1954,6 +1968,7 @@ static bool SceneToGpu(const RTScene& e) {
         float* d = &g.mats[(size_t)g.envMat * 28];
         for (int k = 0; k < 9; k++) d[k] = e.bgRot[k];
         d[12] = (float)e.bgTex;
+        d[20] = d[21] = -1.0f;   // (sin mapas de transmision ni de IOR)
     }
     LightsToGpu(e, g.lights);
     NodesToGpu(e, g.nodes);

@@ -1,3 +1,4 @@
+#include "ui/ViewPorts/PaintBar.h"   // la barra de pintura (pincel / texel / colores)
 #include "WhiskUI/text/font.h"   // UTF8_Largo
 #include "io/EditorRoots.h"   // el selector de escena/prefab de las barras (3D y outliner)
 #include "w3dGraphics.h" // abstraccion de graficos (independencia de OpenGL)
@@ -2076,9 +2077,44 @@ void LayoutPickEmptyImage(Empty* e) {
     gLoadTextureAsNormal = false; gLoadTextureAsB = false; gLoadTextureMap = -1; gLoadTextureLayer = -1;
     DialogLoadTexture(gRefBridge);
 }
-// la fila IMAGEN de la tarjeta (ui/panels/Panels.cpp): el Vacio activo elige su imagen (y pasa a la forma Imagen)
+// la IMAGEN de un Vacio con su paso de Ctrl+Z (ViewPorts/DropResource.cpp: la usa tambien soltar desde la biblioteca)
+void W3dEmptySetImage(Empty* e, Texture* tex, int w, int h);
+// LA FILA IMAGEN de la tarjeta (ui/panels/Panels.cpp): un DESPLEGABLE como el de la textura de un material: "Ninguna",
+// "Cargar imagen..." (el explorador) y las texturas que el proyecto ya tiene cargadas. Antes abria el explorador de una
+// y no se podia elegir una que ya estaba
+static bool RefImageSize(const std::string& path, int& w, int& h);   // (mas abajo)
+static PopupMenu* gMenuEmptyImage = NULL;
+static unsigned gMenuEmptySerial = 0;
+static void EmptyImagePicked(int id) {
+    Empty* e = gMenuEmptySerial ? EmptyBySerial((Object*)SceneCollection, gMenuEmptySerial) : NULL;
+    if (!e) return;
+    if (id == 1) { LayoutPickEmptyImage(e); return; }
+    if (id == 0) { if (e->ImageAlive()) W3dEmptySetImage(e, NULL, 0, 0); return; }
+    const size_t k = (size_t)TexturesBase() + (size_t)(id - 2);
+    if (k >= Textures.size() || !Textures[k]) return;
+    Texture* t = Textures[k];
+    int w = 0, h = 0;
+    if (!RefImageSize(t->path, w, h)) { w = 0; h = 0; }   // (sin leer el archivo -una entrada del contenedor-: la de la textura)
+    W3dEmptySetImage(e, t, w, h);
+    extern void PropsLayoutDirty(); PropsLayoutDirty();
+}
 void W3dPanelsImagePick(Object* o) {
-    if (o && o->getType() == ObjectType::empty) LayoutPickEmptyImage((Empty*)o);
+    if (!o || o->getType() != ObjectType::empty) return;
+    Button* b = PropButton::running ? PropButton::running->button : NULL;
+    if (!b) { LayoutPickEmptyImage((Empty*)o); return; }   // (sin el boton de la fila: el explorador, como antes)
+    gMenuEmptySerial = o->serial;
+    if (!gMenuEmptyImage) { gMenuEmptyImage = new PopupMenu(); gMenuEmptyImage->action = EmptyImagePicked; }
+    gMenuEmptyImage->Clear();
+    gMenuEmptyImage->Add(T("None"), 0);
+    gMenuEmptyImage->Add(T("Load Image..."), 1, IconType::archive);
+    for (size_t i = (size_t)TexturesBase(); i < Textures.size(); i++) {
+        if (!Textures[i] || Textures[i]->path.empty()) continue;
+        const std::string& p = Textures[i]->path;
+        const size_t s = p.find_last_of("/\\");
+        gMenuEmptyImage->Add(s == std::string::npos ? p : p.substr(s + 1), 2 + (int)(i - (size_t)TexturesBase()), IconType::texture);
+    }
+    extern void PropsOpenMenuUnder(PopupMenu* menu, Button* button);
+    PropsOpenMenuUnder(gMenuEmptyImage, b);
 }
 void AddReference(){
     Empty* e = new Empty(NULL, cursor3D.pos);
@@ -2138,8 +2174,7 @@ void LayoutReferenceTexture(Material* mat, const std::string& path, const Textur
     if (e && got) {
         int w = 0, h = 0;
         if (!RefImageSize(path, w, h) && t) { w = t->width; h = t->height; }
-        e->SetImage(got, w, h);   // (el Vacio retiene la suya)
-        e->shape = EmptyImage;
+        W3dEmptySetImage(e, got, w, h);   // (el Vacio retiene la suya; con su paso de Ctrl+Z)
     }
     if (got) TextureRelease(got);
     g_redraw = true;
@@ -2316,7 +2351,7 @@ static void LayoutActionSelect(int aId) {
         case 16: LayoutLoopSelectGuided();     break; // Loop Select en modo VERTICE: guiado (click sobre un borde)
         case 30: // Box Select: arma la cruz guia y espera el arrastre (idem tecla B)
             { extern void TimelineBoxForget(); TimelineBoxForget(); }   // (la del 3D, no la del timeline)
-            BoxSelectBuild(); BoxSelectMove(lastMouseX, lastMouseY); break;
+            BoxSelectBuild(true); BoxSelectMove(lastMouseX, lastMouseY); break;   // (suma, como la B)
     }
 }
 
@@ -5435,7 +5470,6 @@ PopupMenu* LayoutSubmenuEditFace() {
         gMenuFace->Add(T("Inset Faces"), 344)->shortcut = "I";   // (texto: la I del 3D es Insert Keyframe en la tabla)
         gMenuFace->Add(T("Bevel"), 345)->shortcut = "Ctrl+B";      // (los bordes de las caras elegidas)
         gMenuFace->Add(T("Loop Cut and Slide"), 340)->shortcut = "@3d.loopcut";
-        gMenuFace->Add(T("Knife"), 347)->shortcut = "@3d.knife";
         gMenuFace->Add(T("Merge"), 0, -1, LayoutSubmenuMerge())->shortcut = "@3d.merge";   // (en los tres menus de la W)
         gMenuFace->Add(T("Rip"), 341)->shortcut = "@3d.rip";
         gMenuFace->Add(T("Shade Smooth"), 320);
@@ -5452,7 +5486,6 @@ PopupMenu* LayoutSubmenuEditEdge() {
         gMenuEdge->Add(T("Select"), 0, -1, LayoutCtxSelectMenu());
         gMenuEdge->Add(T("Extrude Edges"), 300)->shortcut = "@3d.extrude";
         gMenuEdge->Add(T("Loop Cut and Slide"), 340)->shortcut = "@3d.loopcut";
-        gMenuEdge->Add(T("Knife"), 347)->shortcut = "@3d.knife";
         gMenuEdge->Add(T("Merge"), 0, -1, LayoutSubmenuMerge())->shortcut = "@3d.merge";   // (en los tres menus de la W)
         gMenuEdge->Add(T("Bevel Edges"), 345)->shortcut = "Ctrl+B";
         gMenuEdge->Add(T("Rip"), 341)->shortcut = "@3d.rip";
@@ -7258,6 +7291,9 @@ bool LayoutClickUI(int mx, int my) {
     // 0) la barra de HERRAMIENTAS (abajo), COMPARTIDA: 3D (historial/orientacion/ejes/tilde-cruz),
     // UV editor y Editor 2D (G/R/S). El hit + despacho por rol viven en ViewportBase (ToolbarBase.cpp);
     // un viewport sin toolbar devuelve false y el click sigue su camino normal.
+    // la BARRA DE PINTURA (pincel / texel / colores: PaintBar.h) en la de herramientas: su click exacto, antes del de la
+    // barra (que, si no cae justo en un boton, toma el mas cercano)
+    if ((under->ViewportKind() == 1 || under->ViewportKind() == 4) && PaintBarClickAt(under, mx, my, false)) return true;
     if (under->ToolbarClick(mx, my)) return true;
 
     // 0b) FILA DE BARRAS DEL PINCEL (radio | valor), justo arriba de la toolbar. El down solo ARMA el
@@ -7402,11 +7438,14 @@ bool LayoutKeyUI(int key, int mx, int my) {
             case LayoutKey::Right:
                 if (it && it->valueFloat) { deep->FitSlider(+1); return true; }
                 if (it && it->submenu)    { deep->OpenSubmenuCurrent(); return true; }
+                if (deep && deep->gridCell > 0) { deep->GridMove(+1); return true; }   // (una CUADRICULA: la celda de al lado)
                 if (viewPortActive && viewPortActive->ViewportKind() == 4) LayoutChangeMenuBarUV(+1); // editor UV: sus menus
                 else LayoutChangeMenuBar(+1);                                                         // 3D: opcion comun, menu de al lado
                 return true;
             case LayoutKey::Left:
                 if (it && it->valueFloat) { deep->FitSlider(-1); return true; }
+                // (una CUADRICULA: la celda de al lado; desde la primera columna de un submenu, se vuelve al de arriba)
+                if (deep && deep->gridCell > 0 && !(deep != OpenMenu && deep->selectIndex % deep->GridColumns() == 0)) { deep->GridMove(-1); return true; }
                 if (deep != OpenMenu)  { LayoutCloseSubmenuDeep(); return true; }
                 if (viewPortActive && viewPortActive->ViewportKind() == 4) LayoutChangeMenuBarUV(-1);
                 else LayoutChangeMenuBar(-1);

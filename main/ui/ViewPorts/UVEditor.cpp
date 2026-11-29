@@ -10,6 +10,11 @@
 #include "WhiskUI/theme/colors.h"       // ColorList / ColorID
 #include "WhiskUI/draw/icons.h"         // IconType (botones-icono SelMode / Pivot)
 #include "io/EditedTexture.h"           // pintura de TEXTURA (UVModeTexture): pixeles en memoria + guardado
+#include "edit/BrushEngine.h"            // el motor de pinceles (MyPaint), el pincel Pixel y la vista del texel
+#include "edit/Stencil.h"                // el STENCIL de la pintura de textura
+#include "edit/TexBleed.h"               // el sangrado: lo pintado se expande afuera de las islas UV
+#include "ui/ViewPorts/Eyedropper.h"   // con el cuentagotas armado no se dibujan las ayudas del cursor
+#include "ViewPorts/PaintBar.h"          // la barra de colores (historial / paletas) y de pinceles
 #include "Undo.h"                        // UndoTextureStart/Confirmar (un trazo = un paso)
 #include "PopUp/ColorPicker.h"           // el color del pincel de textura
 #include "ViewPorts/Properties.h"  // PropsActive (parte activa seleccionada)
@@ -188,6 +193,7 @@ UVEditor::UVEditor() {
     b = new Button(T("Duplicate"));  b->role = TBR_BoneDup;     b->centered = true; b->visible = false; ToolButtons.push_back(b);
     b = new Button("", (int)IconType::trash); b->role = TBR_BoneDel; b->centered = true; b->square = true; b->visible = false; ToolButtons.push_back(b);
     b = new Button(T("Disconnect")); b->role = TBR_BoneDesc;    b->centered = true; b->visible = false; ToolButtons.push_back(b);
+    PaintBarCreate(ToolButtons);   // la BARRA DE PINTURA (pincel / texel / colores), en la de herramientas: SOLO pintando la textura
     // botones de TRANSFORM compartidos (tilde/cruz/X/Y, roles TBR_* del 3D): solo se ven
     // durante un G/R/S propio (ToolbarSyncTransform2D los maneja, como en el 3D)
     ToolbarCreateTransform2D(ToolButtons);
@@ -301,8 +307,8 @@ void UVEditor::ToolbarSync(){
             btn->text = T(W3dFalloffName(typeF));
             btn->tint = NULL; btn->textColor = NULL;
         } else if (role == TBR_OnlySel){
-            // "editar solo lo seleccionado": toggle global compartido con el 3D; accent = ON
-            btn->visible = paint;
+            // "editar solo lo seleccionado": toggle global compartido con el 3D; accent = ON (tambien pintando la textura)
+            btn->visible = paint || texpaint;
             bool on = WeightPaintOnlySel();
             btn->tint = on ? TbGreenBg() : NULL;
             btn->textColor = on ? ColorList[static_cast<int>(ColorID::accent)] : white;
@@ -319,6 +325,7 @@ void UVEditor::ToolbarSync(){
     //                 pantalla, que es justamente lo que ya se rota) -> -1
     const int axisUI = uvXform ? ((uvXform == 2) ? -1 : uvXAxis) : B2DAxisUI(this);
     ToolbarSyncTransform2D(ToolButtons, transforming && operational, axisUI);
+    PaintBarSync(ToolButtons, uvMode == UVModeTexture && !transforming);   // la barra de pintura (pincel / texel / colores)
 }
 
 void UVEditor::ToolbarActionRole(int role){
@@ -570,6 +577,7 @@ void UVToggleEditTexture(UVEditor* uv) {
 //  del Render, invertido). Los toques se interpolan desde el anterior para que un trazo rapido no deje huecos.
 // ---------------------------------------------------------------------------
 static UVEditor* gUVPaintingTex = NULL;
+static bool gUVStencilDrag = false;   // un arrastre fuera de las manijas mueve el stencil (se confirma al soltar)
 static TextureEditable* gUVTexEd = NULL;
 static bool  gUVTexChange = false;
 static float gUVTexPrevX = -1e9f, gUVTexPrevY = 0.0f;
@@ -577,13 +585,120 @@ static bool UVTexStrokeStart(UVEditor* uv) {
     Mesh* m = (ActiveObj && ActiveObj->getType() == ObjectType::mesh) ? (Mesh*)ActiveObj : NULL;
     Texture* t = UVShownTexture(m);
     if (!t) return false;
+    // el CLONADO sin origen: primero Ctrl + click en el lugar de donde copiar
+    if (BrushActive().kind == BrushKindClone && !BrushCloneHasSource()) { Notify(T("Clone: Ctrl + click where to copy from"), false); return false; }
     gUVTexEd = TexEditGet(t);
     if (!gUVTexEd) return false;
     UndoTextureStart(gUVTexEd);
+    if (BrushActive().kind == BrushKindClone) TexEditCloneBegin(gUVTexEd);   // (la copia de donde se clona)
+    // "SOLO LO SELECCIONADO" (el boton del rectangulo punteado, compartido con el 3D): solo las caras elegidas
+    { static std::vector<unsigned char> selMask;
+      if (WeightPaintOnlySel() && m) { TexPaintSelectionMask(m, gUVTexEd, selMask); TexEditWriteMask(&selMask); }
+      else TexEditWriteMask(NULL); }
     gUVTexChange = false; gUVTexPrevX = -1e9f;
+    // (SIN el sangrado de las islas: en el editor UV se pinta la IMAGEN, en 2D, y lo que se ve es lo que queda. Pedido del
+    //  duenio: pintando en el editor "notaba un comportamiento imprevisto en los bordes del modelo 3D". El sangrado queda
+    //  para la pintura en el 3D, que es la que deja lineas en las costuras)
+    TexEditPaintColor(gUVTexEd, BrushGet().color, BrushGet().palIdx);   // (las indexadas: el indice que pinta)
+    PaintColorUsed(BrushGet().color);                                   // el historial de colores de la barra
     (void)uv;
     return true;
 }
+// la SUPERFICIE del motor de pinceles en el editor UV: la imagen esta en la pantalla con una escala y un corrimiento
+// (los texels se ven cuadrados: el aspecto del editor es el de la textura), asi que un dab cae en los texels de su caja
+struct UVMyPaintSurface : public BrushSurface {
+    TextureEditable* te; int* rect; float cx, cy, s;
+    ViewportBase* svp;   // con STENCIL: el editor donde se ve (NULL = sin)
+    UVMyPaintSurface() : svp(NULL) {}
+    void TexelScreen(int x, int y, float& sx, float& sy) const {
+        UVtoScreen((x + 0.5f) / te->w, (y + 0.5f) / te->h, cx, cy, s, sx, sy);
+    }
+    void Box(float px, float py, float r, int& x0, int& y0, int& x1, int& y1) const {
+        const float u = 0.5f + (px - cx) / (s * g_uvAspU), v = 0.5f + (py - cy) / (s * g_uvAspV);
+        const float k = s * g_uvAspU / te->w;   // px de pantalla por texel
+        const float rt = r / (k > 1e-6f ? k : 1e-6f) + 1.0f;
+        x0 = (int)floorf(u * te->w - rt); x1 = (int)ceilf(u * te->w + rt);
+        y0 = (int)floorf(v * te->h - rt); y1 = (int)ceilf(v * te->h + rt);
+        if (x0 < 0) x0 = 0; if (y0 < 0) y0 = 0; if (x1 > te->w - 1) x1 = te->w - 1; if (y1 > te->h - 1) y1 = te->h - 1;
+    }
+    void DrawDab(const BrushDab& d) {
+        int x0, y0, x1, y1; Box(d.x, d.y, d.radius, x0, y0, x1, y1);
+        for (int y = y0; y <= y1; y++) for (int x = x0; x <= x1; x++) {
+            float sx, sy; TexelScreen(x, y, sx, sy);
+            const float mask = BrushDabMask(d, sx, sy);
+            if (mask <= 0.0f) continue;
+            if (svp) {   // con STENCIL: el color de la imagen en ese lugar (mezclado) y su alfa recorta
+                unsigned char sc[4]; float al;
+                if (!StencilTexelTarget(svp, te, x, y, sx, sy, sc, al)) continue;
+                BrushDab d2 = d;
+                for (int k = 0; k < 3; k++) d2.color[k] = sc[k] / 255.0f;
+                TexEditBlendDab(te, x, y, d2, mask * al);
+            } else TexEditBlendDab(te, x, y, d, mask);
+            TexEditRectJoin(rect, x, y);
+        }
+    }
+    bool SampleColor(float px, float py, float r, float rgba[4]) {
+        int x0, y0, x1, y1; Box(px, py, r, x0, y0, x1, y1);
+        double sum[4] = { 0, 0, 0, 0 }, wsum = 0;
+        for (int y = y0; y <= y1; y++) for (int x = x0; x <= x1; x++) {
+            float sx, sy; TexelScreen(x, y, sx, sy);
+            const float dx = sx - px, dy = sy - py, d = sqrtf(dx * dx + dy * dy) / (r > 0.01f ? r : 0.01f);
+            const float w = d < 1.0f ? 1.0f - d * 0.5f : 0.0f;
+            if (w <= 0.0f) continue;
+            float col[4]; TexEditTexelColor(te, x, y, col);
+            for (int k = 0; k < 3; k++) sum[k] += (double)(w * col[k] * col[3]);
+            sum[3] += (double)(w * col[3]); wsum += (double)w;
+        }
+        if (wsum <= 0.0) return false;
+        const double a = sum[3] / wsum;
+        rgba[3] = (float)a;
+        for (int k = 0; k < 3; k++) rgba[k] = (a > 1e-6) ? (float)(sum[k] / sum[3]) : 0.0f;
+        return true;
+    }
+};
+// el texel debajo de (lx, ly) (coords locales del editor); false = fuera de la imagen
+static bool UVTexelAt(UVEditor* uv, float lx, float ly, int w, int h, int& tx, int& ty) {
+    float cx, cy, s; uv->ParamsUV(cx, cy, s);
+    const float u = 0.5f + (lx - cx) / (s * g_uvAspU), v = 0.5f + (ly - cy) / (s * g_uvAspV);
+    if (u < 0.0f || v < 0.0f || u >= 1.0f || v >= 1.0f) return false;
+    tx = (int)floorf(u * w); ty = (int)floorf(v * h);
+    if (tx > w - 1) tx = w - 1; if (ty > h - 1) ty = h - 1;
+    return true;
+}
+static int gUVPixLastX = -1, gUVPixLastY = -1;
+// (con STENCIL -svp-: cada texel toma el color de la imagen que se ve encima suyo; cx/cy/s = el mapeo UV -> pantalla)
+static void UVPixelStamp(TextureEditable* te, int tx, int ty, const unsigned char* rgba, float a, bool erase, int* rect,
+                         ViewportBase* svp = NULL, float cx = 0.0f, float cy = 0.0f, float s = 1.0f) {
+    int x0, y0, n; BrushPixelBlock(tx, ty, x0, y0, n);
+    for (int y = y0; y < y0 + n; y++) for (int x = x0; x < x0 + n; x++) {
+        if (x < 0 || y < 0 || x >= te->w || y >= te->h) continue;
+        if (svp) {
+            float sx, sy; UVtoScreen((x + 0.5f) / te->w, (y + 0.5f) / te->h, cx, cy, s, sx, sy);
+            unsigned char sc[4]; float al;
+            if (!StencilTexelTarget(svp, te, x, y, sx, sy, sc, al)) continue;
+            TexEditSetTexel(te, x, y, sc, a * al, erase);
+        } else TexEditSetTexel(te, x, y, rgba, a, erase);
+        TexEditRectJoin(rect, x, y);
+    }
+}
+// el pincel BASICO con STENCIL: los texels del circulo (en texels) toman el color de la imagen que se ve encima suyo
+static void UVStencilDab(TextureEditable* te, float tcx, float tcy, float r, float force, const W3dFalloff& fo, bool erase,
+                         int* rect, ViewportBase* svp, float cx, float cy, float s) {
+    int x0 = (int)floorf(tcx - r), x1 = (int)ceilf(tcx + r), y0 = (int)floorf(tcy - r), y1 = (int)ceilf(tcy + r);
+    for (int y = y0; y <= y1; y++) for (int x = x0; x <= x1; x++) {
+        if (x < 0 || y < 0 || x >= te->w || y >= te->h) continue;
+        const float dx = x + 0.5f - tcx, dy = y + 0.5f - tcy, d = sqrtf(dx * dx + dy * dy);
+        if (d > r) continue;
+        const float a = force * fo.Eval(d / r);
+        if (a <= 0.0f) continue;
+        float sx, sy; UVtoScreen((x + 0.5f) / te->w, (y + 0.5f) / te->h, cx, cy, s, sx, sy);
+        unsigned char sc[4]; float al;
+        if (!StencilTexelTarget(svp, te, x, y, sx, sy, sc, al)) continue;
+        if (erase) TexEditSetTexel(te, x, y, sc, a * al, true); else TexEditMix(te, x, y, sc, a * al);
+        TexEditRectJoin(rect, x, y);
+    }
+}
+static double UVNowSec() { extern unsigned int W3dUVTicksMs(); return (double)W3dUVTicksMs() / 1000.0; }
 static void UVPaintTexture(UVEditor* uv) {
     if (!uv || !gUVTexEd) return;
     float cx, cy, s; uv->ParamsUV(cx, cy, s);
@@ -591,22 +706,116 @@ static void UVPaintTexture(UVEditor* uv) {
     const float u = 0.5f + (lx - cx) / (s * g_uvAspU), v = 0.5f + (ly - cy) / (s * g_uvAspV);
     const float tx = u * gUVTexEd->w, ty = v * gUVTexEd->h;
     BrushState& br = BrushGet();
+    const BrushPreset& bp = BrushActive();
     const float rTex = br.radiusPx / (s * g_uvAspU) * gUVTexEd->w;   // radio del pincel, en texels
     unsigned char rgba[4];
     for (int q = 0; q < 4; q++) { float c = br.color[q]; if (c < 0) c = 0; if (c > 1) c = 1; rgba[q] = (unsigned char)(c * 255.0f + 0.5f); }
-    const W3dFalloff& fo = EffectiveBrushFalloff();
+    const bool erase = BrushPen().eraser;
     int rect[4] = { -1, -1, -1, -1 };
-    if (gUVTexPrevX > -1e8f) {
-        const float dx = tx - gUVTexPrevX, dy = ty - gUVTexPrevY, dist = sqrtf(dx*dx + dy*dy);
-        float step = rTex / 3.0f; if (step < 1.0f) step = 1.0f;
-        int n = (int)ceilf(dist / step); if (n < 1) n = 1;
-        for (int i = 1; i <= n; i++) { const float f = (float)i / (float)n; TexEditDab(gUVTexEd, gUVTexPrevX + dx * f, gUVTexPrevY + dy * f, rTex, rgba, br.force, fo, rect); }
-    } else TexEditDab(gUVTexEd, tx, ty, rTex, rgba, br.force, fo, rect);
+    // EL STENCIL (edit/Stencil.h): el color sale de la imagen que se ve en el editor (el clonado no lo usa)
+    ViewportBase* svp = (bp.kind != BrushKindClone && StencilHere(uv) && StencilOn()) ? (ViewportBase*)uv : NULL;
+    if (bp.kind == BrushKindPixel) {
+        // PIXEL ART: los texels de la linea (Bresenham) desde el anterior: ni un hueco ni uno de mas
+        int x1, y1;
+        if (UVTexelAt(uv, lx, ly, gUVTexEd->w, gUVTexEd->h, x1, y1)) {
+            int x0 = x1, y0 = y1;
+            if (gUVTexPrevX > -1e8f && gUVPixLastX >= 0) { x0 = gUVPixLastX; y0 = gUVPixLastY; }
+            const int dx = abs(x1 - x0), sx = x0 < x1 ? 1 : -1, dy = -abs(y1 - y0), sy = y0 < y1 ? 1 : -1;
+            int err = dx + dy, x = x0, y = y0;
+            const float a = br.force >= 0.999f ? 1.0f : br.force;
+            for (int guard = 0; guard < 100000; guard++) {
+                if (!(x == gUVPixLastX && y == gUVPixLastY)) UVPixelStamp(gUVTexEd, x, y, rgba, a, erase, rect, svp, cx, cy, s);
+                if (x == x1 && y == y1) break;
+                const int e2 = 2 * err;
+                if (e2 >= dy) { err += dy; x += sx; }
+                if (e2 <= dx) { err += dx; y += sy; }
+            }
+            gUVPixLastX = x1; gUVPixLastY = y1;
+        }
+    } else if (bp.kind == BrushKindClone) {
+        // CLONAR: cada dab copia de la imagen, desde el origen (la distancia la fija el primer toque del primer trazo)
+        if (gUVTexPrevX < -1e8f) BrushCloneStroke(u, v);
+        float du, dv;
+        if (BrushCloneOffset(du, dv)) {
+            const float ox = du * gUVTexEd->w, oy = dv * gUVTexEd->h;
+            const float force = br.force * BrushPressureFor(bp);
+            const W3dFalloff& fo = EffectiveBrushFalloff();
+            if (gUVTexPrevX > -1e8f) {
+                const float dx = tx - gUVTexPrevX, dy = ty - gUVTexPrevY, dist = sqrtf(dx*dx + dy*dy);
+                float step = rTex / 3.0f; if (step < 1.0f) step = 1.0f;
+                int n = (int)ceilf(dist / step); if (n < 1) n = 1;
+                for (int i = 1; i <= n; i++) {
+                    const float f = (float)i / (float)n;
+                    TexEditCloneDab(gUVTexEd, gUVTexPrevX + dx * f, gUVTexPrevY + dy * f, rTex, ox, oy, force, fo, rect);
+                }
+            } else TexEditCloneDab(gUVTexEd, tx, ty, rTex, ox, oy, force, fo, rect);
+        }
+    } else if (bp.kind == BrushKindMyPaint) {
+        UVMyPaintSurface surf; surf.te = gUVTexEd; surf.rect = rect; surf.cx = cx; surf.cy = cy; surf.s = s; surf.svp = svp;
+        const double now = UVNowSec();
+        if (gUVTexPrevX < -1e8f) BrushStrokeBegin(lx, ly, now);
+        const float rgb[3] = { br.color[0], br.color[1], br.color[2] };
+        BrushStrokeTo(surf, lx, ly, now, br.radiusPx, br.force, rgb);
+    } else {
+        const float force = br.force * BrushPressureFor(bp);
+        unsigned char col[4] = { rgba[0], rgba[1], rgba[2], rgba[3] };
+        const W3dFalloff& fo = EffectiveBrushFalloff();
+        // (la goma del lapiz: la misma caida, llevando el alfa a 0)
+        struct Erase { static void Dab(TextureEditable* te, float cx2, float cy2, float r, float f, const W3dFalloff& fo2, int* rc) {
+            int x0 = (int)floorf(cx2 - r), x1 = (int)ceilf(cx2 + r), y0 = (int)floorf(cy2 - r), y1 = (int)ceilf(cy2 + r);
+            for (int y = y0; y <= y1; y++) for (int x = x0; x <= x1; x++) {
+                if (x < 0 || y < 0 || x >= te->w || y >= te->h) continue;
+                const float ddx = x + 0.5f - cx2, ddy = y + 0.5f - cy2, d = sqrtf(ddx*ddx + ddy*ddy);
+                if (d > r) continue;
+                const float a = f * fo2.Eval(d / r);
+                if (a <= 0.0f) continue;
+                TexEditSetTexel(te, x, y, NULL, a, true); TexEditRectJoin(rc, x, y);
+            } } };
+        if (gUVTexPrevX > -1e8f) {
+            const float dx = tx - gUVTexPrevX, dy = ty - gUVTexPrevY, dist = sqrtf(dx*dx + dy*dy);
+            float step = rTex / 3.0f; if (step < 1.0f) step = 1.0f;
+            int n = (int)ceilf(dist / step); if (n < 1) n = 1;
+            for (int i = 1; i <= n; i++) {
+                const float f = (float)i / (float)n;
+                if (svp) UVStencilDab(gUVTexEd, gUVTexPrevX + dx * f, gUVTexPrevY + dy * f, rTex, force, fo, erase, rect, svp, cx, cy, s);
+                else if (erase) Erase::Dab(gUVTexEd, gUVTexPrevX + dx * f, gUVTexPrevY + dy * f, rTex, force, fo, rect);
+                else TexEditDab(gUVTexEd, gUVTexPrevX + dx * f, gUVTexPrevY + dy * f, rTex, col, force, fo, rect);
+            }
+        } else if (svp) UVStencilDab(gUVTexEd, tx, ty, rTex, force, fo, erase, rect, svp, cx, cy, s);
+        else if (erase) Erase::Dab(gUVTexEd, tx, ty, rTex, force, fo, rect);
+        else TexEditDab(gUVTexEd, tx, ty, rTex, col, force, fo, rect);
+    }
     gUVTexPrevX = tx; gUVTexPrevY = ty;
     if (rect[0] >= 0) { TexEditUpload(gUVTexEd, rect[0], rect[1], rect[2], rect[3], true); gUVTexChange = true; }
     g_redraw = true;
 }
-static void UVTexStrokeEnd() { TexEditEndStroke(gUVTexEd); UndoTextureConfirm(gUVTexChange); gUVTexEd = NULL; gUVTexChange = false; }
+// LA VISTA DEL TEXEL en el editor UV: el cuadrado del texel (o del bloque del pincel Pixel) debajo del cursor
+bool UVTexelOutline(UVEditor* uv, float out[8]) {
+    Mesh* m = (ActiveObj && ActiveObj->getType() == ObjectType::mesh) ? (Mesh*)ActiveObj : NULL;
+    Texture* t = UVShownTexture(m);
+    if (!t) return false;
+    int w = 0, h = 0;
+    TextureEditable* te = TexEditFind(t);
+    if (te) { w = te->w; h = te->h; } else { w = t->width; h = t->height; }
+    if (w <= 0 || h <= 0) return false;
+    int tx, ty;
+    if (!UVTexelAt(uv, (float)(uv->lastMx - uv->x), (float)(uv->lastMy - uv->y), w, h, tx, ty)) return false;
+    int x0 = tx, y0 = ty, n = 1;
+    if (BrushActive().kind == BrushKindPixel) BrushPixelBlock(tx, ty, x0, y0, n);
+    float cx, cy, s; uv->ParamsUV(cx, cy, s);
+    UVtoScreen((float)x0 / w, (float)y0 / h, cx, cy, s, out[0], out[1]);
+    UVtoScreen((float)(x0 + n) / w, (float)y0 / h, cx, cy, s, out[2], out[3]);
+    UVtoScreen((float)(x0 + n) / w, (float)(y0 + n) / h, cx, cy, s, out[4], out[5]);
+    UVtoScreen((float)x0 / w, (float)(y0 + n) / h, cx, cy, s, out[6], out[7]);
+    return true;
+}
+static void UVTexStrokeEnd() { TexEditEndStroke(gUVTexEd); UndoTextureConfirm(gUVTexChange); gUVTexEd = NULL; gUVTexChange = false; BrushStrokeEnd(); gUVPixLastX = gUVPixLastY = -1; TexEditCloneEnd(); TexEditWriteMask(NULL); }
+
+void UVScreenOfUV(UVEditor* uv, float u, float v, int& mx, int& my) {
+    float cx, cy, s; uv->ParamsUV(cx, cy, s);
+    float sx, sy; UVtoScreen(u, v, cx, cy, s, sx, sy);
+    mx = uv->x + (int)floorf(sx + 0.5f); my = uv->y + (int)floorf(sy + 0.5f);
+}
 
 void UVPaintWeights(UVEditor* uv, Mesh* m) {
     if (!uv || !m || !m->uv) return;
@@ -665,6 +874,26 @@ static void UVMouseAUV(UVEditor* uv, int mx, int my, float& u, float& v) {
     float au = (g_uvAspU > 1e-6f) ? g_uvAspU : 1.0f, av = (g_uvAspV > 1e-6f) ? g_uvAspV : 1.0f;
     u = ((float)(mx - uv->x) - cx) / (s * au) + 0.5f;
     v = ((float)(my - uv->y) - cy) / (s * av) + 0.5f;
+}
+
+// EL CUENTAGOTAS sobre la imagen que se pinta: el color del TEXEL que hay en (mx, my) de pantalla, tal cual esta (sin el
+// filtrado de la vista ni lo que se dibuja encima). false = afuera de la imagen (el cuentagotas toma la pantalla)
+bool UVEyedropTexel(UVEditor* uv, int mx, int my, float rgba[4]) {
+    if (!uv || uv->uvMode != UVModeTexture) return false;
+    Mesh* m = (ActiveObj && ActiveObj->getType() == ObjectType::mesh) ? (Mesh*)ActiveObj : NULL;
+    Texture* t = UVShownTexture(m);
+    if (!t) return false;
+    TextureEditable* te = TexEditGet(t);
+    if (!te || te->w <= 0 || te->h <= 0 || te->rgba.size() < (size_t)te->w * te->h * 4) return false;
+    float u, v; UVMouseAUV(uv, mx, my, u, v);
+    if (u < 0.0f || v < 0.0f || u >= 1.0f || v >= 1.0f) return false;
+    int tx = (int)floorf(u * te->w), ty = (int)floorf(v * te->h);
+    if (tx > te->w - 1) tx = te->w - 1;
+    if (ty > te->h - 1) ty = te->h - 1;
+    const unsigned char* p = &te->rgba[((size_t)ty * te->w + tx) * 4];
+    for (int k = 0; k < 3; k++) rgba[k] = p[k] / 255.0f;
+    rgba[3] = 1.0f;
+    return true;
 }
 
 // avanza el cursor VIRTUAL de un transform (en UV) con el DELTA del mouse, SALTEANDO el salto
@@ -1481,12 +1710,40 @@ void UVEditor::Render() {
             ((int)m->weightPaintColor.size() >= m->vertexSize * 4) ? &m->weightPaintColor[0] : NULL;
         BrushDrawMarks(m, BrushGet().marks, 7.0f * (float)GlobalScale, colorRV, WPUVProject, &cm);
     }
+    // "SOLO LO SELECCIONADO" pintando la textura: el velo oscuro sobre las caras que no se pueden pintar
+    // (con el CUENTAGOTAS armado, nada encima de la imagen: ni el velo ni las ayudas del cursor, que tomaba como color)
+    const bool eyedrop = EyedropActive();
+    if (uvMode == UVModeTexture && WeightPaintOnlySel() && m && m->uv && !eyedrop) {
+        WPUVCtx cv; cv.m = m;
+        ParamsUV(cv.cx, cv.cy, cv.s);
+        BrushDrawFacesLocked(m, WPUVProject, &cv, NULL);
+    }
+    StencilDraw(this);   // el STENCIL de la pintura (semitransparente), debajo del circulo del pincel
     // circulo del PINCEL (solo en modo pintura), siguiendo al mouse sobre el CONTENIDO
     // (no sobre la barra/toolbar ni con un popup modal abierto)
-    if (((inEditUV && uvMode == UVModeWeights) || uvMode == UVModeTexture) && !PopUpActive &&
+    if (((inEditUV && uvMode == UVModeWeights) || uvMode == UVModeTexture) && !PopUpActive && !eyedrop &&
         lastMx >= x && lastMx < x + width && lastMy >= y && lastMy < y + height &&
-        !OnBar(lastMx, lastMy) && !OnToolbar(lastMx, lastMy))
-        BrushDrawCircle((float)(lastMx - x), (float)(lastMy - y), BrushGet().radiusPx);
+        !OnBar(lastMx, lastMy) && !OnToolbar(lastMx, lastMy)) {
+        const bool pixelBrush = (uvMode == UVModeTexture && BrushActive().kind == BrushKindPixel);
+        int ccx = lastMx, ccy = lastMy;
+        if (BrushRadiusDragActive()) BrushRadiusDragCenter(ccx, ccy);   // (cambiando el tamanio: donde se apreto)
+        BrushDrawCircle((float)(ccx - x), (float)(ccy - y), pixelBrush ? 3.0f : BrushGet().radiusPx);
+        // CLONAR: el segundo circulo, con una CRUZ, es DE DONDE se copia (el origen; con la distancia fijada, la sigue)
+        float su, sv;
+        if (uvMode == UVModeTexture && BrushActive().kind == BrushKindClone) {
+            float cx, cy, s; ParamsUV(cx, cy, s);
+            const float u = 0.5f + ((float)(lastMx - x) - cx) / (s * g_uvAspU), v = 0.5f + ((float)(lastMy - y) - cy) / (s * g_uvAspV);
+            if (BrushCloneMarker(u, v, su, sv)) {
+                float qx, qy; UVtoScreen(su, sv, cx, cy, s, qx, qy);
+                const float r = BrushGet().radiusPx, k = r * 0.5f;
+                BrushDrawCircle(qx, qy, r);
+                const float h[4] = { qx - k, qy, qx + k, qy }, w[4] = { qx, qy - k, qx, qy + k };
+                BrushDrawPolygon(h, 2); BrushDrawPolygon(w, 2);
+            }
+        }
+        float q[8];   // la VISTA DEL TEXEL: el cuadrado exacto que se va a pintar
+        if (uvMode == UVModeTexture && BrushTexelPreview() && UVTexelOutline(this, q)) BrushDrawPolygon(q, 4);
+    }
     // el GIZMO 2D sobre los UVs elegidos (solo en modo edicion; ver Gizmo2DPivot)
     Gizmo2DRender(this);
 
@@ -1541,6 +1798,18 @@ void UVEditor::event_mouse_motion(int mx, int my) {
     // PINTURA DE PESOS: el circulo del pincel sigue al mouse (redraw) y, con un trazo en
     // curso (mouse apretado), cada motion pinta otra pasada y consume el evento.
     if (uvMode == UVModeWeights || uvMode == UVModeTexture) g_redraw = true;   // el circulo del pincel sigue al cursor
+    if (StencilKeyActive()) {   // EL STENCIL moviendose (el arrastre o el G / R / S del teclado)
+        lastMx = mx; lastMy = my;
+        if (gUVStencilDrag && !leftMouseDown) { gUVStencilDrag = false; StencilKeyConfirm(); return; }
+        StencilKeyMotion(mx, my);
+        return;
+    }
+    if (BrushRadiusDragActive()) {   // SHIFT + arrastrar: el tamanio del pincel (el circulo queda donde se apreto)
+        lastMx = mx; lastMy = my;
+        if (!leftMouseDown) { BrushRadiusDragEnd(); return; }
+        BrushRadiusDragMove(mx);
+        return;
+    }
     if (gUVPaintingTex == this) {   // trazo de PINTURA DE TEXTURA en curso
         lastMx = mx; lastMy = my;
         if (leftMouseDown) { UVPaintTexture(this); return; }
@@ -1571,6 +1840,27 @@ void UVEditor::event_mouse_motion(int mx, int my) {
         // paneo del Editor 2D).
         int jx = mx - lastMx, jy = my - lastMy;
         bool jump = (jx > width / 2 || jx < -width / 2 || jy > height / 2 || jy < -height / 2);
+        extern bool LCtrlPressed;   // (el Ctrl que mantienen las dos plataformas: teclado, el de la barra tactil)
+        const bool ctrlZoom = LCtrlPressed;
+        if (ctrlZoom) {   // CTRL + el boton del medio (el del LAPIZ): ZOOM como la rueda, hacia el centro de la vista
+            if (!jump && jy != 0) {
+                const float f0 = expf(-(float)jy * 0.01f);
+                float nz = zoom * f0;
+                if (nz < 0.05f) nz = 0.05f;
+                if (nz > 50.0f) nz = 50.0f;
+                const float f = nz / zoom;
+                const int top = BarTopOffset();
+                int ch = height - top; if (ch < 1) ch = 1;
+                const float uvCx = width * 0.5f + panX, uvCy = top + ch * 0.5f + panY;
+                const float cX = width * 0.5f, cY = top + ch * 0.5f;   // (el centro de la vista queda fijo)
+                panX += (cX - uvCx) * (1.0f - f);
+                panY += (cY - uvCy) * (1.0f - f);
+                zoom = nz;
+            }
+            lastMx = mx; lastMy = my;
+            g_redraw = true;
+            return;
+        }
         if (!jump) {
             panX += (float)jx;
             panY += (float)jy;
@@ -2168,6 +2458,13 @@ void UVEditor::event_key_down(int keyCode, bool repeat) {
     // BOX SELECT armado o en curso: ESC lo cancela ANTES que cualquier otra cosa (mismo reflejo
     // que cancelar un transform).
     if ((uvBoxBuilt || uvBoxSel) && k == W3dK_ESCAPE) { BoxSelectCancel(); return; }
+    // EL STENCIL con el tilde de MOVER (pintando la textura): G / R / S (1 / 2 / 3 en el N95) lo mueven, giran y escalan
+    if (!repeat && uvMode == UVModeTexture && StencilEditing() && StencilHere(this) && !LCtrlPressed && !LAltPressed) {
+        const int sk = (k == W3dK_G || k == W3dK_1) ? 0 : (k == W3dK_R || k == W3dK_2) ? 1 : (k == W3dK_S || k == W3dK_3) ? 2 : -1;
+        if (sk >= 0) { if (StencilKeyActive()) StencilKeyCancel(); StencilKeyStart(this, sk, lastMx, lastMy); return; }
+        if (StencilKeyActive() && (k == W3dK_RETURN || k == W3dK_KP_ENTER)) { StencilKeyConfirm(); return; }
+        if (StencilKeyActive() && k == W3dK_ESCAPE) { StencilKeyCancel(); return; }
+    }
     // NUMPAD . = ENCUADRAR la seleccion. MISMO atajo y mismo significado que en el viewport 3D
     // (Frame Selected), el Editor 2D y el Timeline.
     if (k == W3dK_KP_PERIOD) { FrameUV(false); return; }
@@ -2321,6 +2618,8 @@ void UVEditor::mouse_button_up(int button) {
     }
     if (gUVPainting == this) { gUVPainting = NULL; WeightPaintStrokeEnd(); } // fin del trazo -> commit del undo
     if (gUVPaintingTex == this) { gUVPaintingTex = NULL; UVTexStrokeEnd(); } // fin del trazo de textura -> commit del undo
+    if (BrushRadiusDragActive()) BrushRadiusDragEnd();   // (Shift + arrastrar: el tamanio del pincel)
+    if (gUVStencilDrag) { gUVStencilDrag = false; StencilKeyConfirm(); }   // (el stencil arrastrado)
     // ARMATURE 2D del mesh: los drags arrancados por CLICK terminan al SOLTAR
     if (Bone2DXformActive() && gB2D.byClick && gB2D.uv == this) {
         Mesh* mb = (ActiveObj && ActiveObj->getType() == ObjectType::mesh) ? (Mesh*)ActiveObj : NULL;
@@ -2336,11 +2635,37 @@ void UVEditor::button_left() {
     //  sigue llamando directo a PickUV. Los modificadores, de los globales que mantienen las dos plataformas)
     if (PopUpActive) return;                    // un popup modal abierto (file browser) tiene prioridad
     Mesh* m = (ActiveObj && ActiveObj->getType() == ObjectType::mesh) ? (Mesh*)ActiveObj : NULL;
+    // PINTURA DE TEXTURA (boton "Edit" de la barra): pinta la IMAGEN que el editor muestra, en su propio espacio, asi
+    // que no depende de Edit Mode (ni de los UVs). Va ANTES del "solo en Edit Mode" de la seleccion de UVs: antes
+    // pasaba por ahi y en Object o Texture Paint el click no pintaba nada, aunque la barra del pincel y su circulo
+    // estaban a la vista (BrushBarVisible / el circulo del Render ya la tomaban en cualquier modo).
+    if (uvMode == UVModeTexture) {   // el click arranca el trazo (un toque ya pinta); el drag sigue en event_mouse_motion
+        // EL STENCIL con el tilde de MOVER: el click es para el (una manija del gizmo o un arrastre libre); no pinta
+        if (StencilEditing() && StencilHere(this)) {
+            if (StencilKeyActive()) StencilKeyConfirm();
+            else if (!Gizmo2DDown(this, lastMx, lastMy)) { StencilKeyStart(this, 0, lastMx, lastMy); gUVStencilDrag = true; }
+            ViewPortClickDown = true;
+            g_redraw = true;
+            return;
+        }
+        // SHIFT + arrastrar: el TAMANIO del pincel (no pinta)
+        if (LShiftPressed) { BrushRadiusDragBegin(lastMx, lastMy); g_redraw = true; return; }
+        // CLONAR: Ctrl + click elige DE DONDE se copia (el lugar de la imagen debajo del cursor)
+        if (LCtrlPressed && BrushActive().kind == BrushKindClone) {
+            float cx, cy, s; ParamsUV(cx, cy, s);
+            const float u = 0.5f + ((float)(lastMx - x) - cx) / (s * g_uvAspU), v = 0.5f + ((float)(lastMy - y) - cy) / (s * g_uvAspV);
+            BrushCloneSetSource(u, v);
+            g_redraw = true;
+            return;
+        }
+        if (UVTexStrokeStart(this)) { gUVPaintingTex = this; UVPaintTexture(this); }
+        return;
+    }
     if (!m || !m->uv || (Object*)m != g_editMesh) return; // solo en Edit Mode sobre esta malla
     // ===== BOX SELECT ARMADO (tecla B): este press ABRE el rectangulo; el arrastre lo agranda y
     // el soltar (mouse_button_up) lo aplica. Consume el click: no pickea nada. =====
     if (uvBoxBuilt) {
-                uvBoxAdd = LShiftPressed; // shift = sumar
+        uvBoxAdd = true;   // (la caja de la B SUMA a lo que ya estaba elegido: no deselecciona nada, como en Blender)
         uvBoxBuilt = false; uvBoxSel = true;
         uvBoxX0 = uvBoxX1 = lastMx - x; uvBoxY0 = uvBoxY1 = lastMy - y;
         g_redraw = true;
@@ -2382,10 +2707,7 @@ void UVEditor::button_left() {
     }
     // PINTURA DE PESOS: el click arranca el TRAZO (snapshot de undo + grupo automatico si no
     // hay) y pinta la 1ra pasada. El drag sigue en event_mouse_motion; el commit al soltar.
-    if (uvMode == UVModeTexture) {   // PINTURA DE TEXTURA: el click arranca el trazo (un toque ya pinta)
-        if (UVTexStrokeStart(this)) { gUVPaintingTex = this; UVPaintTexture(this); }
-        return;
-    }
+    // (la PINTURA DE TEXTURA va arriba de todo: no necesita Edit Mode)
     if (uvMode == UVModeWeights) {
         // CTRL+CLICK SOBRE UN HUESO 2D = ese hueso pasa a ser el GRUPO ACTIVO que se pinta.
         // (en Weight Paint, Ctrl+click selecciona el hueso) y cierra el

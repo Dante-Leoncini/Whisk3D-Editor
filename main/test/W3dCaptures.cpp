@@ -12,6 +12,7 @@
 #include "render/RayTracer.h"        // g_rt / RTInvalidate (vista3d trazado)
 #include "objects/Objects.h"         // g_editMesh, EditSelectMode (caras)
 #include "objects/Mesh.h"            // Mesh (caras)
+#include "graphics/w3dGraphics.h"     // w3dEngine::g_indices16 (indices16)
 #include "ViewPorts/Pick3D.h"          // el cuchillo (Knife*)
 #include "edit/Modifier.h"           // Modifier (modeje)
 #include "objects/Empty.h"           // el dibujo del Vacio (vaciodibujo)
@@ -38,6 +39,7 @@ Button* PropsHelpIn(Properties* p, int mx, int my);   // el cartelito de ayuda d
 #include "importers/stl.h"         // ExportSTL (stl)
 #include "objects/ObjectMode.h"     // BeginTranslate / BeginRotate / SetScale / CycleAxisTransform (n95 transformar)
 #include "ViewPorts/Gizmo.h"         // GizmoHandleInScreen (capinfo: las manijas)
+#include "edit/Stencil.h"            // fingerstencil: el stencil de la pintura con el dedo
 #include "ViewPorts/Properties.h"    // PropsActive y los tildes de los pases (renderpases / propsolvidar)
 #include "stb/stb_image.h"            // leer un PNG del render (pngpx; la implementacion esta en constructor.cpp)
 #include "importers/import_obj.h"   // LoadAllPendingTextures (texturas)
@@ -1829,7 +1831,15 @@ bool W3dCapturesCmd(const std::string& cmd, std::istringstream& ss, std::string&
             P->event_mouse_wheel(y > P->y + P->height / 2 ? -1.0f : 1.0f, P->x + P->width / 2, P->y + P->height / 2);
             Frame();
         }
-        if (!RowProperties(t, x, y, NULL)) { err = "propclick: no se ve la fila '" + t + "' en Propiedades" + VisibleRows(); return false; }
+        PropertieBase* row = NULL;
+        if (!RowProperties(t, x, y, &row)) { err = "propclick: no se ve la fila '" + t + "' en Propiedades" + VisibleRows(); return false; }
+        // una fila de MAPA del material (su numero o su textura en el medio, los botones chicos a la derecha): el click,
+        // sobre el boton grande (como proprightclick)
+        if (row && row->GetType() == PropertyType::Button && P) {
+            PropButton* pb = (PropButton*)row;
+            if (pb->withLabel && pb->nExtras > 0 && pb->colExtras > pb->colPrefix)
+                x = P->x + P->PosX + borderGS * 2 + (pb->ColButton() + pb->colExtras) / 2;
+        }
         ClickIn(x, y, 1);
         return true;
     }
@@ -1891,6 +1901,11 @@ bool W3dCapturesCmd(const std::string& cmd, std::istringstream& ss, std::string&
         float has = -12345.0f;
         if (pb && pb->GetType() == PropertyType::Float && ((PropFloat*)pb)->value) has = *((PropFloat*)pb)->value;
         else if (pb && pb->GetType() == PropertyType::Bool && ((PropBool*)pb)->value) has = *((PropBool*)pb)->value ? 1.0f : 0.0f;
+        else if (pb && pb->GetType() == PropertyType::Button && !((PropButton*)pb)->hidden) {   // (un mapa en modo numero: su texto)
+            const std::string& tx = ((PropButton*)pb)->button->text;
+            char* end = NULL; const double d = strtod(tx.c_str(), &end);
+            if (end && end != tx.c_str()) has = (float)d;
+        }
         printf("      [propvalor] '%s' = %g (esperaba %g)\n", t.c_str(), has, expected);
         if (fabsf(has - expected) > 1e-4f) { err = "propvalue: '" + t + "' no tiene el valor esperado"; return false; }
         return true;
@@ -2590,8 +2605,9 @@ bool W3dCapturesCmd(const std::string& cmd, std::istringstream& ss, std::string&
         }
         return true;
     }
-    // 'armaturestrip <armature> <clip> <frame>': una TIRA de esqueleto en la animacion de escena activa (el armature toca
-    // ese clip desde ese frame de la escena: una cinematica)
+    // 'armaturestrip <armature> <clip> <frame> [scale S] [repeat R] [clipStart A clipEnd B]': una TIRA de esqueleto en
+    // la animacion de escena activa (el armature toca ese clip desde ese frame de la escena: una cinematica), con su
+    // escala, sus repeticiones y el pedazo del clip, como una tira NLA de Blender
     // 'armatureclip <armature> <clip|-> [cabezal F]': el clip ACTIVO del armature (el que reproduce en "Juego") y su
     // cabezal de juego (gameFrame: frames desde el inicio del clip)
     if (cmd == "armaturestrip" || cmd == "armatureclip") {
@@ -2606,6 +2622,11 @@ bool W3dCapturesCmd(const std::string& cmd, std::istringstream& ss, std::string&
                 err = "armaturestrip: '" + nm + "' no tiene el clip '" + clip + "'"; return false;
             }
             SceneAnimation::SkeletonTrack p; p.armature = a->name; p.clip = clip; p.frame = f;
+            std::string k; float v = 0.0f;
+            while (ss >> k >> v) { if (k == "scale") p.scale = v; else if (k == "repeat") p.repeat = v;
+                                   else if (k == "clipStart") p.clipStart = (int)v; else if (k == "clipEnd") p.clipEnd = (int)v;
+                                   else { err = "armaturestrip: no conozco '" + k + "' (scale / repeat / clipStart / clipEnd)";
+                                          return false; } }
             SceneAnimations[(size_t)ActiveSceneAnim]->skeletons.push_back(p);
             return true;
         }
@@ -2617,6 +2638,110 @@ bool W3dCapturesCmd(const std::string& cmd, std::istringstream& ss, std::string&
         if (ss >> k >> v && k == "playhead" && fabsf(a->gameFrame - v) > 1e-3f) {
             err = "armatureclip: el cabezal de " + nm + " es " + std::to_string(a->gameFrame) + ", se esperaba " + std::to_string(v);
             return false;
+        }
+        return true;
+    }
+    // 'trackframe <armature> <cuadro de escena> <cuadro del clip>': la TIRA de la escena activa pone al armature en ESE
+    // cuadro de su clip (con fraccion: la escala, las repeticiones y el pedazo del clip, como el NLA de Blender). Mira la
+    // cuenta (W3dSkeletonTrackClipFrame) y la POSE: las cabezas de los huesos con la tira contra el clip tocado directo
+    // en ese cuadro (el cabezal de juego, que interpola), a 1 mm
+    if (cmd == "trackframe") {
+        std::string nm; int F = 1; float want = 0.0f; ss >> nm >> F >> want;
+        Object* o = SceneCollection ? FindObjectByName(SceneCollection, nm) : NULL;
+        if (!o || o->getType() != ObjectType::armature) { err = "trackframe: no hay un armature '" + nm + "'"; return false; }
+        Armature* a = (Armature*)o;
+        InitSceneAnimations();
+        const SceneAnimation* e = (ActiveSceneAnim >= 0 && ActiveSceneAnim < (int)SceneAnimations.size())
+                                      ? SceneAnimations[(size_t)ActiveSceneAnim] : NULL;
+        const SceneAnimation::SkeletonTrack* tr = NULL;
+        if (e) for (size_t t = 0; t < e->skeletons.size() && !tr; t++)
+            if (W3dSkeletonTrackIs(e->skeletons[t].armature, a)) tr = &e->skeletons[t];
+        if (!tr) { err = "trackframe: '" + nm + "' no tiene tira en la escena activa"; return false; }
+        const int c = W3dArmatureClipByName(a, tr->clip);
+        if (c < 0 || !a->animations[(size_t)c]) { err = "trackframe: '" + nm + "' no tiene el clip '" + tr->clip + "'"; return false; }
+        const SkeletalAnimation* cl = a->animations[(size_t)c];
+        const bool part = tr->clipEnd >= tr->clipStart;
+        const float cf = W3dSkeletonTrackClipFrame(tr->frame, tr->scale, tr->repeat, part ? tr->clipStart : cl->startFrame,
+                                                   part ? tr->clipEnd : cl->endFrame, (float)F);
+        printf("      [trackframe] %s: cuadro %d de la escena -> %.3f del clip '%s' (desde %d, escala %g, %g vez/veces, clip %d..%d)\n",
+               nm.c_str(), F, cf, tr->clip.c_str(), tr->frame, tr->scale, tr->repeat,
+               part ? tr->clipStart : cl->startFrame, part ? tr->clipEnd : cl->endFrame);
+        if (fabsf(cf - want) > 1e-3f) {
+            char m[200]; snprintf(m, sizeof m, "trackframe: %s en el cuadro %d toca el %.3f del clip, se esperaba el %.3f",
+                                  nm.c_str(), F, cf, want);
+            err = m; return false;
+        }
+        extern int ActiveAnimKind;
+        const int kindWas = ActiveAnimKind, animWas = a->activeAnim; const float gameWas = a->gameFrame;
+        ActiveAnimKind = 0; CurrentFrame = F; a->lastPoseFrame = -999999; a->poseDirty = false; EvaluatePoseSkeleton(a, F);
+        std::vector<Vector3> byTrack;
+        for (size_t b = 0; b < a->bones.size(); b++) byTrack.push_back(a->bones[b].poseHead);
+        ActiveAnimKind = 2; a->activeAnim = c; a->gameFrame = cf - (float)cl->startFrame;
+        a->lastPoseFrame = -999999; EvaluatePoseSkeleton(a, F);
+        float d = 0.0f;
+        for (size_t b = 0; b < a->bones.size(); b++) { const float q = (a->bones[b].poseHead - byTrack[b]).Length(); if (q > d) d = q; }
+        ActiveAnimKind = kindWas; a->activeAnim = animWas; a->gameFrame = gameWas; a->lastPoseFrame = -999999;
+        if (d > 0.001f) {
+            char m[200]; snprintf(m, sizeof m, "trackframe: la pose de %s con la tira difiere %.4f del clip en el %.3f", nm.c_str(), d, cf);
+            err = m; return false;
+        }
+        return true;
+    }
+    // 'genver <malla> save|same|changed': la version de la malla GENERADA por sus modificadores (Mesh::genVersion, sube
+    // cada vez que se regenera): 'save' la anota, 'same' / 'changed' asertan que no / si se regenero desde entonces
+    if (cmd == "genver") {
+        static unsigned saved = 0; static std::string savedOf;
+        std::string nm, what; ss >> nm >> what;
+        Object* o = SceneCollection ? FindObjectByName(SceneCollection, nm) : NULL;
+        if (!o || o->getType() != ObjectType::mesh) { err = "genver: no hay una malla '" + nm + "'"; return false; }
+        const unsigned v = ((Mesh*)o)->genVersion;
+        printf("      [genver] %s: version %u\n", nm.c_str(), v);
+        if (what == "save") { saved = v; savedOf = nm; return true; }
+        if (savedOf != nm) { err = "genver: primero 'genver " + nm + " save'"; return false; }
+        if (what == "same" && v != saved) { err = "genver: '" + nm + "' se regenero (" + std::to_string(saved) + " -> " + std::to_string(v) + ")"; return false; }
+        if (what == "changed" && v == saved) { err = "genver: '" + nm + "' no se regenero"; return false; }
+        if (what != "same" && what != "changed") { err = "genver: uso genver <malla> save|same|changed"; return false; }
+        return true;
+    }
+    // 'gles2tramos on|off' / 'gles2tramos minimo <n>': el backend ES2 hace como un GL ES SIN OES_element_index_uint (las
+    // mallas de mas de 65536 vertices van en tramos de 16 bits) / la ultima que subio asi armo al menos <minimo> tramos
+    if (cmd == "gles2tramos") {
+        std::string w; ss >> w;
+        if (w == "on" || w == "off") { w3dEngine::g_indices16 = (w == "on"); printf("      [gles2tramos] %s\n", w.c_str()); return true; }
+        if (w == "minimo") {
+            int mn = 1; ss >> mn;
+            printf("      [gles2tramos] la ultima malla grande fue en %d tramo(s)\n", w3dEngine::g_indexChunks);
+            if (w3dEngine::g_indexChunks < mn) { err = "gles2tramos: " + std::to_string(w3dEngine::g_indexChunks) + " tramo(s), se esperaban " + std::to_string(mn); return false; }
+            return true;
+        }
+        err = "gles2tramos: uso gles2tramos on|off | gles2tramos minimo <n>"; return false;
+    }
+    // 'trackpose <objeto> <f0> <f1> [paso]': la pose que le dan las TIRAS de la escena (con su escala y repeticiones) al
+    // armature <objeto> -o al primero que cuelga de el: un proxy-, cuadro por cuadro: "TPOSE <cuadro> <hueso> x y z" con
+    // la cabeza de cada hueso en el MUNDO. Para comparar una escena con proxies contra la original (Scene_7, 2026-11-28)
+    if (cmd == "trackpose") {
+        std::string nm; int f0 = 1, f1 = 1, step = 1; ss >> nm >> f0 >> f1 >> step; if (step < 1) step = 1;
+        Object* o = SceneCollection ? FindObjectByName(SceneCollection, nm) : NULL;
+        struct F { static Armature* Find(Object* o) {
+            if (!o) return NULL;
+            if (o->getType() == ObjectType::armature) return (Armature*)o;
+            for (size_t i = 0; i < o->Childrens.size(); i++) { Armature* r = Find(o->Childrens[i]); if (r) return r; }
+            return NULL; } };
+        Armature* a = F::Find(o);
+        if (!a) { err = "trackpose: '" + nm + "' no es ni tiene un armature"; return false; }
+        extern int ActiveAnimKind;
+        InitSceneAnimations();
+        ActiveAnimKind = 0;
+        for (size_t c = 0; c < a->animations.size(); c++) if (a->animations[c])   // (los rangos de sus clips)
+            printf("      [trackpose] '%s': clip '%s' de %d a %d\n", nm.c_str(), a->animations[c]->name.c_str(),
+                   a->animations[c]->startFrame, a->animations[c]->endFrame);
+        Matrix4 W; a->GetWorldMatrix(W);
+        for (int f = f0; f <= f1; f += step) {
+            CurrentFrame = f; a->lastPoseFrame = -999999; a->poseDirty = false; EvaluatePoseSkeleton(a, f);
+            for (size_t b = 0; b < a->bones.size(); b++) {
+                const Vector3 p = W * a->bones[b].poseHead;
+                printf("TPOSE %d %d %.5f %.5f %.5f\n", f, (int)b, p.x, p.y, p.z);
+            }
         }
         return true;
     }
@@ -2668,6 +2793,42 @@ bool W3dCapturesCmd(const std::string& cmd, std::istringstream& ss, std::string&
         printf("      [dedogizmo] la camara %s, el objeto %s\n", cameraStill ? "still" : "SE MOVIO", change ? "change" : "NO cambio");
         if (!cameraStill) { err = "fingergizmo: la camara orbito mientras el dedo arrastraba el gizmo"; return false; }
         if (!change) { err = "fingergizmo: el objeto no cambio"; return false; }
+        return true;
+    }
+    // 'fingerstencil <free|0..N> <dx> <dy> [pasos]': EL DEDO mueve el STENCIL de la pintura (con el tilde de mover): 'free'
+    // arrastra desde su centro, un numero agarra esa manija del gizmo 2D. El stencil tiene que cambiar y la camara NO
+    // moverse (el dedo no orbita mientras arrastra el stencil)
+    if (cmd == "fingerstencil") {
+        std::string what; int dx = 0, dy = 0, steps = 10; ss >> what >> dx >> dy >> steps;
+        Viewport3D* vp = (Viewport3D*)TypeLeaf(rootViewport, 1);
+        if (!vp) { err = "fingerstencil: sin Vista 3D"; return false; }
+        Frame();
+        float lx = 0, ly = 0;
+        if (what == "free") { float xy[8]; StencilCorners(vp, xy, lx, ly); }
+        else if (!Gizmo2DHandleInScreen(vp, atoi(what.c_str()), lx, ly)) { err = "fingerstencil: esa manija del gizmo no se ve"; return false; }
+        const int x0 = vp->x + (int)(lx + 0.5f), y0 = vp->y + (int)(ly + 0.5f);
+        const Vector3 cam0 = vp->viewPos;
+        const StencilXform t0 = StencilTransform();
+        Moved(SDL_TOUCH_MOUSEID, 0, x0, y0, x0, y0); SendButton(SDL_TOUCH_MOUSEID, SDL_BUTTON_LEFT, true, x0, y0); SendFinger(SDL_FINGERDOWN, 1, x0, y0, x0, y0);
+        SDL_Delay(250);
+        int px = x0, py = y0; bool cameraStill = true;
+        if (steps < 1) steps = 1;
+        for (int k = 1; k <= steps; k++) {
+            const int x = x0 + dx * k / steps, y = y0 + dy * k / steps;
+            Moved(SDL_TOUCH_MOUSEID, SDL_BUTTON_LMASK, x, y, px, py); SendFinger(SDL_FINGERMOTION, 1, x, y, px, py);
+            px = x; py = y;
+            const Vector3 d = vp->viewPos - cam0;
+            if (fabsf(d.x) + fabsf(d.y) + fabsf(d.z) > 1e-4f) cameraStill = false;
+            SDL_Delay(15);
+        }
+        SendButton(SDL_TOUCH_MOUSEID, SDL_BUTTON_LEFT, false, px, py); SendFinger(SDL_FINGERUP, 1, px, py, px, py);
+        Frame();
+        const StencilXform t1 = StencilTransform();
+        const bool change = fabsf(t1.cx - t0.cx) + fabsf(t1.cy - t0.cy) + fabsf(t1.height - t0.height) + fabsf(t1.rot - t0.rot) > 1e-4f;
+        printf("      [dedostencil] %s: (%.3f,%.3f h %.3f giro %.3f) -> (%.3f,%.3f h %.3f giro %.3f); la camara %s\n", what.c_str(),
+               t0.cx, t0.cy, t0.height, t0.rot, t1.cx, t1.cy, t1.height, t1.rot, cameraStill ? "quieta" : "SE MOVIO");
+        if (!cameraStill) { err = "fingerstencil: la camara orbito mientras el dedo movia el stencil"; return false; }
+        if (!change) { err = "fingerstencil: el stencil no cambio"; return false; }
         return true;
     }
     handled = false;

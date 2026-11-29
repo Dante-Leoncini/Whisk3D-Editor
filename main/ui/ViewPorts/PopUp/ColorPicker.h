@@ -53,6 +53,7 @@ class ColorPicker : public PopUpBase {
         TextField hexField;
         Button* btnCopy;
         Button* btnPaste;
+        Button* btnEyedrop;  // el CUENTAGOTAS (ui/ViewPorts/Eyedropper.h): el proximo click toma el color de lo que se ve
         int hexBtnY;       // fila de Copiar / Pegar (debajo del valor)
         void HexEdit();    // enfoca la caja con el valor actual (todo seleccionado)
         bool HexApply(const std::string& t);   // un hex valido -> el color (false = no es un hex)
@@ -84,6 +85,10 @@ class ColorPicker : public PopUpBase {
 
         void Render();
         bool Click(int mx, int my);
+        // el DERECHO sobre la vista previa: Copiar / Pegar (la de abajo, el color ACTUAL; la de arriba, el original
+        // solo se copia). false = no cayo ahi
+        bool RightClick(int mx, int my);
+        void PreviewPoint(bool originalHalf, int& mx, int& my);   // (pruebas) el centro de una mitad de la vista previa
         bool Motion(int mx, int my);
         bool Key(int key);
         bool KeyRepeat(int key); // flecha mantenida (N95): SOLO ajusta valores (no navega)

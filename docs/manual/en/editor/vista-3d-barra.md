@@ -101,6 +101,7 @@ The **3D cursor** is moved with another menu, the cursor snap menu: <kbd>Shift</
 | None | Leaves nothing selected. | <kbd>Alt+A</kbd> |
 | Invert | What was selected gets deselected, and vice versa. | <kbd>Ctrl+I</kbd> |
 | Box Select | A box you drag: from left to right (green) it only selects what ends up completely inside; from right to left (blue) just touching is enough. <kbd>Shift</kbd> adds. | <kbd>B</kbd>, or drag on the background |
+| Select brush | A circle that follows the cursor: dragging picks what it touches (vertices, edges or faces in Edit Mode; objects in Object Mode), <kbd>Shift</kbd> + drag removes. The wheel makes it bigger or smaller. Without X-Ray it only takes what is visible. It adds to the selection. | <kbd>C</kbd>; ends with <kbd>Enter</kbd>, <kbd>Esc</kbd> or right click |
 
 In Edit Mode it adds Select Linked, loops and paths (see [Edit Mode](modo-edicion.md)).
 

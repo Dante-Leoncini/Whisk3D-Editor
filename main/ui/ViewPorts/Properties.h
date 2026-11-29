@@ -574,6 +574,20 @@ struct PropertiesRows {
     // CORTE (keyframe de la pista SceneAnimation::camTrack) en el frame actual. Los cortes se mueven/borran en el
     // dope sheet (fila "Camara activa", con una camara seleccionada).
     GroupPropertie* propCamActive;
+    // tarjeta STENCIL (pestania 10, solo pintando la textura: el 3D en Pintura de Textura o un editor UV pintando): la
+    // imagen, la mezcla, el tilde de mover, la posicion, el giro, el tamanio y cuanto se ve (edit/Stencil.h)
+    GroupPropertie* propStencil;
+    PropButton* propStencilImg;     // dropdown: Sin stencil / Cargar imagen... / las texturas (la cuadricula de la barra)
+    PropButton* propStencilMix;     // dropdown: la mezcla
+    PropBool*   propStencilMove;    // el tilde de mover (el gizmo / G R S / 1 2 3)
+    PropFloat*  propStencilX;
+    PropFloat*  propStencilY;
+    PropFloat*  propStencilRot;     // en GRADOS (stencilRotDeg <-> el giro en radianes)
+    PropFloat*  propStencilSize;
+    PropFloat*  propStencilOpacity;
+    PropButton* propStencilReset;   // de nuevo al centro
+    float stencilRotDeg, stencilRotLast;
+    bool  stencilRowsFull;          // la tarjeta tiene todas las filas (hay stencil) o solo la de la imagen
     PropButton* propActiveCamSel;   // dropdown con las camaras de la escena
     PropButton* propActiveCamKey;   // inserta el corte en el frame actual
     PropButton* propBtnAnimSel;    // dropdown: animacion ACTIVA (Scene(s) / clips del armature seleccionado)
@@ -823,8 +837,7 @@ struct PropertiesRows {
     // LOS MAPAS del trazado de rayos / PBR (W3dMatMap EMISION..ALFA; [0] y [1] = NULL: son propBtnTexture y
     // propBtnNormalTex). [nombre] [numero/textura] [UV] [la textura o el numero]. Solo con el trazado de rayos
     PropButton* propMap[8];
-    PropFloat*  propMatIOR;      // indice de refraccion (trazado de rayos)
-    PropFloat*  propMatTrans;    // TRANSMISION 0..1 (trazado de rayos): lo que es vidrio
+    // (propMap[W3D_MAP_TRANSMISSION] y propMap[W3D_MAP_IOR]: la transmision y el IOR, numero o textura como los demas mapas)
     PropBool*   propMatSSR;      // REFLEJOS EN PANTALLA (luz por pixel)
     // SHADER ESCRITO (objects/WrittenShader.h): el tilde, el archivo, Compile (+ el lapiz: editar en el IDE) y el resultado
     PropBool*   propMatShaderOn;

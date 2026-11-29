@@ -93,7 +93,6 @@ static void ActionSunAngle() {
     if (l && l->directional) l->rtRadius = (g_sunAngleUI > 0.0f ? g_sunAngleUI : 0.0f) * 0.5f;
     ActionRTValues();
 }
-static void ActionMatTransmission();   // (la Transmision de la tarjeta Material: ver abajo)
 static void ActionBackgroundMode(); static void ActionMainBackground(); static void ActionBackgroundRot();   // (el FONDO: ver abajo)
 // LA LUZ DEL FONDO en % para su fila (g_renderLightBackground va de 0 a 2)
 static float gLightBackgroundPct = 100.0f;
@@ -121,6 +120,8 @@ static void ActionLightBackground() {
 #include "animation/Armature2DAnimation.h" // clips del ARMATURE 2D (selector del timeline + tarjeta Animacion)
 #include "edit/BoneEdit.h"               // RenamedBoneFromUI (rename de hueso + vertex group juntos)
 #include "ViewPorts/UVEditor.h"          // tarjeta "Armature 2D": UVEditorInBoneMode + Bone2D* (huesos 2D del mesh)
+#include "edit/Stencil.h"                // la pestania Stencil (pintura de textura)
+#include "ViewPorts/PaintBar.h"          // sus menus: la imagen (cuadricula) y la mezcla
 #include "edit/WeightPaint.h"          // Assign/Remove/Select/Deselect de Vertex Groups y UV Groups
 #include "importers/import_obj.h" // ExportOBJ (boton Wavefront.obj de la tarjeta Export)
 #include "importers/import_w3d.h" // g_w3dFormatMeshesProject (tilde "Meshes as text")
@@ -1424,13 +1425,34 @@ extern bool AnimMatChannelInsertKey(Material* m, int prop, int comp, int frame);
 extern bool AnimMatChannelDeleteAll(Material* m, int prop, int comp);
 extern bool AnimMatChannelCopyKey(Material* m, int prop, int comp, int frame, std::vector<keyFrame>& out);
 extern bool AnimMatChannelPasteKey(Material* m, int prop, int comp, int frame, const std::vector<keyFrame>& in);
-// el NUMERO de un mapa de valor (la rugosidad, el metalico, el alfa; la emision es un color)
+// el NUMERO de un mapa de valor (la rugosidad, el metalico, el alfa, la transmision, el IOR; la emision es un color)
 static float* MapValue(Material* m, int k) {
     if (!m) return NULL;
     if (k == W3D_MAP_ROUGHNESS) return &m->rtRoughness;
     if (k == W3D_MAP_METALLIC) return &m->rtMetallic;
     if (k == W3D_MAP_ALPHA) return &m->diffuse[3];
+    if (k == W3D_MAP_TRANSMISSION) return &m->transmission;
+    if (k == W3D_MAP_IOR) return &m->ior;
     return NULL;
+}
+// el RANGO de ese numero (el de la barra, el arrastre y lo que se tipea): 0..1, el IOR 1..3 (1 = sin refraccion)
+static void MapRange(int k, float& lo, float& hi) {
+    if (k == W3D_MAP_IOR) { lo = 1.0f; hi = 3.0f; } else { lo = 0.0f; hi = 1.0f; }
+}
+// cuanto de la barra se llena (0..1)
+static float MapBar(int k, float v) {
+    float lo, hi; MapRange(k, lo, hi);
+    const float f = (v - lo) / (hi - lo);
+    return f < 0.0f ? 0.0f : (f > 1.0f ? 1.0f : f);
+}
+// la TRANSMISION que deja de ser 0 con el IOR todavia en 1 (el de fabrica: sin refraccion, el de lo transparente por alfa)
+// pasa el IOR a 1.5 (vidrio, como en Blender): con IOR 1 el vidrio no dobla nada y parecia que la transmision no hacia nada
+static void TransmissionGlass(Material* m) {
+    if (m && (m->transmission > 0.0f || m->mapWithTexture[W3D_MAP_TRANSMISSION]) && m->ior == 1.0f) m->ior = 1.5f;
+}
+// la fila del IOR: con transmision (la parte de vidrio, su numero o su textura) o con lo transparente por alfa
+static bool IORVisible(const Material* m) {
+    return m && (m->transmission > 0.0f || m->mapWithTexture[W3D_MAP_TRANSMISSION] || m->transparent);
 }
 // "0.50" sin printf de punto flotante (no anda en estlib, Symbian)
 static std::string NumMapText(float v) {
@@ -1485,9 +1507,15 @@ static void MapNumContinue() {
     float n = 0.0f;
     extern bool W3dEvalExpr(const std::string&, float&);
     if (v && (NumMapRead(g_mapNum.text, n) || W3dEvalExpr(g_mapNum.text, n))) {   // (un numero, o una cuenta: "1/3")
-        if (n < 0.0f) n = 0.0f;
-        if (n > 1.0f) n = 1.0f;
-        if (n != *v) { UndoMaterialModStart(mat); *v = n; if (g_mapNumK == W3D_MAP_ALPHA) TransparentFromAlpha(mat); UndoMaterialModCommit(); RTInvalidate(); }
+        float lo, hi; MapRange(g_mapNumK, lo, hi);
+        if (n < lo) n = lo;
+        if (n > hi) n = hi;
+        if (n != *v) {
+            UndoMaterialModStart(mat); *v = n;
+            if (g_mapNumK == W3D_MAP_ALPHA) TransparentFromAlpha(mat);
+            if (g_mapNumK == W3D_MAP_TRANSMISSION) TransmissionGlass(mat);
+            UndoMaterialModCommit(); RTInvalidate();
+        }
     }
     RebindMaterialMeshPart();
     g_redraw = true;
@@ -1557,8 +1585,15 @@ static void MapDragMove(int mx) {
     }
     float n = (float)(mx - gMapDragX0) / (float)(gMapDragW > 0 ? gMapDragW : 1);
     if (n < 0.0f) n = 0.0f; if (n > 1.0f) n = 1.0f;
+    float lo, hi; MapRange(gMapDragK, lo, hi);   // (la barra entera es el rango: el IOR va de 1 a 3)
+    n = lo + n * (hi - lo);
     n = (float)((int)(n * 100.0f + 0.5f)) / 100.0f;   // (de a centesimos)
-    if (n != *v) { *v = n; if (gMapDragK == W3D_MAP_ALPHA) TransparentFromAlpha(mat); RTInvalidate(); RebindMaterialMeshPart(); g_redraw = true; }
+    if (n != *v) {
+        *v = n;
+        if (gMapDragK == W3D_MAP_ALPHA) TransparentFromAlpha(mat);
+        if (gMapDragK == W3D_MAP_TRANSMISSION) TransmissionGlass(mat);
+        RTInvalidate(); RebindMaterialMeshPart(); g_redraw = true;
+    }
 }
 static void MapDragRelease() {
     if (gMapDragK < 0) return;
@@ -1587,6 +1622,7 @@ static void ActionMapMode(int k) {
     UndoMaterialModStart(mat);
     mat->mapWithTexture[k] = !mat->mapWithTexture[k];
     if (k == W3D_MAP_ALPHA) TransparentFromAlpha(mat);
+    if (k == W3D_MAP_TRANSMISSION) TransmissionGlass(mat);
     UndoMaterialModCommit();
     RTInvalidate();
     RebindMaterialMeshPart();
@@ -1625,7 +1661,8 @@ static Mesh* ActiveMeshUI();
 static void ActionMapUV(int k) {
     Material* mat = ActiveMaterialUI();
     if (!MaterialEditableUI(mat) || k < 0 || k >= W3D_MAPS) return;
-    static const char* const kName[W3D_MAPS] = { "Base Color", "Normal Map", "Emission Map", "Roughness Map", "Metallic Map", "Alpha" };
+    static const char* const kName[W3D_MAPS] = { "Base Color", "Normal Map", "Emission Map", "Roughness Map", "Metallic Map", "Alpha",
+                                                 "Transmission Map", "IOR Map" };
     OpenUVMapPopup(mat, ActiveMeshUI(), k, std::string(T("UV Map")) + ": " + T(kName[k]));
 }
 #define W3D_MAP_ACTIONS(k) \
@@ -1633,6 +1670,7 @@ static void ActionMapUV(int k) {
     static void ActionMapMode##k() { ActionMapMode(k); } \
     static void ActionMapUV##k() { ActionMapUV(k); }
 W3D_MAP_ACTIONS(0) W3D_MAP_ACTIONS(1) W3D_MAP_ACTIONS(2) W3D_MAP_ACTIONS(3) W3D_MAP_ACTIONS(4) W3D_MAP_ACTIONS(5)
+W3D_MAP_ACTIONS(6) W3D_MAP_ACTIONS(7)
 #undef W3D_MAP_ACTIONS
 
 // === TEXTURA B (mezcla de texturas en una pasada, Material::textureB): mirror del selector del normal map ===
@@ -2041,23 +2079,15 @@ static void ActionMenuPass() {
     OpenMenuUnderButton(MenuPass, PropsActive->propMatOrder->button);
 }
 
-// --- LINEAS: dibujar las aristas de la malla con el material (checkbox) + el
-// grosor en px de glLineWidth (visible solo con el tilde puesto). Mismo patron
-// de espejos de UI que Decal/Depth Bias.
-static bool  g_matLines = false;
-static float g_matThicknessLine = 1.0f;
+// --- LINEAS: dibujar las aristas de la malla con el material (checkbox) + el grosor en px de glLineWidth (visible solo con
+// el tilde puesto). Las dos filas apuntan DIRECTO al material (se animan: AnimMatFlag Lines y AnimMatLineWidth); el Ctrl+Z
+// lo da MaterialModUndo (el click en la fila toma la foto, como cualquier tilde de la tarjeta)
 static void OnMatLinesChange() {
-    Mesh* me = MaterialMesh();
-    Material* mat = ActiveMaterialUI();
-    if (!mat || mat == MaterialDefault) return;
-    UndoCaptureMaterial(me, ActiveMeshPartIdx(me));
-    mat->lines = g_matLines;
     RebindMaterialMeshPart();   // aparece/desaparece el campo del grosor
 }
 static void OnMatThicknessLineChange() {
     Material* mat = ActiveMaterialUI();
-    if (!mat || mat == MaterialDefault) return;
-    mat->thicknessLine = (g_matThicknessLine < 1.0f) ? 1.0f : g_matThicknessLine;
+    if (mat && mat->thicknessLine < 1.0f) mat->thicknessLine = 1.0f;
     g_redraw = true;
 }
 
@@ -3464,6 +3494,18 @@ static void ActionPickedPlat(int id){
     if (PropsActive && PropsActive->propGameBackend) PropsActive->propGameBackend->button->text = BackendNameGame();
     g_redraw = true;
 }
+// ---- la pestania STENCIL (edit/Stencil.h): sus desplegables usan los menus de la barra de pintura ----
+static void ActionStencilImage() { if (PropsActive && PropsActive->propStencilImg) PaintBarStencilMenuAt(PropsActive->propStencilImg->button); }
+static void ActionStencilMix()   { if (PropsActive && PropsActive->propStencilMix) PaintBarMixMenuAt(PropsActive->propStencilMix->button); }
+static void ActionStencilReset() { StencilResetTransform(); if (PropsActive) { PropsActive->stencilRotDeg = 0.0f; PropsActive->stencilRotLast = 0.0f; } }
+static void ActionStencilRot() {   // los grados de la fila -> el giro (radianes)
+    if (!PropsActive) return;
+    StencilTransform().rot = PropsActive->stencilRotDeg * (3.14159265f / 180.0f);
+    PropsActive->stencilRotLast = StencilTransform().rot;
+    g_redraw = true;
+}
+static void ActionStencilRedraw() { g_redraw = true; }
+
 static void ActionMenuPlat(){
     if (!PropsActive || !PropsActive->propGamePlat) return;
     if (!MenuPlat){ MenuPlat = new PopupMenu(); MenuPlat->action = ActionPickedPlat; }
@@ -5967,11 +6009,12 @@ static void ActionBrowseRender(){
 
 // boton "Render Image": guarda el pase beauty (siempre) + los pases tildados (zbuffer/normal)
 // como PNG a la resolucion pedida. El render por tiles permite tamanos mayores que la ventana.
-// regenera la malla modificada de TODAS las mallas de la escena (para aplicar el cambio de nivel viewport<->render)
+// regenera la malla modificada de las mallas de la escena a las que les cambia algo con el nivel viewport<->render
+// (W3dStackNeedsRender: las demas salen IGUALES y regenerarlas era lo mas lento del render -el piso de Marte, 3 s-)
 static void RegenerateModsScene(Object* node){
     if (!node) return;
     for (size_t i=0; i<node->Childrens.size(); i++){ Object* o = node->Childrens[i]; if (!o) continue;
-        if (o->getType()==ObjectType::mesh){ Mesh* m=(Mesh*)o; if (!m->modifiers.empty()) m->GenerateMeshModified(); }
+        if (o->getType()==ObjectType::mesh){ Mesh* m=(Mesh*)o; if (W3dStackNeedsRender(m)) m->GenerateMeshModified(); }
         RegenerateModsScene(o); }
 }
 
@@ -10290,6 +10333,9 @@ void Properties::BuildGroups(){
     propMaterial = new GroupPropertie(T("Material"));
     propMaterial->icon = (int)IconType::material;   // (el icono a la izquierda del titulo)
     propMaterial->reserveKeyBtn = true;   // columna del rombo: los canales animables del material (formato/material-animado.md)
+    // los NOMBRES A LA IZQUIERDA, como los de las filas de los mapas: los numeros (fuerza de emision, recorte alfa, sesgo...)
+    // se estiran hasta el borde y los tildes llevan la casilla a la derecha; sin rombo, sin el hueco de su columna
+    propMaterial->labelsLeft = true;
     propMaterial->valueWidth = 0.30f;
     // LAS CAPAS DE MATERIAL del mesh part: una lista con el material ADENTRO (la capa 1 arranca en el por defecto y
     // siempre queda una). Cada fila: doble click = renombrar el material, la FLECHA = cambiarlo por otro, el TACHO =
@@ -10342,10 +10388,11 @@ void Properties::BuildGroups(){
     propBtnNormalTex->AddExtra(IconType::mesh, ActionMapUV1, "UV Map");
     propBtnNormalTex->action = ActionMenuTexturesNormal;
     {
-        static const char* const kName[W3D_MAPS] = { "", "", "Emission", "Roughness", "Metallic", "Alpha" };
-        void (*kPri[W3D_MAPS])() = { 0, 0, ActionMainMap2, ActionMainMap3, ActionMainMap4, ActionMainMap5 };
-        void (*kMod[W3D_MAPS])() = { 0, 0, ActionMapMode2, ActionMapMode3, ActionMapMode4, ActionMapMode5 };
-        void (*kUV[W3D_MAPS])() = { 0, 0, ActionMapUV2, ActionMapUV3, ActionMapUV4, ActionMapUV5 };
+        // (TRANSMISION: cuanto de la superficie es vidrio, la luz pasa doblada por el IOR; los dos tambien con una textura)
+        static const char* const kName[W3D_MAPS] = { "", "", "Emission", "Roughness", "Metallic", "Alpha", "Transmission", "IOR" };
+        void (*kPri[W3D_MAPS])() = { 0, 0, ActionMainMap2, ActionMainMap3, ActionMainMap4, ActionMainMap5, ActionMainMap6, ActionMainMap7 };
+        void (*kMod[W3D_MAPS])() = { 0, 0, ActionMapMode2, ActionMapMode3, ActionMapMode4, ActionMapMode5, ActionMapMode6, ActionMapMode7 };
+        void (*kUV[W3D_MAPS])() = { 0, 0, ActionMapUV2, ActionMapUV3, ActionMapUV4, ActionMapUV5, ActionMapUV6, ActionMapUV7 };
         propMap[0] = propMap[1] = NULL;
         for (int k = W3D_MAP_EMISSION; k < W3D_MAPS; k++) {
             PropButton* b = new PropButton(T(kName[k]));
@@ -10359,32 +10406,25 @@ void Properties::BuildGroups(){
         }
         for (int k = W3D_MAPS; k < 8; k++) propMap[k] = NULL;
         // la columna del NOMBRE igual en todas (las filas quedan alineadas) y los dos lugares de la derecha reservados
-        PropButton* rows[6] = { propBtnTexture, propMap[W3D_MAP_METALLIC], propMap[W3D_MAP_ROUGHNESS],
-                                 propMap[W3D_MAP_EMISSION], propBtnNormalTex, propMap[W3D_MAP_ALPHA] };
+        PropButton* rows[8] = { propBtnTexture, propMap[W3D_MAP_METALLIC], propMap[W3D_MAP_ROUGHNESS],
+                                propMap[W3D_MAP_EMISSION], propBtnNormalTex, propMap[W3D_MAP_ALPHA],
+                                propMap[W3D_MAP_TRANSMISSION], propMap[W3D_MAP_IOR] };
         int length = 0;
-        for (int f = 0; f < 6; f++) {
+        for (int f = 0; f < 8; f++) {
             int c = 0; const std::string& n = rows[f]->name;
             for (size_t q = 0; q < n.size(); q++) if (((unsigned char)n[q] & 0xC0) != 0x80) c++;
             if (c > length) length = c;
         }
-        for (int f = 0; f < 6; f++) { rows[f]->labelChars = length; rows[f]->slotsExtras = 2; propMaterial->properties.push_back(rows[f]); }
-        propMatIOR = new PropFloat(T("IOR")); propMatIOR->SetRange(1.0f, 3.0f);
-        propMatIOR->fineStep = 0.01f; propMatIOR->thickStep = 0.1f; propMatIOR->dragStep = 0.01f;
-        propMatIOR->onChange = ActionRTValues;
-        // TRANSMISION: cuanto de la superficie es vidrio (la luz pasa doblada por el IOR); va arriba del IOR
-        propMatTrans = new PropFloat(T("Transmission")); propMatTrans->SetRange(0.0f, 1.0f);
-        propMatTrans->fineStep = 0.05f; propMatTrans->thickStep = 0.1f; propMatTrans->dragStep = 0.01f;
-        propMatTrans->onChange = ActionMatTransmission;
-        propMatTrans->animProp = AnimMatTransmission; propMatTrans->animComp = AnimX;   // animable
-        propMaterial->properties.push_back(propMatTrans);
-        propMaterial->properties.push_back(propMatIOR);
+        for (int f = 0; f < 8; f++) { rows[f]->labelChars = length; rows[f]->slotsExtras = 2; propMaterial->properties.push_back(rows[f]); }
         // REFLEJOS EN PANTALLA: lo dibujado se refleja (segun la rugosidad, el metalico y el angulo). Con shaders
         propMatSSR = new PropBool(T("Screen Space Reflections"));
         propMatSSR->onChange = ActionRTValues;
         propMaterial->properties.push_back(propMatSSR);
         // LA FUERZA DE LA EMISION (la emision es color x fuerza, como el Strength de Blender): debajo de la fila Emision.
         // Animable (una luz que parpadea: 0 <-> 1 en escalon)
-        gPropMatEmitK = new PropFloat(T("Emission Strength")); gPropMatEmitK->SetRange(0.0f, 10000.0f);
+        // (el nombre CORTO, "Fuerza", como el Strength de Blender debajo de Emission: "Fuerza de emision" ensanchaba la
+        // columna de los nombres de toda la tarjeta)
+        gPropMatEmitK = new PropFloat(T("Strength")); gPropMatEmitK->SetRange(0.0f, 10000.0f);
         gPropMatEmitK->fineStep = 0.1f; gPropMatEmitK->thickStep = 1.0f; gPropMatEmitK->dragStep = 0.01f;
         gPropMatEmitK->onChange = ActionRTValues;
         gPropMatEmitK->animProp = AnimMatEmitStrength; gPropMatEmitK->animComp = AnimX;
@@ -11652,6 +11692,39 @@ void Properties::BuildGroups(){
     propCamActive->properties.push_back(propActiveCamSel);
     propActiveCamKey = NULL;
     GroupProperties.push_back(propCamActive);
+
+    // ---- STENCIL (pestania 10): lo mismo que la barra de pintura y mas (la posicion, el giro y el tamanio exactos) ----
+    propStencil = new GroupPropertie(T("Stencil"));
+    propStencil->labelsLeft = true;
+    propStencilImg = new PropButton(T("Image"), IconType::texture);
+    propStencilImg->withLabel = true; propStencilImg->button->dropdown = true; propStencilImg->action = ActionStencilImage;
+    propStencilMix = new PropButton(T("Blend"));
+    propStencilMix->withLabel = true; propStencilMix->button->dropdown = true; propStencilMix->action = ActionStencilMix;
+    propStencilMove = new PropBool(T("Move"));
+    propStencilMove->value = &StencilEditing(); propStencilMove->onChange = ActionStencilRedraw;
+    propStencilX = new PropFloat(T("Position X"));
+    propStencilX->value = &StencilTransform().cx; propStencilX->onChange = ActionStencilRedraw;
+    propStencilX->fineStep = 0.01f; propStencilX->thickStep = 0.1f; propStencilX->dragStep = 0.002f;
+    propStencilY = new PropFloat(T("Position Y"));
+    propStencilY->value = &StencilTransform().cy; propStencilY->onChange = ActionStencilRedraw;
+    propStencilY->fineStep = 0.01f; propStencilY->thickStep = 0.1f; propStencilY->dragStep = 0.002f;
+    stencilRotDeg = 0.0f; stencilRotLast = 0.0f;
+    propStencilRot = new PropFloat(T("Rotation"), "°");
+    propStencilRot->value = &stencilRotDeg; propStencilRot->onChange = ActionStencilRot;
+    propStencilRot->fineStep = 1.0f; propStencilRot->thickStep = 15.0f; propStencilRot->dragStep = 0.5f;
+    propStencilSize = new PropFloat(T("Size"));
+    propStencilSize->value = &StencilTransform().height; propStencilSize->onChange = ActionStencilRedraw;
+    propStencilSize->SetRange(0.01f, 50.0f);
+    propStencilSize->fineStep = 0.01f; propStencilSize->thickStep = 0.1f; propStencilSize->dragStep = 0.005f;
+    propStencilOpacity = new PropFloat(T("Opacity"));
+    propStencilOpacity->value = &StencilOpacity(); propStencilOpacity->onChange = ActionStencilRedraw;
+    propStencilOpacity->SetRange(0.0f, 1.0f);
+    propStencilOpacity->fineStep = 0.05f; propStencilOpacity->thickStep = 0.1f; propStencilOpacity->dragStep = 0.005f;
+    propStencilReset = new PropButton(T("Reset"));
+    propStencilReset->action = ActionStencilReset;
+    stencilRowsFull = false;
+    propStencil->properties.push_back(propStencilImg);   // (las demas, con un stencil puesto: UpdateTabs)
+    GroupProperties.push_back(propStencil);
 
     propExport = new GroupPropertie(T("Export"));
     propExport->valueWidth = 0.62f;
@@ -13026,6 +13099,8 @@ static void TypeDestinations(Properties* p, int type, std::vector<PropButton*>& 
     out.clear();
     if (!p) return;
     if (type == W3D_VIEW_TEXTURES) {
+        // la fila IMAGEN de una REFERENCIA (el Vacio con imagen: tarjeta declarada, ui/panels/Panels.h)
+        if (ActiveObj && ActiveObj->getType() == ObjectType::empty) { PropButton* ib = W3dPanelsImageButton(); if (ib) out.push_back(ib); }
         const bool mat = p->propMaterial && p->propMaterial->visible;
         if (mat && p->propBtnTexture && !p->propBtnTexture->hidden) out.push_back(p->propBtnTexture);
         if (mat && p->propBtnNormalTex && !p->propBtnNormalTex->hidden) out.push_back(p->propBtnNormalTex);
@@ -13261,6 +13336,20 @@ bool PropsReleaseResource(Properties* p, int mx, int my, int type, const std::st
             return true;
         }
         case W3D_VIEW_TEXTURES: {
+            // sobre la fila IMAGEN de una REFERENCIA (un Vacio con imagen): la imagen pasa a ser esta (con Ctrl+Z)
+            if (ActiveObj && ActiveObj->getType() == ObjectType::empty && b && b == W3dPanelsImageButton()) {
+                if (that) *that = std::string(T("Image of")) + " " + ActiveObj->name;
+                if (onlyTest) return true;
+                Texture* t = W3dLoadedTextureOf(id);
+                const bool taken = (t == NULL);
+                if (!t) t = TextureTake(id);
+                if (!t) { if (that) *that = T("The texture couldn't be loaded"); return false; }
+                extern void W3dEmptySetImage(Empty* e, Texture* tex, int w, int h);   // (DropResource.cpp: con undo)
+                W3dEmptySetImage((Empty*)ActiveObj, t, 0, 0);
+                if (taken) TextureRelease(t);
+                PropertiesLayoutDirty = true; g_redraw = true;
+                return true;
+            }
             Material* mat = ActiveMaterialUI();
             if (!mat || mat == MaterialDefault) { if (that) *that = T("The default material can't be edited"); return false; }
             if (!mat->lib.empty()) { if (that) *that = T("read-only library"); return false; }
@@ -13424,7 +13513,9 @@ void Properties::Rebind(){
         propRowPartMove->buttons[1]->visible = m2;
     }
     // props del material por MEMBER (index-independiente: reordenar la tarjeta no rompe nada)
-    propMatChk[0]->value = (!isDefault && material->texture) ? &material->filtered : NULL; // Filtering
+    // FILTRADO: vale para TODAS las texturas del material (la base, las capas, los mapas): se ve siempre, aunque todavia no
+    // tenga la base (antes solo con ella, y con solo capas o mapas no habia como pixelarlas)
+    propMatChk[0]->value = isDefault ? NULL : &material->filtered; // Filtering
     propMatChk[1]->value = isDefault ? NULL : &material->transparent;
     propMatChk[2]->value = isDefault ? NULL : &material->vertexColor;
     propMatChk[3]->value = isDefault ? NULL : &material->lighting;
@@ -13487,16 +13578,27 @@ void Properties::Rebind(){
         if (material) { int k = material->order_pass; if (k < 0) k = 0; if (k > 2) k = 2; propMatOrder->button->text = T(kPassNames[k]); }
     }
     // --- LINEAS: el tilde + su grosor (el grosor solo se ve con el tilde puesto) ---
-    if (propMatLines) {
-        g_matLines = isDefault ? false : material->lines;
-        propMatLines->value = isDefault ? NULL : &g_matLines;
-    }
+    // (directo a los campos del material, como Alpha Test: los dos se animan y el cabezal los cambia sin pasar por aca)
+    if (propMatLines) propMatLines->value = isDefault ? NULL : &material->lines;
     if (propMatThicknessLine) {
-        g_matThicknessLine = isDefault ? 1.0f : material->thicknessLine;
-        propMatThicknessLine->value = (isDefault || !material->lines) ? NULL : &g_matThicknessLine;
+        propMatThicknessLine->value = (isDefault || !material->lines) ? NULL : &material->thicknessLine;
+        propMatThicknessLine->animProp = isDefault ? -1 : AnimMatLineWidth; propMatThicknessLine->animComp = AnimX;
     }
     // --- ALPHA TEST: directo al campo del material (el material por defecto no se edita) ---
-    if (propMatAlpha) propMatAlpha->value = isDefault ? NULL : &material->alphaTest;
+    if (propMatAlpha) {
+        propMatAlpha->value = isDefault ? NULL : &material->alphaTest;
+        propMatAlpha->animProp = isDefault ? -1 : AnimMatAlphaTest; propMatAlpha->animComp = AnimX;
+    }
+    // LOS TILDES ANIMABLES (AnimMatFlag: el componente dice cual) y que Lua cambia con setMaterial: su rombo a la derecha
+    {
+        struct { PropBool* b; int flag; } kFlags[] = {
+            { propMatChk[3], AnimMatFlagLighting }, { propMatLightInd, AnimMatFlagLightIndirect },
+            { propMatChk[2], AnimMatFlagVertexColor }, { propMatChk[0], AnimMatFlagFiltered },
+            { propMatChk[4], AnimMatFlagRepeat }, { propMatChk[8], AnimMatFlagReflection },
+            { propMatLines, AnimMatFlagLines }, { propMatChk[5], AnimMatFlagCulling }, { propMatSSR, AnimMatFlagSSR } };
+        for (size_t q = 0; q < sizeof(kFlags) / sizeof(kFlags[0]); q++)
+            if (kFlags[q].b) { kFlags[q].b->animProp = isDefault ? -1 : AnimMatFlag; kFlags[q].b->animComp = kFlags[q].flag; }
+    }
     // --- LA RAMPA DEL TOON (Material::textureB): solo con el sombreado toon. La mezcla de texturas de antes ahora es una
     //     CAPA DE TEXTURA Mix con su factor (al abrir un proyecto viejo se convierte sola) ---
     if (propBtnTexB) {
@@ -13536,7 +13638,7 @@ void Properties::Rebind(){
         for (int k = W3D_MAP_EMISSION; k < W3D_MAPS; k++) {
             PropButton* b = propMap[k];
             if (!b) continue;
-            HiddenIfChanges(b, !hasMat);
+            HiddenIfChanges(b, !hasMat || (k == W3D_MAP_IOR && !IORVisible(material)));
             if (!hasMat) continue;
             const bool withTex = material->mapWithTexture[k];
             if (b->nExtras > 0) b->extras[0]->icon = withTex ? (int)IconType::texture : (int)IconType::number;
@@ -13547,7 +13649,7 @@ void Properties::Rebind(){
             b->button->bar = -1.0f;
             if (withTex) t = material->mapTex[k] ? TextureName(material->mapTex[k]) : std::string(T("None"));
             else if (k == W3D_MAP_EMISSION) b->button->fill = material->emission;   // (el COLOR: su selector)
-            else { float* v = MapValue(material, k); t = v ? NumMapText(*v) : std::string(); if (v) b->button->bar = *v; }
+            else { float* v = MapValue(material, k); t = v ? NumMapText(*v) : std::string(); if (v) b->button->bar = MapBar(k, *v); }
             if (b->button->editField == NULL && b->button->text != t) { b->button->text = t; g_redraw = true; }
         }
         // el cuadradito del COLOR base (con Vertex Color no hay color base: se oculta)
@@ -13570,14 +13672,12 @@ void Properties::Rebind(){
             const float* c = personal ? kYellow : NULL;
             if (ub->textColor != c || ub->borderColor != c) { ub->textColor = c; ub->borderColor = c; g_redraw = true; }
         }
-        // el IOR: con transmision (la parte de vidrio) o con lo transparente por alfa (como antes de la transmision)
-        if (propMatIOR) propMatIOR->value = (!rt || !(material->transmission > 0.0f || material->transparent)) ? NULL : &material->ior;
-        if (propMatTrans) propMatTrans->value = rt ? &material->transmission : NULL;
         if (propMatSSR) propMatSSR->value = (rt && w3dEngine::ShadingPerPixelSupported()) ? &material->ssr : NULL;
         // LOS CANALES ANIMABLES (el rombo de cada fila, formato/material-animado.md): el color base siempre; la emision,
         // la rugosidad, el metalico y el alfa en modo NUMERO (con su textura el numero no se usa). El material por
         // defecto y el de una libreria no se animan: sin rombos
-        static const int kAnimMap[W3D_MAPS] = { -1, -1, AnimMatEmission, AnimMatRoughness, AnimMatMetallic, AnimMatAlpha };
+        static const int kAnimMap[W3D_MAPS] = { -1, -1, AnimMatEmission, AnimMatRoughness, AnimMatMetallic, AnimMatAlpha,
+                                                AnimMatTransmission, AnimMatIOR };
         if (propBtnTexture) { propBtnTexture->animProp = hasMat ? AnimMatColor : -1; propBtnTexture->animComp = AnimX; }
         for (int k = W3D_MAP_EMISSION; k < W3D_MAPS; k++)
             if (propMap[k]) { propMap[k]->animProp = (hasMat && !material->mapWithTexture[k]) ? kAnimMap[k] : -1; propMap[k]->animComp = AnimX; }
@@ -14554,6 +14654,11 @@ Properties::Properties() : ViewportBase() {
     // antes en Render) + el MIX de capas. Siempre visible, como Render. AL FINAL (ver el comentario de arriba).
     Tab* tAnim = new Tab("", IconType::falloff_smoother);
     BarTabs.push_back(tAnim);
+    // pestania 10: "STENCIL" (icono de textura, el de su selector en la barra de pintura): la imagen que el pincel pinta a
+    // traves. SOLO pintando la textura (el 3D en Pintura de Textura, o un editor UV pintando). AL FINAL (ver arriba)
+    Tab* tStencil = new Tab("", IconType::texture);
+    tStencil->visible = false;
+    BarTabs.push_back(tStencil);
     // (NO hay pestania "Recurso" aparte, pedido del dueno: el recurso elegido en la BIBLIOTECA del outliner se
     // ve en la pestania 3, "Malla 3D", en lugar de las tarjetas de la malla del objeto)
 }
@@ -14698,6 +14803,11 @@ void Properties::UpdateTabs(){
     bool scriptsTabOk = (ActiveObj != NULL) && !isScript;
     if (BarTabs.size() >= 9) BarTabs[8]->visible = scriptsTabOk;
     if (BarTabs.size() >= 10) BarTabs[9]->visible = true;   // Animacion: siempre (como Render)
+    // pestania 10 "Stencil": pintando la textura (el 3D en Pintura de Textura o un editor UV pintando)
+    extern bool UVEditorPaintingTexture();
+    const bool stencilTabOk = (InteractionMode == TexturePaint) || UVEditorPaintingTexture();
+    if (BarTabs.size() >= 11) BarTabs[10]->visible = stencilTabOk;
+    if (activeTab == 10 && !stencilTabOk) activeTab = ActiveObj ? 1 : 0;
     if (activeTab == 2 && !hasTab3) activeTab = 1;
     if (activeTab == 3 && !isMesh && !hasRec) activeTab = 1;
     if (activeTab == 4 && !isMesh && !hasCurveMods) activeTab = 1;
@@ -14751,6 +14861,34 @@ void Properties::UpdateTabs(){
     // Post Processing: la tarjeta del OBJETO Postproceso (pestania del objeto)
     if (propPost)      propPost->visible      = (activeTab == 2 && ActiveObj && ActiveObj->getType() == ObjectType::postProcess);
     if (propAnimation) propAnimation->visible = (activeTab == 9); // tarjeta Animation: su propia pestania
+    // la tarjeta STENCIL: sus filas siguen al stencil (lo mueven el gizmo, el teclado y la barra de pintura)
+    if (propStencil) {
+        propStencil->visible = (activeTab == 10);
+        if (propStencil->visible) {
+            Texture* st = StencilTexture();
+            const bool full = (st != NULL);
+            if (full != stencilRowsFull) {   // sin stencil, solo la fila de la imagen
+                std::vector<PropertieBase*>& v = propStencil->properties;
+                v.clear(); v.push_back(propStencilImg);
+                if (full) {
+                    v.push_back(propStencilMix); v.push_back(propStencilMove);
+                    v.push_back(propStencilX); v.push_back(propStencilY); v.push_back(propStencilRot); v.push_back(propStencilSize);
+                    v.push_back(propStencilOpacity); v.push_back(propStencilReset);
+                }
+                stencilRowsFull = full;
+                PropertiesLayoutDirty = true;
+            }
+            std::string nm = T("No stencil");
+            if (st) { nm = st->path; const size_t sl = nm.find_last_of("/\\"); if (sl != std::string::npos) nm = nm.substr(sl + 1); }
+            propStencilImg->button->text = nm;
+            propStencilMix->button->text = T(StencilMixName(StencilMixMode()));
+            // el giro lo cambia el gizmo / la R: la fila en grados lo sigue (salvo que se este editando ahi)
+            if (StencilTransform().rot != stencilRotLast && !propStencilRot->editing) {
+                stencilRotLast = StencilTransform().rot;
+                stencilRotDeg = stencilRotLast * (180.0f / 3.14159265f);
+            }
+        }
+    }
     if (propMix)       propMix->visible  = (activeTab == 9 && g_animMix);
     if (propLayer)      propLayer->visible = (activeTab == 9 && g_animMix && MixPickedLayer(NULL) != NULL);
     if (propGame)     propGame->visible     = (activeTab == 0); // Juego: debajo de Animation
@@ -15747,23 +15885,15 @@ static void SyncBackground(Properties* p) {
     // (la luz del fondo: sigue al proyecto abierto, menos mientras se edita)
     if (p->propRenderLightBackground && g_propFloatEditing != p->propRenderLightBackground) gLightBackgroundPct = g_renderLightBackground * 100.0f;
 }
-// la TRANSMISION desde la tarjeta: la primera vez que deja de ser 0 con el IOR todavia en 1 (el de fabrica: sin
-// refraccion, lo que corresponde a lo transparente por alfa), el IOR pasa a 1.5 (vidrio, como en Blender). Con IOR 1 el
-// vidrio no dobla nada y parecia que la transmision no hacia nada
-static void ActionMatTransmission(){
-    Material* m = ActiveMaterialUI();
-    if (m && m->transmission > 0.0f && m->ior == 1.0f) m->ior = 1.5f;
-    ActionRTValues();
-}
-// EL IOR se ve con transmision (la parte de vidrio) o con lo transparente por alfa. Se mira CADA CUADRO: subir la
-// Transmision de 0 a 1 lo tiene que mostrar en el momento (Rebind lo decidia solo al cambiar de objeto o de material:
-// el IOR recien aparecia al elegir otra cosa y volver). Tambien sigue a un Ctrl+Z o a una Transmision animada
+// EL IOR se ve con transmision (la parte de vidrio, un numero o su textura) o con lo transparente por alfa. Se mira CADA
+// CUADRO: subir la Transmision de 0 a 1 lo tiene que mostrar en el momento (Rebind lo decidia solo al cambiar de objeto o
+// de material: el IOR recien aparecia al elegir otra cosa y volver). Tambien sigue a un Ctrl+Z o a una Transmision animada
 static void SyncIOR(Properties* p){
-    if (!p || !p->propMatIOR || !p->propMatTrans) return;
+    if (!p || !p->propMap[W3D_MAP_IOR] || !p->propMap[W3D_MAP_TRANSMISSION]) return;
     Material* m = ActiveMaterialUI();
-    float* want = NULL;
-    if (m && p->propMatTrans->value == &m->transmission && (m->transmission > 0.0f || m->transparent)) want = &m->ior;
-    if (p->propMatIOR->value != want) { p->propMatIOR->value = want; PropertiesLayoutDirty = true; g_redraw = true; }
+    if (!m || p->propMap[W3D_MAP_TRANSMISSION]->hidden) return;   // (sin material editable Rebind ya oculto las dos)
+    const bool hide = !IORVisible(m);
+    if (p->propMap[W3D_MAP_IOR]->hidden != hide) { p->propMap[W3D_MAP_IOR]->hidden = hide; PropertiesLayoutDirty = true; g_redraw = true; }
 }
 
 // LOS NUMEROS DE LA TARJETA MATERIAL siguen al material ANIMADO: el cabezal le cambia los valores y Rebind solo los
@@ -15779,7 +15909,7 @@ static void SyncMatAnim(Properties* p){
         float* v = MapValue(m, k);
         if (!v) continue;
         const std::string t = NumMapText(*v);
-        if (b->button->text != t) { b->button->text = t; b->button->bar = *v; g_redraw = true; }
+        if (b->button->text != t) { b->button->text = t; b->button->bar = MapBar(k, *v); g_redraw = true; }
     }
     const int sel = LayerPickedTex();
     PropFloat* f = p->propLayerForce[0];
@@ -16907,7 +17037,7 @@ void Properties::ClickIn(int mx, int my) {
                             if (lx < pb->colPrefix || lx >= pb->colExtras) return;   // (el nombre y el hueco no hacen nada)
                             // el NUMERO de un mapa (rugosidad, metalico, alfa): se arrastra (o un click lo deja escribir)
                             Material* mm = ActiveMaterialUI();
-                            for (int k = W3D_MAP_ROUGHNESS; k <= W3D_MAP_ALPHA && mm; k++) {
+                            for (int k = W3D_MAP_ROUGHNESS; k < W3D_MAPS && mm; k++) {
                                 if (pb != propMap[k] || mm->mapWithTexture[k] || !MaterialEditableUI(mm)) continue;
                                 PropsActive = this;
                                 // el DEDO: el toque se ejecuta al soltar, asi que no hay arrastre que armar (el arrastre del
@@ -17086,7 +17216,8 @@ PropFloat* Properties::PropFloatInValueBox(int mx, int my){
                     if (prop->GetType() != PropertyType::Float) return NULL;
                     // borde izq de la columna de valores DE ESTE grupo (el global PropColLabel queda con
                     // el valor del ultimo grupo renderizado -> el hit-test salia corrido en los demas)
-                    int colValue = x + PosX + borderGS + borderGS + g->colLabel;
+                    // (con el nombre a la izquierda -la tarjeta Material- la caja del numero arranca en su leftCol)
+                    int colValue = x + PosX + borderGS + borderGS + ((PropFloat*)prop)->ValueCol(g->colLabel);
                     return (mx >= colValue) ? (PropFloat*)prop : NULL; // en el label -> no es el campo
                 }
                 yRow += hRow;
@@ -17105,7 +17236,7 @@ int Properties::MapNumberIn(int mx, int my){
     Material* mm = ActiveMaterialUI();
     if (!p || !mm || !MaterialEditableUI(mm) || p->GetType() != PropertyType::Button) return -1;
     PropButton* pb = (PropButton*)p;
-    for (int k = W3D_MAP_ROUGHNESS; k <= W3D_MAP_ALPHA; k++) {
+    for (int k = W3D_MAP_ROUGHNESS; k < W3D_MAPS; k++) {
         if (pb != propMap[k] || mm->mapWithTexture[k]) continue;
         const int lx = mx - (x + PosX + borderGS + borderGS);
         return (lx >= pb->colPrefix && lx < pb->colExtras) ? k : -1;
@@ -17168,6 +17299,8 @@ static bool CtxMapDefault(float* v){
         case W3D_MAP_ROUGHNESS: v[0]  = 0.5f; return true;
         case W3D_MAP_METALLIC:  v[0]  = 0.0f; return true;
         case W3D_MAP_ALPHA:      v[0] = 1.0f; return true;
+        case W3D_MAP_TRANSMISSION: v[0] = 0.0f; return true;
+        case W3D_MAP_IOR:        v[0] = 1.0f; return true;
     }
     return false;
 }
@@ -17177,8 +17310,9 @@ static void CtxMapAssign(const float* v){
     if (!d) return;
     UndoMaterialModStart(gCtxMat);
     if (CtxMapIsColor()) { d[0] = v[0]; d[1] = v[1]; d[2] = v[2]; }
-    else { float n = v[0]; if (n < 0.0f) n = 0.0f; if (n > 1.0f) n = 1.0f; *d = n; }
+    else { float lo, hi; MapRange(gCtxMap, lo, hi); float n = v[0]; if (n < lo) n = lo; if (n > hi) n = hi; *d = n; }
     if (gCtxMap == W3D_MAP_ALPHA) TransparentFromAlpha(gCtxMat);
+    if (gCtxMap == W3D_MAP_TRANSMISSION) TransmissionGlass(gCtxMat);
     UndoMaterialModCommit();
     RTInvalidate();
     RebindMaterialMeshPart();
@@ -17578,7 +17712,7 @@ bool Properties::MenuContext(int mx, int my, int menuX, int menuY){
         Material* mm = ActiveMaterialUI();
         if (mm && MaterialEditableUI(mm)) {
             if (p == propBtnTexture) gCtxMap = W3D_MAP_BASE;
-            for (int k = W3D_MAP_EMISSION; k <= W3D_MAP_ALPHA; k++) if (p == propMap[k] && !mm->mapWithTexture[k]) gCtxMap = k;
+            for (int k = W3D_MAP_EMISSION; k < W3D_MAPS; k++) if (p == propMap[k] && !mm->mapWithTexture[k]) gCtxMap = k;
             // LA TEXTURA que muestra la fila (Reload Texture: se edito afuera)
             if (p == propBtnTexture && mm->textureOn) gCtxTex = mm->texture;
             for (int k = W3D_MAP_EMISSION; k < W3D_MAPS; k++) if (p == propMap[k] && mm->mapWithTexture[k]) gCtxTex = mm->mapTex[k];

@@ -25,6 +25,7 @@
 #include "animation/Animation.h"          // CurrentFrame
 #include "ViewPorts/LayoutInput.h" // LayoutDeleteEdit (menu Delete en edit mode)
 #include "ViewPorts/Pick3D.h"   // insertar caras / bevel: tilde, cruz y sus opciones en la barra
+#include "ViewPorts/PaintBar.h"  // la barra de pintura (pincel / texel / colores), en la de herramientas
 #include "edit/MeshEdit.h"      // InsetOptions / BevelOptions (las opciones prendidas)
 #include "ViewPorts/UVEditor.h"    // roles TBR_Pincel*/TBR_Group (pincel de Weight Paint, compartidos con el UV)
 #include "edit/WeightPaint.h"      // estado del pincel + menus deslizables + labels de la toolbar
@@ -202,6 +203,7 @@ void Viewport3D::ToolbarSync(){
     const float* white  = ColorList[static_cast<int>(ColorID::white)];
     const float* grayUI = ColorList[static_cast<int>(ColorID::grayUI)];
     const bool inset = InsetActive(), bevel = BevelActive();   // (sin orientacion ni ejes: sus opciones)
+    const bool knife = KnifeActive();   // el CUCHILLO: tilde / siguiente punto / monitor (tactil) / cruz
     int mask = (transforming && !inset && !bevel) ? ToolbarAxesMask() : 0;
     std::vector<int>& h = ToolbarHist();
     // modo WEIGHT PAINT: la toolbar muestra los CONTROLES DEL PINCEL (tam/fuerza/modo/grupo)
@@ -233,14 +235,17 @@ void Viewport3D::ToolbarSync(){
             bool has = (role == TBR_Undo) ? UndoHasSomething() : UndoHasRedo();
             btn->tint = NULL; btn->textColor = has ? white : grayUI;
         } else if (role == TBR_Accept){
-            btn->visible = transforming; // tilde SIEMPRE durante el transform (antes solo tactil)
+            btn->visible = transforming || knife; // tilde SIEMPRE durante el transform (antes solo tactil) y el cuchillo
             btn->tint = TbGreenBg(); btn->textColor = accent;
         } else if (role == TBR_Repeat){
             // solo durante un EXTRUDE (tactil): acepta y vuelve a extruir. Verde como el OK.
             btn->visible = transforming && touch && ExtrudeInProgress();
             btn->tint = TbGreenBg(); btn->textColor = accent;
+        } else if (role == TBR_KnifeNext){
+            btn->visible = knife;
+            btn->tint = NULL; btn->textColor = (KnifeHoverKind() >= 0) ? white : grayUI;   // (gris: no hay punto debajo)
         } else if (role == TBR_Cancel){
-            btn->visible = transforming; // cruz SIEMPRE durante el transform (antes solo tactil)
+            btn->visible = transforming || knife; // cruz SIEMPRE durante el transform (antes solo tactil) y el cuchillo
             btn->tint = TbRedBg(); btn->textColor = TbRed();
         } else if (role >= TBR_InsetIndividual && role <= TBR_InsetDepth){
             const InsetOptions& o = InsetCurrentOptions();
@@ -269,7 +274,7 @@ void Viewport3D::ToolbarSync(){
             // (transform/extrude/strip) -> ahi estorban. Encendidos (verde) = LShift/LCtrlPressed.
             // ...y tampoco en PINTURA (pesos / vertex color): ahi Shift/Ctrl no sirven; en su lugar va el toggle "vista"
             const bool paintTb = (InteractionMode == WeightPaint || InteractionMode == VertexPaint || InteractionMode == TexturePaint);
-            btn->visible = touch && !transforming && !paintTb;
+            btn->visible = touch && !transforming && !paintTb && !knife;
             bool on = (role == TBR_Shift) ? LShiftPressed : LCtrlPressed;
             btn->tint = on ? TbGreenBg() : NULL;       // ON: fondo verde accent
             btn->textColor = on ? accent : white;    // ON: texto verde; OFF: blanco
@@ -282,12 +287,12 @@ void Viewport3D::ToolbarSync(){
         } else if (role == TBR_Snap){
             // el IMAN: toggle de un click (Object / Edit Mode, tambien con un transform en curso: prenderlo a mitad de un
             // movimiento lo engancha). Verde = prendido. En el telefono se llega con el softkey derecho (foco de la barra)
-            btn->visible = !brush && (InteractionMode == EditMode || InteractionMode == ObjectMode);
+            btn->visible = !brush && !knife && (InteractionMode == EditMode || InteractionMode == ObjectMode);
             btn->tint = g_snap.enabled ? TbGreenBg() : NULL;
             btn->textColor = g_snap.enabled ? accent : white;
         } else if (role == TBR_Proportional){
             // PROPORTIONAL EDITING: toggle de un click (Edit/Object Mode, fuera de un transform y del pincel)
-            btn->visible = !transforming && !brush && (InteractionMode == EditMode || InteractionMode == ObjectMode);
+            btn->visible = !transforming && !brush && !knife && (InteractionMode == EditMode || InteractionMode == ObjectMode);
             btn->icon = ProportionalIconType(g_prop.type);
             btn->tint = g_prop.on ? TbGreenBg() : NULL;
             btn->textColor = g_prop.on ? accent : white;
@@ -332,9 +337,9 @@ void Viewport3D::ToolbarSync(){
             btn->text = T(W3dFalloffName(type));
             btn->tint = NULL; btn->textColor = NULL;
         } else if (role == TBR_OnlySel){
-            // "editar solo lo seleccionado" (mascara de pintura): solo en Weight Paint.
-            // Toggle GLOBAL compartido con el UV editor; tinte accent cuando esta ON.
-            btn->visible = brush && !transforming && !texture;
+            // "editar solo lo seleccionado" (mascara de pintura): en las tres pinturas (en la de textura, solo los texels
+            // de las caras elegidas). Toggle GLOBAL compartido con el UV editor; tinte accent cuando esta ON.
+            btn->visible = brush && !transforming;
             bool on = WeightPaintOnlySel();
             btn->tint = on ? TbGreenBg() : NULL;
             btn->textColor = on ? accent : white;
@@ -355,11 +360,22 @@ void Viewport3D::ToolbarSync(){
         if (!cfg.newUser && !transforming && role != TBR_Undo && role != TBR_Redo && role != TBR_Snap &&
             !(brush && role >= TBR_BrushSize && role <= TBR_ColorBrush)) btn->visible = false;
     }
+    // la BARRA DE PINTURA (pincel / texel / colores: PaintBar.h), despues del recorrido (el no la conoce y la ocultaba)
+    PaintBarSync(ToolButtons, texture && !transforming);
 }
 
 // accion de un boton de la toolbar (la busqueda tolerante + el consumo los hace el
 // ToolbarClick COMPARTIDO de ViewportBase; aca llega solo el ROL del boton pulsado).
 void Viewport3D::ToolbarActionRole(int role){
+    // EL CUCHILLO: el tilde corta (con el dedo, el punto candidato entra), "Siguiente punto" lo fija, la cruz cancela
+    if (KnifeActive() && (role == TBR_Accept || role == TBR_KnifeNext || role == TBR_Cancel)) {
+        extern bool g_lastDownTouch;
+        if (role == TBR_Accept) KnifeAccept(g_lastDownTouch);
+        else if (role == TBR_KnifeNext) KnifeAddHover();
+        else KnifeCancel();
+        g_redraw = true;
+        return;
+    }
     // INSERTAR CARAS / BEVEL: el tilde y la cruz son los suyos; sus opciones, las mismas teclas de la PC
     if (InsetActive() || BevelActive()){
         const bool inset = InsetActive();

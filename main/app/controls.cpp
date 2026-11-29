@@ -2,6 +2,10 @@
 #include <set>
 #include "ViewPorts/LayoutTree.h"  // aviso de destruccion de viewports (los gestos en curso los sueltan)
 #include "edit/BoxSelect.h"
+#include "edit/CircleSelect.h"   // el pincel de seleccion (tecla C)
+#include "ViewPorts/PaintBar.h"   // el dedo sobre un color de la barra de pintura (tocar / mantener)
+// (el click de otra cosa con el pincel de seleccion prendido: lo termina y el click sigue su camino)
+static bool CircleSelectEndOutside() { if (CircleSelectActive()) CircleSelectEnd(); return false; }
 #include "ui/ViewPorts/Gizmo.h"   // GizmoDown: click/tap sobre el gizmo de mover
 extern bool g_viewEditMode;   // toggle "vista" tactil (ViewPort3D_Toolbar): en pintura, el dedo navega en vez de pintar
 #include "ViewPorts/Pick3D.h"
@@ -9,6 +13,7 @@ extern bool g_viewEditMode;   // toggle "vista" tactil (ViewPort3D_Toolbar): en 
 #include "ViewPorts/Properties.h" // PropertiesTouchScrollEnd (fin del scroll tactil de listas)
 #include "ViewPorts/ViewPort3D.h" // Viewport3DActive->Accept() en el transform
 #include "ViewPorts/PopUp/PopUpBase.h" // PopUpActive (la X cancela)
+#include "ViewPorts/PopUp/ColorPicker.h" // el derecho sobre la vista previa: Copiar / Pegar
 #include "ViewPorts/Timeline.h"    // DopeNumInputChar (valor numerico del transform de keyframes)
 #include "ViewPorts/Editor2D.h"    // Editor2DXformActivo (envolver el cursor en G/R/S 2D)
 #include "ViewPorts/TransformUI.h" // TransformUIClickBar (tap en la barra de info -> teclado numerico)
@@ -197,6 +202,9 @@ int g_tapStartX = 0, g_tapStartY = 0; // posicion del down (umbral: hasta que no
 static Uint32 g_tapStartTicks = 0;
 static const Uint32 kWaitGestureMs = 180;
 static bool g_tlTapPending = false;          // toque sobre el CONTENIDO del timeline (kind 5) esperando: tap o arrastre
+// el DEDO sobre un COLOR de la barra de pintura: un toque lo elige; quieto medio segundo, su menu (copiar, pegar, editar...)
+static bool g_swatchTapPending = false;
+static ViewportBase* g_swatchTapView = NULL;
 static ViewportBase* g_tlTapView = NULL;
 // NAVEGACION CON ALT (estilo de los programas de pintura 3D): Alt + arrastre izquierdo ORBITA y Alt + Shift +
 // arrastre izquierdo DESPLAZA, ademas del boton del medio de siempre. Un click QUIETO con Alt sigue siendo el
@@ -370,6 +378,18 @@ static void InertiaTick() {
 void ControlsTick() {
     InertiaTick();
     LayoutMenuTouchTick(SDL_GetTicks());   // el dedo en el borde de un menu largo lo scrollea
+    // PULSACION LARGA sobre un COLOR de la barra de pintura: su menu (el del click derecho)
+    if (g_swatchTapPending && fingers.size() == 1 && !g_tapMoved) {
+        if (SDL_GetTicks() - g_tapStartTicks < kLongPressMs) { g_redraw = true; return; }   // (sigue esperando)
+        g_swatchTapPending = false;
+        ViewPortClickDown = false;
+        VibrateLongPress();
+        extern bool PaintBarClickAt(ViewportBase* vp, int mx, int my, bool right);
+        PaintBarClickAt(g_swatchTapView, g_tapStartX, g_tapStartY, true);
+        LayoutMenuTouchStart(g_tapStartX, g_tapStartY, true);   // (el dedo puede deslizar hasta una opcion)
+        g_redraw = true;
+        return;
+    }
     // PULSACION LARGA sobre la VISTA 3D (tactil): el dedo quieto medio segundo es el click DERECHO de la PC: abre el
     // menu contextual donde esta el dedo (Objeto en el Modo Objeto; el de la malla en Edicion; Pose). Vibra.
     if (g_view3dTapPending && g_view3dTapTouch && fingers.size() == 1 && !g_tapMoved && state == editNavigation &&
@@ -489,6 +509,7 @@ static bool LongPressInWait(int& px, int& py, float& frac) {
     Uint32 threshold = 0;
     if (g_view3dTapPending && g_view3dTapTouch && state == editNavigation && g_barTapView && g_barTapView->isLeaf() &&
         g_barTapView->ViewportKind() == 1) threshold = kLongPressMs;
+    else if (g_swatchTapPending) threshold = kLongPressMs;
     else if (g_tlTapPending && g_tlTapView && g_tlTapView->isLeaf() && g_tlTapView->ViewportKind() == 5) threshold = kLongPressMs;
     else if (g_contentTapPending && g_contentTapTouch && !g_outGrab && g_barTapView && g_barTapView->isLeaf()) {
         if (g_barTapView->ViewportKind() == 3) threshold = kLongPressMs;
@@ -706,6 +727,12 @@ static void MouseUpLost(const SDL_Event& motion, Uint8 button) {
 }
 #endif
 void InputUserSDL3(SDL_Event &e){
+    // el LAPIZ (presion / inclinacion / goma) llega por otro lado (XInput2): se lee antes de cada evento del mouse
+    if (e.type == SDL_MOUSEMOTION || e.type == SDL_MOUSEBUTTONDOWN || e.type == SDL_MOUSEBUTTONUP) { extern void W3dPenPoll(); W3dPenPoll(); }
+#ifndef W3D_SYMBIAN
+    // el CUENTAGOTAS (Ctrl en los modos de pintura, o el boton del selector de color): sus clicks no los ve nadie mas
+    { extern bool EyedropEvent(SDL_Event&); if (EyedropEvent(e)) return; }
+#endif
 #ifdef W3D_MCP
     if (W3dHistoryActive()) W3dHistoryEvent(e);   // ANTES de procesarlo: lo que hay debajo del click
 #endif
@@ -983,8 +1010,15 @@ void InputUserSDL3(SDL_Event &e){
 
         // loop cut en curso: el motion maneja el preview (sigue la arista) o el slide
         if (LoopCutActive()) { LoopCutMotion(mx, my); return; }
-        // cuchillo: el enganche sigue al mouse (y la navegacion sigue andando: no se corta aca)
-        if (KnifeActive()) KnifeMotion(mx, my);
+        // cuchillo: el enganche sigue al mouse (y la navegacion sigue andando: no se corta aca). Sobre las BARRAS no
+        // (el dedo que va a tocar "Siguiente punto" no tiene que mover el punto candidato), ni con el monitor prendido
+        // en el tactil (el dedo navega)
+        if (KnifeActive()) {
+            ViewportBase* vk = FindViewportUnderMouse(rootViewport, mx, my);
+            const bool onUI = vk && vk->isLeaf() && (vk->OnBar(mx, my) || vk->OnToolbar(mx, my) || vk->OnBrushBar(mx, my));
+            const bool fingerNav = e.motion.which == SDL_TOUCH_MOUSEID && g_viewEditMode;
+            if (!onUI && !fingerNav && !OpenMenu) KnifeMotion(mx, my);
+        }
         // inset / bevel en curso: el mouse maneja el grosor (o la profundidad con Ctrl) / el ancho. Con el DEDO, el mouse
         // sintetizado llega al lugar del toque ANTES del toque y sin boton: ese salto no cuenta (el toque agarra desde ahi)
         if (InsetActive() || BevelActive()) {
@@ -998,6 +1032,8 @@ void InputUserSDL3(SDL_Event &e){
         // caja se estira. En los dos casos se queda con el motion: si siguiera de largo, el
         // viewport orbitaria abajo de la caja.
         if (BoxSelectActive()) { BoxSelectMove(mx, my); SaveMousePos(); return; }
+        // EL PINCEL DE SELECCION (tecla C): el circulo sigue al cursor y, apretado, selecciona por donde pasa
+        if (CircleSelectActive()) { CircleSelectMove(mx, my); SaveMousePos(); return; }
 
         // GESTO TACTIL DE SCROLL (1 dedo arrastrado). VA ANTES de LayoutMotionUI: sino el hover de la
         // barra consume el motion sobre un boton y el scroll SOLO andaba tocando el gap entre botones.
@@ -1289,6 +1325,7 @@ void InputUserSDL3(SDL_Event &e){
     // rueda del mouse (bloqueada con un desplegable abierto)
     if (e.type == SDL_EVENT_MOUSE_WHEEL) {
         if (LoopCutActive()) { LoopCutWheel(e.wheel.y > 0 ? 1 : -1); return; } // mas/menos cortes
+        if (CircleSelectActive()) { CircleSelectWheel((float)e.wheel.y); return; }   // el pincel de seleccion: su tamanio
         if (BevelActive()) { BevelWheel(e.wheel.y > 0 ? 1 : -1); return; }      // mas/menos segmentos
         // la rueda AFUERA de un popup que se resuelve solo (el panel de la ultima operacion, un borrado recien pedido):
         // seguir trabajando lo cierra y la rueda va al viewport (zoom) en vez de quedar trabada
@@ -1340,12 +1377,23 @@ void InputUserSDL3(SDL_Event &e){
             SaveMousePos();
             return;
         }
-        // cuchillo: izq pone un punto, der cancela (la rueda y el boton del medio siguen navegando)
+        // cuchillo: izq pone un punto, der cancela (la rueda y el boton del medio siguen navegando). Sobre las barras
+        // (el tilde, "Siguiente punto", la cruz) el click es de la barra. Con el DEDO el toque NO pone el punto: lo mueve
+        // (el candidato, que se ve), y "Siguiente punto" lo fija; con el monitor prendido el dedo navega la vista.
         if (KnifeActive() && (e.button.button == SDL_BUTTON_LEFT || e.button.button == SDL_BUTTON_RIGHT)) {
-            if (e.button.button == SDL_BUTTON_LEFT) KnifeClickLeft((int)e.button.x, (int)e.button.y);
-            else KnifeCancel();
-            SaveMousePos();
-            return;
+            const int kx = (int)e.button.x, ky = (int)e.button.y;
+            ViewportBase* vk = FindViewportUnderMouse(rootViewport, kx, ky);
+            const bool onUI = OpenMenu || (PopUpActive && PopUpActive->Contains(kx, ky)) ||
+                              (vk && vk->isLeaf() && (vk->OnBar(kx, ky) || vk->OnToolbar(kx, ky) || vk->OnBrushBar(kx, ky)));
+            const bool finger = e.button.which == SDL_TOUCH_MOUSEID;
+            if (!onUI && !(finger && g_viewEditMode)) {
+                if (e.button.button == SDL_BUTTON_LEFT) {
+                    if (finger) { g_lastDownTouch = true; KnifeMotion(kx, ky); }   // (el candidato va donde toca el dedo)
+                    else { g_lastDownTouch = false; KnifeClickLeft(kx, ky); }
+                } else KnifeCancel();
+                SaveMousePos();
+                return;
+            }
         }
         // loop cut en curso: izq aplica/confirma, der centra+confirma (o cancela en preview)
         if (LoopCutActive()) {
@@ -1425,7 +1473,7 @@ void InputUserSDL3(SDL_Event &e){
             // (y los toques pendientes del timeline / la 3D: si el mouse-up que SDL sintetiza del dedo se perdio -pasa
             //  con toques rapidos-, quedaban prendidos con la hora del toque VIEJO y el proximo evento abria el menu de
             //  la pulsacion larga en el acto. Los vuelve a armar su rama de abajo, con la hora de ESTE toque)
-            g_tlTapPending = false; g_view3dTapPending = false; g_tapMoved = false;
+            g_tlTapPending = false; g_view3dTapPending = false; g_tapMoved = false; g_swatchTapPending = false;
             TimelineFingerPanel(NULL);
             g_inBrakeTouch = false;
             g_barTapPending = false; g_contentTapPending = false;
@@ -1552,6 +1600,12 @@ void InputUserSDL3(SDL_Event &e){
             }
             // BOX SELECT armado (tecla B / menu Select): el click NO pickea, empieza la caja.
             // TIMELINE en tactil: el toque tambien espera (tap = poner el frame ahi; arrastre = scrub; 2 dedos = zoom)
+            else if (isTouch && !LayoutMenuOpen() && vpDown && vpDown->isLeaf() &&
+                     (vpDown->ViewportKind() == 1 || vpDown->ViewportKind() == 4) &&
+                     PaintBarSwatchAt(vpDown, (int)e.button.x, (int)e.button.y)) {
+                g_swatchTapPending = true; g_swatchTapView = vpDown;
+                g_tapStartX = (int)e.button.x; g_tapStartY = (int)e.button.y; g_tapStartTicks = SDL_GetTicks();
+            }
             else if (isTouch && !LayoutMenuOpen() && vpDown && vpDown->ViewportKind() == 5) {
                 g_tlTapPending = true;
                 g_tlTapView = vpDown; g_tapStartX = (int)e.button.x; g_tapStartY = (int)e.button.y; g_tapStartTicks = SDL_GetTicks();
@@ -1559,6 +1613,12 @@ void InputUserSDL3(SDL_Event &e){
             else if (BoxSelectBuilt()) {
                 BoxSelectDown((int)e.button.x, (int)e.button.y);
             }
+            // EL PINCEL DE SELECCION (tecla C): el click en la vista 3D empieza a seleccionar (Shift: a sacar); un click
+            // afuera lo termina y sigue de largo (la barra, el outliner: CircleSelectEndOutside da false)
+            else if (CircleSelectActive() && vpDown && vpDown == (ViewportBase*)Viewport3DActive) {
+                CircleSelectDown((int)e.button.x, (int)e.button.y, LShiftPressed);
+            }
+            else if (CircleSelectEndOutside()) {}
             // la UI compartida (menu/barras/paneles) consume primero. Un DOBLE CLICK del mouse (el clicks == 2 de
             // SDL) ademas renombra en linea la fila del outliner que esta bajo el puntero
             else if (LayoutClickUI((int)e.button.x, (int)e.button.y)) {
@@ -1631,8 +1691,14 @@ void InputUserSDL3(SDL_Event &e){
             SaveMousePos();
         }
         else if (e.button.button == SDL_BUTTON_RIGHT) {
+            // el SELECTOR DE COLOR: el derecho sobre la vista previa (el color actual) abre Copiar / Pegar
+            if (clickInPopup && colorPicker && PopUpActive == colorPicker &&
+                colorPicker->RightClick((int)e.button.x, (int)e.button.y)) { g_redraw = true; SaveMousePos(); return; }
             // el derecho CANCELA la caja de seleccion, como cancela cualquier operacion modal
             if (BoxSelectActive()) { extern void TimelineBoxForget(); TimelineBoxForget(); BoxSelectCancel(); SaveMousePos(); return; }
+            if (CircleSelectActive()) { CircleSelectEnd(); SaveMousePos(); return; }   // el pincel de seleccion: termina
+            { extern bool StencilKeyActive(); extern void StencilKeyCancel();   // el stencil moviendose (G / R / S): cancela
+              if (StencilKeyActive()) { StencilKeyCancel(); SaveMousePos(); return; } }
             // transform de KEYFRAMES (timeline): mismo trato que el del 3D -> derecho CANCELA. No usa 'estado'
             // (ese es el del viewport 3D), asi que necesita su propio chequeo.
             if (DopeXformActive()){ DopeXformCancel(); SaveMousePos(); return; }
@@ -1662,6 +1728,24 @@ void InputUserSDL3(SDL_Event &e){
                 // Se rutea SOLO al editor UV (ViewportKind 4) a proposito: en el 3D el derecho
                 // todavia no tiene semantica de "colocar cursor" y los otros viewports usan
                 // button_right para otra cosa (navegacion del panel Properties / del redo).
+                // la BARRA DE PINTURA: el derecho sobre un color (sacarlo del historial / el menu del color de la paleta)
+                if (vpRight && vpRight->isLeaf() && (vpRight->ViewportKind() == 1 || vpRight->ViewportKind() == 4) &&
+                    (vpRight->OnBar((int)e.button.x, (int)e.button.y) || vpRight->OnToolbar((int)e.button.x, (int)e.button.y))) {
+                    extern bool PaintBarClickAt(ViewportBase* vp, int mx, int my, bool right);
+                    if (PaintBarClickAt(vpRight, (int)e.button.x, (int)e.button.y, true)) { g_redraw = true; SaveMousePos(); return; }
+                }
+                // PINTANDO (Pintura de Textura en el 3D, o el editor UV pintando la imagen): el derecho abre el menu de los
+                // PINCELES en el mouse
+                if (vpRight && vpRight->isLeaf() &&
+                    ((vpRight->ViewportKind() == 1 && InteractionMode == TexturePaint) ||
+                     (vpRight->ViewportKind() == 4 && ((UVEditor*)vpRight)->uvMode == UVModeTexture)) &&
+                    !vpRight->OnBar((int)e.button.x, (int)e.button.y) &&
+                    !vpRight->OnToolbar((int)e.button.x, (int)e.button.y) &&
+                    !vpRight->OnBrushBar((int)e.button.x, (int)e.button.y)) {
+                    extern void PaintBrushMenuAt(int x, int y);
+                    PaintBrushMenuAt((int)e.button.x, (int)e.button.y);
+                    g_redraw = true; SaveMousePos(); return;
+                }
                 if (vpRight && vpRight->isLeaf() && vpRight->ViewportKind() == 4 &&
                     !vpRight->OnBar((int)e.button.x, (int)e.button.y) &&
                     !vpRight->OnToolbar((int)e.button.x, (int)e.button.y)) {
@@ -1716,6 +1800,14 @@ void InputUserSDL3(SDL_Event &e){
         }
         // el dedo que abrio el menu contextual con la pulsacion larga: se levanta sin elegir nada (la opcion se toca)
         if (g_view3dMenuLength) { g_view3dMenuLength = false; ViewPortClickDown = false; SaveMousePos(); return; }
+        // un TOQUE corto sobre un color de la barra de pintura: lo elige
+        if (g_swatchTapPending) {
+            g_swatchTapPending = false;
+            if (!g_tapMoved) { extern bool PaintBarClickAt(ViewportBase*, int, int, bool); PaintBarClickAt(g_swatchTapView, g_tapStartX, g_tapStartY, false); }
+            leftMouseDown = false; ViewPortClickDown = false; g_redraw = true;
+            SaveMousePos();
+            return;
+        }
         if (g_ideGestureVp) {     // IDE: se solto la lupa / la agarradera (el cursor y la seleccion quedan ahi)
             // (la LUPA soltada sin mover el dedo: el menu del texto, como en los telefonos)
             IDE* ide = g_ideGestureVp;
@@ -1759,15 +1851,18 @@ void InputUserSDL3(SDL_Event &e){
             leftMouseDown = false;
             g_altNavPend = false; g_altNavActive = false;   // fin de la navegacion con Alt (si fue click, pickea abajo)
             // BOX SELECT: soltar cierra la caja y selecciona. Shift SUMA a lo que ya estaba
-            // (misma regla que el pick de siempre). Consume el up: no hay pick ni orbita.
+            // (misma regla que el pick de siempre); la caja de la tecla B suma siempre (no deselecciona nada).
+            // Consume el up: no hay pick ni orbita.
+            if (CircleSelectPainting()) { CircleSelectUp(); ViewPortClickDown = false; SaveMousePos(); return; }
             if (BoxSelectDragging()) {
                 int bx0, by0, bx1, by1; bool touch = false;
                 extern bool TimelineBoxOwn(); extern void TimelineBoxRelease(bool, int, int, int, int, bool, bool);
                 const bool ofTimeline = TimelineBoxOwn();
+                const bool add = LShiftPressed || BoxSelectExtends();
                 const bool had = BoxSelectRelease(bx0, by0, bx1, by1, touch);
-                if (ofTimeline) TimelineBoxRelease(had, bx0, by0, bx1, by1, touch, LShiftPressed);   // (la armo el timeline)
+                if (ofTimeline) TimelineBoxRelease(had, bx0, by0, bx1, by1, touch, add);   // (la armo el timeline)
                 else if (had)
-                    BoxSelectApply3D(bx0, by0, bx1, by1, touch, LShiftPressed);
+                    BoxSelectApply3D(bx0, by0, bx1, by1, touch, add);
                 ViewPortClickDown = false;
                 SaveMousePos();
                 return;

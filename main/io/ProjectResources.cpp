@@ -6,6 +6,7 @@
 // ============================================================================
 #include "io/ProjectResources.h"
 #include "objects/ReflectionProbe.h"     // la sonda de reflejo: usuaria de su imagen 360
+#include "objects/Empty.h"               // la REFERENCIA (un Vacio con imagen): usuaria de su imagen
 #include "render/RenderOptions.h"        // g_renderBgTexs: el fondo es usuario de sus texturas
 #include "io/Streaming.h"            // los pedidos del streaming son usuarios de una textura
 #include "W3dRoots.h"                  // los recursos se cuentan en TODAS las raices (escenas/prefabs)
@@ -625,7 +626,8 @@ public:
         out.push_back(W3dResourceData(T("Texture"), tex.empty() ? std::string(T("(none)")) : tex));
         if (m->normalTexture) out.push_back(W3dResourceData(T("Normal map"), BaseFromPath(m->normalTexture->path)));
         if (m->textureB) out.push_back(W3dResourceData(T("Texture B"), BaseFromPath(m->textureB->path)));
-        { static const char* const kN[W3D_MAPS] = { "", "", "Emission Map", "Roughness Map", "Metallic Map", "Alpha Map" };
+        { static const char* const kN[W3D_MAPS] = { "", "", "Emission Map", "Roughness Map", "Metallic Map", "Alpha Map",
+                                                           "Transmission Map", "IOR Map" };
           for (int k = W3D_MAP_EMISSION; k < W3D_MAPS; k++)
               if (m->mapTex[k]) out.push_back(W3dResourceData(T(kN[k]), BaseFromPath(m->mapTex[k]->path))); }
         if (!m->layers.empty()) out.push_back(W3dResourceData(T("Texture layers"), IntegerText((long)m->layers.size())));
@@ -871,6 +873,14 @@ static void UsersTextures(std::map<std::string, TexUse>& use, bool withObjects) 
             // la SONDA DE REFLEJO: su imagen 360 horneada (tambien la de una de tiempo real que se horneo antes: el .w3d
             // la sigue nombrando). Sin esto Purge Orphans se la llevaba y el guardado se cancelaba por la entrada que falta
             case ObjectType::reflectionProbe: r = ((ReflectionProbe*)o)->texture; break;
+            // la REFERENCIA (un Vacio con imagen): sin esto la biblioteca la veia sin usuarios y "Purgar huerfanos" (o
+            // borrarla) se llevaba la imagen de debajo del Vacio: al guardar quedaba sin imagen
+            case ObjectType::empty: {
+                const Empty* e = (const Empty*)o;
+                const Texture* t = (e->shape == EmptyImage) ? e->ImageAlive() : NULL;
+                if (t) r = t->path;
+                break;
+            }
             case ObjectType::text2d: {
                 r = ((Text2D*)o)->fontBitmap;   // el png del atlas de glifos (o su .json)
                 // y el HERMANO del par (el .json del png, o el png del .json)

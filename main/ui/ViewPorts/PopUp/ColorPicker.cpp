@@ -10,6 +10,11 @@
 #include "Undo.h" // Ctrl+Z: captura el cambio de color al cerrar
 #include "input/W3dClipboard.h"   // pestania Hex: Copiar / Pegar
 #include "W3dNotice.h"            // Notificar (el portapapeles no tiene un color)
+#include "ui/ViewPorts/Eyedropper.h"   // el boton del cuentagotas
+#include "WhiskUI/draw/icons.h"
+#include "render/RenderOptions.h"     // g_redraw
+#include "ui/ViewPorts/PaintBar.h"     // el portapapeles de colores (el mismo de la barra de pintura)
+#include "WhiskUI/widgets/PopupMenu.h" // el menu del derecho sobre la vista previa
 #include <cstdio>
 #include <cmath>
 
@@ -133,6 +138,9 @@ ColorPicker::ColorPicker() : PopUpBase(T("Color")) {
     btnPaste = new Button(T("Paste"));
     btnCopy->adapt = false; btnPaste->adapt = false;
     btnCopy->centered = true; btnPaste->centered = true;
+    btnEyedrop = new Button("", IconType::eyedropper);
+    btnEyedrop->adapt = false; btnEyedrop->centered = true;
+    btnEyedrop->help = "Eyedropper: pick a color from the screen";
     hexBtnY = 0;
     btnOk->adapt = false;
     btnCancel->adapt = false;
@@ -161,6 +169,7 @@ ColorPicker::~ColorPicker() {
     delete btnCancel;
     delete btnUnit;
     delete btnCopy;
+    delete btnEyedrop;
     delete btnPaste;
     delete tabs[0];
     delete tabs[1];
@@ -228,6 +237,57 @@ void ColorPicker::PalApplyRow(int k) {
     Reflow();
 }
 
+// el cuentagotas trajo un color: el selector abierto lo muestra (sus valores HSV y las filas). Es un color PROPIO: si
+// el campo apuntaba a un color de la paleta, deja de hacerlo
+void ColorPickerEyedropDone() {
+    if (colorPicker && colorPicker->target) { colorPicker->FromRGB(); if (colorPicker->palRef) *colorPicker->palRef = -1; }
+    g_redraw = true;
+}
+
+// ---- EL MENU DEL DERECHO sobre la vista previa: Copiar / Pegar (el portapapeles de colores de la barra de pintura) ----
+static PopupMenu* gCPMenu = NULL;
+static bool gCPMenuOriginal = false;   // se abrio sobre la mitad de arriba (el color original): solo Copiar
+enum { CP_Copy = 1, CP_Paste };
+static void CPMenuAction(int id) {
+    ColorPicker* cp = colorPicker;
+    if (!cp || !cp->target) return;
+    if (id == CP_Copy) {
+        const float* c = gCPMenuOriginal ? cp->original : cp->target;
+        PaintColorClipSet(c);
+        char b[16]; sprintf(b, "#%02X%02X%02X", (int)(c[0]*255.0f+0.5f), (int)(c[1]*255.0f+0.5f), (int)(c[2]*255.0f+0.5f));
+        Notify(std::string(T("Copied")) + " " + b, false);
+    } else if (id == CP_Paste) {
+        float c[4];
+        if (!PaintColorClipGet(c)) { Notify(T("The clipboard has no color"), true); return; }
+        for (int k = 0; k < 4; k++) cp->target[k] = c[k];
+        cp->FromRGB();
+        if (cp->palRef) *cp->palRef = -1;   // (un color propio)
+        if (g_activeTextField == &cp->hexField) cp->HexEdit();   // (la caja Hex muestra lo pegado)
+    }
+    g_redraw = true;
+}
+static bool CPMenuOpen() { return gCPMenu && OpenMenu == gCPMenu && gCPMenu->open; }
+void ColorPicker::PreviewPoint(bool originalHalf, int& mx, int& my) {
+    const int prevH = circSide - btnEyedrop->height - gapGS;
+    mx = x + prevX + prevW / 2;
+    my = y + circY + (originalHalf ? prevH / 4 : (prevH * 3) / 4);
+}
+bool ColorPicker::RightClick(int mx, int my) {
+    if (!target || !Contains(mx, my)) return false;
+    const int lx = mx - x, ly = my - y;
+    const int prevH = circSide - btnEyedrop->height - gapGS;
+    if (lx < prevX || lx >= prevX + prevW || ly < circY || ly >= circY + prevH) return false;
+    gCPMenuOriginal = ly < circY + prevH / 2;
+    if (!gCPMenu) gCPMenu = new PopupMenu();
+    gCPMenu->Clear(); gCPMenu->action = CPMenuAction;
+    gCPMenu->Add(T("Copy"), CP_Copy, (int)IconType::copy);
+    if (!gCPMenuOriginal) gCPMenu->Add(T("Paste"), CP_Paste, (int)IconType::paste);
+    gCPMenu->Resize();
+    gCPMenu->Open(mx, my, MenuScreenW, MenuScreenH);
+    OpenMenu = gCPMenu;
+    g_redraw = true;
+    return true;
+}
 void ColorPicker::FromRGB() {
     if (!target) return;
     RGBaHSV(target[0], target[1], target[2], &h, &s, &v);
@@ -336,6 +396,7 @@ void ColorPicker::Reflow() {
 void ColorPicker::Close() {
     if (target) UndoCaptureColor(target, original);
     if (g_activeTextField == &hexField) g_activeTextField = NULL;   // (la caja del hex no sobrevive al popup)
+    if (CPMenuOpen()) { gCPMenu->Close(); OpenMenu = NULL; }          // (ni el menu Copiar / Pegar)
     editCircle = false; editValue = false; // por si quedo editando
     // SOLTAR lo que apunta adentro del elemento: 'target' (el float[4] del color), 'palRef' (su
     // campo indice) y 'palObj' (el elemento). Nada de eso puede sobrevivir al cierre: el objeto
@@ -489,20 +550,36 @@ void ColorPicker::Render() {
     // foco de teclado en la BARRA DE VALOR (verde)
     if (row == -2) FrameFocus(rect, barX, circY, barW, circSide, editValue ? 2 * GlobalScale : GlobalScale);
 
-    // vista previa: original arriba | color elegido abajo, con BORDE
+    // vista previa: original arriba | color elegido abajo, con BORDE. Debajo, el boton del CUENTAGOTAS
+    btnEyedrop->Resize(prevW);
+    const int eyeH = btnEyedrop->height;
+    const int prevH = circSide - eyeH - gapGS;
     {
         w3dEngine::Color4f(background[0], background[1], background[2], 1.0f);
         rect->SetSize((GLshort)(prevX - GlobalScale), (GLshort)(circY - GlobalScale),
-                      (GLshort)(prevW + 2 * GlobalScale), (GLshort)(circSide + 2 * GlobalScale));
+                      (GLshort)(prevW + 2 * GlobalScale), (GLshort)(prevH + 2 * GlobalScale));
         rect->RenderObject(false);
         w3dEngine::Color4f(original[0], original[1], original[2], 1.0f);
         rect->SetSize((GLshort)prevX, (GLshort)circY,
-                      (GLshort)prevW, (GLshort)(circSide / 2));
+                      (GLshort)prevW, (GLshort)(prevH / 2));
         rect->RenderObject(false);
         w3dEngine::Color4f(target[0], target[1], target[2], 1.0f);
-        rect->SetSize((GLshort)prevX, (GLshort)(circY + circSide / 2),
-                      (GLshort)prevW, (GLshort)(circSide / 2));
+        rect->SetSize((GLshort)prevX, (GLshort)(circY + prevH / 2),
+                      (GLshort)prevW, (GLshort)(prevH - prevH / 2));
         rect->RenderObject(false);
+    }
+    {   // (verde mientras espera el click)
+        static float eyeGreen[3]; const float* acc = ColorList[static_cast<int>(ColorID::accent)];
+        for (int i = 0; i < 3; i++) eyeGreen[i] = acc[i] * 0.4f;
+        btnEyedrop->tint = EyedropPickerArmed() ? eyeGreen : NULL;
+        btnEyedrop->textColor = EyedropPickerArmed() ? acc : NULL;
+        w3dEngine::PushMatrix(); w3dEngine::Translatef((GLfloat)prevX, (GLfloat)(circY + circSide - eyeH), 0);
+        // (con la TEXTURA prendida: la vista previa de arriba se dibuja sin ella y el icono salia como un cuadrado gris)
+        w3dEngine::Enable(w3dEngine::Texture2D);
+        btnEyedrop->Render();
+        w3dEngine::PopMatrix();
+        btnEyedrop->sx = x + prevX; btnEyedrop->sy = y + circY + circSide - eyeH;
+        w3dEngine::Disable(w3dEngine::Texture2D);
     }
 
     w3dEngine::Enable(w3dEngine::Texture2D);
@@ -885,7 +962,15 @@ void ColorPicker::FitRow(int delta) {
     }
 }
 
+void ColorPickerEyedropDone();
 bool ColorPicker::Click(int mx, int my) {
+    // el menu del derecho (Copiar / Pegar) abierto: el click es suyo (adentro elige, afuera lo cierra)
+    if (CPMenuOpen()) {
+        const int id = gCPMenu->Click(mx, my);
+        if (id >= 0) gCPMenu->Run(id);
+        if (!gCPMenu->open) OpenMenu = NULL;
+        return true;
+    }
     if (drag != 0) {
         // otro click CONFIRMA el arrastre (Symbian: click para empezar,
         // click para terminar; el cursor vuelve de violeta a normal)
@@ -933,6 +1018,13 @@ bool ColorPicker::Click(int mx, int my) {
         return true;
     }
 
+    // el CUENTAGOTAS: el proximo click (en cualquier lado) toma el color de lo que se ve
+    if (btnEyedrop->Contains(mx, my)) {
+        if (EyedropPickerArmed()) EyedropCancel();
+        else if (target) EyedropArmPicker(target, ColorPickerEyedropDone);
+        g_redraw = true;
+        return true;
+    }
     // Hex: Copiar (#RRGGBB, +AA si no es opaco) / Pegar (cualquier hex del portapapeles)
     if (tab == 2 && btnCopy->Contains(mx, my)) {
         if (target) {
@@ -1012,6 +1104,7 @@ bool ColorPicker::Click(int mx, int my) {
 }
 
 bool ColorPicker::Motion(int mx, int my) {
+    if (CPMenuOpen()) { gCPMenu->MouseMove(mx, my); if (!gCPMenu->open) OpenMenu = NULL; return true; }   // (el menu del derecho)
     if (drag != 0) {
         moved = true; // el up de PC ya puede soltar
         int margin = borderGS;
@@ -1127,6 +1220,16 @@ int ColorPicker::StepHold(int dir) {
 }
 
 bool ColorPicker::Key(int key) {
+    // el menu del derecho (Copiar / Pegar) abierto: las flechas lo recorren, OK elige, Esc lo cierra
+    if (CPMenuOpen()) {
+        if (key == LayoutKey::Up) gCPMenu->button_up();
+        else if (key == LayoutKey::Down) gCPMenu->button_down();
+        else if (key == LayoutKey::Enter || key == LayoutKey::Accept) { const int id = gCPMenu->Enter(); gCPMenu->Close(); if (id >= 0) gCPMenu->Run(id); }
+        else if (key == LayoutKey::Cancel) gCPMenu->Close();
+        if (!gCPMenu->open) OpenMenu = NULL;
+        g_redraw = true;
+        return true;
+    }
     int rows = Rows();
     bool hasSwitch = (tab == 0);                     // el boton "Switch 0-255/0-100%" SOLO existe en RGB
     int rowSwitch  = hasSwitch ? rows : -100;        // (inalcanzable si no hay switch)

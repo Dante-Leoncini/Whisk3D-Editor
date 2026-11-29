@@ -94,6 +94,7 @@ enum ToolbarRole3D {
     // las OPCIONES de la operacion en curso (insertar caras / bevel), junto al tilde y la cruz: las mismas teclas de la PC
     TBR_InsetIndividual = 124, TBR_InsetBoundary, TBR_InsetOutset, TBR_InsetDepth,   // I / B / O / el dedo = profundidad
     TBR_BevelSegLess, TBR_BevelSegMore, TBR_BevelVertices,                           // segmentos - / + y V
+    TBR_KnifeNext = 135, // el CUCHILLO con el dedo: fija el punto candidato y prepara el siguiente
     TBR_Hist = 110 // .. TBR_Hist+7
 };
 // (BarRoleBtn / BarRoleIdx se declaran en ViewPorts.h: los usan todas las barras, no solo la del 3D)

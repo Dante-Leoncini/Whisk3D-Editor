@@ -980,7 +980,8 @@ class MaterialModUndo : public UndoCmd {
     // b[10], o sea FUERA del arreglo, pisando el miembro de al lado (rmode), y Differs() comparaba
     // el bool basura de cb[10] (daba "cambio" un material que no cambio). GCC lo cantaba con
     // -Waggressive-loop-optimizations. Si se agrega un flag: sumarlo en Leer/Escribir y aca.
-    static const int NFLAGS = 12;   // [10] = lineas (aristas por material), [11] = perPixel (sombreado por pixel)
+    static const int NFLAGS = 14;   // [10] = lineas (aristas por material), [11] = perPixel (sombreado por pixel),
+                                    // [12] = lightIndirect (luz indirecta), [13] = ssr (reflejos en pantalla)
     Material* mat;
     bool b[NFLAGS]; int rmode; float shin; // rmode = reflectMode (era el bool chromeEquirect, ahora int de 3 modos)
     float glinea;                          // thicknessLine (px): viaja con el flag lineas
@@ -988,15 +989,17 @@ class MaterialModUndo : public UndoCmd {
     float mezb;                            // mixB (mezcla de texturas, 0 = solo la base): fila "Texture mix"
     // LOS MAPAS: numero / textura y la capa UV de cada uno, sus numeros (rugosidad, metalico, alfa) y el IOR
     // (+ la fuerza de la emision: su fila de la tarjeta)
-    struct Maps { bool ct[W3D_MAPS]; int uv[W3D_MAPS]; float rug, met, alpha, ior; float emK;
+    // (+ la fuerza de la emision: su fila de la tarjeta, y la transmision, que ahora es un mapa como el IOR)
+    struct Maps { bool ct[W3D_MAPS]; int uv[W3D_MAPS]; float rug, met, alpha, ior, trans; float emK;
         void Read(const Material* m) { for (int k = 0; k < W3D_MAPS; k++) { ct[k] = m->mapWithTexture[k]; uv[k] = m->uvMap[k]; }
                                        rug = m->rtRoughness; met = m->rtMetallic; alpha = m->diffuse[3]; ior = m->ior;
-                                       emK = m->emissionStrength; }
+                                       trans = m->transmission; emK = m->emissionStrength; }
         void Write(Material* m) const { for (int k = 0; k < W3D_MAPS; k++) { m->mapWithTexture[k] = ct[k]; m->uvMap[k] = uv[k]; }
                                            m->rtRoughness = rug; m->rtMetallic = met; m->diffuse[3] = alpha; m->ior = ior;
-                                           m->emissionStrength = emK; }
+                                           m->transmission = trans; m->emissionStrength = emK; }
         bool Equal(const Maps& o) const { for (int k = 0; k < W3D_MAPS; k++) if (ct[k] != o.ct[k] || uv[k] != o.uv[k]) return false;
-                                           return rug == o.rug && met == o.met && alpha == o.alpha && ior == o.ior && emK == o.emK; } };
+                                           return rug == o.rug && met == o.met && alpha == o.alpha && ior == o.ior && trans == o.trans &&
+                                                  emK == o.emK; } };
     Maps maps;
     // LAS CAPAS DE TEXTURA (borrar, agregar, subir/bajar, la mezcla, la UV, el factor, prendida, la luz horneada): una copia
     // de la lista con su PROPIA referencia de cada textura (asi no se libera mientras el paso exista). Aplicar
@@ -1013,12 +1016,14 @@ class MaterialModUndo : public UndoCmd {
         bo[0]=s->textureOn; bo[1]=s->filtered; bo[2]=s->transparent; bo[3]=s->vertexColor;
         bo[4]=s->lighting; bo[5]=s->repeat; bo[6]=s->uv8bit; bo[7]=s->culling;
         bo[8]=s->depth_test; bo[9]=s->chrome; bo[10]=s->lines; bo[11]=s->perPixel;
+        bo[12]=s->lightIndirect; bo[13]=s->ssr;
         rm=s->reflectMode; sh=s->shininess; gl=s->thicknessLine; ac=s->alphaTest; mb=s->mixB;
     }
     static void Write(Material* s, const bool* bo, int rm, float sh, float gl, float ac, float mb) {
         s->textureOn=bo[0]; s->filtered=bo[1]; s->transparent=bo[2]; s->vertexColor=bo[3];
         s->lighting=bo[4]; s->repeat=bo[5]; s->uv8bit=bo[6]; s->culling=bo[7];
         s->depth_test=bo[8]; s->chrome=bo[9]; s->lines=bo[10]; s->perPixel=bo[11];
+        s->lightIndirect=bo[12]; s->ssr=bo[13];
         s->reflectMode=rm; s->shininess=sh; s->thicknessLine=gl; s->alphaTest=ac; s->mixB=mb;
     }
 public:

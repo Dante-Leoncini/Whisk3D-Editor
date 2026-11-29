@@ -1,0 +1,68 @@
+# ===========================================================================
+#  PINTAR LA TEXTURA EN EL ESPEJO (pedido del duenio, 2026-11-29): con modificadores (el Mirror) la pintura de textura va
+#  sobre la malla GENERADA, la que se ve. Las caras reflejadas comparten el UV con las de la malla: pintar del lado del
+#  espejo escribe esos texels. Y "solo lo seleccionado" (el boton del rectangulo punteado) tambien vale ahi: el reflejo de
+#  una cara elegida se pinta, el de una no elegida no
+#   1) el cubo corrido a +X y la vista mirando al lugar del reflejo (-X): sin el Mirror ahi no hay nada que pintar
+#   2) con el Mirror, el pincel pinta el reflejo (y el color va a la textura compartida)
+#   3) "solo lo seleccionado": con otra cara elegida el reflejo no se pinta; con la suya, si
+#  Correr DESDE ESTA CARPETA:
+#    ../../platform/linux/build/whisk3d --script prueba_pintura_espejo.w3s
+# ===========================================================================
+selobj Cubo
+delete
+add cube
+selobj Cubo
+newtex lienzo 64 64 blank
+mode edit
+select all
+move 2
+smartuv
+mode object
+texassign
+vporbit -2 0 0 7
+mode texture
+brush whisk3d/basic
+brushcolor 0 0 1 1 1
+brushradius 40
+
+# --- 1) sin el Mirror: en -X no hay superficie
+fail texpaint3d 0 0
+texcount 0 0 255 60 0 0
+
+# --- 2) con el Mirror: se pinta el reflejo
+mode object
+modadd mirror
+mode texture
+texpaint3d 0 0
+texcount 0 0 255 120 5
+uishot /tmp/w3d_prueba_pintura_espejo.png
+# el CUENTAGOTAS sobre el reflejo pintado: el azul de la TEXTURA (no el de la pantalla, que lleva la luz de la vista)
+brushcolor 1 1 0 1 1
+eyedrop3d 0 0 0 0 255 24
+brushcolor 0 0 1 1 1
+
+# --- 3) "solo lo seleccionado" en el espejo: el pincel (en el centro) cae en el reflejo de la cara 0. Con OTRA cara
+#     elegida no se pinta nada; con la 0, si. El velo oscurece las otras 5, de los dos lados (20 triangulos)
+mode object
+newtex lienzo2 64 64 blank
+texassign
+mode edit
+select none
+select face 1
+mode texture
+brushset solosel 1
+texpaint3d 0 0
+texcount 0 0 255 120 0 0
+mode object
+newtex lienzo3 64 64 blank
+texassign
+mode edit
+select none
+select face 0
+mode texture
+uishot /tmp/w3d_prueba_pintura_espejo_velo.png
+texpaint3d 0 0
+texcount 0 0 255 120 5
+brushset solosel 0
+mode object

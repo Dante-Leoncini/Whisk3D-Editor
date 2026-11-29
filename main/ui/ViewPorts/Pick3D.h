@@ -55,6 +55,8 @@ void KnifeClickLeft(int mx, int my);
 void KnifeBack();          // Backspace: saca el ultimo punto
 void KnifeToggleThrough(); // Z: corta tambien lo que no se ve
 void KnifeConfirm();       // Enter / Espacio
+bool KnifeAddHover();      // "Siguiente punto" (tactil): fija el punto candidato que se esta viendo
+void KnifeAccept(bool addCandidate);   // el tilde de la barra: (con el dedo, el candidato entra) y corta
 void KnifeCancel();        // Esc / click derecho
 void KnifeRenderPreview(); // (el viewport 3D, en 3D)
 void KnifeRenderOverlay(class Viewport3D* vp);   // (el viewport 3D, en 2D: el enganche bajo el mouse)

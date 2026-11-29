@@ -1,0 +1,51 @@
+# ===========================================================================
+#  PINTAR SOLO LO SELECCIONADO en la pintura de TEXTURA (pedido del duenio, 2026-11-28): el boton del rectangulo
+#  punteado (el mismo de la pintura de pesos) hace que el pincel escriba SOLO los texels de las caras elegidas en Modo
+#  Edicion; el resto se oscurece (el velo). En el editor UV y en el 3D
+#   1) en el editor UV, con un pincel enorme y el boton prendido: solo se pinta la isla de la cara elegida
+#   2) con el boton apagado el mismo trazo pinta casi toda la textura
+#   3) en el 3D: igual, solo la cara elegida
+#  Correr DESDE ESTA CARPETA:
+#    ../../platform/linux/build/whisk3d --script prueba_pintura_solo_seleccion.w3s
+# ===========================================================================
+add cube
+selobj Cubo.001
+newtex lienzo 64 64 blank
+mode edit
+select all
+smartuv
+select none
+select face 0
+mode object
+texassign
+vpkind 5 3
+uvedit
+brushradius 600
+brushcolor 0 0 1 1 1
+
+# --- 1) el editor UV con el boton prendido: solo la isla de la cara 0 (de las 6 de un cubo: menos de un cuarto)
+brushset solosel 1
+uishot /tmp/w3d_prueba_solo_sel_uv.png
+uvtexclick 0.5 0.5
+texcount 0 0 255 60 20 1024
+
+# --- 2) apagado: casi toda la textura
+newtex lienzo2 64 64 blank
+texassign
+brushset solosel 0
+uvtexclick 0.5 0.5
+texcount 0 0 255 60 3000
+
+# --- 3) en el 3D, con el boton prendido: solo la cara 0
+newtex lienzo3 64 64 blank
+texassign
+mode texture
+brush whisk3d/basic
+brushcolor 0 0 1 1 1
+brushradius 600
+brushset solosel 1
+uishot /tmp/w3d_prueba_solo_sel_3d.png
+texpaint3d 0 0
+texcount 0 0 255 60 0 1024
+brushset solosel 0
+mode object

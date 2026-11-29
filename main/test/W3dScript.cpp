@@ -1,3 +1,4 @@
+#include "edit/Stencil.h"   // el STENCIL de la pintura (comando stencil)
 #include "io/W3dMp4.h"   // mp4armar: el contenedor MP4
 #include "io/W3dAac.h"   // aaccodificar: el codificador AAC propio
 #include "io/W3dH264.h"   // h264prueba: el codificador H.264 propio
@@ -117,6 +118,9 @@ bool UpdateFlipbooks(float dtSeg); // Flipbook.cpp: flipbooks unificados (Image2
 #include "objects/Gamepad.h"   // deltarget: el quinto de la familia Target (ObjectScript)
 #include "w3dlog.h"            // consciclo: el ring del log (el aviso de ciclo tiene que ser UNO, no por frame)
 #include "W3dPalettes.h"       // paltest: los invariantes de las paletas del proyecto
+#include "edit/BrushEngine.h"   // brush / pen / pixelsize / texelview: el motor de pinceles
+#include "ui/ViewPorts/PaintBar.h"   // paintbar: la barra de pintura (historial / paletas)
+#include "edit/TexBleed.h"           // texbleedcheck: el sangrado afuera de las islas UV
 #include "config/W3dProfile.h" // bench: g_prof.scene (desglose del traversal) + W3dNowMs
 #include "WhiskUI/objects/Text2D.h"    // paltest: elementos con campos pal*
 #include "WhiskUI/objects/Rect2D.h"
@@ -3564,13 +3568,19 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
     //  MATERIALES ANIMADOS ("se tendria que poder animar los materiales"): las pistas de material de la animacion de
     //  escena activa (animation/Animation.h: AnimationMaterial, canales AnimMat*) y la fuerza de la emision
     //  (objects/Materials.h). Los canales van por nombre: color alpha emission strength specular roughness metallic
-    //  transmission layer; la componente es 0/1/2 = R/G/B, y en 'layer' el indice de la capa de textura. Todo sobre el material ACTIVO (el que muestra la tarjeta Material).
+    //  transmission layer ior alphatest linewidth flag; la componente es 0/1/2 = R/G/B, en 'layer' el indice de la capa de
+    //  textura y en 'flag' el tilde (AnimMatFlag*). Todo sobre el material ACTIVO (el que muestra la tarjeta Material).
     // ======================================================================================================
     struct MatAnimH {
         static int Chan(const std::string& n) {
-            static const char* const kNames[9] = { "color", "alpha", "emission", "strength", "specular", "roughness",
-                                                   "metallic", "transmission", "layer" };
-            for (int i = 0; i < 9; i++) if (n == kNames[i]) return AnimMatColor + i;   // (el orden del enum)
+            // (flag: la componente es el tilde, AnimMatFlag*: 0 luz, 1 indirecta, 2 color de vertice, 3 filtrado, 4 repetir,
+            //  5 reflejo, 6 lineas, 7 culling, 8 reflejos en pantalla)
+            static const char* const kNames[13] = { "color", "alpha", "emission", "strength", "specular", "roughness",
+                                                    "metallic", "transmission", "layer", "ior", "alphatest", "linewidth", "flag" };
+            static const int kChan[13] = { AnimMatColor, AnimMatAlpha, AnimMatEmission, AnimMatEmitStrength, AnimMatSpecular,
+                                           AnimMatRoughness, AnimMatMetallic, AnimMatTransmission, AnimMatLayerForce,
+                                           AnimMatIOR, AnimMatAlphaTest, AnimMatLineWidth, AnimMatFlag };
+            for (int i = 0; i < 13; i++) if (n == kNames[i]) return kChan[i];
             return -1;
         }
         static int Interp(const std::string& n) {
@@ -10330,14 +10340,16 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
         if (type < 0) { err = "tipo de modificador desconocido: '" + t + "'"; return false; }
         UndoModAdd(m, type); m->GenerateMeshModified(); return true; // la MISMA puerta que el boton Add (deja paso de undo)
     }
-    // ---- modsubsurf n : los niveles (viewport y render) del Subdivision activo ----
+    // ---- modsubsurf n [simple] [render r] : los niveles (viewport y render; 'render r' = otro para el render) del
+    //      Subdivision activo ----
     if (cmd == "modsubsurf") {
         Mesh* m = ScriptActiveMesh(); if (!m) { err = "no hay malla activa"; return false; }
         if (m->activeModifier < 0 || m->activeModifier >= (int)m->modifiers.size()) { err = "sin modificador activo"; return false; }
         float n = 1; ss >> n;
-        std::string type; ss >> type;   // "simple" = subdivide sin redondear (una grilla plana)
+        float rn = n; std::string type, k;   // "simple" = subdivide sin redondear (una grilla plana)
+        while (ss >> k) { if (k == "render") ss >> rn; else type = k; }
         m->modifiers[(size_t)m->activeModifier]->subLevel = n;
-        m->modifiers[(size_t)m->activeModifier]->subRenderLevel = n;
+        m->modifiers[(size_t)m->activeModifier]->subRenderLevel = rn;
         if (!type.empty()) m->modifiers[(size_t)m->activeModifier]->subSimple = (type == "simple");
         m->GenerateMeshModified();
         return true;
@@ -10492,13 +10504,21 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
         }
         return true;
     }
-    // ---- modtarget <n> : setea el target del Mirror activo = hijo n de la escena ----
+    // ---- modtarget <n|nombre> : setea el target del modificador activo = hijo n de la escena, o el objeto con ese nombre ----
     if (cmd == "modtarget") {
         Mesh* m = ScriptActiveMesh(); if(!m){err="no hay malla activa";return false;}
         if (m->activeModifier<0||m->activeModifier>=(int)m->modifiers.size()){err="sin modificador activo";return false;}
-        int n=-1; ss>>n;
-        if (!SceneCollection||n<0||n>=(int)SceneCollection->Childrens.size()){err="target fuera de rango";return false;}
-        m->modifiers[m->activeModifier]->target = SceneCollection->Childrens[n];
+        std::string w; ss>>w;
+        Object* t = NULL;
+        if (!w.empty() && (isdigit((unsigned char)w[0]) || w[0]=='-')) {
+            const int n = atoi(w.c_str());
+            if (!SceneCollection||n<0||n>=(int)SceneCollection->Childrens.size()){err="target fuera de rango";return false;}
+            t = SceneCollection->Childrens[n];
+        } else {
+            t = SceneCollection ? FindObjectByName(SceneCollection, w) : NULL;
+            if (!t) { err = "modtarget: no hay un objeto '" + w + "'"; return false; }
+        }
+        m->modifiers[m->activeModifier]->target = t;
         m->GenerateMeshModified(); return true;
     }
     // ---- genbbox : bbox LOCAL de la malla GENERADA (para verificar la reflexion del mirror) ----
@@ -36478,9 +36498,90 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
     // ---- brushradius px : radio del pincel en pixeles de pantalla ----
     // ---- wait ms : pausa real (animaciones por tiempo: el desvanecido de la vista previa del radio) ----
     if (cmd == "wait") { int ms = 0; ss >> ms; if (ms > 0) SDL_Delay((Uint32)ms); return true; }
-    if (cmd == "brushradius") { float r = 40; ss >> r; BrushGet().radiusPx = r; return true; }
+    // ---- texcount <r> <g> <b> <tol> <min> [max] : ASSERT de cuantos texels de ese color (0..255, +- tol) tiene la textura
+    //      que se esta pintando (la del editor UV / la del 3D) ----
+    if (cmd == "texcount") {
+        int r = 0, g = 0, b = 0, tol = 8, mn = 0, mx = -1; ss >> r >> g >> b >> tol >> mn; if (!(ss >> mx)) mx = -1;
+        Mesh* m = ScriptActiveMesh(); Texture* t = UVShownTexture(m);
+        extern Texture* WP3DPaintedTexture(); if (!t) t = WP3DPaintedTexture();
+        TextureEditable* te = t ? TexEditGet(t) : NULL;
+        if (!te) { err = "texcount: no hay textura"; return false; }
+        int n = 0;
+        for (int i = 0; i < te->w * te->h; i++) {
+            const unsigned char* p = &te->rgba[(size_t)i * 4];
+            if (abs(p[0] - r) <= tol && abs(p[1] - g) <= tol && abs(p[2] - b) <= tol) n++;
+        }
+        printf("      [texcount] %d texels de %d %d %d (min %d%s)\n", n, r, g, b, mn, mx >= 0 ? ", con tope" : "");
+        if (n < mn || (mx >= 0 && n > mx)) { err = "texcount: no es la cantidad esperada"; return false; }
+        return true;
+    }
+    // ---- stencil <sub> : EL STENCIL de la pintura (edit/Stencil.h)
+    //      stencil set <ruta|none>            la imagen (una textura; none = sacarlo)
+    //      stencil xf <cx> <cy> <alto> [giro] su lugar en el marco (0..1), su alto (fraccion del marco) y el giro (grados)
+    //      stencil mix <n>                    la mezcla (0 mezclar, 1 multiplicar, 2 oscurecer, 3 aclarar, 4 pantalla,
+    //                                         5 sumar, 6 restar, 7 superponer)
+    //      stencil edit <0|1>                 el tilde de moverlo
+    //      stencil is <on|off>                ASSERT: hay stencil (con sus pixeles) o no
+    //      stencil xfis <cx> <cy> <alto> [tol] ASSERT de su lugar ----
+    if (cmd == "stencil") {
+        std::string sub; ss >> sub;
+        if (sub == "set") {
+            std::string path; ss >> path;
+            if (path == "none") { StencilSet(NULL); return true; }
+            Texture* t = TextureTake(path);
+            if (!t) { err = "stencil: no pude cargar '" + path + "'"; return false; }
+            StencilSet(t); TextureRelease(t);
+            printf("      [stencil] %s (%dx%d)\n", path.c_str(), t->width, t->height);
+            return true;
+        }
+        if (sub == "xf") {
+            StencilXform& x = StencilTransform(); float r = 0; ss >> x.cx >> x.cy >> x.height >> r; x.rot = r * 3.14159265f / 180.0f;
+            g_redraw = true; return true;
+        }
+        if (sub == "mix") { int n = 0; ss >> n; StencilMixMode() = n; return true; }
+        if (sub == "edit") { int n = 0; ss >> n; StencilEditing() = (n != 0); g_redraw = true; return true; }
+        if (sub == "is") {
+            std::string w; ss >> w; const bool on = StencilOn();
+            printf("      [stencil] %s\n", on ? "on" : "off");
+            if (on != (w == "on")) { err = "stencil: no es " + w; return false; }
+            return true;
+        }
+        if (sub == "xfis") {
+            float cx = 0, cy = 0, h = 0, tol = 0.01f; ss >> cx >> cy >> h; if (!(ss >> tol)) tol = 0.01f;
+            const StencilXform& x = StencilTransform();
+            printf("      [stencil] centro %.3f %.3f alto %.3f giro %.1f\n", x.cx, x.cy, x.height, x.rot * 180.0f / 3.14159265f);
+            if (fabsf(x.cx - cx) > tol || fabsf(x.cy - cy) > tol || fabsf(x.height - h) > tol) { err = "stencil: no esta donde se esperaba"; return false; }
+            return true;
+        }
+        err = "stencil: uso: stencil set|xf|mix|edit|is|xfis"; return false;
+    }
+    // ---- brushradius <px> : el radio del pincel. 'brushradius is <px> [more|less|tol]' : ASSERT (mas grande / mas chico / igual) ----
+    if (cmd == "brushradius") {
+        std::string first; ss >> first;
+        if (first == "is") {
+            float e = 0; std::string how; ss >> e >> how;
+            const float r = BrushGet().radiusPx;
+            printf("      [brushradius] %.1f px (esperado %s %.1f)\n", r, how.empty() ? "=" : how.c_str(), e);
+            const bool ok = how == "more" ? r > e + 0.5f : how == "less" ? r < e - 0.5f : fabsf(r - e) <= (how.empty() ? 0.5f : (float)atof(how.c_str()));
+            if (!ok) { err = "brushradius: el radio no es el esperado"; return false; }
+            return true;
+        }
+        BrushGet().radiusPx = first.empty() ? 40.0f : (float)atof(first.c_str());
+        return true;
+    }
     // ---- brushcolor r g b [a] [fuerza] : color (0..1) y fuerza del pincel ----
     if (cmd == "brushcolor") {
+        // brushcolor is <r> <g> <b> [tol] : ASSERT del color del pincel (0..255)
+        { std::streampos at = ss.tellg(); std::string w; ss >> w;
+          if (w == "is") {
+              int er = 0, eg = 0, eb = 0, tol = 2; ss >> er >> eg >> eb >> tol;
+              const float* c = BrushGet().color;
+              const int r = (int)(c[0] * 255 + 0.5f), g = (int)(c[1] * 255 + 0.5f), b = (int)(c[2] * 255 + 0.5f);
+              printf("      [brushcolor] el pincel: %d %d %d (se espera %d %d %d +-%d)\n", r, g, b, er, eg, eb, tol);
+              if (abs(r - er) > tol || abs(g - eg) > tol || abs(b - eb) > tol) { err = "brushcolor is: el pincel tiene otro color"; return false; }
+              return true;
+          }
+          ss.clear(); ss.seekg(at); }
         float r = 1, g = 1, b = 1, a = 1, f = -1; ss >> r >> g >> b >> a >> f;
         BrushState& br = BrushGet(); br.color[0] = r; br.color[1] = g; br.color[2] = b; br.color[3] = a; br.palIdx = -1;
         if (f >= 0) br.force = f;
@@ -36518,17 +36619,18 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
     if (cmd == "matmap") {
         Material* mat = ScriptActiveMaterial();
         if (!mat || mat == MaterialDefault) { err = "matmap: no hay material activo (o es el por defecto)"; return false; }
-        std::string m, that; ss >> m;
-        if (m == "ior" || m == "isior") {
-            float n = 0.0f; ss >> n;
+        std::string m, that; ss >> m >> that;
+        // 'ior <n>' / 'isior <n>': el NUMERO del IOR (el IOR tambien es un mapa: 'ior texture <ruta>', 'ior es number'...)
+        { char* end = NULL; const float n = (float)strtod(that.c_str(), &end);
+          const bool num = !that.empty() && end && *end == 0;
+          if ((m == "ior" && num) || m == "isior") {
             if (m == "ior") { mat->ior = n; RTInvalidate(); return true; }
             printf("      [matmapa] ior %.3f\n", mat->ior);
             if (mat->ior < n - 0.001f || mat->ior > n + 0.001f) { err = "matmap: el ior no es el esperado"; return false; }
             return true;
-        }
+          } }
         const int k = W3dMatMapByKey(m);
-        if (k < 0) { err = "matmap: '" + m + "' no es un mapa (base normal emision rugosidad metalico alfa)"; return false; }
-        ss >> that;
+        if (k < 0) { err = "matmap: '" + m + "' no es un mapa (base normal emission roughness metallic alpha transmission ior)"; return false; }
         if (that == "number") {
             if (k < W3D_MAP_EMISSION) { err = "matmap: la base y el normal map son siempre textura"; return false; }
             UndoMaterialModStart(mat); mat->mapWithTexture[k] = false; UndoMaterialModCommit(); RTInvalidate(); return true;
@@ -37937,11 +38039,402 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
         return true;
     }
     // ---- texpaint3d dx dy : un toque del pincel de TEXTURE PAINT en el viewport 3D activo, en (centro + dx, dy) ----
+    // ================= EL MOTOR DE PINCELES, EL PIXEL ART, LAS TEXTURAS INDEXADAS Y LA BARRA DE PINTURA =================
+    // ---- brush <id> : elige el pincel ("whisk3d/basic", "whisk3d/pixel", "classic/pencil"...) ----
+    if (cmd == "brush") {
+        std::string id; ss >> id;
+        const int i = BrushFind(id);
+        if (i < 0) { BrushPresets(); }
+        const int j = BrushFind(id);
+        if (j < 0) { err = "brush: no hay un pincel '" + id + "'"; return false; }
+        BrushSetActive(j);
+        printf("      [brush] %s (%s, tipo %d)\n", BrushActive().id.c_str(), BrushActive().group.c_str(), BrushActive().kind);
+        return true;
+    }
+    // ---- brushlist [min] : cuantos pinceles hay (y por grupo); con min, ERROR si hay menos ----
+    if (cmd == "brushlist") {
+        int mn = 0; ss >> mn;
+        const std::vector<BrushPreset>& ps = BrushPresets();
+        std::string groups; std::string last; int nSmudge = 0;
+        for (size_t i = 0; i < ps.size(); i++) { if (ps[i].group != last) { groups += " " + ps[i].group; last = ps[i].group; } if (ps[i].smudges) nSmudge++; }
+        printf("      [brushlist] %d pinceles (%d con smudge):%s\n", (int)ps.size(), nSmudge, groups.c_str());
+        if ((int)ps.size() < mn) { char b[96]; sprintf(b, "brushlist: %d pinceles < %d", (int)ps.size(), mn); err = b; return false; }
+        return true;
+    }
+    // ---- brushdir <carpeta|-> : otra carpeta de pinceles (las pruebas; "-" = la de siempre, res/brushes) ----
+    if (cmd == "brushdir") { std::string d; ss >> d; BrushReloadPresets(d == "-" ? std::string() : d); printf("      [brushdir] %d pinceles\n", (int)BrushPresets().size()); return true; }
+    // ---- pen <presion|off> [tiltx tilty] [eraser] : el LAPIZ de la tableta (como lo pone XInput2) ----
+    if (cmd == "pen") {
+        std::string a; ss >> a;
+        PenState& p = BrushPen();
+        if (a == "off") { p = PenState(); printf("      [pen] off\n"); return true; }
+        p.active = true; p.pressure = (float)atof(a.c_str()); p.tiltX = 0; p.tiltY = 0; p.eraser = false;
+        std::string t1, t2, t3; ss >> t1 >> t2 >> t3;
+        if (!t1.empty() && t1 != "eraser") { p.tiltX = (float)atof(t1.c_str()); p.tiltY = (float)atof(t2.c_str()); if (t3 == "eraser") p.eraser = true; }
+        else if (t1 == "eraser") p.eraser = true;
+        printf("      [pen] presion %.2f, inclinacion %.2f %.2f%s\n", p.pressure, p.tiltX, p.tiltY, p.eraser ? ", goma" : "");
+        return true;
+    }
+    if (cmd == "brushseed") { unsigned n = 1; ss >> n; BrushSeed(n); return true; }
+    if (cmd == "brushstep") { double dt = -1; ss >> dt; BrushFixedStep(dt); return true; }
+    if (cmd == "pixelsize") { int n = 1; ss >> n; BrushPixelSize() = n; return true; }
+    if (cmd == "texelview") { std::string a; ss >> a; BrushTexelPreview() = (a != "off"); return true; }
+    // (las ordenes del 3D de abajo: el viewport 3D activo, o el primero del layout)
+    struct VP3 { static Viewport3D* Get() {
+        if (viewPortActive && viewPortActive->ViewportKind() == 1) return (Viewport3D*)viewPortActive;
+        struct VK { static ViewportBase* Find(ViewportBase* n) { if (!n) return NULL; if (n->isLeaf()) return n->ViewportKind() == 1 ? n : NULL;
+                        ViewportBase* a = Find(((ViewportColumn*)n)->childA); if (a) return a; return Find(((ViewportColumn*)n)->childB); } };
+        return (Viewport3D*)VK::Find(rootViewport); } };
+    // ---- texpaint3dline dx0 dy0 dx1 dy1 [n] : un TRAZO 3D en linea recta (desde el centro de la vista, en n eventos) ----
+    if (cmd == "texpaint3dline") {
+        int x0 = 0, y0 = 0, x1 = 0, y1 = 0, n = 10; ss >> x0 >> y0 >> x1 >> y1 >> n;
+        Viewport3D* vp = VP3::Get();
+        if (!vp || InteractionMode != TexturePaint) { err = "texpaint3dline: hace falta la vista 3D en Texture Paint"; return false; }
+        rootViewport->Render();
+        extern bool W3dTexPaint3DLine(Viewport3D*, int, int, int, int, int);
+        const int cx = vp->x + vp->width / 2, cy = vp->y + vp->height / 2;
+        const bool change = W3dTexPaint3DLine(vp, cx + x0, cy + y0, cx + x1, cy + y1, n);
+        printf("      [texpaint3dline] (%+d,%+d) -> (%+d,%+d): %s\n", x0, y0, x1, y1, change ? "painted" : "none");
+        if (!change) { err = "texpaint3dline: no pinto nada"; return false; }
+        return true;
+    }
+    // ---- texeloutline3d dx dy [min] : la VISTA DEL TEXEL en el 3D (cuantos poligonos); con min, ERROR si hay menos ----
+    if (cmd == "texeloutline3d") {
+        int dx = 0, dy = 0, mn = -1; ss >> dx >> dy >> mn;
+        Viewport3D* vp = VP3::Get();
+        if (!vp) { err = "texeloutline3d: no hay vista 3D"; return false; }
+        rootViewport->Render();
+        extern int W3dTexelOutline3D(Viewport3D*, int, int, int*);
+        int pts = 0; const int n = W3dTexelOutline3D(vp, vp->x + vp->width / 2 + dx, vp->y + vp->height / 2 + dy, &pts);
+        printf("      [texeloutline3d] %d poligono(s), %d puntos\n", n, pts);
+        if (mn >= 0 && n < mn) { err = "texeloutline3d: menos poligonos de los esperados"; return false; }
+        return true;
+    }
+    // ---- bbtype <celda 0|1> <texto> [corrimiento_px] [esperado] : la FILA DEL PINCEL con EVENTOS REALES (los del mouse
+    //      y del teclado, por InputUserSDL3): click en la celda (0 = radio o tamaño del pixel, 1 = valor) que se corre
+    //      'corrimiento' px entre apretar y soltar (como un lapiz o un dedo), escribir el numero y Enter. Con esperado:
+    //      ERROR si el radio (o el tamaño del pixel, o el valor en %) no quedo en ese numero ----
+    if (cmd == "bbtype") {
+#ifndef W3D_SYMBIAN
+        int idx = 0, jit = 0; float expect = -1; std::string txt; ss >> idx >> txt >> jit >> expect;
+        Viewport3D* vp = VP3::Get();
+        int cx, cy;
+        extern bool BrushBarCellCenter(ViewportBase*, int, int&, int&);
+        if (!vp || !BrushBarCellCenter(vp, idx, cx, cy)) { err = "bbtype: no hay fila del pincel (modo pintura?)"; return false; }
+        extern void InputUserSDL3(SDL_Event&);
+        SDL_Event e;
+        memset(&e, 0, sizeof(e)); e.type = SDL_MOUSEMOTION; e.motion.x = cx; e.motion.y = cy; InputUserSDL3(e);
+        memset(&e, 0, sizeof(e)); e.type = SDL_MOUSEBUTTONDOWN; e.button.button = SDL_BUTTON_LEFT; e.button.state = SDL_PRESSED;
+        e.button.clicks = 1; e.button.x = cx; e.button.y = cy; InputUserSDL3(e);
+        if (jit) { memset(&e, 0, sizeof(e)); e.type = SDL_MOUSEMOTION; e.motion.x = cx + jit; e.motion.y = cy; e.motion.state = SDL_BUTTON_LMASK; InputUserSDL3(e); }
+        memset(&e, 0, sizeof(e)); e.type = SDL_MOUSEBUTTONUP; e.button.button = SDL_BUTTON_LEFT; e.button.state = SDL_RELEASED;
+        e.button.clicks = 1; e.button.x = cx + jit; e.button.y = cy; InputUserSDL3(e);
+        for (size_t i = 0; i < txt.size(); i++) {
+            memset(&e, 0, sizeof(e)); e.type = SDL_TEXTINPUT; e.text.text[0] = txt[i]; e.text.text[1] = 0; InputUserSDL3(e);
+        }
+        memset(&e, 0, sizeof(e)); e.type = SDL_KEYDOWN; e.key.state = SDL_PRESSED; e.key.keysym.sym = SDLK_RETURN; e.key.keysym.scancode = SDL_SCANCODE_RETURN; InputUserSDL3(e);
+        memset(&e, 0, sizeof(e)); e.type = SDL_KEYUP; e.key.state = SDL_RELEASED; e.key.keysym.sym = SDLK_RETURN; e.key.keysym.scancode = SDL_SCANCODE_RETURN; InputUserSDL3(e);
+        const float got = (idx == 1) ? BrushGet().force * 100.0f : (PaintBarPixelSizeOn(vp) ? (float)BrushPixelSize() : BrushGet().radiusPx);
+        printf("      [bbtype] celda %d, corrimiento %d px, '%s' -> %.1f\n", idx, jit, txt.c_str(), got);
+        if (expect >= 0 && fabsf(got - expect) > 0.5f) { char b[96]; sprintf(b, "bbtype: quedo %.1f, se esperaba %.1f", got, expect); err = b; return false; }
+        return true;
+#else
+        err = "bbtype: no en Symbian"; return false;
+#endif
+    }
+    // ---- texeloutlineuv u v [lado_px] : la VISTA DEL TEXEL en el editor UV con el mouse en (u,v); con lado: ERROR si el
+    //      cuadrado no mide eso (px de pantalla, +-1) ----
+    if (cmd == "texeloutlineuv") {
+        float u = 0.5f, v = 0.5f, side = -1; ss >> u >> v >> side;
+        struct VK { static ViewportBase* Find(ViewportBase* n, int k) { if (!n) return NULL; if (n->isLeaf()) return n->ViewportKind() == k ? n : NULL;
+                        ViewportBase* a = Find(((ViewportColumn*)n)->childA, k); if (a) return a; return Find(((ViewportColumn*)n)->childB, k); } };
+        UVEditor* uv = (UVEditor*)VK::Find(rootViewport, 4);
+        if (!uv) { err = "texeloutlineuv: no hay UV editor"; return false; }
+        int mx, my; UVScreenOfUV(uv, u, v, mx, my); uv->lastMx = mx; uv->lastMy = my;
+        extern bool UVTexelOutline(UVEditor*, float*);
+        float q[8];
+        if (!UVTexelOutline(uv, q)) { err = "texeloutlineuv: no hay texel ahi"; return false; }
+        const float w = q[2] - q[0], h = q[7] - q[1];
+        printf("      [texeloutlineuv] cuadrado de %.1f x %.1f px\n", w, h);
+        if (side > 0 && (fabsf(w - side) > 1.0f || fabsf(h - side) > 1.0f)) { err = "texeloutlineuv: el cuadrado no mide lo esperado"; return false; }
+        return true;
+    }
+    // ---- uvscale <factor> : achica (o agranda) los UV de la malla activa alrededor del centro de la imagen (las pruebas
+    //      del sangrado: islas con lugar afuera) ----
+    if (cmd == "uvscale") {
+        float f = 0.5f; ss >> f;
+        Mesh* m = ScriptActiveMesh();
+        if (!m || !m->uv) { err = "uvscale: no hay malla con UVs"; return false; }
+        for (int i = 0; i < m->vertexSize; i++) { m->uv[i*2] = 0.5f + (m->uv[i*2] - 0.5f) * f; m->uv[i*2+1] = 0.5f + (m->uv[i*2+1] - 0.5f) * f; }
+        m->skinGeomVersion++;
+        printf("      [uvscale] %.2f (%d vertices)\n", f, m->vertexSize);
+        return true;
+    }
+    // ---- texbleedcheck [tol] : el SANGRADO de la textura a la vista. Cada texel de AFUERA de las islas pegado a una
+    //      (el primer anillo) tiene que tener el color promedio de los de adentro que toca (+-tol); y alguno tiene que
+    //      ser distinto del fondo (hubo sangrado). Para usar despues de pintar una textura nueva ----
+    if (cmd == "texbleedcheck") {
+        int tol = 3; ss >> tol;
+        Mesh* m = ScriptActiveMesh(); Texture* t = UVShownTexture(m);
+        TextureEditable* te = t ? TexEditGet(t) : NULL;
+        if (!te) { err = "texbleedcheck: no hay textura a la vista"; return false; }
+        TexBleedStrokeStart(te);
+        const unsigned char* cov = TexBleedCoverMask();
+        if (!cov || TexBleedCovered() <= 0) { err = "texbleedcheck: ninguna malla usa la textura"; return false; }
+        int ring = 0, bad = 0, colored = 0, maxd = 0;
+        for (int y = 0; y < te->h; y++) for (int x = 0; x < te->w; x++) {
+            if (cov[(size_t)y * te->w + x]) continue;
+            float sum[3] = { 0, 0, 0 }; int n = 0;
+            for (int dy = -1; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++) {
+                const int xx = x + dx, yy = y + dy;
+                if (!(dx || dy) || xx < 0 || yy < 0 || xx >= te->w || yy >= te->h || !cov[(size_t)yy * te->w + xx]) continue;
+                const unsigned char* p = &te->rgba[((size_t)yy * te->w + xx) * 4];
+                for (int c = 0; c < 3; c++) sum[c] += p[c];
+                n++;
+            }
+            if (!n) continue;
+            ring++;
+            const unsigned char* q = &te->rgba[((size_t)y * te->w + x) * 4];
+            int d = 0;
+            for (int c = 0; c < 3; c++) { const int dc = abs((int)(sum[c] / n + 0.5f) - (int)q[c]); if (dc > d) d = dc; }
+            if (d > maxd) maxd = d;
+            if (d > tol) bad++;
+            if (abs((int)q[0] - 128) > 20 || abs((int)q[1] - 128) > 20 || abs((int)q[2] - 128) > 20) colored++;
+        }
+        printf("      [texbleedcheck] %d texels de borde afuera: %d con color nuevo, %d mal (dif max %d), islas %d texels\n",
+               ring, colored, bad, maxd, TexBleedCovered());
+        if (bad > 0) { err = "texbleedcheck: texels de afuera con otro color que el de la isla (linea en la costura)"; return false; }
+        if (colored == 0) { err = "texbleedcheck: no hubo sangrado"; return false; }
+        return true;
+    }
+    // ---- eyedropuv u v [r g b tol [drag u2 v2]] : el CUENTAGOTAS con Ctrl: apretar Ctrl, click y soltar sobre el editor
+    //      UV en (u,v) (los mismos eventos del mouse); el color de lo que se ve pasa al pincel. Con r g b: ERROR si no es
+    //      ese. Con 'drag u2 v2': apretar en (u,v), arrastrar hasta (u2,v2) y soltar ahi: el PROMEDIO del circulo ----
+    // ---- eyedrop3d dx dy [r g b tol] : el CUENTAGOTAS con Ctrl en la VISTA 3D (Pintura de Textura), en el centro + (dx,dy):
+    //      sobre la malla toma el TEXEL (sin la luz de la vista). ERROR si no salio de la textura o no es ese color ----
+    if (cmd == "eyedrop3d") {
+#ifndef W3D_SYMBIAN
+        int dx = 0, dy = 0, er = -1, eg = -1, eb = -1, tol = 8; ss >> dx >> dy >> er >> eg >> eb >> tol;
+        Viewport3D* vp = VP3::Get();
+        if (!vp) { err = "eyedrop3d: no hay vista 3D"; return false; }
+        const int mx = vp->x + vp->width / 2 + dx, my = vp->y + vp->height / 2 + dy;
+        extern int W3dScreenHeight;
+        const int w = MenuScreenW, h = W3dScreenHeight;
+        extern bool EyedropEvent(SDL_Event&); extern void EyedropAfterRender(int, int); extern bool EyedropLastWasTexel();
+        SDL_SetModState(KMOD_LCTRL);
+        SDL_Event e; memset(&e, 0, sizeof(e));
+        e.type = SDL_MOUSEMOTION; e.motion.x = mx; e.motion.y = my; EyedropEvent(e);
+        rootViewport->Render(); LayoutRenderMenu(w, h); w3dEngine::Finish();   // (el mapa de oclusion de este cuadro)
+        memset(&e, 0, sizeof(e)); e.type = SDL_MOUSEBUTTONDOWN; e.button.button = SDL_BUTTON_LEFT; e.button.x = mx; e.button.y = my;
+        const bool took = EyedropEvent(e);
+        memset(&e, 0, sizeof(e)); e.type = SDL_MOUSEBUTTONUP; e.button.button = SDL_BUTTON_LEFT; e.button.x = mx; e.button.y = my;
+        EyedropEvent(e);
+        rootViewport->Render(); LayoutRenderMenu(w, h); w3dEngine::Finish();
+        EyedropAfterRender(w, h);
+        SDL_SetModState(KMOD_NONE);
+        { SDL_Event k; memset(&k, 0, sizeof(k)); k.type = SDL_KEYUP; EyedropEvent(k); }
+        const float* c = BrushGet().color;
+        const int r = (int)(c[0] * 255 + 0.5f), g = (int)(c[1] * 255 + 0.5f), b = (int)(c[2] * 255 + 0.5f);
+        const bool texel = EyedropLastWasTexel();
+        printf("      [eyedrop3d] (%+d,%+d): %s -> pincel %d %d %d (%s)\n", dx, dy, took ? "lo tomo el cuentagotas" : "NO lo tomo",
+               r, g, b, texel ? "de la TEXTURA" : "de la pantalla");
+        if (!took) { err = "eyedrop3d: el cuentagotas no tomo el click"; return false; }
+        if (!texel) { err = "eyedrop3d: no salio de la textura (tomo la pantalla)"; return false; }
+        if (er >= 0 && (abs(r - er) > tol || abs(g - eg) > tol || abs(b - eb) > tol)) { err = "eyedrop3d: no es el color esperado"; return false; }
+        return true;
+#else
+        err = "eyedrop3d: no en Symbian"; return false;
+#endif
+    }
+    if (cmd == "eyedropuv") {
+#ifndef W3D_SYMBIAN
+        float u = 0.5f, v = 0.5f; int er = -1, eg = -1, eb = -1, tol = 8; ss >> u >> v >> er >> eg >> eb >> tol;
+        std::string dragW; float u2 = u, v2 = v; ss >> dragW;
+        const bool drag = (dragW == "drag");
+        if (drag) ss >> u2 >> v2;
+        struct VK { static ViewportBase* Find(ViewportBase* n, int k) { if (!n) return NULL; if (n->isLeaf()) return n->ViewportKind() == k ? n : NULL;
+                        ViewportBase* a = Find(((ViewportColumn*)n)->childA, k); if (a) return a; return Find(((ViewportColumn*)n)->childB, k); } };
+        UVEditor* uv = (UVEditor*)VK::Find(rootViewport, 4);
+        if (!uv) { err = "eyedropuv: no hay UV editor"; return false; }
+        int mx, my; UVScreenOfUV(uv, u, v, mx, my);
+        int mx2 = mx, my2 = my; if (drag) UVScreenOfUV(uv, u2, v2, mx2, my2);
+        extern int W3dScreenHeight;
+        const int w = MenuScreenW, h = W3dScreenHeight;
+        extern bool EyedropEvent(SDL_Event&); extern void EyedropAfterRender(int, int);
+        SDL_SetModState(KMOD_LCTRL);
+        SDL_Event e; memset(&e, 0, sizeof(e));
+        e.type = SDL_MOUSEMOTION; e.motion.x = mx; e.motion.y = my; EyedropEvent(e);
+        memset(&e, 0, sizeof(e)); e.type = SDL_MOUSEBUTTONDOWN; e.button.button = SDL_BUTTON_LEFT; e.button.x = mx; e.button.y = my;
+        const bool took = EyedropEvent(e);
+        bool tookMotion = true;
+        if (drag) {   // (el arrastre: el circulo crece; el cuadro de en medio lo muestra)
+            memset(&e, 0, sizeof(e)); e.type = SDL_MOUSEMOTION; e.motion.x = mx2; e.motion.y = my2; tookMotion = EyedropEvent(e);
+            rootViewport->Render(); LayoutRenderMenu(w, h); w3dEngine::Finish(); EyedropAfterRender(w, h);
+        }
+        memset(&e, 0, sizeof(e)); e.type = SDL_MOUSEBUTTONUP; e.button.button = SDL_BUTTON_LEFT; e.button.x = mx2; e.button.y = my2;
+        EyedropEvent(e);
+        rootViewport->Render(); LayoutRenderMenu(w, h); w3dEngine::Finish();
+        EyedropAfterRender(w, h);   // (el cuadro de despues: lee el pixel y lo aplica)
+        SDL_SetModState(KMOD_NONE);
+        { SDL_Event k; memset(&k, 0, sizeof(k)); k.type = SDL_KEYUP; EyedropEvent(k); }
+        const float* c = BrushGet().color;
+        const int r = (int)(c[0] * 255 + 0.5f), g = (int)(c[1] * 255 + 0.5f), b = (int)(c[2] * 255 + 0.5f);
+        float scr[4] = { 0, 0, 0, 1 };
+        extern bool EyedropSampleNow(int, int, int, float*);
+        EyedropSampleNow(mx, my, h, scr);   // (el cuadro sigue en el buffer: lo que se ve ahi)
+        const int sr = (int)(scr[0] * 255 + 0.5f), sg = (int)(scr[1] * 255 + 0.5f), sb = (int)(scr[2] * 255 + 0.5f);
+        printf("      [eyedropuv] (%.2f,%.2f) pantalla %d,%d: el click %s -> pincel %d %d %d (la pantalla ahi: %d %d %d)\n",
+               u, v, mx, my, took ? "lo tomo el cuentagotas" : "NO lo tomo", r, g, b, sr, sg, sb);
+        if (!took) { err = "eyedropuv: el cuentagotas no tomo el click (Ctrl en un modo de pintura)"; return false; }
+        if (drag && !tookMotion) { err = "eyedropuv: el arrastre no fue del cuentagotas"; return false; }
+        // (sobre la imagen que se pinta toma el TEXEL, no la pantalla: lo que se ve ahi puede estar filtrado entre texels)
+        extern bool EyedropLastWasTexel();
+        const bool texel = EyedropLastWasTexel();
+        if (texel) printf("      [eyedropuv] el color salio de la TEXTURA (el texel)\n");
+        if (!drag && !texel && (abs(r - sr) > 2 || abs(g - sg) > 2 || abs(b - sb) > 2)) { err = "eyedropuv: el pincel no quedo con el color de la pantalla"; return false; }
+        if (er >= 0 && (abs(r - er) > tol || abs(g - eg) > tol || abs(b - eb) > tol)) { err = "eyedropuv: no es el color esperado"; return false; }
+        return true;
+#else
+        err = "eyedropuv: no en Symbian"; return false;
+#endif
+    }
+    // ---- texindexed <paleta> / texrgba / texpalette <paleta> : la textura que muestra el editor, indexada ----
+    if (cmd == "texindexed" || cmd == "texrgba" || cmd == "texpalette") {
+        std::string name; std::getline(ss, name); while (!name.empty() && name[0] == ' ') name.erase(0, 1);
+        Mesh* m = ScriptActiveMesh(); Texture* t = UVShownTexture(m);
+        TextureEditable* te = t ? TexEditGet(t) : NULL;
+        if (!te) { err = cmd + ": no hay textura a la vista"; return false; }
+        bool ok = (cmd == "texindexed") ? TexEditMakeIndexed(te, name) : (cmd == "texrgba") ? TexEditMakeRGBA(te) : TexEditSetIndexedPalette(te, name);
+        printf("      [%s] %s -> %s (paleta '%s')\n", cmd.c_str(), name.c_str(), ok ? "ok" : "no", te->palette.c_str());
+        if (!ok) { err = cmd + ": no se pudo"; return false; }
+        return true;
+    }
+    // ---- texindex u v [esperado] : el INDICE del texel de la textura indexada a la vista ----
+    if (cmd == "texindex") {
+        float u = 0, v = 0; int expect = -1; ss >> u >> v >> expect;
+        Mesh* m = ScriptActiveMesh(); Texture* t = UVShownTexture(m);
+        TextureEditable* te = t ? TexEditGet(t) : NULL;
+        if (!te || !TexEditIsIndexed(te)) { err = "texindex: la textura no es indexada"; return false; }
+        int x = (int)(u * te->w), y = (int)(v * te->h); if (x >= te->w) x = te->w - 1; if (y >= te->h) y = te->h - 1;
+        const int got = te->index[(size_t)y * te->w + x];
+        printf("      [texindex] (%.3f,%.3f) = %d\n", u, v, got);
+        if (expect >= 0 && got != expect) { char b[96]; sprintf(b, "texindex: %d, se esperaba %d", got, expect); err = b; return false; }
+        return true;
+    }
+    // ---- palnew <nombre> [base] / palset <paleta> <i> r g b [a] : paletas del proyecto para las pruebas ----
+    if (cmd == "palnew") {
+        std::string name; int base = 0; ss >> name >> base;
+        if (W3dPalettes().empty()) {   // la primera: vacia, con un color (todas las paletas tienen los mismos colores)
+            W3dPalettes().reserve(8);
+            Palette p; p.name = name; W3dPalettes().push_back(p); W3dPalettes().back().colors.reserve(32);
+            const float wcol[4] = { 1, 1, 1, 1 }; W3dPaletteAddColor("Color", wcol);
+            printf("      [palnew] %s (la primera)\n", name.c_str()); return true;
+        }
+        const int i = W3dNewPalette(name, base);
+        printf("      [palnew] %s -> %d\n", name.c_str(), i);
+        if (i < 0) { err = "palnew: no se pudo"; return false; }
+        return true;
+    }
+    if (cmd == "palset") {
+        std::string name; int i = 0; float c[4] = { 0, 0, 0, 1 }; ss >> name >> i >> c[0] >> c[1] >> c[2] >> c[3];
+        Palette* p = W3dPaletteByName(name);
+        if (!p) { err = "palset: no hay paleta '" + name + "'"; return false; }
+        while ((int)p->colors.size() <= i) { if (W3dPaletteAddColor("Color", c) < 0) { err = "palset: no entran mas colores"; return false; } }
+        memcpy(p->colors[(size_t)i].rgba, c, sizeof(c));
+        TexEditRefreshIndexed();
+        return true;
+    }
+    // ---- paintbar <accion> ... : la barra de pintura sin la UI ----
+    //   source history|<i>  pick <i>  add r g b a  dup <i>  copy <i>  paste <i>  delete <i>  histremove <i>  indexed  rgba
+    //   expect <cuantas muestras>  color r g b [tol]  (el color del pincel)
+    if (cmd == "paintbar") {
+        std::string a; ss >> a;
+        Mesh* m = ScriptActiveMesh(); Texture* tex = UVShownTexture(m);
+        bool ok = true;
+        if (a == "source") { std::string v; ss >> v; PaintBarSetSource(v == "history" ? -1 : atoi(v.c_str()), tex); }
+        else if (a == "pick") { int i = 0; ss >> i; ok = PaintBarPick(i); }
+        else if (a == "add") { float c[4] = { 0, 0, 0, 1 }; ss >> c[0] >> c[1] >> c[2] >> c[3]; ok = PaintPaletteAdd(c); }
+        else if (a == "dup") { int i = 0; ss >> i; ok = PaintPaletteDuplicate(i); }
+        else if (a == "copy") { int i = 0; ss >> i; ok = PaintPaletteCopy(i); }
+        else if (a == "paste") { int i = 0; ss >> i; ok = PaintPalettePaste(i); }
+        else if (a == "delete") { int i = 0; ss >> i; ok = PaintPaletteDelete(i); }
+        else if (a == "histremove") { int i = 0; ss >> i; PaintHistoryRemove(i); }
+        else if (a == "histclear") PaintHistoryClear();
+        // menu <brush|stencil|mix|source> [3d|uv] : abre ese menu de la barra (como el click en su boton)
+        else if (a == "menu") {
+            std::string w, where; ss >> w >> where;
+            const int role = w == "brush" ? PB_Brush : w == "stencil" ? PB_Stencil : w == "mix" ? PB_StencilMix : PB_Source;
+            struct VK { static ViewportBase* Find(ViewportBase* n, int k) { if (!n) return NULL; if (n->isLeaf()) return n->ViewportKind() == k ? n : NULL;
+                            ViewportBase* x = Find(((ViewportColumn*)n)->childA, k); if (x) return x; return Find(((ViewportColumn*)n)->childB, k); } };
+            ViewportBase* v = VK::Find(rootViewport, where == "uv" ? 4 : 1);
+            if (rootViewport) rootViewport->Render();   // (la barra sincronizada: sus botones a la vista)
+            ok = PaintBarOpenMenu(v, role);
+            if (ok && OpenMenu) printf("      [paintbar] menu %s: %d opciones, cuadricula %d\n", w.c_str(), (int)OpenMenu->items.size(), OpenMenu->gridCell > 0 ? OpenMenu->GridColumns() : 0);
+        }
+        // previews <n|more> : ASSERT de cuantas vistas previas de pinceles hay en la memoria (more = alguna)
+        else if (a == "previews") {
+            std::string w; ss >> w; const int n = PaintPreviewsLoaded();
+            printf("      [paintbar] %d vistas previas en la memoria\n", n);
+            ok = (w == "more") ? n > 0 : n == atoi(w.c_str());
+        }
+        else if (a == "used") { float c[4] = { 0, 0, 0, 1 }; ss >> c[0] >> c[1] >> c[2] >> c[3]; PaintColorUsed(c); }
+        // chosen <i|none> : ASSERT del color de la barra marcado como el del pincel
+        else if (a == "chosen") {
+            std::string w; ss >> w; const int c = PaintBarChosen();
+            printf("      [paintbar] marcado: %d\n", c);
+            ok = (w == "none") ? c < 0 : c == atoi(w.c_str());
+        }
+        // picker : abre el SELECTOR DE COLOR sobre el color del pincel (como su boton de la barra)
+        else if (a == "picker") {
+            if (!colorPicker) colorPicker = new ColorPicker();
+            colorPicker->Open(BrushGet().color, 40, 40);
+            colorPicker->SetPalette(&BrushGet().palIdx, ActiveObj, NULL);
+            if (rootViewport) { rootViewport->Render(); extern int W3dScreenHeight; LayoutRenderMenu(MenuScreenW, W3dScreenHeight); }
+            ok = PopUpActive == colorPicker;
+        }
+        // pickermenu <cur|orig> <n> [run i] : el DERECHO sobre la vista previa del selector abierto: ASSERT de n opciones;
+        // con 'run i' elige la opcion i (0 = Copiar, 1 = Pegar)
+        else if (a == "pickermenu") {
+            std::string half, w; int n = 0, i = -1; ss >> half >> n >> w; if (w == "run") ss >> i;
+            ok = false;
+            if (colorPicker && PopUpActive == colorPicker) {
+                int mx, my; colorPicker->PreviewPoint(half == "orig", mx, my);
+                if (colorPicker->RightClick(mx, my) && OpenMenu) {
+                    printf("      [paintbar] menu del selector (%s): %d opciones\n", half.c_str(), (int)OpenMenu->items.size());
+                    ok = (int)OpenMenu->items.size() == n;
+                    if (ok && i >= 0 && i < (int)OpenMenu->items.size()) {
+                        PopupMenu* m = OpenMenu; const int id = m->items[(size_t)i]->id;
+                        m->Close(); OpenMenu = NULL; m->Run(id);
+                    } else if (OpenMenu) { OpenMenu->Close(); OpenMenu = NULL; }
+                }
+            }
+        }
+        else if (a == "pickerclose") { if (colorPicker && PopUpActive == colorPicker) colorPicker->Close(); }
+        else if (a == "indexed") ok = PaintBarMakeIndexed(tex);
+        else if (a == "rgba") ok = PaintBarMakeRGBA(tex);
+        else if (a == "expect") {
+            int n = 0; ss >> n;
+            const int src = PaintBarSource();
+            const int have = src < 0 ? PaintHistoryCount() : (int)W3dPalettes()[(size_t)src].colors.size();
+            printf("      [paintbar] %d muestras (%s)\n", have, src < 0 ? "historial" : W3dPalettes()[(size_t)src].name.c_str());
+            if (have != n) { char b[96]; sprintf(b, "paintbar expect: %d muestras, se esperaban %d", have, n); err = b; return false; }
+            return true;
+        } else if (a == "color") {
+            float c[3] = { 0, 0, 0 }, tol = 0.01f; ss >> c[0] >> c[1] >> c[2] >> tol;
+            const float* bc = BrushGet().color;
+            printf("      [paintbar] color del pincel %.3f %.3f %.3f (indice %d)\n", bc[0], bc[1], bc[2], BrushGet().palIdx);
+            for (int k = 0; k < 3; k++) if (fabsf(bc[k] - c[k]) > tol) { err = "paintbar color: no es el esperado"; return false; }
+            return true;
+        } else { err = "paintbar: accion desconocida '" + a + "'"; return false; }
+        printf("      [paintbar] %s -> %s\n", a.c_str(), ok ? "ok" : "no");
+        if (!ok) { err = "paintbar " + a + ": no se pudo"; return false; }
+        return true;
+    }
     if (cmd == "texpaint3d") {
         int dx = 0, dy = 0; ss >> dx >> dy;
-        if (!viewPortActive || viewPortActive->ViewportKind() != 1) { err = "texpaint3d: el viewport activo no es 3D"; return false; }
+        Viewport3D* vp = VP3::Get();   // (el activo, o el primer 3D del layout)
+        if (!vp) { err = "texpaint3d: no hay vista 3D"; return false; }
         if (InteractionMode != TexturePaint) { err = "texpaint3d: hay que estar en Texture Paint (mode texture)"; return false; }
-        Viewport3D* vp = (Viewport3D*)viewPortActive;
         rootViewport->Render();   // arma el mapa de oclusion de los modos de pintura
         extern bool W3dTexPaint3DHarness(Viewport3D*, int, int);
         const bool change = W3dTexPaint3DHarness(vp, vp->x + vp->width / 2 + dx, vp->y + vp->height / 2 + dy);
@@ -38199,6 +38692,33 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
         if (!v) { err = "uvedit: no hay UV editor en el layout"; return false; }
         UVToggleEditTexture((UVEditor*)v);
         printf("      [uveditar] modo textura=%s\n", ((UVEditor*)v)->uvMode == UVModeTexture ? "si" : "no");
+        return true;
+    }
+    // ---- uvtexclick <u> <v> [<u2> <v2>] : un CLICK REAL del mouse en el editor UV, en el punto (u, v) de la imagen que
+    //      muestra (con <u2> <v2>: apretar ahi, arrastrar hasta ese otro punto y soltar). Pasa por button_left /
+    //      event_mouse_motion / mouse_button_up como el mouse de verdad: con el editor en pintura de textura ("uvedit")
+    //      es un trazo del pincel, y se ve si el editor lo deja pintar en el modo en que esta el 3D ----
+    if (cmd == "uvtexclick") {
+        struct VK { static ViewportBase* Find(ViewportBase* n, int k) { if (!n) return NULL; if (n->isLeaf()) return n->ViewportKind() == k ? n : NULL;
+                        ViewportBase* a = Find(((ViewportColumn*)n)->childA, k); if (a) return a; return Find(((ViewportColumn*)n)->childB, k); } };
+        ViewportBase* v = VK::Find(rootViewport, 4);
+        if (!v) { err = "uvtexclick: no hay UV editor en el layout"; return false; }
+        UVEditor* uv = (UVEditor*)v;
+        float u0 = 0.5f, v0 = 0.5f, u1 = -1.0f, v1 = -1.0f; ss >> u0 >> v0 >> u1 >> v1;
+        int mx, my; UVScreenOfUV(uv, u0, v0, mx, my);
+        ViewportBase* keepActive = viewPortActive;   // (la vista activa vuelve a ser la de antes: el 3D sigue siendo el 3D)
+        viewPortActive = uv;
+        uv->event_mouse_motion(mx, my);
+        leftMouseDown = true;
+        uv->button_left();
+        if (u1 >= 0.0f && v1 >= 0.0f) {
+            int ex, ey; UVScreenOfUV(uv, u1, v1, ex, ey);
+            for (int i = 1; i <= 8; i++) uv->event_mouse_motion(mx + (ex - mx) * i / 8, my + (ey - my) * i / 8);
+        }
+        leftMouseDown = false;
+        uv->mouse_button_up(1);
+        viewPortActive = keepActive;
+        printf("      [uvtexclick] (%.3f, %.3f) -> pantalla %d,%d\n", u0, v0, mx, my);
         return true;
     }
     // ---- newtexclean : borra del disco los PNG creados por newtex en esta sesion ----

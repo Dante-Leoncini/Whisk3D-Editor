@@ -1,0 +1,56 @@
+# ===========================================================================
+#  EL CUENTAGOTAS QUE PROMEDIA y el COPIAR / PEGAR del selector de color (pedido del duenio, 2026-11-28)
+#   1) un click simple toma EL PIXEL (el punto azul pintado en el lienzo gris)
+#   2) apretar y ARRASTRAR agranda un circulo con centro donde se apreto: toma el PROMEDIO de adentro (azul + gris:
+#      ni el azul del punto ni el gris)
+#   3) el color tomado queda primero en el HISTORIAL y marcado ahi (antes seguia marcado el que se eligio a mano)
+#   4) el selector de color: el derecho sobre el color ACTUAL da Copiar / Pegar; sobre el ORIGINAL, solo Copiar.
+#      Copiar el rojo, abrirlo sobre el verde y Pegar: el pincel queda rojo
+#  Correr DESDE ESTA CARPETA:
+#    ../../platform/linux/build/whisk3d --script prueba_cuentagotas_circulo.w3s
+# ===========================================================================
+add cube
+selobj Cubo.001
+newtex lienzo 64 64 blank
+mode edit
+select all
+smartuv
+mode object
+texassign
+vpkind 1 3
+uvedit
+brush whisk3d/pixel
+pixelsize 3
+brushcolor 0 0 1 1 1
+uvtexclick 0.5 0.5
+texpixel 0.5 0.5 0 0 255 10
+
+# --- 1) el click simple: el pixel azul
+paintbar source history
+paintbar histclear
+paintbar used 1 1 0 1
+paintbar pick 0
+paintbar chosen 0
+eyedropuv 0.5 0.5 0 0 255 10
+# --- 3) el tomado va primero en el historial y queda marcado (el amarillo elegido a mano ya no)
+paintbar chosen 0
+brushcolor is 0 0 255 10
+
+# --- 2) el arrastre: el promedio del circulo (mas gris que azul, pero con azul)
+eyedropuv 0.5 0.5 -1 -1 -1 8 drag 0.55 0.5
+brushcolor is 92 92 164 30
+fail brushcolor is 0 0 255 40
+fail brushcolor is 128 128 128 6
+paintbar chosen 0
+
+# --- 4) el selector: Copiar el rojo, Pegar sobre el verde
+brushcolor 1 0 0 1
+paintbar picker
+paintbar pickermenu orig 1
+paintbar pickermenu cur 2 run 0
+paintbar pickerclose
+brushcolor 0 1 0 1
+paintbar picker
+paintbar pickermenu cur 2 run 1
+brushcolor is 255 0 0 2
+paintbar pickerclose

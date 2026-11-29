@@ -494,6 +494,11 @@ static AnimProperty* MatCurve(Material* m, int prop, int comp, bool create){
 		if (t->Properties[k].Property == prop && t->Properties[k].component == comp) return &t->Properties[k];
 	return NULL;
 }
+// un TILDE del material (AnimMatFlag) cambia de golpe: sus keyframes van en escalon (como la camara activa)
+static void MatKeyStep(AnimProperty& ap, int prop){
+	if (prop != AnimMatFlag) return;
+	for (size_t i = 0; i < ap.keyframes.size(); i++) ap.keyframes[i].Interpolation = KfConstant;
+}
 // el rombo: 0 = sin animar; 1 = animado sin key en 'frame'; 2 = key en 'frame' (un color: lo dice su R)
 int AnimMatChannelState(Material* m, int prop, int comp, int frame){
 	if (!m || !MatAnimEditable(m, false)) return 0;
@@ -509,15 +514,18 @@ void AnimMatChannelToggle(Material* m, int prop, int comp, int frame){
 	int cs[3]; const int n = W3dMatChannelComps(prop, comp, cs);
 	for (int i = 0; i < n; i++){
 		if (est == 2){ AnimProperty* ap = MatCurve(m, prop, cs[i], false); if (ap) DeleteKeyframeKeepingShape(*ap, frame); }
-		else SetKeyCurve(*MatCurve(m, prop, cs[i], true), frame, W3dMatChannelGet(m, prop, cs[i]), HPlane);
+		else { AnimProperty* ap = MatCurve(m, prop, cs[i], true); SetKeyCurve(*ap, frame, W3dMatChannelGet(m, prop, cs[i]), HPlane); MatKeyStep(*ap, prop); }
 	}
 	g_redraw = true;
 }
 bool AnimMatChannelInsertKey(Material* m, int prop, int comp, int frame){
 	if (!MatAnimEditable(m, true)) return false;
 	int cs[3]; const int n = W3dMatChannelComps(prop, comp, cs);
-	for (int i = 0; i < n; i++)
-		SetKeyCurve(*MatCurve(m, prop, cs[i], true), frame, W3dMatChannelGet(m, prop, cs[i]), HPlane);   // (si habia, lo actualiza)
+	for (int i = 0; i < n; i++) {
+		AnimProperty* ap = MatCurve(m, prop, cs[i], true);
+		SetKeyCurve(*ap, frame, W3dMatChannelGet(m, prop, cs[i]), HPlane);   // (si habia, lo actualiza)
+		MatKeyStep(*ap, prop);
+	}
 	g_redraw = true;
 	return true;
 }

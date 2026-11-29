@@ -1377,6 +1377,7 @@ static void MainLoopFrame() {
 #ifdef W3D_VITA
         { extern void W3dVitaDrawnFrame(); W3dVitaDrawnFrame(); }   // (la captura de prueba, antes de mostrarlo)
 #endif
+        { extern void EyedropAfterRender(int, int); EyedropAfterRender(winW, winH); }   // el cuentagotas: lee lo que se ve
         W3dCaptureFrame(window);
         W3dPresent(window);
 #endif
@@ -1736,6 +1737,7 @@ int main(int argc, char* argv[]) {
         #endif
     #endif
 
+    { extern bool W3dPenInit(SDL_Window*); if (window) W3dPenInit(window); }   // el LAPIZ de la tableta (presion, inclinacion)
     if (window) { // titulo con la VERSION (fecha de build): asi una captura de pantalla dice de que version es
         char title[64];
         snprintf(title, sizeof(title), "Whisk3D Pre-Alpha %s", W3dVersion());

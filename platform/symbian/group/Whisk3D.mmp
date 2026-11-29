@@ -85,6 +85,8 @@ SOURCE          w3dpantallas.cpp // pantallas externas (TV-out RCA / HDMI): dete
 SOURCE          w3dsdlminimo.cpp // lo poco de SDL que lee controls.cpp (reloj, mouse, pantalla)
 SOURCEPATH      ..\..\..\main\ui\ViewPorts
 SOURCE          ExternalScreens.cpp // el popup clonar/viewport y el dibujo de cada pantalla externa (compartido)
+SOURCE          PaintBar.cpp // la barra de pintura: pincel, vista del texel, historial de colores y paletas
+SOURCE          Eyedropper.cpp // el cuentagotas (Ctrl en los modos de pintura / boton del selector); en Symbian: stubs
 
 // motor compartido (Whisk3DCore / libs\Whisk3DCore): texturas + estado de graficos + log
 SOURCEPATH      ..\..\..\libs\Whisk3DCore\graphics
@@ -176,10 +178,14 @@ SOURCEPATH      ..\..\..\libs\Whisk3DCore\edit
 SOURCE          MeshEdit.cpp
 SOURCEPATH      ..\..\..\main\edit
 SOURCE          WeightPaint.cpp // Fase 2 weight paint: pincel + escritura de pesos (undo por trazo)
+SOURCE          BrushEngine.cpp // motor de pinceles (MyPaint .myb, pixel art) de la pintura de textura
+SOURCE          TexBleed.cpp // el sangrado: lo pintado se expande afuera de las islas UV (sin lineas en las costuras)
 SOURCE          BoneEdit.cpp // Fase 3: Edit Mode de huesos (extrude/duplicar/borrar/grab + rename con vgroup)
 SOURCE          UVUnwrap.cpp // menu U: unwrap (conforme + relajacion), smart project, lightmap, follow quads, reset
 SOURCE          Proportional.cpp // proportional editing (tecla O): pesos por distancia + circulo de influencia
 SOURCE          BoxSelect.cpp // B: caja de seleccion (compartida por 3D/UV/2D)
+SOURCE          CircleSelect.cpp // C: el pincel de seleccion
+SOURCE          Stencil.cpp // el stencil de la pintura de textura
 SOURCE          W3dFalloff.cpp // curvas de falloff del pincel (pesos + vertex color)
 SOURCEPATH      ..\..\..\libs\Whisk3DCore\edit
 SOURCE          BooleanMod.cpp // modificador booleano (C++03, compila en Symbian)
@@ -198,6 +204,7 @@ SOURCEPATH      ..\..\..\main\render
 
 SOURCEPATH      ..\..\..\main\app
 SOURCE          variables.cpp
+SOURCE          W3dPen.cpp // el lapiz de la tableta (en Symbian: stubs)
 SOURCE          W3dInitUI.cpp // init de UI compartido
 SOURCE          W3dShortcuts.cpp // atajos de teclado reasignables (la tabla + el traductor + atajos.ini)
 SOURCE          W3dKeyboard.cpp // teclado en pantalla (Android); en Symbian son stubs vacios

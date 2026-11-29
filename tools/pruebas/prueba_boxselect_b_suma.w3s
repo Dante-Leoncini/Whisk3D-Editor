@@ -1,0 +1,46 @@
+# ===========================================================================
+#  LA CAJA DE LA TECLA B SUMA (pedido del duenio, 2026-11-28: "que el box select con b no deseleccione lo que ya
+#  estaba seleccionado"). Como en Blender: la caja armada con B (o con Select > Box Select) agrega lo que encierra
+#  y no deselecciona nada. La que arranca sola al ARRASTRAR en un lugar vacio sigue reemplazando (Shift: suma).
+#  Todo con eventos de verdad (tecla y mouse por InputUserSDL3).
+#  Correr DESDE ESTA CARPETA:
+#    ../../platform/linux/build/whisk3d --script prueba_boxselect_b_suma.w3s
+# ===========================================================================
+window 1000 800
+selobj Cubo
+mode edit
+selmode vertex
+select none
+select vert 0
+selcount 1
+
+# --- 1) B + una caja en un lugar VACIO (abajo a la izquierda de la vista 3D): no saca el vertice elegido
+mouse move 300 300
+key b
+mouse move 60 430
+mouse down 60 430
+mouse move 90 460
+mouse move 120 490
+mouse up 120 490
+selcount 1
+
+# --- 2) B + una caja que encierra TODO el cubo: suma los demas (quedan los 8; con Rayos X, asi el vertice de atras
+#        tambien entra: sin el, la caja solo toma lo que se ve)
+xray 1
+mouse move 300 300
+key b
+mouse move 5 40
+mouse down 5 40
+mouse move 300 250
+mouse move 700 505
+mouse up 700 505
+selcount 8
+xray 0
+
+# --- 3) SIN B: arrastrar en un lugar vacio arma la caja sola y REEMPLAZA (no encierra nada: queda vacio)
+mouse move 60 430
+mouse down 60 430
+mouse move 90 460
+mouse move 120 490
+mouse up 120 490
+selcount 0

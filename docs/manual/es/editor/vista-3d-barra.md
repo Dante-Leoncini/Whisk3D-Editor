@@ -100,7 +100,8 @@ El **cursor 3D** se mueve con otro menú, el del imán del cursor: <kbd>Shift</k
 | Todo | Elige todo. | <kbd>A</kbd> |
 | Ninguno | No deja nada elegido. | <kbd>Alt+A</kbd> |
 | Invertir | Lo elegido deja de estarlo, y al revés. | <kbd>Ctrl+I</kbd> |
-| Selección por caja | Una caja que se arrastra: de izquierda a derecha (verde) elige solo lo que queda entero adentro; de derecha a izquierda (azul) alcanza con rozar. <kbd>Shift</kbd> suma. | <kbd>B</kbd>, o arrastrar en el fondo |
+| Selección por caja | Una caja que se arrastra: de izquierda a derecha (verde) elige solo lo que queda entero adentro; de derecha a izquierda (azul) alcanza con rozar. La de <kbd>B</kbd> **suma** a lo que ya estaba elegido (no deselecciona nada); la que se arma arrastrando en el fondo reemplaza, y con <kbd>Shift</kbd> suma. | <kbd>B</kbd>, o arrastrar en el fondo |
+| Pincel de selección | Un círculo que sigue al cursor: arrastrando elige lo que toca (vértices, aristas o caras en Modo Edición; objetos en Modo Objeto), <kbd>Shift</kbd> + arrastrar lo saca. La rueda lo agranda o achica. Sin Rayos X agarra solo lo que se ve. Suma a lo elegido. | <kbd>C</kbd>; termina con <kbd>Enter</kbd>, <kbd>Esc</kbd> o click derecho |
 
 En el Modo Edición suma Seleccionar Vinculado, los loops y los caminos (ver [Modo Edición](modo-edicion.md)).
 

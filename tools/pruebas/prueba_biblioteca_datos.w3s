@@ -57,10 +57,11 @@ recfield materials Material Texture = dosmats.png
 recfield animations Personaje Clips = 4
 recfield scripts scripts/ia.lua Type = Script
 recfield scripts scripts/ia.lua Bytes = 12 B
-# la tarjeta del recurso: la pestania 3 (no hay pestania "Recurso")
+# la tarjeta del recurso: la pestania 3 (no hay pestania "Recurso"). 11 pestanias: la ultima es la de Stencil (la 10,
+# oculta fuera de la pintura de textura)
 outclick bip.wav
 recactive sounds sounds/bip.wav
-propsmesh tab 3 resource 1 mesh3d 0 tabs 10
+propsmesh tab 3 resource 1 mesh3d 0 tabs 11
 
 # las ACCIONES del tipo en la tarjeta: Play / Stop de un sonido, Open in IDE de un script, Open de una escena
 recbutton action
@@ -185,7 +186,7 @@ meshcheck Cubo.001 resource Cubo.001
 meshcheck Cilindro resource Cilindro
 selobj Cubo
 propstab 3
-propsmesh tab 3 mesh3d 1 resource 0 tabs 10 selector Cubo
+propsmesh tab 3 mesh3d 1 resource 0 tabs 11 selector Cubo
 
 # ---- E) ARRASTRAR de la biblioteca: al 3D y a Properties ----
 outview meshes

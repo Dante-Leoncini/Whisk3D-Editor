@@ -8,3 +8,4 @@
 | `setVertexColor`, `setVerticesColor` | Paint vertices from code. |
 | `setVertexUV`, `scrollUV(m, du, dv)`, `copyUV` | Move the UVs (water, conveyor belts…). |
 | `setTextureB`, `setTextureMix`, `getTextureMix` | Blend two textures in a material. |
+| `setMaterial(mat, prop, value)`, `getMaterial(mat, prop)` | A material's numbers and checkboxes: `ior`, `transmission`, `alphaTest`, `roughness`, `metallic`, `alpha`, `emissionStrength`, `lineWidth`; checkboxes `lighting`, `indirectLight`, `vertexColor`, `filtering`, `repeat`, `reflection`, `lines`, `culling`, `ssr` (true/false). The same ones the timeline animates. |

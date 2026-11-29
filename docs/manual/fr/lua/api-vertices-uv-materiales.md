@@ -8,3 +8,4 @@
 | `setVertexColor`, `setVerticesColor` | Peindre des sommets par code. |
 | `setVertexUV`, `scrollUV(m, du, dv)`, `copyUV` | Déplacer les UV (eau, tapis roulants…). |
 | `setTextureB`, `setTextureMix`, `getTextureMix` | Mélanger deux textures dans un matériau. |
+| `setMaterial(mat, prop, valeur)`, `getMaterial(mat, prop)` | Les nombres et cases à cocher d'un matériau : `ior`, `transmission`, `alphaTest`, `roughness`, `metallic`, `alpha`, `emissionStrength`, `lineWidth` ; cases `lighting`, `indirectLight`, `vertexColor`, `filtering`, `repeat`, `reflection`, `lines`, `culling`, `ssr` (true/false). Les mêmes que la timeline anime. |

@@ -68,10 +68,11 @@ The material decides how the part looks: its color, its texture and how light hi
 | Color | The part's texture, the **Base Color** swatch and the UV map the texture uses. |
 | Metallic, Roughness, Emission, Normal, Alpha | Each one can be a number or a texture (the **Number / Texture** button). With **Per-pixel** lighting, highlights and reflections add up like light, in **linear**: they show on dark things (the little a black eye or a window glass reflects no longer stays black, as in EEVEE). Alpha is transparency: below 1, or with an alpha texture, the material becomes transparent. |
 | Alpha Test | Cuts out whatever has low alpha, without blending: for railings, wire fences or leaves. 0 turns it off. |
-| Transmission, IOR | Glass and refraction. Only with **Ray Tracing** on (File / Render tab). |
+| Transmission, IOR | Glass. **Transmission** (0 to 1) is how much of the material is glass; **IOR** (shown with transmission) is how much it bends light: 1 doesn't, 1.33 is water, 1.5 glass. Like the maps above, each one can be a number or a **texture** (with its UV map): transmission reads the red channel (black = opaque, white = glass) and IOR too, as 1 + 2 × red (black = 1, a red of 0.25 = 1.5). The textures are read by **Ray Tracing**; the 3D View uses the number. |
 | Lighting | Whether the scene's lights affect it. When off, the color looks flat, always the same. If the graphics backend has shaders, **Shading** appears: Per vertex or Per pixel. |
 | Vertex Color | Uses the colors painted on the mesh (see [Vertex Paint](pintura.md#vertex-paint)) instead of the base color. |
-| Filtering / Repeat | Smooths the texture up close (unchecked, you see the pixels) / repeats it like a tile. |
+| Filtering / Repeat | Smooths the textures up close (unchecked, you see the pixels) / repeats them like a tile. They apply to **all** the material's textures: the color one, the layers and the maps. |
+| Checkboxes and numbers | Lighting, Indirect light, Vertex Color, Filtering, Repeat, Reflection, Lines, Culling, Screen Space Reflections, IOR, Alpha Test and Line Width have their **diamond**: they animate like the color and Lua changes them with `setMaterial` / `getMaterial`. |
 | Reflection | A reflection of the surroundings, like chrome. |
 | Texture Layers | Up to four more textures on top of the first one, each with its own UV map and blending. |
 | Lines / Line Width | Draws the part's edges, with the width in pixels. |

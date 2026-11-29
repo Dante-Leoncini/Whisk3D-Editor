@@ -1,0 +1,85 @@
+# ===========================================================================
+#  EL STENCIL DE LA PINTURA (edit/Stencil.h; pedido del duenio, 2026-11-28): una imagen encima de la vista que el pincel
+#  activo pinta a traves (el color sale de la imagen, no del pincel), fija en la pantalla, con su MEZCLA, y que se mueve
+#  con el tilde de mover (el click la arrastra en vez de pintar). Aca, en el editor UV
+#   1) sin stencil se pinta con el color del pincel (azul)
+#   2) con el stencil (bsp_rojo.png, rojo) agrandado sobre todo el editor: el mismo pincel pinta ROJO
+#   3) las mezclas: multiplicar (rojo x gris = rojo oscuro), aclarar (lo mas claro de cada canal)
+#   4) afuera de la imagen el pincel no pinta nada
+#   5) con el tilde de MOVER el arrastre mueve el stencil y no pinta
+#  Correr DESDE ESTA CARPETA:
+#    ../../platform/linux/build/whisk3d --script prueba_stencil.w3s
+# ===========================================================================
+add cube
+selobj Cubo.001
+newtex lienzo 64 64 blank
+mode edit
+select all
+smartuv
+mode object
+texassign
+vpkind 5 3
+uvedit
+brushradius 6
+brushcolor 0 0 1 1 1
+
+# --- 1) sin stencil: azul
+stencil is off
+uvtexclick 0.25 0.25
+texpixel 0.25 0.25 0 0 255 10
+
+# --- 2) el stencil ROJO sobre todo el editor: el pincel azul pinta rojo
+stencil set bsp_rojo.png
+stencil is on
+stencil xf 0.5 0.5 3.0
+uishot /tmp/w3d_prueba_stencil.png
+uvtexclick 0.75 0.25
+texpixel 0.75 0.25 255 0 0 10
+
+# --- 3) MULTIPLICAR: rojo x el gris de la textura (128) = rojo oscuro
+stencil mix 1
+uvtexclick 0.75 0.75
+texpixel 0.75 0.75 128 0 0 12
+# ACLARAR: lo mas claro de cada canal (rojo y gris) = 255 128 128
+stencil mix 3
+uvtexclick 0.25 0.75
+texpixel 0.25 0.75 255 128 128 12
+
+# --- 4) AFUERA de la imagen (chiquita en una esquina) no pinta
+stencil mix 0
+stencil xf 0.05 0.05 0.05
+uvtexclick 0.5 0.5
+texpixel 0.5 0.5 128 128 128 1
+
+# --- 5) el tilde de MOVER: arrastrar lo mueve y no pinta
+stencil xf 0.5 0.5 0.5
+stencil edit 1
+uvtexclick 0.5 0.5 0.6 0.5
+texpixel 0.5 0.5 128 128 128 1
+fail stencil xfis 0.5 0.5 0.5 0.001
+stencil edit 0
+stencil set none
+stencil is off
+
+# --- 6) EN EL 3D: el mismo pincel azul pinta ROJO a traves del stencil (fijo en la pantalla, sobre toda la vista)
+newtex lienzo3 64 64 blank
+texassign
+mode texture
+brush whisk3d/basic
+brushcolor 0 0 1 1 1
+brushradius 40
+stencil set bsp_rojo.png
+stencil xf 0.5 0.5 3.0
+texpaint3d 0 0
+# (la caida suave del pincel deja el borde mezclado con el gris: se cuentan los ROJIZOS -mas de la mitad- y ningun azulado)
+texcount 200 50 50 60 3
+texcount 50 50 200 60 0 0
+# con la imagen chiquita en una esquina (lejos del pincel) no pinta nada
+newtex lienzo4 64 64 blank
+texassign
+stencil xf 0.05 0.05 0.05
+fail texpaint3d 0 0
+texcount 200 50 50 60 0 0
+texcount 50 50 200 60 0 0
+stencil set none
+mode object

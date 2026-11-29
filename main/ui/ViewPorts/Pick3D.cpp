@@ -5,6 +5,7 @@
 #include "w3dGraphics.h" // abstraccion de graficos (independencia de OpenGL)
 #include "W3dLang.h"   // T(): los textos salen en el idioma del sistema
 #include "Undo.h" // Ctrl+Z: capturar modo / seleccion
+#include "edit/CircleSelect.h"   // el pincel de seleccion (tecla C)
 #include "ViewPorts/PopUp/ConfirmPopup.h" // OpenConfirmDelete (popup de confirmar borrado)
 #include "ViewPorts/LayoutInput.h"
 #include "edit/MeshEdit.h"   // W3dTriangulateFace
@@ -789,8 +790,65 @@ static void BoxCollect(Object* o, std::vector<Object*>& out) {
     for (size_t i = 0; i < o->Childrens.size(); i++) {
         Object* c = o->Childrens[i];
         if (!c) continue;
-        if (c->getType() != ObjectType::collection && c->visible) out.push_back(c);
+        // (las RUTINAS -sin transformacion: Constructor, Limpiar pantalla- no estan en la escena 3D: una caja o el pincel
+        //  que pasaba por el origen las elegia)
+        if (c->getType() != ObjectType::collection && c->visible && !c->noTransform) out.push_back(c);
         BoxCollect(c, out);   // las colecciones no se seleccionan, pero sus hijos si
+    }
+}
+
+// LO QUE SE VE de la malla en edicion, proyectado con la vista 'vp' (coords LOCALES del viewport): la posicion en
+// pantalla de cada vertice (px/py; vis = proyecta) y, sin Rayos X, que vertices / aristas / caras miran a la camara.
+// La usan la CAJA (B) y el PINCEL (C): las dos agarran lo mismo
+struct EditVisible {
+    Matrix4 W; int nV; bool filterHidden;
+    std::vector<float> px, py; std::vector<char> vis, vertVis, edgeVis, faceVis;
+};
+static void EditVisibleBuild(Viewport3D* vp, Mesh* m, EditMesh* e, EditVisible& ev) {
+    Matrix4& W = ev.W; m->GetWorldMatrix(W);
+    const int nV = e->NumVerts(); ev.nV = nV;
+    std::vector<float>& px = ev.px; std::vector<float>& py = ev.py; std::vector<char>& vis = ev.vis;
+    px.assign((size_t)nV, 0.0f); py.assign((size_t)nV, 0.0f); vis.assign((size_t)nV, 0);
+    for (int k = 0; k < nV; k++) {
+        float sx, sy;
+        Vector3 w = W * Vector3(e->pos[k*3], e->pos[k*3+1], e->pos[k*3+2]);
+        if (!vp->ProjectPoint(w, sx, sy)) continue;
+        px[(size_t)k] = sx - vp->x; py[(size_t)k] = sy - vp->y; vis[(size_t)k] = 1;
+    }
+    // ---- QUE SE VE: sin X-Ray la caja agarra SOLO lo que esta de cara a la camara ----
+    // El criterio es el AREA CON SIGNO del poligono proyectado: si da vuelta al otro lado,
+    // esa cara mira para atras y lo que hay ahi no se ve. De ahi sale la visibilidad de sus
+    // aristas y vertices (un vertice se ve si alguna de sus caras se ve). Con X-Ray prendido
+    // no se filtra nada: justamente el modo esta para agarrar lo de atras.
+    // (una malla SIN caras -los puntos y manijas de una curva, un path- no tiene nada que la tape a si misma:
+    // con el filtro ningun vertice "se veia" y la caja no agarraba nada)
+    const bool filterHidden = !g_xray && e->NumFaces() > 0; ev.filterHidden = filterHidden;   // el X-Ray del menu Overlays (global, ya existia)
+    std::vector<char>& vertVis = ev.vertVis; std::vector<char>& edgeVis = ev.edgeVis; std::vector<char>& faceVis = ev.faceVis;
+    vertVis.clear(); edgeVis.clear(); faceVis.clear();
+    if (filterHidden) {
+        vertVis.assign((size_t)nV, 0);
+        edgeVis.assign((size_t)e->NumEdges(), 0);
+        faceVis.assign((size_t)e->NumFaces(), 0);
+        for (int f = 0; f < e->NumFaces(); f++) {
+            const IntRows::Row id = e->faces[(size_t)f];
+            if (id.size() < 3) continue;
+            float area = 0.0f;
+            bool allVis = true;
+            for (size_t k = 0; k < id.size(); k++) {
+                const int a = id[k], b = id[(k + 1) % id.size()];
+                if (a < 0 || b < 0 || a >= nV || b >= nV || !vis[(size_t)a] || !vis[(size_t)b]) { allVis = false; break; }
+                area += px[(size_t)a] * py[(size_t)b] - px[(size_t)b] * py[(size_t)a];
+            }
+            if (!allVis || area >= 0.0f) continue;   // mira para el otro lado (o no proyecta)
+            faceVis[(size_t)f] = 1;
+            for (size_t k = 0; k < id.size(); k++)
+                if (id[k] >= 0 && id[k] < nV) vertVis[(size_t)id[k]] = 1;
+            if (f < (int)e->faceEdges.size())
+                for (size_t k = 0; k < e->faceEdges[(size_t)f].size(); k++) {
+                    const int ei = e->faceEdges[(size_t)f][k];
+                    if (ei >= 0 && ei < (int)edgeVis.size()) edgeVis[(size_t)ei] = 1;
+                }
+        }
     }
 }
 
@@ -808,50 +866,11 @@ void BoxSelectApply3D(int x0, int y0, int x1, int y1, bool touch, bool add) {
         EditMesh* e = m->edit;
         if (!e || e->pos.empty()) return;
         UndoCaptureSelectionEdit(m);            // Ctrl+Z, igual que All/None/Invert
-        Matrix4 W; m->GetWorldMatrix(W);
-        const int nV = e->NumVerts();
-        static std::vector<float> px, py; static std::vector<char> vis;
-        px.assign((size_t)nV, 0.0f); py.assign((size_t)nV, 0.0f); vis.assign((size_t)nV, 0);
-        for (int k = 0; k < nV; k++) {
-            float sx, sy;
-            Vector3 w = W * Vector3(e->pos[k*3], e->pos[k*3+1], e->pos[k*3+2]);
-            if (!vp->ProjectPoint(w, sx, sy)) continue;
-            px[(size_t)k] = sx - vp->x; py[(size_t)k] = sy - vp->y; vis[(size_t)k] = 1;
-        }
-        // ---- QUE SE VE: sin X-Ray la caja agarra SOLO lo que esta de cara a la camara ----
-        // El criterio es el AREA CON SIGNO del poligono proyectado: si da vuelta al otro lado,
-        // esa cara mira para atras y lo que hay ahi no se ve. De ahi sale la visibilidad de sus
-        // aristas y vertices (un vertice se ve si alguna de sus caras se ve). Con X-Ray prendido
-        // no se filtra nada: justamente el modo esta para agarrar lo de atras.
-        // (una malla SIN caras -los puntos y manijas de una curva, un path- no tiene nada que la tape a si misma:
-        // con el filtro ningun vertice "se veia" y la caja no agarraba nada)
-        const bool filterHidden = !g_xray && e->NumFaces() > 0;   // el X-Ray del menu Overlays (global, ya existia)
-        std::vector<char> vertVis, edgeVis, faceVis;
-        if (filterHidden) {
-            vertVis.assign((size_t)nV, 0);
-            edgeVis.assign((size_t)e->NumEdges(), 0);
-            faceVis.assign((size_t)e->NumFaces(), 0);
-            for (int f = 0; f < e->NumFaces(); f++) {
-                const IntRows::Row id = e->faces[(size_t)f];
-                if (id.size() < 3) continue;
-                float area = 0.0f;
-                bool allVis = true;
-                for (size_t k = 0; k < id.size(); k++) {
-                    const int a = id[k], b = id[(k + 1) % id.size()];
-                    if (a < 0 || b < 0 || a >= nV || b >= nV || !vis[(size_t)a] || !vis[(size_t)b]) { allVis = false; break; }
-                    area += px[(size_t)a] * py[(size_t)b] - px[(size_t)b] * py[(size_t)a];
-                }
-                if (!allVis || area >= 0.0f) continue;   // mira para el otro lado (o no proyecta)
-                faceVis[(size_t)f] = 1;
-                for (size_t k = 0; k < id.size(); k++)
-                    if (id[k] >= 0 && id[k] < nV) vertVis[(size_t)id[k]] = 1;
-                if (f < (int)e->faceEdges.size())
-                    for (size_t k = 0; k < e->faceEdges[(size_t)f].size(); k++) {
-                        const int ei = e->faceEdges[(size_t)f][k];
-                        if (ei >= 0 && ei < (int)edgeVis.size()) edgeVis[(size_t)ei] = 1;
-                    }
-            }
-        }
+        static EditVisible ev;
+        EditVisibleBuild(vp, m, e, ev);
+        const Matrix4& W = ev.W; const int nV = ev.nV; const bool filterHidden = ev.filterHidden;
+        const std::vector<float>& px = ev.px; const std::vector<float>& py = ev.py; const std::vector<char>& vis = ev.vis;
+        const std::vector<char>& vertVis = ev.vertVis; const std::vector<char>& edgeVis = ev.edgeVis; const std::vector<char>& faceVis = ev.faceVis;
         if (!add) e->SelectAll(false);   // sin Shift la caja REEMPLAZA la seleccion
         if (EditSelectMode == SelVertex) {
             // un punto esta o no esta: verde y azul dan lo mismo
@@ -939,6 +958,92 @@ void BoxSelectApply3D(int x0, int y0, int x1, int y1, bool touch, bool add) {
     for (size_t i = 0; i < objs.size(); i++)
         if (BoxObjectEnters(vp, objs[i], lx0, ly0, lx1, ly1, touch)) objs[i]->Select();
     g_redraw = true;
+}
+
+// ===== EL PINCEL DE SELECCION (tecla C, edit/CircleSelect.h): un toque del circulo en (x, y) de PANTALLA =====
+// Las mismas reglas que la caja AZUL (alcanza con rozar) y el mismo filtro de lo que se ve sin Rayos X: un vertice adentro
+// del circulo; una arista que pasa a menos de r; una cara que el circulo toca (o, con Rayos X, su puntito)
+static float DistPointSeg2(float px, float py, float ax, float ay, float bx, float by) {
+    const float dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy;
+    float t = l2 > 1e-6f ? ((px - ax) * dx + (py - ay) * dy) / l2 : 0.0f;
+    if (t < 0.0f) t = 0.0f; if (t > 1.0f) t = 1.0f;
+    const float qx = ax + dx * t - px, qy = ay + dy * t - py;
+    return qx * qx + qy * qy;
+}
+void CircleSelectApply3D(int x, int y, int r, bool deselect, bool stroke) {
+    Viewport3D* vp = Viewport3DActive;
+    if (!vp || r <= 0) return;
+    vp->BindView();
+    const float cx = (float)(x - vp->x), cy = (float)(y - vp->y), r2 = (float)r * (float)r;
+    const unsigned char val = deselect ? 0 : 1;
+    if (InteractionMode == EditMode && g_editMesh) {
+        Mesh* m = (Mesh*)g_editMesh;
+        m->EnsureEdit();
+        EditMesh* e = m->edit;
+        if (!e || e->pos.empty()) return;
+        if (stroke) UndoCaptureSelectionEdit(m);   // (un trazo = un paso de Ctrl+Z)
+        static EditVisible ev;
+        EditVisibleBuild(vp, m, e, ev);
+        const int nV = ev.nV;
+        bool changed = false;
+        if (EditSelectMode == SelVertex) {
+            for (int k = 0; k < nV; k++) {
+                if (!ev.vis[(size_t)k] || (ev.filterHidden && !ev.vertVis[(size_t)k])) continue;
+                const float dx = ev.px[(size_t)k] - cx, dy = ev.py[(size_t)k] - cy;
+                if (dx * dx + dy * dy <= r2 && e->vertSel[(size_t)k] != val) { e->vertSel[(size_t)k] = val; changed = true; }
+            }
+        } else if (EditSelectMode == SelEdge) {
+            const int nE = e->NumEdges();
+            for (int i = 0; i < nE; i++) {
+                const int a = e->lineIdx[(size_t)i*2], b = e->lineIdx[(size_t)i*2+1];
+                if (a < 0 || b < 0 || a >= nV || b >= nV || !ev.vis[(size_t)a] || !ev.vis[(size_t)b]) continue;
+                if (ev.filterHidden && !ev.edgeVis[(size_t)i]) continue;
+                if (DistPointSeg2(cx, cy, ev.px[(size_t)a], ev.py[(size_t)a], ev.px[(size_t)b], ev.py[(size_t)b]) <= r2 &&
+                    e->edgeSel[(size_t)i] != val) { e->edgeSel[(size_t)i] = val; changed = true; }
+            }
+        } else {   // SelFace
+            const int nF = e->NumFaces();
+            if (g_xray && !e->faceCenter.empty()) {   // (con Rayos X, por su puntito, como el click y la caja)
+                for (int f = 0; f < nF && (size_t)(f*3+2) < e->faceCenter.size(); f++) {
+                    float sx, sy;
+                    Vector3 w = ev.W * Vector3(e->faceCenter[f*3], e->faceCenter[f*3+1], e->faceCenter[f*3+2]);
+                    if (!vp->ProjectPoint(w, sx, sy)) continue;
+                    const float dx = sx - vp->x - cx, dy = sy - vp->y - cy;
+                    if (dx * dx + dy * dy <= r2 && e->faceSel[(size_t)f] != val) { e->faceSel[(size_t)f] = val; changed = true; }
+                }
+            } else {
+                static std::vector<float> polX, polY;
+                for (int f = 0; f < nF; f++) {
+                    if (ev.filterHidden && !ev.faceVis[(size_t)f]) continue;
+                    const IntRows::Row id = e->faces[(size_t)f];
+                    if (id.size() < 3) continue;
+                    bool touches = false, ok = true;
+                    polX.clear(); polY.clear();
+                    for (size_t k = 0; k < id.size() && ok; k++) {
+                        const int a = id[k], b = id[(k + 1) % id.size()];
+                        if (a < 0 || b < 0 || a >= nV || b >= nV || !ev.vis[(size_t)a] || !ev.vis[(size_t)b]) { ok = false; break; }
+                        polX.push_back(ev.px[(size_t)a]); polY.push_back(ev.py[(size_t)a]);
+                        if (!touches && DistPointSeg2(cx, cy, ev.px[(size_t)a], ev.py[(size_t)a], ev.px[(size_t)b], ev.py[(size_t)b]) <= r2) touches = true;
+                    }
+                    if (!ok) continue;
+                    if (!touches) touches = BoxPointInPolygon(&polX[0], &polY[0], (int)polX.size(), cx, cy);   // (el circulo adentro de la cara)
+                    if (touches && e->faceSel[(size_t)f] != val) { e->faceSel[(size_t)f] = val; changed = true; }
+                }
+            }
+        }
+        if (changed) { e->Recolor(); g_redraw = true; }
+        return;
+    }
+    if (InteractionMode != ObjectMode) return;
+    // ---- MODO OBJETO: lo que el circulo roza (la regla azul de la caja, con el cuadrado del circulo) ----
+    std::vector<Object*> objs;
+    BoxCollect(SceneCollection, objs);
+    const int ix = (int)cx, iy = (int)cy;
+    for (size_t i = 0; i < objs.size(); i++) {
+        if (!BoxObjectEnters(vp, objs[i], ix - r, iy - r, ix + r, iy + r, true)) continue;
+        if (deselect) { if (objs[i]->select) { objs[i]->Deselect(); g_redraw = true; } }
+        else if (!objs[i]->select) { objs[i]->Select(); g_redraw = true; }
+    }
 }
 
 // ===== modo guiado de 1 CLICK (Select Linked desde el menu; Loop Select sin elemento activo) =====
@@ -2110,6 +2215,11 @@ static void KnifeCrossesOf(Mesh* m, const std::vector<KnifePoint>& seq, size_t f
 }
 static void KnifeHint() {
     if (!gKnifeOn) { NotifyHintClear(); return; }
+    extern bool g_lastDownTouch;
+    if (g_lastDownTouch) {   // con el DEDO: la barra de abajo hace lo de las teclas
+        NotifyHint(T("Knife: drag the finger to place the point, \"Next point\" fixes it, the tick cuts, the monitor moves the view"));
+        return;
+    }
     NotifyHint(gKnifeThrough ? T("Knife (cutting through): click = point, Enter = cut, Esc = cancel, Backspace = undo point, Z = only what you see")
                              : T("Knife: click = point, Enter = cut, Esc = cancel, Backspace = undo point, Z = cut through"));
 }
@@ -2147,6 +2257,22 @@ void KnifeClickLeft(int mx, int my) {
     KnifeCrossesOf((Mesh*)g_editMesh, gKnifePts, 0, gKnifeCrossFixed);
     gKnifeCrossHover.clear();
     g_redraw = true;
+}
+// EL PUNTO CANDIDATO (lo que se ve debajo del dedo / del mouse): "Siguiente punto" lo fija y prepara el que sigue
+bool KnifeAddHover() {
+    if (!gKnifeOn || !gKnifeHoverOk || !g_editMesh) return false;
+    if (!gKnifePts.empty() && (gKnifePts.back().p - gKnifeHover.p).Length() < 1e-6f) return false;
+    gKnifePts.push_back(gKnifeHover);
+    KnifeCrossesOf((Mesh*)g_editMesh, gKnifePts, 0, gKnifeCrossFixed);
+    gKnifeCrossHover.clear();
+    g_redraw = true;
+    return true;
+}
+// el tilde: corta. addCandidate (el dedo): el candidato que se esta viendo entra como ultimo punto
+void KnifeAccept(bool addCandidate) {
+    if (!gKnifeOn) return;
+    if (addCandidate) KnifeAddHover();
+    KnifeConfirm();
 }
 void KnifeBack() {
     if (!gKnifeOn || gKnifePts.empty()) return;

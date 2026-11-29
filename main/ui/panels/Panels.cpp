@@ -330,3 +330,18 @@ bool W3dPanelsHasCard(const W3dPanels* p, int tab, Object* active) {
     for (size_t c = 0; c < p->cards.size(); c++) if (CardFor(p->cards[c], tab, active)) return true;
     return false;
 }
+
+PropButton* W3dPanelsImageButton() {
+    for (size_t i = 0; i < gAll.size(); i++)
+        for (size_t c = 0; c < gAll[i]->cards.size(); c++) {
+            const PanelCard& card = gAll[i]->cards[c];
+            if (!card.group || !card.group->visible || !card.group->open) continue;
+            for (size_t r = 0; r < card.rows.size(); r++) {
+                const PanelRow& row = card.rows[r];
+                if (!row.field || row.field->kind != FieldImage || !row.prop || row.prop->GetType() != PropertyType::Button) continue;
+                PropButton* b = (PropButton*)row.prop;
+                if (!b->hidden) return b;
+            }
+        }
+    return NULL;
+}

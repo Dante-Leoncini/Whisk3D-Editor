@@ -8,3 +8,4 @@
 | `setVertexColor`, `setVerticesColor` | Köşeleri kodla boyama. |
 | `setVertexUV`, `scrollUV(m, du, dv)`, `copyUV` | UV'leri kaydırma (su, taşıma bantları…). |
 | `setTextureB`, `setTextureMix`, `getTextureMix` | Bir materyalde iki dokuyu karıştırma. |
+| `setMaterial(mat, prop, değer)`, `getMaterial(mat, prop)` | Bir malzemenin sayıları ve onay kutuları: `ior`, `transmission`, `alphaTest`, `roughness`, `metallic`, `alpha`, `emissionStrength`, `lineWidth`; kutular `lighting`, `indirectLight`, `vertexColor`, `filtering`, `repeat`, `reflection`, `lines`, `culling`, `ssr` (true/false). Zaman çizelgesinin canlandırdıklarıyla aynı. |

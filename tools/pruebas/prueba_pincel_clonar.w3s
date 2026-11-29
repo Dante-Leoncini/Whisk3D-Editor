@@ -1,0 +1,61 @@
+# ===========================================================================
+#  EL PINCEL CLONAR y el TAMANIO DEL PINCEL CON SHIFT + ARRASTRAR (pedido del duenio, 2026-11-28)
+#   1) Clonar sin origen no pinta (avisa: Ctrl + click)
+#   2) Ctrl + click elige DE DONDE se copia (no pinta); el primer trazo copia de ahi
+#   3) los trazos siguientes mantienen la distancia (alineado): el origen se mueve con el pincel
+#   4) cada trazo es un paso de Ctrl+Z
+#   5) Shift + arrastrar en el editor UV cambia el radio del pincel (no pinta)
+#  Correr DESDE ESTA CARPETA:
+#    ../../platform/linux/build/whisk3d --script prueba_pincel_clonar.w3s
+# ===========================================================================
+add cube
+selobj Cubo.001
+newtex lienzo 64 64 blank
+mode edit
+select all
+smartuv
+mode object
+texassign
+vpkind 5 3
+uvedit
+brushradius 6
+brushcolor 1 0 0 1 1
+# un punto ROJO en (0.25, 0.25): lo que se va a clonar
+uvtexclick 0.25 0.25
+texpixel 0.25 0.25 255 0 0 10
+
+# --- 1) el pincel Clonar SIN origen: el click no pinta
+brush whisk3d/clone
+uvtexclick 0.75 0.75
+texpixel 0.75 0.75 128 128 128 1
+
+# --- 2) Ctrl + click en el rojo: el ORIGEN (no pinta nada)
+mod ctrl
+uvtexclick 0.25 0.25
+mod
+texpixel 0.25 0.25 255 0 0 10
+texpixel 0.75 0.75 128 128 128 1
+# el trazo en (0.75, 0.75) copia el rojo
+uvtexclick 0.75 0.75
+texpixel 0.75 0.75 255 0 0 30
+
+# --- 3) ALINEADO: un trazo en (0.75, 0.25) copia de (0.25, -0.25) = (0.25, 0.75) repetido: el gris de ahi
+uvtexclick 0.75 0.25
+texpixel 0.75 0.25 128 128 128 1
+
+# --- 4) Ctrl+Z: un paso por trazo
+undo
+texpixel 0.75 0.75 255 0 0 30
+undo
+texpixel 0.75 0.75 128 128 128 1
+texpixel 0.25 0.25 255 0 0 10
+
+# --- 5) SHIFT + arrastrar: el radio del pincel crece lo que se arrastro de costado (y no pinta)
+brush whisk3d/basic
+brushradius 6
+brushcolor 0 0 1 1 1
+mod shift
+uvtexclick 0.5 0.5 0.6 0.5
+mod
+brushradius is 6 more
+texpixel 0.5 0.5 128 128 128 1

@@ -1,0 +1,44 @@
+# ===========================================================================
+#  EL STENCIL CON EL DEDO Y SU PESTANIA EN PROPIEDADES (pedido del duenio, 2026-11-29)
+#   1) la pestania Stencil (la 10) aparece solo pintando la textura; sin stencil, solo la fila de la imagen
+#   2) con un stencil, la tarjeta sigue a la transformacion (posicion, giro en grados, tamanio, mezcla, mover)
+#   3) con el tilde de MOVER, el dedo arrastra el stencil (libre y por las manijas del gizmo) sin orbitar la camara
+#  Correr DESDE ESTA CARPETA:
+#    ../../platform/linux/build/whisk3d --script prueba_stencil_pestania.w3s
+# ===========================================================================
+add cube
+selobj Cubo.001
+newtex lienzo 64 64 blank
+mode edit
+select all
+smartuv
+mode object
+texassign
+
+# --- 1) fuera de la pintura no hay pestania Stencil
+fail propstab 10
+mode texture
+propstab 10
+uishot /tmp/w3d_prueba_stencil_pestania_vacia.png
+fail propvalue 0 Move
+
+# --- 2) con un stencil: la tarjeta entera, siguiendo a la transformacion
+stencil set bsp_rojo.png
+stencil xf 0.25 0.75 1.5
+propstab 10
+uishot /tmp/w3d_prueba_stencil_pestania.png
+propvalue 0.25 Position X
+propvalue 0.75 Position Y
+propvalue 1.5 Size
+propvalue 0 Move
+stencil edit 1
+propvalue 1 Move
+stencil mix 2
+
+# --- 3) el DEDO con el tilde de mover: libre (desde el centro) y por una manija del gizmo; la camara quieta
+stencil xf 0.5 0.5 0.6
+fingerstencil free 80 30
+fingerstencil 0 40 0
+stencil edit 0
+stencil set none
+mode object

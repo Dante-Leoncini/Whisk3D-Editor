@@ -1,0 +1,145 @@
+# EL MOTOR DE PINCELES de la pintura de textura: los pinceles de MyPaint (res/brushes), el lapiz (presion / goma), el
+# pincel PIXEL ART (texels enteros, bloques de N x N, sin huecos en un trazo), la VISTA DEL TEXEL (3D y UV), las
+# TEXTURAS INDEXADAS (cambiar de paleta las recolorea; todo con Ctrl+Z) y la BARRA DE PINTURA (historial de colores y
+# paletas: agregar / duplicar / copiar / pegar / borrar con Ctrl+Z)
+brushlist 198
+add cube
+# (el cubo de la escena de arranque comparte el material: se borra, asi la textura es solo de este)
+selobj Cubo
+delete
+selobj Cubo.001
+newtex lienzo 64 64 blank
+mode edit
+select all
+smartuv
+mode object
+texassign
+vpkind 5 3
+uvedit
+brushseed 7
+brushstep 0.01
+# ---- MyPaint en el editor UV: un trazo con el lapiz apoyado pinta; sin apoyar (presion 0) no ----
+brush classic/pencil
+brushradius 3
+brushcolor 1 0 0 1 1
+pen 1.0
+uvtexclick 0.2 0.15 0.45 0.15
+texpixel 0.3 0.15 255 0 0 120
+pen 0.0
+uvtexclick 0.2 0.3 0.45 0.3
+texpixel 0.3 0.3 128 128 128 1
+pen off
+# ---- el pincel Pixel en el UV: el texel exacto, y bloques de 3 x 3 ----
+brush whisk3d/pixel
+brushcolor 0 0 1 1 1
+pixelsize 1
+uvtexclick 0.505 0.505
+texpixel 0.505 0.505 0 0 255 0
+texpixel 0.52 0.505 128 128 128 0
+pixelsize 3
+brushcolor 0 1 0 1 1
+uvtexclick 0.705 0.705
+texpixel 0.705 0.705 0 255 0 0
+texpixel 0.72 0.72 0 255 0 0
+texpixel 0.74 0.705 128 128 128 0
+# un trazo rapido no deja huecos (Bresenham): de punta a punta de una fila
+pixelsize 1
+brushcolor 1 1 0 1 1
+uvtexclick 0.05 0.6 0.95 0.6
+texpixel 0.333 0.6 255 255 0 0
+texpixel 0.666 0.6 255 255 0 0
+undo
+texpixel 0.5 0.6 128 128 128 0
+# la vista del texel en el UV
+texelview on
+texeloutlineuv 0.5 0.5
+# ---- en el 3D: Pixel Art (el texel debajo del cursor) y la vista del texel ----
+mode texture
+brush whisk3d/pixel
+brushcolor 1 0 1 1 1
+texpaint3dline 0 0 0 0 1
+texeloutline3d 0 0 1
+brush deevad/2B_pencil
+brushradius 10
+pen 0.8
+texpaint3dline -30 -10 30 10 12
+pen off
+brush whisk3d/basic
+brushradius 20
+texpaint3d 0 0
+mode object
+# ---- EL SANGRADO: lo pintado en el 3D se expande afuera de las islas UV (sin lineas en las costuras) ----
+newtex lienzo2 64 64 blank
+texassign
+uvscale 0.7
+mode texture
+brush whisk3d/basic
+brushcolor 1 0 0 1 1
+brushradius 200
+texpaint3d 0 0
+texbleedcheck 3
+mode object
+# ---- TEXTURAS INDEXADAS: dos paletas con los mismos colores (rojo/azul y verde/amarillo) ----
+palnew Pal1
+palset Pal1 0 1 0 0 1
+palset Pal1 1 0 0 1 1
+palnew Pal2 0
+palset Pal2 0 0 1 0 1
+palset Pal2 1 1 1 0 1
+newtex indexada 32 32 blank
+texassign
+texindexed Pal1
+texindex 0.5 0.5 0
+texpixel 0.5 0.5 255 0 0 0
+# el pincel pinta INDICES: el azul (color 1 de la paleta)
+paintbar source 0
+paintbar pick 1
+paintbar color 0 0 1
+brush whisk3d/pixel
+uvtexclick 0.11 0.11
+texindex 0.11 0.11 1
+texpixel 0.11 0.11 0 0 255 0
+# otra paleta: la misma textura con otros colores
+texpalette Pal2
+texpixel 0.11 0.11 255 255 0 0
+texpixel 0.5 0.5 0 255 0 0
+undo
+texpixel 0.11 0.11 0 0 255 0
+# ---- LAS PALETAS desde la barra, con Ctrl+Z ----
+paintbar source 0
+paintbar expect 2
+paintbar add 0 1 1 1
+paintbar expect 3
+undo
+paintbar expect 2
+redo
+paintbar expect 3
+paintbar dup 0
+paintbar expect 4
+paintbar delete 3
+paintbar expect 3
+undo
+paintbar expect 4
+# copiar el azul y pegarlo en el color 0: lo indexado con 0 se vuelve azul; Ctrl+Z lo vuelve rojo
+paintbar copy 1
+paintbar paste 0
+texpixel 0.5 0.5 0 0 255 0
+undo
+texpixel 0.5 0.5 255 0 0 0
+# ---- EL HISTORIAL: los usados, sin repetir (el ultimo primero); el derecho saca ----
+paintbar source history
+paintbar histclear
+paintbar used 1 0 0 1
+paintbar used 0 1 0 1
+paintbar used 1 0 0 1
+paintbar expect 2
+paintbar pick 1
+paintbar color 0 1 0
+paintbar histremove 0
+paintbar expect 1
+# ---- EL CUENTAGOTAS: con Ctrl en la pintura de textura, el click (al soltarlo) es del cuentagotas y el pincel queda con
+#      el color que se ve en ese punto de la pantalla ----
+mode texture
+brushcolor 1 0 0 1 1
+eyedropuv 0.5 0.5
+mode object

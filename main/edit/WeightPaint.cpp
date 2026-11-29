@@ -90,6 +90,22 @@ void BrushDrawCircle(float cx, float cy, float radiusPx) {
     gfx::LineWidth(1.0f); gfx::Color4f(1.0f, 1.0f, 1.0f, 1.0f); gfx::DrawLines(N * 2); // circulo blanco
 }
 
+// un POLIGONO cerrado (la vista del texel): el mismo halo negro + linea blanca que el circulo
+void BrushDrawPolygon(const float* xy, int n) {
+    if (!xy || n < 2) return;
+    static std::vector<float> buf;
+    buf.assign(xy, xy + n * 2);
+    buf.push_back(xy[0]); buf.push_back(xy[1]);   // (cerrado: vuelve al primero)
+    gfx::Disable(gfx::Texture2D);
+    gfx::DisableArray(gfx::TexCoordArray);
+    gfx::DisableArray(gfx::ColorArray);
+    gfx::DisableArray(gfx::NormalArray);
+    gfx::EnableArray(gfx::VertexArray);
+    gfx::VertexPointer2f(0, &buf[0]);
+    gfx::LineWidth(3.0f); gfx::Color4f(0.0f, 0.0f, 0.0f, 1.0f); gfx::DrawLineStrip(n + 1);
+    gfx::LineWidth(1.0f); gfx::Color4f(1.0f, 1.0f, 1.0f, 1.0f); gfx::DrawLineStrip(n + 1);
+}
+
 // ---------------------------------------------------------------------------
 //  MARCAS: un cuadradito por punto pintable (relleno + borde negro).
 //  Dos modos con el MISMO dibujo y distinta posicion (ver W3dMarksMode):
@@ -366,6 +382,8 @@ static void WPFacesSel(Mesh* m, const std::vector<char>* fsel, std::vector<char>
         }
 }
 
+// (la pintura de textura: su mascara "solo lo seleccionado" sale de la MISMA seleccion que el velo, edit/TexBleed.h)
+void WeightPaintSelectedFaces(Mesh* m, std::vector<char>& out) { if (m) WPFacesSel(m, NULL, out); else out.clear(); }
 // velo negro sobre lo que NO se puede pintar (ver WeightPaint.h). En PANTALLA, via proyector.
 void BrushDrawFacesLocked(Mesh* m, WPProjector proj, void* ctx,
                                  const std::vector<char>* onlyFaces) {

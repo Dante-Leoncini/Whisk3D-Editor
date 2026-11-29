@@ -23,8 +23,11 @@ bool BoxSelectBuilt()      { return gPhase == 1; }
 bool BoxSelectDragging() { return gPhase == 2; }
 bool BoxSelectActive()      { return gPhase != 0; }
 
-void BoxSelectBuild() {
+static bool gExtend = false;          // la armo la B / el menu: suma, no deselecciona
+bool BoxSelectExtends() { return gExtend; }
+void BoxSelectBuild(bool extend) {
     gPhase = 1;
+    gExtend = extend;
     // la cruz arranca donde este el cursor; el primer motion la corrige
     gX0 = gY0 = gX1 = gY1 = 0;
     g_redraw = true;

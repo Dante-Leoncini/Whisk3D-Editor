@@ -1,3 +1,4 @@
+#include <algorithm>   // std::fill (el sello de los texels pintados en cada toque)
 #include "objects/Empty.h"          // la REFERENCIA (Vacio con imagen) encima de la imagen trazada
 #include "objects/LightProbe.h"        // LightProbeNewPass: las sondas de luz tambien en el render a archivo
 #include "render/RealTimeShadows.h"    // W3dShadowsPass / Fin: las sombras en tiempo real en el render a archivo
@@ -11,6 +12,9 @@
 #include "ui/ViewPorts/Gizmo.h"   // gizmo de mover
 #include "edit/Proportional.h"   // proportional editing: tecla O, rueda = radio, circulo de influencia
 #include "io/EditedTexture.h"
+#include "edit/BrushEngine.h"            // el motor de pinceles (MyPaint), el pincel Pixel y la vista del texel
+#include "edit/TexBleed.h"               // el sangrado: lo pintado se expande afuera de las islas UV
+#include "ui/ViewPorts/PaintBar.h"       // la barra de colores (historial / paletas) y de pinceles
 #include "io/UVExport.h"        // pintura de textura: si las UV se pisan, se despliegan antes de pintar
 #include "edit/UVUnwrap.h"         // W3dSmartUVProjectAll
 #include "io/GeneratedTexture.h"   // la textura para pintar (del color del material)
@@ -67,6 +71,8 @@ static float FrameAspect(float va) {
 #include "edit/WeightPaint.h"      // pincel + escritura de pesos (modo Weight Paint)
 #include "edit/ModeMemory.h"     // la memoria de la pintura se suelta al dejar sus modos
 #include "edit/BoxSelect.h"        // B: caja de seleccion (compartida con los otros editores)
+#include "edit/CircleSelect.h"     // C: el pincel de seleccion
+#include "edit/Stencil.h"          // el STENCIL de la pintura de textura
 #include "edit/BoneEdit.h"         // Edit Mode de ARMATURE: ops de huesos + grab de head/tail (Fase 3)
 #include "ViewPorts/PopUp/NumPad.h" // NumPadOpenTransform (teclado tactil sobre la barra de estado)
 #include "ViewPorts/TransformUI.h"  // UI compartida del transform (W3dFmtFloat / TextoNum / barra de info)
@@ -80,6 +86,7 @@ void RebindMaterialMeshPart(); // (def en Properties.cpp) refresca el panel de m
 #include "render/PostProcess.h"     // el postprocesado de la vista Rendered
 #include "objects/PostProcessObj.h" // ...puesto en el arbol (el objeto Postproceso)
 #include "script/W3dScript.h"   // la pantalla dividida (W3dVistas*: setVistas / setVistaCamara de lua)
+#include "ui/ViewPorts/Eyedropper.h"   // con el cuentagotas armado no se dibujan las ayudas del cursor (las tomaba)
 #ifdef W3D_SYMBIAN
 extern int W3dScreenHeight; // los headers GLES + tipos GL los da GeometryUI.h (via ViewPort3D.h)
 #ifndef GL_POINT_SPRITE
@@ -244,6 +251,7 @@ Viewport3D::Viewport3D(Vector3 pos){
     b = new Button("", (int)IconType::notifOk);    b->role = TBR_Accept;  b->centered = true; ToolButtons.push_back(b);
     // "Repeat" (solo en extrude): acepta el extrude y vuelve a extruir la seleccion, sin buscar el boton Extrude.
     b = new Button(T("Repeat")); b->role = TBR_Repeat; b->centered = true; ToolButtons.push_back(b);
+    b = new Button(T("Next point")); b->role = TBR_KnifeNext; b->centered = true; b->visible = false; ToolButtons.push_back(b);
     b = new Button("", (int)IconType::notifError); b->role = TBR_Cancel; b->centered = true; ToolButtons.push_back(b);
     // modificadores TACTILES (Android/WebGL sin teclado): Shift y Ctrl. Toggle -> quedan encendidos (verde) y
     // togglean LShiftPressed/LCtrlPressed (multi-seleccion, shortest path). Solo visibles con pantalla tactil.
@@ -289,6 +297,7 @@ Viewport3D::Viewport3D(Vector3 pos){
     for (int i = 0; i < 8; i++){ // historial de acciones (MRU, hasta 8)
         b = new Button(""); b->role = TBR_Hist + i; b->visible = false; ToolButtons.push_back(b);
     }
+    PaintBarCreate(ToolButtons);   // la BARRA DE PINTURA (pincel / texel / colores), en la de herramientas: SOLO en Texture Paint
     if (!MenuAdd){
         // el menu Add es DECLARATIVO: la lista de items (texto/icono/accion) vive en una tabla en LayoutInput
         // (LayoutBuildMenuAdd). Aca solo se crean los objetos-menu; el contenido lo pone el builder.
@@ -427,6 +436,7 @@ Viewport3D::Viewport3D(Vector3 pos){
         MenuMesh->Add(T("Face"), 0, -1, LayoutSubmenuEditFace());
         MenuMesh->Add(T("Duplicate"), 314)->shortcut = "@3d.duplicate";          // comun a vertice/borde/cara
         MenuMesh->Add(T("Separate"), 316)->shortcut = "@3d.separate";                 // caras selec -> mesh NUEVO
+        MenuMesh->Add(T("Knife"), 347)->shortcut = "@3d.knife";   // el cuchillo (corta la malla entera, no solo caras)
         MenuMesh->Add(T("Merge"), 0, -1, LayoutSubmenuMerge())->shortcut = "@3d.merge"; // suelda verts (limpia duplicados)
         // Auto Merge (opt-in, OFF por defecto): al confirmar un move suelda los verts movidos con los que queden
         // a <= Threshold. Con el auto merge apagado, "Threshold" se ve en gris (->gray = &g_autoMerge).
@@ -1450,6 +1460,7 @@ static unsigned int WP3DTicksMs() { return SDL_GetTicks(); }
 #else
 static unsigned int WP3DTicksMs() { return (unsigned int)User::NTickCount(); } // ~ms (mismo reloj que LayoutTickFPS)
 #endif
+unsigned int W3dUVTicksMs() { return WP3DTicksMs(); }   // (el reloj del motor de pinceles en el editor UV)
 void WP3DPaintCancelPending() { g_wpPend = false; }
 int  WP3DPaintState() { return g_wp3dPainting ? 2 : (g_wpPend ? 1 : 0); }   // harness: 0 nada, 1 esperando, 2 pintando
 
@@ -1575,6 +1586,7 @@ static void WP3DPaintColor(Viewport3D* vp, int mx, int my) {
 static TextureEditable* g_wpTexEd = NULL;
 static bool  g_wpTexChange = false;
 static float g_wpTexPrevX = -1e9f, g_wpTexPrevY = 0.0f;
+static int  g_wpPixLastX = -1, g_wpPixLastY = -1;   // el ultimo bloque del pincel Pixel en este trazo
 static Texture* WP3DActiveTexture(Mesh* m, int& part) {
     part = UVShownPart(m);
     if (part < 0 || part >= (int)m->materialsGroup.size()) return NULL;
@@ -1616,49 +1628,132 @@ Texture* WP3DPaintedTexture() {
     Mesh* m = (ActiveObj && ActiveObj->getType() == ObjectType::mesh) ? (Mesh*)ActiveObj : NULL;
     int part = -1; return m ? WP3DActiveTexture(m, part) : NULL;
 }
+static bool g_wpCloneFixed = false;   // el trazo del CLONADO ya fijo su distancia (en su primer toque sobre la malla)
 static bool WP3DTexStrokeStart(Mesh* m) {
     int part = -1;
     Texture* t = WP3DActiveTexture(m, part);
     if (!t && WP3DCreateTexturePaint(m)) t = WP3DActiveTexture(m, part);
     if (!t || !m->uv) { Notify(T("Texture Paint: the active part has no texture"), true); return false; }
+    // el CLONADO sin origen: primero Ctrl + click en el lugar de donde copiar
+    if (BrushActive().kind == BrushKindClone && !BrushCloneHasSource()) { Notify(T("Clone: Ctrl + click where to copy from"), false); return false; }
     g_wpTexEd = TexEditGet(t);
     if (!g_wpTexEd) return false;
     UndoTextureStart(g_wpTexEd);
+    g_wpCloneFixed = false;
+    if (BrushActive().kind == BrushKindClone) TexEditCloneBegin(g_wpTexEd);   // (la copia de donde se clona)
+    // "SOLO LO SELECCIONADO" (el boton del rectangulo punteado): solo los texels de las caras elegidas en Modo Edicion
+    { static std::vector<unsigned char> selMask;
+      if (WeightPaintOnlySel()) { TexPaintSelectionMask(m, g_wpTexEd, selMask); TexEditWriteMask(&selMask); }
+      else TexEditWriteMask(NULL); }
     g_wpTexChange = false; g_wpTexPrevX = -1e9f;
+    g_wpPixLastX = g_wpPixLastY = -1;
+    TexBleedStrokeStart(g_wpTexEd);                                       // las islas UV (para el sangrado)
+    TexEditPaintColor(g_wpTexEd, BrushGet().color, BrushGet().palIdx);   // (las indexadas: el indice que pinta)
+    PaintColorUsed(BrushGet().color);                                     // el historial de colores de la barra
     return true;
 }
-static void WP3DDabTexture(Viewport3D* vp, Mesh* m, const Matrix4& W, const GLfloat* pos, int part,
-                           float bx, float by, float radiusPx, const unsigned char* rgba, float force, const W3dFalloff& fo, int* rect) {
-    TextureEditable* te = g_wpTexEd;
-    const int tw = te->w, th = te->h;
-    const float r2 = radiusPx * radiusPx;
-    const bool occlusion = WPOcclusionActive(m);
-    std::vector<Vector3> wp; std::vector<float> sx, sy, sw;
+// LA PROYECCION DE LA PARTE, una vez por evento (la vista no cambia en medio de un trazo): cada render-vert en el mundo y
+// en la pantalla. Los dabs (MyPaint pone varios por evento) y el pincel Pixel la reusan.
+// LA GEOMETRIA QUE SE PINTA: con modificadores (el ESPEJO, la subdivision...) la malla GENERADA, que es la que se ve
+// (pedido del duenio, 2026-11-29: "dejalo pintar en el espejo"). Las caras reflejadas comparten el UV con las de la malla,
+// asi que pintar del lado del espejo escribe los mismos texels (pintura simetrica). Sin modificadores, las caras de la
+// malla. (Con esqueleto, la pose: la generada no la sigue)
+static bool WP3DUseGen(const Mesh* m) {
+    return m->genValid && m->genVertex && m->genUV && m->genFaces && m->genFacesSize >= 3 && m->genVertexSize > 0 &&
+           !(m->skinArmature && m->skinVertex);
+}
+struct WP3DProj {
+    Viewport3D* vp; Mesh* m; int part, tw, th; bool occlusion, gen;
+    const GLfloat* uv;                  // el UV de cada vertice (m->uv, o m->genUV)
+    std::vector<int> tri;               // los TRIANGULOS pintables de la parte (de frente y en pantalla): 3 vertices c/u
+    std::vector<int> occ;               // por triangulo: su id en el mapa de oclusion (la cara de faces3d, o el triangulo
+                                        // de la generada: ver WP3DOcclusionPass)
+    std::vector<Vector3> wp; std::vector<float> sx, sy, sw; std::vector<unsigned char> ok;
+    WP3DProj() : vp(0), m(0), part(-1), tw(0), th(0), occlusion(false), gen(false), uv(0) {}
+};
+// de frente? (las de espaldas no se pintan). Normal de mundo por Newell, igual para un triangulo que para un poligono
+static bool WP3DFront(const WP3DProj& c, const int* id, int n) {
+    Vector3 nrm(0, 0, 0);
+    for (int k = 0; k < n; k++) { const Vector3& a = c.wp[(size_t)id[k]]; const Vector3& b = c.wp[(size_t)id[(k + 1) % n]];
+        nrm.x += (a.y - b.y) * (a.z + b.z); nrm.y += (a.z - b.z) * (a.x + b.x); nrm.z += (a.x - b.x) * (a.y + b.y); }
+    return nrm.Dot(c.wp[(size_t)id[0]] - c.vp->viewPos) <= 0.0f;
+}
+static void WP3DProjBuild(WP3DProj& c, Viewport3D* vp, Mesh* m, int part, int tw, int th) {
+    vp->BindView();
+    Matrix4 W; m->GetWorldMatrix(W);
+    c.gen = WP3DUseGen(m);
+    const GLfloat* pos = c.gen ? m->genVertex : ((m->skinArmature && m->skinVertex) ? m->skinVertex : m->vertex);
+    const int nv = c.gen ? m->genVertexSize : m->vertexSize;
+    c.uv = c.gen ? m->genUV : m->uv;
+    c.vp = vp; c.m = m; c.part = part; c.tw = tw; c.th = th; c.occlusion = WPOcclusionActive(m);
+    const size_t n = (size_t)(nv > 0 ? nv : 0);
+    c.wp.resize(n); c.sx.resize(n); c.sy.resize(n); c.sw.resize(n); c.ok.resize(n);
+    for (size_t i = 0; i < n; i++) {
+        c.wp[i] = W * Vector3(pos[i*3], pos[i*3+1], pos[i*3+2]);
+        c.ok[i] = vp->ProjectPoint(c.wp[i], c.sx[i], c.sy[i], &c.sw[i]) ? 1 : 0;
+    }
+    c.tri.clear(); c.occ.clear();
+    if (c.gen) {
+        if (part < 0 || part >= (int)m->genMaterialsGroup.size()) return;
+        const MaterialGroup& g = m->genMaterialsGroup[(size_t)part];
+        const int k1 = g.startDrawn + g.indicesDrawnCount;
+        for (int k = g.startDrawn; k + 2 < k1 && k + 2 < m->genFacesSize; k += 3) {
+            const int id[3] = { (int)m->genFaces[k], (int)m->genFaces[k + 1], (int)m->genFaces[k + 2] };
+            bool ok = true;
+            for (int q = 0; q < 3; q++) if (id[q] < 0 || id[q] >= nv || !c.ok[(size_t)id[q]]) { ok = false; break; }
+            if (!ok || !WP3DFront(c, id, 3)) continue;
+            c.tri.push_back(id[0]); c.tri.push_back(id[1]); c.tri.push_back(id[2]); c.occ.push_back(k / 3);
+        }
+        return;
+    }
     for (size_t f = 0; f < m->faces3d.size(); f++) {
         const MeshFace& F = m->faces3d[f];
-        const int n = (int)F.idx.size();
-        if (F.mat != part || n < 3) continue;
-        wp.resize((size_t)n); sx.resize((size_t)n); sy.resize((size_t)n); sw.resize((size_t)n);
-        bool ok = true; float mnx = 1e30f, mny = 1e30f, mxx = -1e30f, mxy = -1e30f;
-        for (int c = 0; c < n && ok; c++) {
-            const int rv = F.idx[(size_t)c];
-            if (rv < 0 || rv >= m->vertexSize) { ok = false; break; }
-            wp[(size_t)c] = W * Vector3(pos[rv*3], pos[rv*3+1], pos[rv*3+2]);
-            if (!vp->ProjectPoint(wp[(size_t)c], sx[(size_t)c], sy[(size_t)c], &sw[(size_t)c])) { ok = false; break; }
-            if (sx[(size_t)c] < mnx) mnx = sx[(size_t)c]; if (sx[(size_t)c] > mxx) mxx = sx[(size_t)c];
-            if (sy[(size_t)c] < mny) mny = sy[(size_t)c]; if (sy[(size_t)c] > mxy) mxy = sy[(size_t)c];
+        const int fn = (int)F.idx.size();
+        if (F.mat != part || fn < 3) continue;
+        bool ok = true;
+        for (int k = 0; k < fn; k++) { const int rv = F.idx[(size_t)k]; if (rv < 0 || rv >= nv || !c.ok[(size_t)rv]) { ok = false; break; } }
+        if (!ok || !WP3DFront(c, &F.idx[0], fn)) continue;
+        for (int t = 1; t + 1 < fn; t++) {   // abanico de triangulos (el mismo del UV)
+            c.tri.push_back(F.idx[0]); c.tri.push_back(F.idx[(size_t)t]); c.tri.push_back(F.idx[(size_t)t + 1]);
+            c.occ.push_back((int)f);
         }
-        if (!ok) continue;
-        if (mxx < bx - radiusPx || mnx > bx + radiusPx || mxy < by - radiusPx || mny > by + radiusPx) continue;   // lejos del pincel
-        Vector3 nrm(0, 0, 0);   // normal de mundo (Newell): las caras de espaldas no se pintan
-        for (int c = 0; c < n; c++) { const Vector3& a = wp[(size_t)c]; const Vector3& b = wp[(size_t)((c + 1) % n)];
-            nrm.x += (a.y - b.y) * (a.z + b.z); nrm.y += (a.z - b.z) * (a.x + b.x); nrm.z += (a.x - b.x) * (a.y + b.y); }
-        if (nrm.Dot(wp[0] - vp->viewPos) > 0.0f) continue;
-        for (int t = 1; t + 1 < n; t++) {   // abanico de triangulos en el espacio de la textura
-            const int i0 = F.idx[0], i1 = F.idx[(size_t)t], i2 = F.idx[(size_t)t + 1];
-            const float u0 = m->uv[i0*2] * tw, v0 = m->uv[i0*2+1] * th;
-            const float u1 = m->uv[i1*2] * tw, v1 = m->uv[i1*2+1] * th;
-            const float u2 = m->uv[i2*2] * tw, v2 = m->uv[i2*2+1] * th;
+    }
+}
+// recorre los TEXELS de la parte que caen en el circulo (bx, by, r) de la pantalla, de los triangulos de frente y no
+// tapados (el mapa de oclusion): para cada uno, fn.Texel(x, y, su lugar en pantalla).
+struct WP3DTexelVisit { virtual ~WP3DTexelVisit() {} virtual void Texel(int x, int y, float sx, float sy) = 0; };
+// CADA TEXEL UNA SOLA VEZ POR TOQUE: los de cerca de una arista caian en los DOS triangulos (la tolerancia del borde) y
+// se pintaban dos veces -con los toques suaves de MyPaint, una linea el doble de fuerte en cada arista- y, en una
+// costura, el triangulo de la OTRA isla lo llevaba a otro lugar de la pantalla (rayones). Primero los triangulos que lo
+// tienen ADENTRO; la tolerancia del borde, solo para los que no agarro ninguno.
+static std::vector<unsigned> g_wpVisit;   // tw*th: el toque que ya paso por ese texel
+static unsigned g_wpVisitStamp = 0;
+static void WP3DForTexelsPass(const WP3DProj& c, float bx, float by, float radiusPx, WP3DTexelVisit& fn, float tol);
+static void WP3DForTexels(const WP3DProj& c, float bx, float by, float radiusPx, WP3DTexelVisit& fn) {
+    const size_t n = (size_t)c.tw * (size_t)c.th;
+    if (g_wpVisit.size() != n) { g_wpVisit.assign(n, 0u); g_wpVisitStamp = 0; }
+    if (++g_wpVisitStamp == 0) { std::fill(g_wpVisit.begin(), g_wpVisit.end(), 0u); g_wpVisitStamp = 1; }
+    WP3DForTexelsPass(c, bx, by, radiusPx, fn, 0.0f);      // adentro de su triangulo
+    WP3DForTexelsPass(c, bx, by, radiusPx, fn, -0.02f);    // el borde (sin huecos entre triangulos), si nadie lo tomo
+}
+static void WP3DForTexelsPass(const WP3DProj& c, float bx, float by, float radiusPx, WP3DTexelVisit& fn, float tol) {
+    const int tw = c.tw, th = c.th;
+    const float r2 = radiusPx * radiusPx;
+    const GLfloat* UV = c.uv;
+    if (!UV) return;
+    for (size_t t3 = 0; t3 + 2 < c.tri.size(); t3 += 3) {
+        const int i0 = c.tri[t3], i1 = c.tri[t3 + 1], i2 = c.tri[t3 + 2];
+        const int f = c.occ[t3 / 3];
+        {   // lejos del pincel?
+            const float ax = c.sx[(size_t)i0], ay = c.sy[(size_t)i0], bxx = c.sx[(size_t)i1], byy = c.sy[(size_t)i1], cx = c.sx[(size_t)i2], cy = c.sy[(size_t)i2];
+            const float mnx = ax < bxx ? (ax < cx ? ax : cx) : (bxx < cx ? bxx : cx), mxx = ax > bxx ? (ax > cx ? ax : cx) : (bxx > cx ? bxx : cx);
+            const float mny = ay < byy ? (ay < cy ? ay : cy) : (byy < cy ? byy : cy), mxy = ay > byy ? (ay > cy ? ay : cy) : (byy > cy ? byy : cy);
+            if (mxx < bx - radiusPx || mnx > bx + radiusPx || mxy < by - radiusPx || mny > by + radiusPx) continue;
+        }
+        {
+            const float u0 = UV[i0*2] * tw, v0 = UV[i0*2+1] * th;
+            const float u1 = UV[i1*2] * tw, v1 = UV[i1*2+1] * th;
+            const float u2 = UV[i2*2] * tw, v2 = UV[i2*2+1] * th;
             const float e1x = u1 - u0, e1y = v1 - v0, e2x = u2 - u0, e2y = v2 - v0;
             const float det = e1x * e2y - e2x * e1y;
             if (fabsf(det) < 1e-9f) continue;
@@ -1666,12 +1761,9 @@ static void WP3DDabTexture(Viewport3D* vp, Mesh* m, const Matrix4& W, const GLfl
             int x0 = (int)floorf(u0 < u1 ? (u0 < u2 ? u0 : u2) : (u1 < u2 ? u1 : u2)), x1 = (int)ceilf(u0 > u1 ? (u0 > u2 ? u0 : u2) : (u1 > u2 ? u1 : u2));
             int y0 = (int)floorf(v0 < v1 ? (v0 < v2 ? v0 : v2) : (v1 < v2 ? v1 : v2)), y1 = (int)ceilf(v0 > v1 ? (v0 > v2 ? v0 : v2) : (v1 > v2 ? v1 : v2));
             if (x0 < 0) x0 = 0; if (y0 < 0) y0 = 0; if (x1 > tw - 1) x1 = tw - 1; if (y1 > th - 1) y1 = th - 1;
-            const float S0x = sx[0], S0y = sy[0], S1x = sx[(size_t)t], S1y = sy[(size_t)t], S2x = sx[(size_t)t + 1], S2y = sy[(size_t)t + 1];
-            const float w0 = sw[0], w1 = sw[(size_t)t], w2 = sw[(size_t)t + 1];
-            // SOLO LO QUE CAE BAJO EL PINCEL. Antes se recorria el triangulo ENTERO en la textura (con un cubo y una
-            // textura grande, cientos de miles de texels por toque, y un trazo rapido son decenas de toques): en
-            // Android pintar era lentisimo. El circulo del pincel se lleva al espacio UV (con perspectiva: pesos l/w)
-            // y el recorrido se recorta a su caja. El test exacto de abajo sigue igual.
+            const float S0x = c.sx[(size_t)i0], S0y = c.sy[(size_t)i0], S1x = c.sx[(size_t)i1], S1y = c.sy[(size_t)i1], S2x = c.sx[(size_t)i2], S2y = c.sy[(size_t)i2];
+            const float w0 = c.sw[(size_t)i0], w1 = c.sw[(size_t)i1], w2 = c.sw[(size_t)i2];
+            // SOLO LO QUE CAE BAJO EL PINCEL: el circulo llevado al espacio UV (con perspectiva) recorta el recorrido
             {
                 const float ax = S1x - S0x, ay = S1y - S0y, cx = S2x - S0x, cy = S2y - S0y;
                 const float dets = ax * cy - cx * ay;
@@ -1705,46 +1797,297 @@ static void WP3DDabTexture(Viewport3D* vp, Mesh* m, const Matrix4& W, const GLfl
             for (int y = y0; y <= y1; y++) for (int x = x0; x <= x1; x++) {
                 const float dx = x + 0.5f - u0, dy = y + 0.5f - v0;
                 const float b1 = (dx * e2y - e2x * dy) * inv, b2 = (e1x * dy - dx * e1y) * inv, b0 = 1.0f - b1 - b2;
-                if (b0 < -0.02f || b1 < -0.02f || b2 < -0.02f) continue;   // (un poquito afuera tambien: sin huecos en los bordes)
-                // donde cae en pantalla: el promedio de las esquinas pesado por b*w es EXACTAMENTE la proyeccion del
-                // punto (numerador y profundidad son lineales en el triangulo), sin proyectar texel por texel
+                if (b0 < tol || b1 < tol || b2 < tol) continue;   // (con tol < 0: un poquito afuera tambien, sin huecos en los bordes)
+                unsigned& seen = g_wpVisit[(size_t)y * tw + x];
+                if (seen == g_wpVisitStamp) continue;            // (ya lo pinto otro triangulo en este toque)
+                // donde cae en pantalla: el promedio de las esquinas pesado por b*w es EXACTAMENTE la proyeccion del punto
                 const float pw0 = b0 * w0, pw1 = b1 * w1, pw2 = b2 * w2, pw = pw0 + pw1 + pw2;
                 if (pw <= 1e-9f) continue;
                 const float ssx = (pw0 * S0x + pw1 * S1x + pw2 * S2x) / pw, ssy = (pw0 * S0y + pw1 * S1y + pw2 * S2y) / pw;
-                const float ddx = ssx - bx, ddy = ssy - by, d2 = ddx * ddx + ddy * ddy;
-                if (d2 > r2) continue;
-                if (occlusion) { const int fv = WPOcclusionFaceIn(ssx, ssy); if (fv >= 0 && fv != (int)f) continue; }   // tapado
-                const float a = force * fo.Eval(sqrtf(d2) / radiusPx);
-                if (a <= 0.0f) continue;
-                TexEditMix(te, x, y, rgba, a);
-                TexEditRectJoin(rect, x, y);
+                const float ddx = ssx - bx, ddy = ssy - by;
+                if (ddx * ddx + ddy * ddy > r2) continue;
+                if (c.occlusion) {   // tapado? (el mapa es por pixel: en el BORDE entre dos caras el pixel puede ser de la
+                                     //  vecina y el texel quedaba sin pintar -la linea en las aristas-: se mira alrededor)
+                    const int fv = WPOcclusionFaceIn(ssx, ssy);
+                    if (fv >= 0 && fv != (int)f) {
+                        bool mine = false;
+                        for (int oy = -1; oy <= 1 && !mine; oy++) for (int ox = -1; ox <= 1 && !mine; ox++)
+                            if (WPOcclusionFaceIn(ssx + ox * 1.5f, ssy + oy * 1.5f) == (int)f) mine = true;
+                        if (!mine) continue;
+                    }
+                }
+                seen = g_wpVisitStamp;
+                fn.Texel(x, y, ssx, ssy);
             }
         }
     }
 }
+// EL TEXEL DEBAJO de (bx, by): el triangulo visible (el mapa de oclusion, o el mas cercano) y el UV con perspectiva.
+// false = no hay superficie de la parte ahi. triOut: el triangulo donde cayo (indice en c.tri / 3; la vista del texel)
+static bool WP3DTexelAt(const WP3DProj& c, float bx, float by, int& tx, int& ty, int* triOut, float* uvOut) {
+    const GLfloat* UV = c.uv;
+    if (!UV) return false;
+    int bestT = -1; float bestW = 1e30f, bestU = 0, bestV = 0;
+    const int onlyF = c.occlusion ? WPOcclusionFaceIn(bx, by) : -2;
+    if (onlyF == -1) return false;   // (con mapa: fondo)
+    for (size_t t3 = 0; t3 + 2 < c.tri.size(); t3 += 3) {
+        if (onlyF >= 0 && c.occ[t3 / 3] != onlyF) continue;
+        const int i0 = c.tri[t3], i1 = c.tri[t3 + 1], i2 = c.tri[t3 + 2];
+        const float ax = c.sx[(size_t)i1] - c.sx[(size_t)i0], ay = c.sy[(size_t)i1] - c.sy[(size_t)i0];
+        const float cx = c.sx[(size_t)i2] - c.sx[(size_t)i0], cy = c.sy[(size_t)i2] - c.sy[(size_t)i0];
+        const float dets = ax * cy - cx * ay;
+        if (fabsf(dets) < 1e-9f) continue;
+        const float qx = bx - c.sx[(size_t)i0], qy = by - c.sy[(size_t)i0];
+        const float l1 = (qx * cy - cx * qy) / dets, l2 = (ax * qy - qx * ay) / dets, l0 = 1.0f - l1 - l2;
+        if (l0 < -1e-4f || l1 < -1e-4f || l2 < -1e-4f) continue;
+        const float q0 = l0 / c.sw[(size_t)i0], q1 = l1 / c.sw[(size_t)i1], q2 = l2 / c.sw[(size_t)i2], den = q0 + q1 + q2;
+        if (den <= 1e-12f) continue;
+        const float depth = 1.0f / den;
+        if (depth >= bestW) continue;
+        const float g0 = q0 / den, g1 = q1 / den, g2 = q2 / den;
+        bestW = depth; bestT = (int)(t3 / 3);
+        bestU = g0 * UV[i0*2] + g1 * UV[i1*2] + g2 * UV[i2*2];
+        bestV = g0 * UV[i0*2+1] + g1 * UV[i1*2+1] + g2 * UV[i2*2+1];
+    }
+    if (bestT < 0) return false;
+    tx = (int)floorf(bestU * c.tw); ty = (int)floorf(bestV * c.th);
+    if (tx < 0) tx = 0; if (ty < 0) ty = 0; if (tx > c.tw - 1) tx = c.tw - 1; if (ty > c.th - 1) ty = c.th - 1;
+    if (triOut) *triOut = bestT;
+    if (uvOut) { uvOut[0] = bestU; uvOut[1] = bestV; }
+    return true;
+}
+
+// el pincel BASICO (el de siempre): la curva de caida desde el centro, la fuerza por la presion del lapiz
+struct WP3DBasicDab : public WP3DTexelVisit {
+    TextureEditable* te; int* rect; float bx, by, r, a; unsigned char rgba[4]; const W3dFalloff* fo; bool erase;
+    ViewportBase* svp;   // con STENCIL (edit/Stencil.h): el viewport donde se ve; NULL = el color del pincel
+    WP3DBasicDab() : svp(NULL) {}
+    void Texel(int x, int y, float sx, float sy) {
+        const float dx = sx - bx, dy = sy - by;
+        float k = a * fo->Eval(sqrtf(dx * dx + dy * dy) / r);
+        if (k <= 0.0f) return;
+        const unsigned char* col = rgba;
+        unsigned char sc[4];
+        if (svp) { float al; if (!StencilTexelTarget(svp, te, x, y, sx, sy, sc, al)) return; k *= al; col = sc; }
+        if (erase) TexEditSetTexel(te, x, y, col, k, true);
+        else TexEditMix(te, x, y, col, k);
+        TexEditRectJoin(rect, x, y);
+    }
+};
+// CLONAR en el 3D: los texels que el circulo toca en la pantalla copian el de la imagen a la distancia fijada (en texels:
+// se clona en el espacio de la TEXTURA, no de lo que se ve)
+struct WP3DCloneDab : public WP3DTexelVisit {
+    TextureEditable* te; int* rect; float bx, by, r, a; const W3dFalloff* fo; int ox, oy;
+    void Texel(int x, int y, float sx, float sy) {
+        const float dx = sx - bx, dy = sy - by;
+        const float k = a * fo->Eval(sqrtf(dx * dx + dy * dy) / r);
+        if (k <= 0.0f) return;
+        if (TexEditCloneTexel(te, x, y, x + ox, y + oy, k)) TexEditRectJoin(rect, x, y);
+    }
+};
+// el ORIGEN del clonado con Ctrl + click sobre la malla: el lugar de la textura que esta debajo
+static bool WP3DCloneSource(Viewport3D* vp, int mx, int my) {
+    Mesh* m = (ActiveObj && ActiveObj->getType() == ObjectType::mesh) ? (Mesh*)ActiveObj : NULL;
+    if (!vp || !m || !m->uv) return false;
+    int part = -1; Texture* t = WP3DActiveTexture(m, part);
+    if (!t) return false;
+    TextureEditable* te = TexEditGet(t);
+    if (!te) return false;
+    static WP3DProj c;
+    WP3DProjBuild(c, vp, m, part, te->w, te->h);
+    int tx, ty; float uv[2];
+    if (!WP3DTexelAt(c, (float)(mx - vp->x), (float)(my - vp->y), tx, ty, NULL, uv)) return false;
+    BrushCloneSetSource(uv[0], uv[1]);
+    Notify(T("Clone: copying from here"), false);
+    g_redraw = true;
+    return true;
+}
+// la SUPERFICIE del motor de pinceles en el 3D: los dabs caen sobre los texels por la proyeccion; el smudge lee el
+// color promedio de los texels que se ven en el circulo
+struct WP3DMyPaintSurface : public BrushSurface, public WP3DTexelVisit {
+    const WP3DProj* c; TextureEditable* te; int* rect; const BrushDab* dab;
+    ViewportBase* svp;   // con STENCIL: el viewport donde se ve (NULL = sin)
+    bool sampling; float sx0, sy0, sr; double sum[4], wsum;
+    void DrawDab(const BrushDab& d) { dab = &d; sampling = false; WP3DForTexels(*c, d.x, d.y, d.radius + 1.0f, *this); }
+    bool SampleColor(float x, float y, float r, float rgba[4]) {
+        sampling = true; sx0 = x; sy0 = y; sr = r; sum[0] = sum[1] = sum[2] = sum[3] = 0.0; wsum = 0.0;
+        WP3DForTexels(*c, x, y, r, *this);
+        sampling = false;
+        if (wsum <= 0.0) return false;
+        const double a = sum[3] / wsum;
+        rgba[3] = (float)a;
+        for (int k = 0; k < 3; k++) rgba[k] = (a > 1e-6) ? (float)(sum[k] / sum[3]) : 0.0f;
+        return true;
+    }
+    void Texel(int x, int y, float px, float py) {
+        if (sampling) {
+            const float dx = px - sx0, dy = py - sy0, d = sqrtf(dx * dx + dy * dy) / (sr > 0.01f ? sr : 0.01f);
+            const float w = d < 1.0f ? 1.0f - d * 0.5f : 0.0f;   // (dureza 0.5, como el get_color de MyPaint)
+            if (w <= 0.0f) return;
+            float col[4]; TexEditTexelColor(te, x, y, col);
+            for (int k = 0; k < 3; k++) sum[k] += (double)(w * col[k] * col[3]);
+            sum[3] += (double)(w * col[3]); wsum += (double)w;
+            return;
+        }
+        const float mask = BrushDabMask(*dab, px, py);
+        if (mask <= 0.0f) return;
+        if (svp) {   // con STENCIL: el color del dab, el de la imagen en ese lugar (mezclado), y su alfa recorta
+            unsigned char sc[4]; float al;
+            if (!StencilTexelTarget(svp, te, x, y, px, py, sc, al)) return;
+            BrushDab d2 = *dab;
+            for (int k = 0; k < 3; k++) d2.color[k] = sc[k] / 255.0f;
+            TexEditBlendDab(te, x, y, d2, mask * al);
+        } else TexEditBlendDab(te, x, y, *dab, mask);
+        TexEditRectJoin(rect, x, y);
+    }
+};
+static WP3DProj g_wpProj;
+// (svp: con STENCIL, el color de cada texel del bloque sale de la imagen en el punto del pincel (slx, sly))
+static void WP3DPixelStamp(TextureEditable* te, int tx, int ty, const unsigned char* rgba, float a, bool erase, int* rect,
+                           ViewportBase* svp = NULL, float slx = 0.0f, float sly = 0.0f) {
+    if (tx == g_wpPixLastX && ty == g_wpPixLastY) return;
+    g_wpPixLastX = tx; g_wpPixLastY = ty;
+    int x0, y0, n; BrushPixelBlock(tx, ty, x0, y0, n);
+    for (int y = y0; y < y0 + n; y++) for (int x = x0; x < x0 + n; x++) {
+        if (x < 0 || y < 0 || x >= te->w || y >= te->h) continue;
+        if (svp) {
+            unsigned char sc[4]; float al;
+            if (!StencilTexelTarget(svp, te, x, y, slx, sly, sc, al)) continue;
+            TexEditSetTexel(te, x, y, sc, a * al, erase);
+        } else TexEditSetTexel(te, x, y, rgba, a, erase);
+        TexEditRectJoin(rect, x, y);
+    }
+}
+static double WP3DNowSec() { return (double)WP3DTicksMs() / 1000.0; }
 static void WP3DPaintTexture(Viewport3D* vp, int mx, int my) {
     Mesh* m = (ActiveObj && ActiveObj->getType() == ObjectType::mesh) ? (Mesh*)ActiveObj : NULL;
     if (!m || !g_wpTexEd || !m->uv) return;
     int part = -1; Texture* t = WP3DActiveTexture(m, part);
     if (!t || t != g_wpTexEd->tex) return;
-    vp->BindView();
-    Matrix4 W; m->GetWorldMatrix(W);
-    const GLfloat* pos = (m->skinArmature && m->skinVertex) ? m->skinVertex : m->vertex;
+    WP3DProjBuild(g_wpProj, vp, m, part, g_wpTexEd->w, g_wpTexEd->h);
     BrushState& br = BrushGet();
+    const BrushPreset& bp = BrushActive();
     unsigned char rgba[4];
     for (int q = 0; q < 4; q++) { float c = br.color[q]; if (c < 0) c = 0; if (c > 1) c = 1; rgba[q] = (unsigned char)(c * 255.0f + 0.5f); }
-    const W3dFalloff& fo = EffectiveBrushFalloff();
     const float bx = (float)(mx - vp->x), by = (float)(my - vp->y);
+    const bool erase = BrushPen().eraser;
+    const float pressure = BrushPressureFor(bp);
     int rect[4] = { -1, -1, -1, -1 };
-    if (g_wpTexPrevX > -1e8f) {   // toques interpolados desde el anterior (sin huecos en un trazo rapido)
-        const float dx = bx - g_wpTexPrevX, dy = by - g_wpTexPrevY, dist = sqrtf(dx*dx + dy*dy);
-        float step = br.radiusPx / 3.0f; if (step < 2.0f) step = 2.0f;
-        int n = (int)ceilf(dist / step); if (n < 1) n = 1; if (n > 64) n = 64;
-        for (int i = 1; i <= n; i++) { const float f = (float)i / (float)n; WP3DDabTexture(vp, m, W, pos, part, g_wpTexPrevX + dx * f, g_wpTexPrevY + dy * f, br.radiusPx, rgba, br.force, fo, rect); }
-    } else WP3DDabTexture(vp, m, W, pos, part, bx, by, br.radiusPx, rgba, br.force, fo, rect);
+    // EL STENCIL (edit/Stencil.h): el color sale de la imagen que se ve en la pantalla (el clonado no lo usa)
+    ViewportBase* svp = (bp.kind != BrushKindClone && StencilHere(vp) && StencilOn()) ? (ViewportBase*)vp : NULL;
+    if (bp.kind == BrushKindPixel) {
+        // PIXEL ART: el texel que esta debajo, sin mezcla. Un trazo rapido se recorre de a 1 px (sin saltear texels)
+        const float px0 = (g_wpTexPrevX > -1e8f) ? g_wpTexPrevX : bx, py0 = (g_wpTexPrevX > -1e8f) ? g_wpTexPrevY : by;
+        const float dx = bx - px0, dy = by - py0, dist = sqrtf(dx * dx + dy * dy);
+        int n = (int)ceilf(dist); if (n < 1) n = 1; if (n > 4096) n = 4096;
+        for (int i = (g_wpTexPrevX > -1e8f) ? 1 : 0; i <= n; i++) {
+            const float f = (float)i / (float)n;
+            int tx, ty;
+            if (WP3DTexelAt(g_wpProj, px0 + dx * f, py0 + dy * f, tx, ty, NULL, NULL))
+                WP3DPixelStamp(g_wpTexEd, tx, ty, rgba, br.force >= 0.999f ? 1.0f : br.force, erase, rect,   // (la presion no: pixel art)
+                               svp, px0 + dx * f, py0 + dy * f);
+        }
+    } else if (bp.kind == BrushKindClone) {
+        // CLONAR: el primer toque del trazo que cae sobre la malla fija la distancia (si el origen es nuevo)
+        if (!g_wpCloneFixed) {
+            int tx, ty; float uv[2];
+            if (WP3DTexelAt(g_wpProj, bx, by, tx, ty, NULL, uv)) { BrushCloneStroke(uv[0], uv[1]); g_wpCloneFixed = true; }
+        }
+        float du, dv;
+        if (g_wpCloneFixed && BrushCloneOffset(du, dv)) {
+            WP3DCloneDab d; d.te = g_wpTexEd; d.rect = rect; d.r = br.radiusPx; d.a = br.force * pressure; d.fo = &EffectiveBrushFalloff();
+            d.ox = (int)floorf(du * g_wpTexEd->w + 0.5f); d.oy = (int)floorf(dv * g_wpTexEd->h + 0.5f);
+            if (g_wpTexPrevX > -1e8f) {
+                const float dx = bx - g_wpTexPrevX, dy = by - g_wpTexPrevY, dist = sqrtf(dx*dx + dy*dy);
+                float step = br.radiusPx / 3.0f; if (step < 2.0f) step = 2.0f;
+                int n = (int)ceilf(dist / step); if (n < 1) n = 1; if (n > 64) n = 64;
+                for (int i = 1; i <= n; i++) { const float f = (float)i / (float)n; d.bx = g_wpTexPrevX + dx * f; d.by = g_wpTexPrevY + dy * f; WP3DForTexels(g_wpProj, d.bx, d.by, d.r, d); }
+            } else { d.bx = bx; d.by = by; WP3DForTexels(g_wpProj, bx, by, d.r, d); }
+        }
+    } else if (bp.kind == BrushKindMyPaint) {
+        WP3DMyPaintSurface s; s.c = &g_wpProj; s.te = g_wpTexEd; s.rect = rect; s.dab = NULL; s.sampling = false; s.svp = svp;
+        const double now = WP3DNowSec();
+        if (g_wpTexPrevX < -1e8f) BrushStrokeBegin(bx, by, now);
+        const float rgb[3] = { br.color[0], br.color[1], br.color[2] };
+        BrushStrokeTo(s, bx, by, now, br.radiusPx, br.force, rgb);
+    } else {
+        WP3DBasicDab d; d.te = g_wpTexEd; d.rect = rect; d.r = br.radiusPx; d.a = br.force * pressure; d.fo = &EffectiveBrushFalloff();
+        d.erase = erase; memcpy(d.rgba, rgba, 4); d.svp = svp;
+        if (g_wpTexPrevX > -1e8f) {   // toques interpolados desde el anterior (sin huecos en un trazo rapido)
+            const float dx = bx - g_wpTexPrevX, dy = by - g_wpTexPrevY, dist = sqrtf(dx*dx + dy*dy);
+            float step = br.radiusPx / 3.0f; if (step < 2.0f) step = 2.0f;
+            int n = (int)ceilf(dist / step); if (n < 1) n = 1; if (n > 64) n = 64;
+            for (int i = 1; i <= n; i++) { const float f = (float)i / (float)n; d.bx = g_wpTexPrevX + dx * f; d.by = g_wpTexPrevY + dy * f; WP3DForTexels(g_wpProj, d.bx, d.by, d.r, d); }
+        } else { d.bx = bx; d.by = by; WP3DForTexels(g_wpProj, bx, by, d.r, d); }
+    }
     g_wpTexPrevX = bx; g_wpTexPrevY = by;
+    if (bp.kind != BrushKindPixel) TexBleedAfterPass(g_wpTexEd, rect);   // lo pintado se expande afuera de las islas: sin lineas
+                                                                         // en las costuras (el pixel art no: texels exactos)
     if (rect[0] >= 0) { TexEditUpload(g_wpTexEd, rect[0], rect[1], rect[2], rect[3], true); g_wpTexChange = true; }
     g_redraw = true;
+}
+// LA VISTA DEL TEXEL en el 3D: el bloque que va a pintar el pincel Pixel (o el texel debajo del cursor con los otros),
+// recortado a la cara que se ve y proyectado: el cuadrado exacto, con perspectiva. Devuelve los poligonos en pantalla
+// (local del viewport), uno por triangulo de la cara que toca.
+static bool WP3DTexelOutline(Viewport3D* vp, int mx, int my, std::vector<std::vector<float> >& polys) {
+    polys.clear();
+    Mesh* m = (ActiveObj && ActiveObj->getType() == ObjectType::mesh) ? (Mesh*)ActiveObj : NULL;
+    if (!m || !m->uv) return false;
+    int part = -1; Texture* t = WP3DActiveTexture(m, part);
+    if (!t) return false;
+    int tw = 0, th = 0;
+    TextureEditable* te = TexEditFind(t);
+    if (te) { tw = te->w; th = te->h; } else { tw = t->width; th = t->height; }
+    if (tw <= 0 || th <= 0) return false;
+    static WP3DProj c;
+    WP3DProjBuild(c, vp, m, part, tw, th);
+    int tx, ty, f = -1;
+    if (!WP3DTexelAt(c, (float)(mx - vp->x), (float)(my - vp->y), tx, ty, &f, NULL) || f < 0) return false;
+    int x0, y0, n = 1;
+    if (BrushActive().kind == BrushKindPixel) BrushPixelBlock(tx, ty, x0, y0, n); else { x0 = tx; y0 = ty; }
+    // los triangulos de la MISMA cara que el que quedo debajo (con la malla generada -el espejo-, ese triangulo)
+    const int hitOcc = c.occ[(size_t)f];
+    for (size_t t3 = 0; t3 + 2 < c.tri.size(); t3 += 3) {
+        if (c.occ[t3 / 3] != hitOcc) continue;
+        const int iv[3] = { c.tri[t3], c.tri[t3 + 1], c.tri[t3 + 2] };
+        float U[3], Vv[3];
+        for (int k = 0; k < 3; k++) { U[k] = c.uv[iv[k]*2] * tw; Vv[k] = c.uv[iv[k]*2+1] * th; }
+        const float det = (U[1] - U[0]) * (Vv[2] - Vv[0]) - (U[2] - U[0]) * (Vv[1] - Vv[0]);
+        if (fabsf(det) < 1e-9f) continue;
+        // el cuadrado del bloque (en texels) recortado al triangulo (Sutherland-Hodgman contra sus 3 lados)
+        std::vector<float> poly, out;
+        const float sq[8] = { (float)x0, (float)y0, (float)(x0 + n), (float)y0, (float)(x0 + n), (float)(y0 + n), (float)x0, (float)(y0 + n) };
+        poly.assign(sq, sq + 8);
+        const float sgn = det > 0 ? 1.0f : -1.0f;
+        for (int e = 0; e < 3 && poly.size() >= 6; e++) {
+            const float ax = U[e], ay = Vv[e], bx2 = U[(e + 1) % 3], by2 = Vv[(e + 1) % 3];
+            out.clear();
+            const size_t np = poly.size() / 2;
+            for (size_t i = 0; i < np; i++) {
+                const float px = poly[i*2], py = poly[i*2+1], qx = poly[((i+1)%np)*2], qy = poly[((i+1)%np)*2+1];
+                const float dp = sgn * ((bx2 - ax) * (py - ay) - (by2 - ay) * (px - ax));
+                const float dq = sgn * ((bx2 - ax) * (qy - ay) - (by2 - ay) * (qx - ax));
+                if (dp >= 0) { out.push_back(px); out.push_back(py); }
+                if ((dp >= 0) != (dq >= 0)) { const float k = dp / (dp - dq); out.push_back(px + (qx - px) * k); out.push_back(py + (qy - py) * k); }
+            }
+            poly.swap(out);
+        }
+        if (poly.size() < 6) continue;
+        // cada punto del UV al 3D (baricentricas del triangulo en el UV) y a la pantalla
+        std::vector<float> scr;
+        for (size_t i = 0; i < poly.size() / 2; i++) {
+            const float px = poly[i*2], py = poly[i*2+1];
+            const float b1 = ((px - U[0]) * (Vv[2] - Vv[0]) - (U[2] - U[0]) * (py - Vv[0])) / det;
+            const float b2 = ((U[1] - U[0]) * (py - Vv[0]) - (px - U[0]) * (Vv[1] - Vv[0])) / det;
+            const float b0 = 1.0f - b1 - b2;
+            const Vector3 P = c.wp[(size_t)iv[0]] * b0 + c.wp[(size_t)iv[1]] * b1 + c.wp[(size_t)iv[2]] * b2;
+            float sx, sy, w;
+            if (!vp->ProjectPoint(P, sx, sy, &w)) { scr.clear(); break; }
+            scr.push_back(sx); scr.push_back(sy);
+        }
+        if (scr.size() >= 6) polys.push_back(scr);
+    }
+    return !polys.empty();
 }
 // (prueba del harness) un toque de pintura de textura en (mx,my) de pantalla, con su trazo completo
 bool W3dTexPaint3DHarness(Viewport3D* vp, int mx, int my) {
@@ -1752,7 +2095,7 @@ bool W3dTexPaint3DHarness(Viewport3D* vp, int mx, int my) {
     if (!vp || !m || !WP3DTexStrokeStart(m)) return false;
     WP3DPaintTexture(vp, mx, my);
     const bool change = g_wpTexChange;
-    TexEditEndStroke(g_wpTexEd); UndoTextureConfirm(g_wpTexChange); g_wpTexEd = NULL; g_wpTexChange = false;
+    TexEditEndStroke(g_wpTexEd); UndoTextureConfirm(g_wpTexChange); g_wpTexEd = NULL; g_wpTexChange = false; BrushStrokeEnd(); TexEditCloneEnd(); TexEditWriteMask(NULL);
     return change;
 }
 // (prueba del harness) un TRAZO de n toques seguidos sin soltar, como el dedo arrastrando en circulo alrededor del
@@ -1767,8 +2110,26 @@ double W3dTexPaint3DStrokeMs(Viewport3D* vp, int n, float radius) {
         WP3DPaintTexture(vp, (int)(cx + cosf(a) * radius), (int)(cy + sinf(a) * radius));
     }
     const double ms = (double)(WP3DTicksMs() - t0);
-    TexEditEndStroke(g_wpTexEd); UndoTextureConfirm(g_wpTexChange); g_wpTexEd = NULL; g_wpTexChange = false;
+    TexEditEndStroke(g_wpTexEd); UndoTextureConfirm(g_wpTexChange); g_wpTexEd = NULL; g_wpTexChange = false; BrushStrokeEnd(); TexEditCloneEnd(); TexEditWriteMask(NULL);
     return ms;
+}
+// (prueba del harness) un TRAZO en linea recta de (x0,y0) a (x1,y1) de pantalla en n eventos, como el mouse, con el
+// pincel elegido (Basico, MyPaint o Pixel). true si pinto algo
+bool W3dTexPaint3DLine(Viewport3D* vp, int x0, int y0, int x1, int y1, int n) {
+    Mesh* m = (ActiveObj && ActiveObj->getType() == ObjectType::mesh) ? (Mesh*)ActiveObj : NULL;
+    if (!vp || !m || n < 1 || !WP3DTexStrokeStart(m)) return false;
+    for (int i = 0; i <= n; i++) WP3DPaintTexture(vp, x0 + (x1 - x0) * i / n, y0 + (y1 - y0) * i / n);
+    const bool change = g_wpTexChange;
+    TexEditEndStroke(g_wpTexEd); UndoTextureConfirm(g_wpTexChange); g_wpTexEd = NULL; g_wpTexChange = false; BrushStrokeEnd(); TexEditCloneEnd(); TexEditWriteMask(NULL);
+    return change;
+}
+// (prueba del harness) la VISTA DEL TEXEL en (mx,my): cuantos poligonos (y puntos en *pts); 0 = no hay texel ahi
+int W3dTexelOutline3D(Viewport3D* vp, int mx, int my, int* pts) {
+    std::vector<std::vector<float> > polys;
+    if (!WP3DTexelOutline(vp, mx, my, polys)) { if (pts) *pts = 0; return 0; }
+    int n = 0; for (size_t i = 0; i < polys.size(); i++) n += (int)polys[i].size() / 2;
+    if (pts) *pts = n;
+    return (int)polys.size();
 }
 static void WP3DPass(Viewport3D* vp, int mx, int my) {
     if (InteractionMode == VertexPaint)       WP3DPaintColor(vp, mx, my);
@@ -1807,15 +2168,30 @@ static void WP3DPendingResolve(Viewport3D* vp, int mx, int my, bool force) {
     if (moved) WP3DPass(vp, mx, my);
 }
 static void WP3DStrokeEnd() {
-    if (InteractionMode == TexturePaint) { TexEditEndStroke(g_wpTexEd); UndoTextureConfirm(g_wpTexChange); g_wpTexEd = NULL; g_wpTexChange = false; return; }
+    if (InteractionMode == TexturePaint) { TexEditEndStroke(g_wpTexEd); UndoTextureConfirm(g_wpTexChange); g_wpTexEd = NULL; g_wpTexChange = false; BrushStrokeEnd(); TexEditCloneEnd(); TexEditWriteMask(NULL); return; }
     if (InteractionMode == VertexPaint) { UndoColorConfirm(g_wpChangeColor); g_wpChangeColor = false; }
     else                                  WeightPaintStrokeEnd();
 }
 
+// EL STENCIL de la pintura de textura (edit/Stencil.h): la imagen semitransparente (debajo de la interfaz) o su
+// gizmo 2D (encima de todo, moviendolo). Mismo ortho 2D local que el circulo del pincel
+static void StencilRender3D(Viewport3D* vp, bool gizmo) {
+    if (!StencilHere(vp)) return;
+    if (gizmo && !StencilGizmo(vp)) return;
+    namespace gfx = w3dEngine;
+    gfx::MatrixMode(gfx::Projection); gfx::LoadIdentity();
+    gfx::Ortho(0, vp->width, vp->height, 0, -1, 1);
+    gfx::MatrixMode(gfx::ModelView); gfx::LoadIdentity();
+    gfx::Disable(gfx::DepthTest); gfx::Disable(gfx::Lighting);
+    if (gizmo) Gizmo2DRender(vp); else StencilDraw(vp);
+    gfx::Enable(gfx::Texture2D); gfx::EnableArray(gfx::TexCoordArray);   // restaurar para la UI
+    gfx::Invalidate();
+}
+static bool g_stencilDrag3D = false;   // un arrastre fuera de las manijas mueve el stencil (se confirma al soltar)
 // CRUZ GUIA / CAJA del box select. Mismo ortho 2D local que el circulo del pincel: es un
 // overlay de pantalla, no geometria de la escena.
 static void BoxSelectRender3D(Viewport3D* vp) {
-    if (!BoxSelectActive()) return;
+    if (!BoxSelectActive() && !CircleSelectActive()) return;
     if (Viewport3DActive != vp) return;   // la caja es de UN viewport (el activo)
     namespace gfx = w3dEngine;
     gfx::MatrixMode(gfx::Projection); gfx::LoadIdentity();
@@ -1823,6 +2199,7 @@ static void BoxSelectRender3D(Viewport3D* vp) {
     gfx::MatrixMode(gfx::ModelView); gfx::LoadIdentity();
     gfx::Disable(gfx::DepthTest); gfx::Disable(gfx::Lighting);
     BoxSelectDraw(vp->x, vp->y, vp->width, vp->height);
+    CircleSelectDraw(vp->x, vp->y);   // (el pincel de seleccion, tecla C)
     gfx::Enable(gfx::Texture2D); gfx::EnableArray(gfx::TexCoordArray); // restaurar para la UI
     gfx::Invalidate();
 }
@@ -1880,6 +2257,21 @@ static void WP3DOcclusionPass(Viewport3D* vp) {
     Matrix4 W; m->GetWorldMatrix(W);
     std::vector<GLfloat>& tp = g_wpOclPos; std::vector<GLubyte>& tc = g_wpOclCol; std::vector<MeshIndex>& tri = g_wpOclTri;
     tp.clear(); tc.clear();
+    if (InteractionMode == TexturePaint && WP3DUseGen(m)) {
+        // PINTURA DE TEXTURA CON MODIFICADORES (el espejo): se pinta la malla GENERADA (WP3DProjBuild), asi que el mapa
+        // es de SUS triangulos (id = el triangulo + 1)
+        for (int k = 0; k + 2 < m->genFacesSize; k += 3) {
+            const int id = k / 3 + 1;
+            const GLubyte r = (GLubyte)((id & 0x1F) << 3), g = (GLubyte)(((id >> 5) & 0x3F) << 2), b = (GLubyte)(((id >> 11) & 0x1F) << 3);
+            for (int q = 0; q < 3; q++) {
+                const int v = (int)m->genFaces[k + q]; if (v < 0 || v >= m->genVertexSize) continue;
+                const Vector3 wp = W * Vector3(m->genVertex[v*3], m->genVertex[v*3+1], m->genVertex[v*3+2]);
+                tp.push_back(wp.x); tp.push_back(wp.y); tp.push_back(wp.z);
+                tc.push_back(r); tc.push_back(g); tc.push_back(b); tc.push_back(255);
+            }
+        }
+        if (tp.size() % 9 != 0) { tp.clear(); tc.clear(); }   // (un indice roto: sin mapa antes que triangulos corridos)
+    } else
     for (size_t f = 0; f < m->faces3d.size(); f++) {
         tri.clear(); W3dTriangulateFace(pos, m->faces3d[f].idx, tri);
         const int id = (int)f + 1;
@@ -1986,9 +2378,109 @@ static void WP3DDrawPreviewRadius(Viewport3D* vp, float alpha) {
     gfx::Disable(gfx::Blend);
 }
 
+// EL VELO de "solo lo seleccionado" EN 3D (pedido del duenio, 2026-11-29: el de pantalla oscurecia por ENCIMA de la cara
+// que se queria pintar -las de atras se proyectaban arriba- y de los objetos de adelante, y no tocaba el espejo). Va
+// despues de la escena y CONTRA SU PROFUNDIDAD: las caras no seleccionadas de la malla que se ve (con modificadores, la
+// GENERADA: el espejo tambien, genTriSrc dice de que cara sale cada triangulo), en negro translucido, solo donde se ven
+static std::vector<GLfloat> g_wpVeilPos;
+static void WP3DVeil3D(Viewport3D* vp) {
+    if (!WP3DPaintMode() || !WeightPaintOnlySel() || EyedropActive()) return;
+    Mesh* m = (ActiveObj && ActiveObj->getType() == ObjectType::mesh) ? (Mesh*)ActiveObj : NULL;
+    if (!m || m->vertexSize <= 0) return;
+    std::vector<char> sel; WeightPaintSelectedFaces(m, sel);
+    Matrix4 W; m->GetWorldMatrix(W);
+    std::vector<GLfloat>& tp = g_wpVeilPos; tp.clear();
+    const bool gen = m->genValid && m->genVertex && m->genFaces && m->genFacesSize >= 3 &&
+                     (int)m->genTriSrc.size() * 3 == m->genFacesSize && !(m->skinArmature && m->skinVertex);
+    if (gen) {
+        for (int k = 0; k + 2 < m->genFacesSize; k += 3) {
+            const int src = m->genTriSrc[(size_t)(k / 3)];
+            if (src >= 0 && src < (int)sel.size() && sel[(size_t)src]) continue;   // (de una cara elegida: se pinta)
+            int v[3]; bool ok = true;
+            for (int q = 0; q < 3; q++) { v[q] = (int)m->genFaces[k + q]; if (v[q] < 0 || v[q] >= m->genVertexSize) ok = false; }
+            if (!ok) continue;
+            for (int q = 0; q < 3; q++) {
+                const Vector3 wp = W * Vector3(m->genVertex[v[q]*3], m->genVertex[v[q]*3+1], m->genVertex[v[q]*3+2]);
+                tp.push_back(wp.x); tp.push_back(wp.y); tp.push_back(wp.z);
+            }
+        }
+    } else {
+        const GLfloat* pos = (m->skinArmature && m->skinVertex) ? m->skinVertex : m->vertex;
+        std::vector<MeshIndex>& tri = g_wpOclTri;
+        for (size_t f = 0; f < m->faces3d.size(); f++) {
+            if (f < sel.size() && sel[f]) continue;
+            tri.clear(); W3dTriangulateFace(pos, m->faces3d[f].idx, tri);
+            if (tri.size() % 3 != 0) continue;
+            bool ok = true;
+            for (size_t t = 0; t < tri.size(); t++) if ((int)tri[t] < 0 || (int)tri[t] >= m->vertexSize) ok = false;
+            if (!ok) continue;
+            for (size_t t = 0; t < tri.size(); t++) {
+                const int v = (int)tri[t];
+                const Vector3 wp = W * Vector3(pos[v*3], pos[v*3+1], pos[v*3+2]);
+                tp.push_back(wp.x); tp.push_back(wp.y); tp.push_back(wp.z);
+            }
+        }
+    }
+    if (tp.empty()) return;
+    namespace gfx = w3dEngine;
+    // la proyeccion y el rect de ESTE visor, a mano: lo que corrio despues de la escena (rutinas, sondas, el fondo) los
+    // puede haber dejado en otra cosa, y el velo quedaba afuera de la pantalla
+    vp->LoadProjectionView();   // (deja ModelView con identidad)
+    const int glY = W3dScreenHeight - vp->y - vp->height;
+    gfx::Viewport(vp->x, glY, vp->width, vp->height);
+    gfx::Scissor(vp->x, glY, vp->width, vp->height); gfx::Enable(gfx::ScissorTest);
+    vp->BindView();
+    gfx::UnbindVBOs();
+    gfx::MatrixMode(gfx::ModelView); gfx::PushMatrix();
+    gfx::LoadMatrix(vp->ViewCam().ViewMatrix().m);
+    gfx::Disable(gfx::Lighting); gfx::Disable(gfx::Texture2D); gfx::Disable(gfx::CullFace); gfx::Disable(gfx::Fog);
+    gfx::DisableArray(gfx::NormalArray); gfx::DisableArray(gfx::TexCoordArray); gfx::DisableArray(gfx::ColorArray);
+    gfx::EnableArray(gfx::VertexArray);
+    gfx::Enable(gfx::DepthTest); gfx::DepthFunc(gfx::DepthLEqual); gfx::DepthMask(false);
+    gfx::Enable(gfx::PolygonOffsetFill); gfx::PolygonOffset(-1.0f, -2.0f);   // (encima de su propia cara, sin z-fighting)
+    gfx::Enable(gfx::Blend); gfx::BlendAlpha();
+    gfx::Color4f(0.0f, 0.0f, 0.0f, 0.45f);
+    gfx::VertexPointer3f(0, &tp[0]);
+    gfx::DrawTrianglesArray((int)(tp.size() / 3));
+    gfx::Disable(gfx::PolygonOffsetFill);
+    gfx::DepthMask(true); gfx::DepthFunc(gfx::DepthLess);
+    gfx::Disable(gfx::Blend);
+    gfx::Color4f(1.0f, 1.0f, 1.0f, 1.0f);
+    gfx::MatrixMode(gfx::ModelView); gfx::PopMatrix();
+    gfx::Disable(gfx::ScissorTest);
+    gfx::Invalidate();
+}
+
+// EL CUENTAGOTAS sobre la malla que se pinta (Pintura de Textura): el color del TEXEL que se ve ahi, tal cual esta en la
+// textura (sin la luz ni el filtrado de la vista, ni lo que se dibuje encima). false = no hay superficie pintable ahi
+// (el cuentagotas toma la pantalla). 'stamp' cambia en cada cuadro: la proyeccion se arma una vez por cuadro
+bool WP3DEyedropTexel(Viewport3D* vp, int mx, int my, float rgba[4], unsigned stamp) {
+    if (!vp || InteractionMode != TexturePaint) return false;
+    Mesh* m = (ActiveObj && ActiveObj->getType() == ObjectType::mesh) ? (Mesh*)ActiveObj : NULL;
+    if (!m) return false;
+    int part = -1; Texture* t = WP3DActiveTexture(m, part);
+    if (!t) return false;
+    TextureEditable* te = TexEditGet(t);
+    if (!te || te->w <= 0 || te->h <= 0 || te->rgba.size() < (size_t)te->w * te->h * 4) return false;
+    static WP3DProj c; static unsigned cStamp = 0; static Viewport3D* cVp = NULL; static Mesh* cM = NULL;
+    if (cStamp != stamp || cVp != vp || cM != m || c.tw != te->w || c.th != te->h || c.part != part) {
+        WP3DProjBuild(c, vp, m, part, te->w, te->h);
+        cStamp = stamp; cVp = vp; cM = m;
+    }
+    int tx, ty;
+    if (!WP3DTexelAt(c, (float)(mx - vp->x), (float)(my - vp->y), tx, ty, NULL, NULL)) return false;
+    const unsigned char* p = &te->rgba[((size_t)ty * te->w + tx) * 4];
+    for (int k = 0; k < 3; k++) rgba[k] = p[k] / 255.0f;
+    rgba[3] = 1.0f;
+    return true;
+}
+
 static void WP3DRenderBrush(Viewport3D* vp) {
     WP3DPaintTick(vp);
     if (!WP3DPaintMode()) return;
+    // CON EL CUENTAGOTAS ARMADO (Ctrl) no van las ayudas del cursor: el circulo, el texel, las marcas... las tomaba
+    // como color (pedido del duenio, 2026-11-29: "tiene en cuenta el texel, el circulo...")
+    if (EyedropActive()) return;
     const float alphaPreview = WP3DPreviewAlphaRadius();
     namespace gfx = w3dEngine;
     // DOS COSAS DISTINTAS, con reglas distintas:
@@ -2004,6 +2496,11 @@ static void WP3DRenderBrush(Viewport3D* vp) {
         mx >= vp->x && mx < vp->x + vp->width && my >= vp->y && my < vp->y + vp->height &&
         !vp->OnBar(mx, my) && !vp->OnToolbar(mx, my) && !vp->OnBrushBar(mx, my);
     if (!cursorInside && BrushGet().marks == MarksOff && !WeightPaintOnlySel() && alphaPreview <= 0.0f) return; // nada que dibujar
+    // la VISTA DEL TEXEL (antes del ortho: proyecta con ESTA vista). El pincel Pixel no tiene circulo: su cursor es el texel
+    const bool pixelBrush = (InteractionMode == TexturePaint && BrushActive().kind == BrushKindPixel);
+    std::vector<std::vector<float> > texelPolys;
+    const bool texelView = cursorInside && InteractionMode == TexturePaint && BrushTexelPreview() &&
+                           WP3DTexelOutline(vp, mx, my, texelPolys);
     // el contexto del proyector se arma ANTES del ortho 2D: GetWorldMatrix es la matriz
     // EFECTIVA (billboards/constraints miran a la camara), asi que necesita ESTA vista
     // bindeada -- y bindearla despues pisaria el ortho con el que se dibuja.
@@ -2023,8 +2520,7 @@ static void WP3DRenderBrush(Viewport3D* vp) {
     gfx::Disable(gfx::DepthTest); gfx::Disable(gfx::Lighting); gfx::Disable(gfx::Blend);
     // VELO sobre lo no pintable (mascara "solo lo seleccionado"): antes de las marcas, para que
     // los cuadraditos queden ARRIBA del velo y se sigan viendo.
-    if (hasCtx && WeightPaintOnlySel())
-        BrushDrawFacesLocked(mm, WP3DProject, &c);
+    // (el VELO de "solo lo seleccionado" ya no va aca, en la pantalla: va en 3D contra la escena, WP3DVeil3D)
     if (hasCtx && hasMarks) {
         // relleno = el color del PESO que ya tiene el punto (la misma rampa que tinta la malla):
         // el cuadradito muestra lo que vale, no solo donde esta. Si el color todavia no se armo
@@ -2046,7 +2542,12 @@ static void WP3DRenderBrush(Viewport3D* vp) {
         }
         BrushDrawMarks(mm, markMode, 7.0f * (float)GlobalScale, colorRV, WP3DProject, &c);
     }
-    if (cursorInside) BrushDrawCircle((float)(mx - vp->x), (float)(my - vp->y), BrushGet().radiusPx);
+    if (cursorInside) {
+        int ccx = mx, ccy = my;
+        if (BrushRadiusDragActive()) BrushRadiusDragCenter(ccx, ccy);   // (cambiando el tamanio: donde se apreto)
+        BrushDrawCircle((float)(ccx - vp->x), (float)(ccy - vp->y), pixelBrush ? 3.0f : BrushGet().radiusPx);
+    }
+    if (texelView) for (size_t i = 0; i < texelPolys.size(); i++) BrushDrawPolygon(&texelPolys[i][0], (int)(texelPolys[i].size() / 2));
     if (alphaPreview > 0.0f) WP3DDrawPreviewRadius(vp, alphaPreview);   // el radio que se esta ajustando, en el centro
     gfx::Enable(gfx::Texture2D); gfx::EnableArray(gfx::TexCoordArray); // restaurar para la UI que sigue
     gfx::Invalidate();
@@ -2163,6 +2664,7 @@ void Viewport3D::LoadProjectionView() {
 }
 
 void Viewport3D::Render() {
+    g_editPointPx = 6.0f * (float)(GlobalScale > 0 ? GlobalScale : 1);   // los puntos del Edit Mode, con la escala de la UI
     // la PANTALLA DIVIDIDA (setVistas(2) de un juego): las dos mitades y el HUD, ver RenderSplit
     if (!gSessionView && W3dViewsCount() > 1 && RenderSplit()) return;
     double _tVp0 = W3dNowMs(); // profiler: tiempo total de este viewport 3D
@@ -2487,6 +2989,8 @@ void Viewport3D::Render() {
     // LUCES): se dibujan otra vez encima, contra el z de la escena. (Sin el trazado, el postprocesado los deja como
     // estaban en la imagen: redibujarlos encima duplicaba los semitransparentes)
     if (view == RenderType::Rendered && g_rt.on && ovl) RTGizmosOnTop(SceneCollection);
+    // el VELO de "solo lo seleccionado" de la pintura: contra el z de la escena (antes de lo que lo pisa)
+    if (!onlyScene) WP3DVeil3D(this);
 
     // huesos encima de todo (ignoran z-buffer). Es OVERLAY del editor: se apaga con "Show Overlays",
     // con su propio toggle "Armature" del menu de overlays, o jugando (ovl ya corta por modo juego).
@@ -2499,6 +3003,7 @@ void Viewport3D::Render() {
 
     if (ovl) RenderOverlay();
     RenderCamPassepartout(); // marco de camara (lo que se va a renderizar) + oscurecido afuera. Antes de la UI (queda debajo).
+    StencilRender3D(this, false); // el STENCIL de la pintura de textura (semitransparente, debajo de la interfaz)
     // un proyecto que NO limpio el color en este cuadro (sin "Clear", o solo profundidad): el 3D deja estela, que es lo
     // pedido, pero las BARRAS del area son translucidas sobre el 3D y se encimaban con las del cuadro anterior (texto
     // fantasma). Sus franjas se limpian con el fondo del tema: la interfaz del editor no se ensucia
@@ -2522,6 +3027,7 @@ void Viewport3D::Render() {
     KnifeRenderOverlay(this); // el enganche del cuchillo bajo el mouse (recuadro / rombo / punto)
     WP3DRenderBrush(this); // circulo del pincel (modo Weight Paint), siguiendo al mouse
     BoxSelectRender3D(this); // cruz guia / caja de seleccion (tecla B)
+    StencilRender3D(this, true); // el gizmo del stencil (moviendolo)
     g_prof.viewport3d += W3dNowMs() - _tVp0; // profiler: cierra el tiempo de este viewport 3D
 }
 
@@ -2639,7 +3145,7 @@ void Viewport3D::RenderMotionTrail(){
         gfx::DrawLines((int)(bright.size() / 3));
     }
     if (!points.empty()){                // los KEYFRAMES: mismo tamaño que los vertices del Edit Mode
-        gfx::PointSize(6.0f);   // el MISMO que los vertices del Edit Mode
+        gfx::PointSize(g_editPointPx);   // el MISMO que los vertices del Edit Mode
         const float* acc = ColorList[static_cast<int>(ColorID::accent)];
         gfx::Color4f(acc[0], acc[1], acc[2], 1.0f);
         gfx::VertexPointer3f(0, &points[0]);
@@ -2808,14 +3314,14 @@ void Viewport3D::RenderArmaturesOnTop(Object* node){
             }
             // EDIT de armature: los EXTREMOS (head/tail) como puntos, el agarradero del drag.
             if (!pts.empty() || !ptsSel.empty()){
-                gfx::PointSize(6.0f);
+                gfx::PointSize(g_editPointPx);
                 if (!pts.empty()){
                     gfx::Color4f(0.28f, 0.55f, 1.0f, 1.0f);
                     gfx::VertexPointer3f(0, &pts[0]);
                     gfx::DrawPoints((int)(pts.size() / 3));
                 }
                 if (!ptsSel.empty()){
-                    gfx::PointSize(7.0f);
+                    gfx::PointSize(g_editPointPx + (float)GlobalScale);
                     gfx::Color4f(1.0f, 1.0f, 1.0f, 1.0f);
                     gfx::VertexPointer3f(0, &ptsSel[0]);
                     gfx::DrawPoints((int)(ptsSel.size() / 3));
@@ -4436,7 +4942,17 @@ void Viewport3D::button_left(){
     else if (WP3DPaintMode() && !PopUpActive){
         Mesh* m = (ActiveObj && ActiveObj->getType() == ObjectType::mesh) ? (Mesh*)ActiveObj : NULL;
         SaveMousePos();
-        if (m && g_lastDownTouch) {
+        // EL STENCIL con el tilde de MOVER: el click es para el (una manija del gizmo, o un arrastre libre que lo mueve);
+        // no se pinta. Con un G / R / S del teclado en curso, el click lo confirma
+        if (InteractionMode == TexturePaint && StencilEditing() && StencilHere(this)) {
+            if (StencilKeyActive()) StencilKeyConfirm();
+            else if (!Gizmo2DDown(this, lastMouseX, lastMouseY)) { StencilKeyStart(this, 0, lastMouseX, lastMouseY); g_stencilDrag3D = true; }
+            g_redraw = true;
+        }
+        // SHIFT + arrastrar: el TAMANIO del pincel (no pinta). CLONAR: Ctrl + click elige de donde se copia
+        else if (LShiftPressed && !g_lastDownTouch) { BrushRadiusDragBegin(lastMouseX, lastMouseY); g_redraw = true; }
+        else if (LCtrlPressed && InteractionMode == TexturePaint && BrushActive().kind == BrushKindClone) WP3DCloneSource(this, lastMouseX, lastMouseY);
+        else if (m && g_lastDownTouch) {
             // dedo: el trazo queda PENDIENTE hasta que se mueva, pase la espera o se suelte (ver arriba)
             g_wpPend = true; g_wpPendX = lastMouseX; g_wpPendY = lastMouseY; g_wpPendTicks = WP3DTicksMs();
             g_redraw = true;
@@ -4455,6 +4971,9 @@ void Viewport3D::mouse_button_up(int button){
     if (GizmoDragging()) { GizmoRelease(this); ViewPortClickDown = false; return; }   // soltar la manija = confirmar
     if (g_wpPend) WP3DPendingResolve(this, g_wpPendX, g_wpPendY, true);   // tap sin mover: UNA pasada ahi
     if (g_wp3dPainting){ g_wp3dPainting = false; WP3DStrokeEnd(); } // fin del trazo -> commit del undo
+    if (BrushRadiusDragActive()) BrushRadiusDragEnd();               // (Shift + arrastrar: el tamanio del pincel)
+    if (StencilGizmo(this) && Gizmo2DRelease(this)) { ViewPortClickDown = false; g_redraw = true; return; }   // (el stencil)
+    if (g_stencilDrag3D) { g_stencilDrag3D = false; StencilKeyConfirm(); ViewPortClickDown = false; return; }
     // EDIT de ARMATURE: el drag de head/tail arrancado por el click termina al SOLTAR (commit del undo)
     if (BoneGrabActive() && BoneGrabByClick()) BoneGrabConfirm();
     ViewPortClickDown = false;
@@ -4476,6 +4995,15 @@ void Viewport3D::event_mouse_motion(int mx, int my){
     // motion PINTA otra pasada y consume el evento (asi el izquierdo no orbita en
     // Android/web mientras se pinta).
     if (WP3DPaintMode()) { g_wpCursorX = mx; g_wpCursorY = my; g_redraw = true; }
+    // EL STENCIL moviendose: el gizmo agarrado, o el arrastre / el G-R-S del teclado
+    if (StencilGizmo(this) && Gizmo2DDragging()) { Gizmo2DMotion(this, mx, my); return; }
+    if (StencilKeyActive()) {
+        if (g_stencilDrag3D && !leftMouseDown) { g_stencilDrag3D = false; StencilKeyConfirm(); }
+        else { StencilKeyMotion(mx, my); return; }
+    }
+    if (BrushRadiusDragActive()) {   // SHIFT + arrastrar: el tamanio del pincel (el circulo queda donde se apreto)
+        if (!leftMouseDown) BrushRadiusDragEnd(); else { BrushRadiusDragMove(mx); return; }
+    }
     if (g_wpPend){
         if (!leftMouseDown) { g_wpPend = false; }                  // up perdido
         else { WP3DPendingResolve(this, mx, my, false); if (g_wpPend) return; }   // sigue esperando: ni pinta ni orbita
@@ -4525,8 +5053,18 @@ void Viewport3D::event_mouse_motion(int mx, int my){
         #endif
         bool shiftHeld = mouseState[SDL_SCANCODE_LSHIFT] || mouseState[SDL_SCANCODE_RSHIFT] || (SDL_GetModState() & KMOD_SHIFT) != 0;
         #endif
+        // CTRL + el boton del medio (el del LAPIZ de la tableta llega igual): ZOOM, lo mismo que la rueda. Arrastrar
+        // para arriba acerca. (Sin rueda en el lapiz, era la unica forma de acercarse sin soltarlo)
+        #if defined(W3D_SYMBIAN)
+            const bool ctrlHeld = LCtrlPressed;
+        #else
+            const bool ctrlHeld = (SDL_GetModState() & KMOD_CTRL) != 0;
+        #endif
 
-        if (shiftHeld) {
+        if (middleMouseDown && ctrlHeld && !shiftHeld) {
+            if (dy != 0) Zoom(-(float)dy * 0.1f);
+        }
+        else if (shiftHeld) {
             /*float radY = rotY * M_PI / 180.0f; // Yaw
             float radX = rotX * M_PI / 180.0f; // Pitch
 
@@ -4963,6 +5501,14 @@ void Viewport3D::event_key_down(int keyCode, bool repeat){
         g_redraw = true;
         return;
     }
+    // EL STENCIL con el tilde de MOVER (Pintura de Textura): G / R / S (1 / 2 / 3 en el N95) lo mueven, giran y escalan
+    // con el mouse; Enter / click confirman, Esc / click derecho cancelan
+    if (repeat == 0 && InteractionMode == TexturePaint && StencilEditing() && StencilHere(this) && !LCtrlPressed && !LAltPressed) {
+        const int sk = (key == W3dK_G || key == W3dK_1) ? 0 : (key == W3dK_R || key == W3dK_2) ? 1 : (key == W3dK_S || key == W3dK_3) ? 2 : -1;
+        if (sk >= 0) { if (StencilKeyActive()) StencilKeyCancel(); StencilKeyStart(this, sk, lastMouseX, lastMouseY); return; }
+        if (StencilKeyActive() && (key == W3dK_RETURN || key == W3dK_KP_ENTER)) { StencilKeyConfirm(); return; }
+        if (StencilKeyActive() && key == W3dK_ESCAPE) { StencilKeyCancel(); return; }
+    }
     // las FLECHAS se repiten al mantenerlas (mover/orbitar continuo); el resto
     // de las teclas ignora el auto-repeat.
     bool isArrow = (key == W3dK_UP || key == W3dK_DOWN || key == W3dK_LEFT || key == W3dK_RIGHT);
@@ -4990,6 +5536,7 @@ void Viewport3D::event_key_down(int keyCode, bool repeat){
                 LAltPressed = true;
                 break;
             case W3dK_RETURN:  // Enter
+                if (CircleSelectActive()){ CircleSelectEnd(); break; }   // el pincel de seleccion: Enter termina
                 if (BoneGrabActive()){ BoneGrabConfirm(); break; } // grab de huesos: Enter confirma
                 key_down_return();
                 break;
@@ -5064,8 +5611,9 @@ void Viewport3D::event_key_down(int keyCode, bool repeat){
                     BevelStart(lastMouseX, lastMouseY, LShiftPressed ? 0 : 1); break;
                 }
                 // B: BOX SELECT. Anda en Object Mode y en Edit Mode. Arma la cruz guia y
-                // espera el arrastre (el paso 2). Ver edit/BoxSelect.h.
-                if (state == editNavigation) { BoxSelectBuild(); BoxSelectMove(lastMouseX, lastMouseY); }
+                // espera el arrastre (el paso 2). SUMA a lo que ya estaba elegido (no deselecciona nada,
+                // como en Blender). Ver edit/BoxSelect.h.
+                if (state == editNavigation) { BoxSelectBuild(true); BoxSelectMove(lastMouseX, lastMouseY); }
                 break;
             case W3dK_L:
                 // L: Select Linked (la isla conectada bajo el mouse)
@@ -5255,6 +5803,12 @@ void Viewport3D::event_key_down(int keyCode, bool repeat){
                 // Alt+C (Edit Mode de una curva de splines): abrir / cerrar las splines elegidas (Toggle Cyclic)
                 if (LAltPressed && !LCtrlPressed && state == editNavigation && InteractionMode == EditMode) {
                     extern bool LayoutCurveToggleCyclic(); LayoutCurveToggleCyclic();
+                    break;
+                }
+                // C sola: EL PINCEL DE SELECCION (edit/CircleSelect.h). En Modo Objeto y en Modo Edicion
+                if (!LAltPressed && !LCtrlPressed && !LShiftPressed && state == editNavigation &&
+                    (InteractionMode == ObjectMode || InteractionMode == EditMode) && !BoxSelectActive()) {
+                    if (CircleSelectActive()) CircleSelectEnd(); else CircleSelectStart(lastMouseX, lastMouseY);
                 }
                 break;
             case W3dK_P:
@@ -5310,6 +5864,7 @@ void Viewport3D::event_key_down(int keyCode, bool repeat){
             case W3dK_ESCAPE:  // Esc
                 // box select armado o en curso: lo cancela sin tocar la seleccion
                 if (BoxSelectActive()){ BoxSelectCancel(); break; }
+                if (CircleSelectActive()){ CircleSelectEnd(); break; }   // el pincel de seleccion: termina (lo elegido queda)
                 // grab de huesos en curso: lo cancela (restaura head/tail del snapshot)
                 if (BoneGrabActive()){ BoneGrabCancel(); NumInputReset(); break; }
                 // loop cut en curso: lo descarta (restaura la geometria pre-corte)

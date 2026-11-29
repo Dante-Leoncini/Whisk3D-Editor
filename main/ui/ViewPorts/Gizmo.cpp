@@ -1,6 +1,7 @@
 // ============================================================================
 //  GIZMO DE TRANSFORMACION. Ver Gizmo.h para el contrato. C++03 (compila en Symbian).
 // ============================================================================
+#include "edit/Stencil.h"   // el gizmo 2D del stencil de la pintura
 #include "ui/ViewPorts/Gizmo.h"
 #include "importers/import_w3d.h"   // W3dSessionGizmoHook: el gizmo que recuerda el proyecto
 #include "ui/ViewPorts/ViewPort3D.h"
@@ -717,6 +718,8 @@ static float g2Esc0 = 1.0f;
 
 Gizmo2DClient* Gizmo2DClientOf(ViewportBase* vp) {
     if (!vp || !vp->isLeaf()) return NULL;
+    // EL STENCIL de la pintura con su tilde de MOVER (edit/Stencil.h): el gizmo es el suyo (en la vista 3D y en el UV)
+    if (Gizmo2DClient* st = StencilGizmo(vp)) return st;
     switch (vp->ViewportKind()) {
         case 4: return static_cast<Gizmo2DClient*>((UVEditor*)vp);
         case 5: return static_cast<Gizmo2DClient*>((Timeline*)vp);

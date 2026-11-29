@@ -231,6 +231,7 @@ Bakes the light of the static objects into the texture, through the UV of the me
 Baking here overwrites where their UVs overlap	Запекание сюда перезапишет места, где пересекаются их UV
 Base Color	Базовый цвет
 Base velocity	Базовая скорость
+Basic	Базовая
 Before Mode	Режим до
 Bevel	Фаска
 Bevel Edges	Фаска рёбер
@@ -284,6 +285,7 @@ Branch %d	Ветвь %d
 Branches	Ветви
 Branches: %d (all)	Ветви: %d (все)
 Branches: %d/%d	Ветви: %d/%d
+Brush	Кисть
 Build game	Собрать игру
 Build: Symbian packs the saved project: save it first (File > Save)	Сборка: Symbian упаковывает сохранённый проект: сначала сохраните его (Файл > Сохранить)
 Build: a build is already running	Сборка: сборка уже идёт
@@ -365,6 +367,7 @@ Clear UV Group Weights	Очистить веса UV-группы
 Clear and Keep Transformation	Снять с сохранением трансформации
 Clear color	Цвет очистки
 Clear depth	Очистить Z
+Clear history	Очистить историю
 Clear screen	Очистить экран
 Clear with color	Очищать цветом
 Click the game to capture the mouse (Esc releases it)	Щёлкните по игре, чтобы захватить мышь (Esc — отпустить)
@@ -372,7 +375,10 @@ Clip default	Как в клипе
 Clip to rect	Обрезать по прямоугольнику
 Clipping	Обрезка
 Clips	Клипы
+Clone	Клонировать
 Clone screen	Клонировать экран
+Clone: Ctrl + click where to copy from	Клонирование: Ctrl + клик, откуда копировать
+Clone: copying from here	Клонирование: копируется отсюда
 Close	Закрыть
 Close Viewport	Закрыть вьюпорт
 Close Whisk3D?	Закрыть Whisk3D?
@@ -391,6 +397,7 @@ Color buffer	Буфер цвета
 Color pointer	Указатель цветов
 Colored grain	Цветное зерно
 Colors	Цвета
+Colors: history or a palette	Цвета: история или палитра
 Columns	Столбцы
 Compile	Компилировать
 Compiled	Скомпилировано
@@ -489,6 +496,7 @@ Cutoff	Срез
 Cycles	Циклы
 Cylinder	Цилиндр
 Cylinder Projection	Цилиндрическая проекция
+Darken	Затемнение
 Debug mode	Режим отладки
 Decal	Декаль
 Decal pass	Проход декалей
@@ -672,6 +680,7 @@ Extrude Bone	Выдавить кость
 Extrude Edges	Выдавить рёбра
 Extrude Faces	Выдавить грани
 Extrude Vertices	Выдавить вершины
+Eyedropper: pick a color from the screen	Пипетка: взять цвет с экрана
 F-stop	Диафрагма (f)
 FBX export: not available yet	Экспорт FBX: пока недоступен
 FBX imported successfully!	FBX импортирован!
@@ -817,6 +826,7 @@ Hide Unselected	Скрыть невыделенное
 Hide/Show	Скрыть/Показать
 Hierarchy Clip	Клип иерархии
 Hierarchy Clips	Клипы иерархии
+History	История
 Hitbox	Хитбокс
 Hover	Наведение
 Hue	Тон
@@ -825,9 +835,11 @@ IDE: could not save inside the project:	IDE: не удалось сохрани�
 IDE: could not write	IDE: не удалось записать
 IDE: saving failed:	IDE: ошибка сохранения:
 IOR	IOR
+IOR Map	Карта IOR
 Icon	Иконка
 Ignore order	Игнорировать порядок
 Image	Изображение
+Image of	Изображение
 Import	Импортировать
 Import 3D model	Импорт 3D-модели
 Import FBX	Импорт FBX
@@ -933,6 +945,7 @@ Keyframes	Ключевые кадры
 Knife	Нож
 Knife (cutting through): click = point, Enter = cut, Esc = cancel, Backspace = undo point, Z = only what you see	Нож (насквозь): клик = точка, Enter = разрезать, Esc = отмена, Backspace = убрать точку, Z = только видимое
 Knife: click = point, Enter = cut, Esc = cancel, Backspace = undo point, Z = cut through	Нож: клик = точка, Enter = разрезать, Esc = отмена, Backspace = убрать точку, Z = резать насквозь
+Knife: drag the finger to place the point, "Next point" fixes it, the tick cuts, the monitor moves the view	Нож: ведите пальцем, чтобы поставить точку, «Следующая точка» закрепляет её, галочка режет, монитор двигает вид
 Knife: enter Edit Mode first	Нож: сначала войдите в Режим редактирования
 Knife: the cut does not cross any face	Нож: разрез не пересекает ни одной грани
 LOD	LOD
@@ -970,6 +983,7 @@ Light color	Цвет света
 Light on/off	Свет вкл/выкл
 Light position	Позиция света
 Light probe baked: %d points	Световой зонд запечён: точек %d
+Lighten	Осветление
 Lighting	Освещение
 Lighting baked	Освещение запечено
 Lighting on/off	Освещение вкл/выкл
@@ -991,6 +1005,7 @@ Linking	Компоновка
 List	Список
 Load (camera x object)	Загрузить (камера x объект)
 Load .lua...	Загрузить .lua...
+Load Image...	Загрузить изображение...
 Load Texture	Загрузить текстуру
 Load UI	Загрузить UI
 Load font	Загрузить шрифт
@@ -1043,6 +1058,8 @@ MKV and MP4 need ffmpeg installed	Для MKV и MP4 нужен установл�
 Make External...	Сделать внешней...
 Make Internal	Сделать внутренней
 Make Single User	Сделать уникальным
+Make the texture RGBA (not indexed)	Сделать текстуру RGBA (не индексированной)
+Make the texture indexed (this palette)	Сделать текстуру индексированной (эта палитра)
 Manual range	Ручной диапазон
 Margin	Отступ
 Margin bottom	Отступ снизу
@@ -1128,6 +1145,7 @@ Move the current frame inside the sound to cut it	Поставьте текущ�
 Move the view	Сдвинуть вид
 Move to	Переместить в
 Move to Folder	Переместить в папку
+Move, rotate and scale the stencil (G / R / S)	Двигать, вращать и масштабировать трафарет (G / R / S)
 Move: %d frames	Сдвиг: %d кадр.
 Move: %d frames, %.3f value%s	Сдвиг: %d кадр., значение %.3f%s
 Multiply	Умножение
@@ -1167,6 +1185,8 @@ New Texture: could not save	Новая текстура: не удалось с�
 New Texture: invalid size	Новая текстура: неверный размер
 New UV Map	Новая UV-карта
 New W3D proxy of this element	Новый прокси W3D этого элемента
+New color (the brush color)	Новый цвет (цвет кисти)
+New color palette	Новая палитра цветов
 New controller detected: %s	Обнаружен новый контроллер: %s
 New file	Новый файл
 New instance of this prefab	Новый экземпляр этого префаба
@@ -1185,6 +1205,7 @@ Next Keyframe	Следующий ключ
 Next Viewport Shading	Следующий режим затенения
 Next frame	Следующий кадр
 Next keyframe	Следующий ключевой кадр
+Next point	Следующая точка
 No	Нет
 No Cycles	Без циклов
 No Normal Map	Без карты нормалей
@@ -1208,6 +1229,7 @@ No other scenes	Нет других сцен
 No prefabs yet	Пока нет префабов
 No results	Нет результатов
 No source: this constraint does nothing.	Нет источника: этот ограничитель ничего не делает.
+No stencil	Без трафарета
 No sun light in the scene: shadows come from the first sun light	В сцене нет солнечного света: тени даёт первый солнечный свет
 Noise	Шум
 None	Нет
@@ -1315,6 +1337,7 @@ Outliner	Аутлайнер
 Outset	Наружу
 Overflow X	Переполнение X
 Overflow Y	Переполнение Y
+Overlay	Перекрытие
 Overlays	Наложения
 Overrides	Переопределения
 Overwrite	Перезаписать
@@ -1372,6 +1395,9 @@ Pick Shortest Path: click the first	Кратчайший путь — первы
 Pictures	Изображения
 Pitch	Высота тона
 Pivot	Опорная точка
+Pixel Art	Пиксель-арт
+Pixel Art size	Размер пиксель-арта
+Pixel size	Размер пикселя
 Pixels	Пиксели
 Plane	Плоскость
 Platform	Платформа
@@ -1394,6 +1420,8 @@ Pos Z	Поз. Z
 Pose	Поза
 Pose Mode	Режим позы
 Position	Позиция
+Position X	Позиция X
+Position Y	Позиция Y
 Positional (3D)	Позиционный (3D)
 Post Processing	Постобработка
 Prefab	Префаб
@@ -1786,7 +1814,10 @@ Starts with	Начинается с
 State	Состояние
 Static	Статический
 Statistics	Статистика
+Stencil	Трафарет
+Stencil blend	Смешивание трафарета
 Stencil buffer	Буфер трафарета
+Stencil: an image the brush paints through	Трафарет: изображение, сквозь которое рисует кисть
 Step Size	Размер шага
 Stepped	Ступенчатый
 Steps	Шаги
@@ -1808,6 +1839,7 @@ String	Строка
 Subdivision Surface	Подразделение поверхности
 Subtract	Вычитание
 Subtract (darkens)	Вычитание (затемняет)
+Sum	Сложение
 Summary	Сводка
 Sun	Солнце
 Superellipse	Суперэллипс
@@ -1822,6 +1854,8 @@ Target	Цель
 Test	Тест
 Test + Write (opaque)	Тест + запись (непрозрачное)
 Test, no Write (decal)	Тест, без записи (декаль)
+Texel	Тексель
+Texel view: the exact texel the brush will paint	Вид текселя: ровно тот тексель, который закрасит кисть
 Text	Текст
 Text Color	Цвет текста
 Texture	Текстура
@@ -1852,6 +1886,7 @@ The armature has its own clips	У арматуры свои клипы
 The button's function failed	Функция кнопки не сработала
 The cambiarEscena() calls in its .lua still point to the first one: edit them by hand.	Вызовы cambiarEscena() в его .lua всё ещё указывают на первую: исправьте их вручную.
 The clip library could not be read	Не удалось прочитать библиотеку клипов
+The clipboard has no color	В буфере обмена нет цвета
 The clipboard has no hex color	В буфере обмена нет hex-цвета
 The default material can not be edited. Create a new material.	Материал по умолчанию нельзя редактировать. Создайте новый материал.
 The default material can't be edited	Материал по умолчанию не редактируется
@@ -1940,6 +1975,7 @@ Transform UV	Трансформировать UV
 Translate	Переместить
 Translation	Перемещение
 Transmission	Пропускание
+Transmission Map	Карта пропускания
 Transparency layers	Слои прозрачности
 Transparent	Прозрачный
 Transparent pass	Проход прозрачных
@@ -2006,6 +2042,7 @@ Use new viewport	Использовать новый вьюпорт
 Use physics engine	Физический движок
 Use sound	Использовать звук
 Use system keyboard	Использовать системную клавиатуру
+Use the brush color	Взять цвет кисти
 Use the material's UV index	Использовать UV-индекс материала
 Use this file	Использовать этот файл
 Use this folder	Использовать эту папку

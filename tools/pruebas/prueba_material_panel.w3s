@@ -1,0 +1,95 @@
+# ===========================================================================
+#  LA TARJETA MATERIAL, REORDENADA (pedido del duenio, 2026-11-28):
+#   - "Filtrado" se ve siempre (antes solo con la textura base) y vale para TODAS las texturas del material
+#   - Transmision e IOR son MAPAS como Rugosidad: numero o textura, con su capa UV y su rombo. El IOR se ve con
+#     transmision (numero > 0 o con textura) o con lo transparente por alfa
+#   - los tildes (iluminacion, luz indirecta, color de vertice, filtrado, repetir, reflejo, lineas, culling,
+#     reflejos en pantalla), el IOR, el recorte alfa y el grosor de linea se ANIMAN (AnimMatFlag / AnimMatIOR...)
+#     y Lua los cambia con setMaterial / getMaterial
+#  Correr DESDE ESTA CARPETA:
+#    ../../platform/linux/build/whisk3d --script prueba_material_panel.w3s
+# ===========================================================================
+window 1200 1800
+scale 2
+selobj Cubo
+# (el material en la parte misma, no como segunda capa: al reabrir, la tarjeta vuelve a mostrar la primera capa)
+matnew
+selobj Luz
+tick
+selobj Cubo
+propstab 2
+tick
+tick
+uishot /tmp/w3d_prueba_material_panel.png
+
+# --- 1) FILTRADO: se ve sin textura base (el material nuevo no tiene)
+propvalue 1 Filtering
+
+# --- 2) TRANSMISION como mapa: el numero se escribe en su fila y el IOR aparece (y pasa solo a 1.5)
+matmap transmission es number
+fail propvalue 1 IOR
+propclick Transmission
+text 0.5
+key Return
+tick
+tick
+propvalue 0.5 Transmission
+propvalue 1.5 IOR
+matmap ior es number
+# con una TEXTURA (Ctrl+Z vuelve al numero en un paso)
+matmap transmission texture bsp_rojo.png
+matmap transmission es texture tex bsp_rojo.png
+undo
+matmap transmission es number
+redo
+matmap transmission es texture tex bsp_rojo.png
+# el IOR tambien con textura, y su capa UV
+matmap ior texture bsp_rojo.png
+matmap ior uv 1
+matmap ior es texture uv 1 tex bsp_rojo.png
+# el numero del IOR sigue andando como antes ('matmap ior <n>')
+matmap ior 1.33
+matmap isior 1.33
+
+# --- 3) LOS CANALES NUEVOS: un tilde en escalon (culling = 7) y el IOR
+matkey flag 7 1 1
+matkey flag 7 10 0
+matkeys flag 7 2
+frame 5
+matchan flag 7 1
+frame 9
+matchan flag 7 1
+frame 10
+matchan flag 7 0
+matkey ior 0 1 1.2
+matkey ior 0 11 2.2
+frame 1
+matchan ior 0 1.2
+frame 11
+matchan ior 0 2.2
+matkey alphatest 0 1 0.25
+matchan alphatest 0 0.25
+matkey linewidth 0 1 3
+matchan linewidth 0 3
+
+# --- 4) LUA: setMaterial / getMaterial (los mismos canales; prueba_material_panel.lua)
+luaprops prueba_material_panel.lua ior 3
+luaprops prueba_material_panel.lua filtering 0
+luaprops prueba_material_panel.lua lines 1
+luaprops prueba_material_panel.lua missing 1
+luaprops prueba_material_panel.lua nomat 1
+matchan flag 6 1
+matchan flag 3 0
+matchan ior 0 3
+
+# --- 5) IDA Y VUELTA: la transmision con textura y las curvas nuevas viajan en el .w3d
+savew3d /tmp/w3d_prueba_material_panel.w3d
+openw3d /tmp/w3d_prueba_material_panel.w3d
+selobj Cubo
+matmap transmission es texture tex bsp_rojo.png
+matmap ior es texture uv 1 tex bsp_rojo.png
+matkeys flag 7 2
+frame 5
+matchan flag 7 1
+frame 10
+matchan flag 7 0

@@ -1,0 +1,18 @@
+# LA FILA DEL PINCEL CON EL TECLADO: un solo click (o toque) en el radio abre el campo numerico y lo que se escribe +
+# Enter queda (con eventos REALES del mouse y del teclado). Un lapiz o un dedo se corren unos px al tocar: igual es un
+# toque. Con el pincel Pixel Art la misma celda es su TAMAÑO (en texels)
+add cube
+selobj Cubo.001
+mode texture
+brush whisk3d/basic
+brushradius 40
+bbtype 0 25 0 25
+bbtype 1 50 0 50
+pen 0.5
+bbtype 0 30 8 30
+pen off
+brush whisk3d/pixel
+bbtype 0 3 0 3
+brush whisk3d/basic
+bbtype 0 12 0 12
+mode object

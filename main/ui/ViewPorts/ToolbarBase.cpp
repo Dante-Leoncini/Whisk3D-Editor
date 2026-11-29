@@ -21,6 +21,8 @@
 #include "ViewPorts/TransformUI.h"       // ToolbarUsesTouch(): decide teclado fisico vs virtual
 #include "ViewPorts/LayoutInput.h"       // LayoutKey (nav con el keypad de Symbian)
 #include "edit/Proportional.h"           // la fila tambien es la BARRA DE INFLUENCIA del proportional editing
+#include "edit/BrushEngine.h"            // el TAMAÑO del pincel Pixel (va en la celda del radio) y el lapiz
+#include "ViewPorts/PaintBar.h"          // PaintBarPixelSizeOn: cuando la celda del radio es el tamaño del pixel
 #include <stdio.h>
 #include <cstdlib>                       // abs (umbral tap/arrastre)
 
@@ -220,10 +222,26 @@ static void BBCellProp(const ViewportBase* vp, int& sx, int& sw){
 static const float kBBRadiusMax = 4000.0f; // "sin tope" en la practica (mas grande que cualquier pantalla)
 
 static void BBApplyRadius(){ BrushGet().radiusPx = gBBRadiusPx;         g_redraw = true; }
+// EL PINCEL PIXEL: la celda del radio es su TAMAÑO (N x N texels). Lo mismo: arrastrar, tocar y tipear el numero
+static float gBBPixel = 1.0f;
+static PropFloat* gBBpfPixel = NULL;
+static void BBApplyPixel(){ int n = (int)(gBBPixel + 0.5f); if (n < 1) n = 1; if (n > 64) n = 64; BrushPixelSize() = n; g_redraw = true; }
+static bool BBPixelMode(const ViewportBase* vp){ return PaintBarPixelSizeOn(vp); }
 static void BBApplyValue(){ BrushGet().force  = gBBValuePct*0.01f;  g_redraw = true; }
 
 // el PropFloat de la barra 'idx', creado al vuelo y con el espejo YA sincronizado con el pincel
 static PropFloat* BBprop(int idx){
+    if (idx == 0 && BBPixelMode(gBBvp)){
+        if (!gBBpfPixel){
+            gBBpfPixel = new PropFloat(T("Pixel size"), "px");
+            gBBpfPixel->value = &gBBPixel;
+            gBBpfPixel->integer = true;
+            gBBpfPixel->SetRange(1.0f, 64.0f);
+            gBBpfPixel->onChange = BBApplyPixel;
+        }
+        gBBPixel = (float)BrushPixelSize();
+        return gBBpfPixel;
+    }
     if (idx == 0){
         if (!gBBpfRadius){
             gBBpfRadius = new PropFloat(T("Radius"), "px");
@@ -296,7 +314,7 @@ bool ViewportBase::BrushBarClick(int mx, int my){
     gBBvp    = this;
     gBBidx   = (mx < cx1) ? 0 : 1;   // el gap del medio cae del lado del radio: da igual, no hay valor ahi
     gBBdownX = mx; gBBdownY = my;
-    gBBRadius0 = BrushGet().radiusPx;
+    gBBRadius0 = BBPixelMode(this) ? (float)BrushPixelSize() : BrushGet().radiusPx;
     gBBMoved = false;
     // el foco de TECLADO no se toca aca a proposito: es del keypad (Symbian). Si el click lo
     // moviera, en PC quedaria una barra con el borde accent encendido para siempre despues de
@@ -318,13 +336,20 @@ void BrushBarForgetViewport(ViewportBase* vp){
 void BrushBarDragMove(int mx, int my){
     if (!gBBvp) return;
     if (!gBBMoved){
-        int threshold = 6 * GlobalScale; // el mismo del drag-scroll de los menus
+        // el mismo del drag-scroll de los menus; con el LAPIZ o el dedo, el doble: un toque siempre se corre unos px y
+        // contaba como arrastre (el radio se movia y nunca se abria el teclado para escribir el numero)
+        int threshold = 6 * GlobalScale;
+        if (BrushPen().active || ToolbarUsesTouch()) threshold *= 2;
         if (abs(mx - gBBdownX) < threshold && abs(my - gBBdownY) < threshold) return; // todavia puede ser un tap
         gBBMoved = true;
     }
     if (gBBidx == 2){   // radio del proportional editing: RELATIVO (1% del radio por pixel), sin tope
         ProportionalRadiusSet(gBBRadius0 * (1.0f + (float)(mx - gBBdownX) / (100.0f * GlobalScale)));
         ProportionalReapply();
+    } else if (gBBidx == 0 && BBPixelMode(gBBvp)){   // el TAMAÑO del pincel Pixel: un texel mas cada 10 px
+        int n = (int)(gBBRadius0 + (float)(mx - gBBdownX) / (10.0f * GlobalScale) + 0.5f);
+        if (n < 1) n = 1; if (n > 64) n = 64;
+        BrushPixelSize() = n;
     } else if (gBBidx == 0){
         float r = gBBRadius0 + (float)(mx - gBBdownX); // RELATIVO: no hay tope al que mapear
         if (r < 0.0f) r = 0.0f;
@@ -376,6 +401,9 @@ bool BrushBarKey(ViewportBase* vp, int key){
             if (gBBFocus < 0 || !gBBedit) return false; // sin OK previo las flechas son del viewport
             int dir = (key == LayoutKey::Right) ? +1 : -1;
             if (BBModeProp(vp)){ ProportionalRadiusScale(dir > 0 ? 1.1f : 1.0f / 1.1f); ProportionalReapply(); g_redraw = true; return true; }
+            if (gBBFocus == 0 && BBPixelMode(vp)){   // el tamaño del pincel Pixel: de a un texel
+                int n = BrushPixelSize() + dir; if (n < 1) n = 1; if (n > 64) n = 64; BrushPixelSize() = n; g_redraw = true; return true;
+            }
             if (gBBFocus == 0){
                 // el radio no tiene rango del que sacar el paso: px fijos, escalados como la UI
                 float r = BrushGet().radiusPx + (float)(dir * 2 * GlobalScale);
@@ -439,7 +467,7 @@ void ViewportBase::RenderBrushBar(){
         // la fila dejo de estar (se salio del modo pintura, o el editor no la muestra): si quedaba
         // una edicion numerica DE ESTAS BARRAS abierta, cerrarla. Sino el campo -- ya invisible --
         // se queda con el teclado y el usuario no tiene donde apretar Enter para salir.
-        if (g_propFloatEditing && (g_propFloatEditing == gBBpfRadius || g_propFloatEditing == gBBpfValue))
+        if (g_propFloatEditing && (g_propFloatEditing == gBBpfRadius || g_propFloatEditing == gBBpfValue || g_propFloatEditing == gBBpfPixel))
             NumEditCancel();
         return;
     }
@@ -463,10 +491,12 @@ void ViewportBase::RenderBrushBar(){
     std::string lSize, lForce, lMode, lGroup;
     WeightPaintLabels(NULL, lSize, lForce, lMode, lGroup);
     std::string txtRadius = std::string(T("Radius")) + ": " + lSize;
+    if (BBPixelMode(this)) { char n[32]; sprintf(n, "%d px", BrushPixelSize()); txtRadius = std::string(T("Pixel size")) + ": " + n; }
     std::string txtValue  = std::string(T("Value"))  + ": " + lForce;
 
     // que celda esta en edicion numerica (para mostrar lo tipeado + caret en vez del valor)
     bool edR = (gBBpfRadius && g_propFloatEditing == gBBpfRadius);
+    const bool edP = (gBBpfPixel && g_propFloatEditing == gBBpfPixel);
     bool edV = (gBBpfValue && g_propFloatEditing == gBBpfValue);
 
     int cx0, cx1, cw; BBCells(this, cx0, cx1, cw);
@@ -480,7 +510,7 @@ void ViewportBase::RenderBrushBar(){
     barCard->Resize(width, h);
     barCard->RenderObject(false);
     // RADIO: sin relleno (no tiene tope) | VALOR: relleno 0..100%
-    BBrenderCell(barCard, cx0 - x, cw, h, -1.0f, txtRadius, focus && gBBFocus == 0, edR ? &gBBpfRadius->field : NULL, barAlpha);
+    BBrenderCell(barCard, cx0 - x, cw, h, -1.0f, txtRadius, focus && gBBFocus == 0, edR ? &gBBpfRadius->field : (edP ? &gBBpfPixel->field : NULL), barAlpha);
     BBrenderCell(barCard, cx1 - x, cw, h, BrushGet().force, txtValue, focus && gBBFocus == 1, edV ? &gBBpfValue->field : NULL, barAlpha);
     w3dEngine::PopMatrix();
 }
@@ -531,4 +561,14 @@ void ViewportBase::RenderToolbar(){
         gfx::PopMatrix();
     }
     gfx::PopMatrix();
+}
+
+// (pruebas) el centro de la celda 'idx' de la fila del pincel (0 = radio / tamaño del pixel, 1 = valor), en pantalla
+bool BrushBarCellCenter(ViewportBase* vp, int idx, int& cx, int& cy) {
+    if (!vp || vp->BrushBarHeight() <= 0) return false;
+    int cx0, cx1, cw; BBCells(vp, cx0, cx1, cw);
+    const int h = vp->BrushBarHeight();
+    const int yTop = vp->y + vp->height - BBHeightToolbar(vp) - h;
+    cx = (idx == 0 ? cx0 : cx1) + cw / 2; cy = yTop + h / 2;
+    return true;
 }

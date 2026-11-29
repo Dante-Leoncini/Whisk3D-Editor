@@ -9,7 +9,7 @@ layout(local_size_x = 8, local_size_y = 8) in;
 struct Vert { vec4 p; vec4 n; vec4 t; };          // p.w = u, n.w = v
 struct Mat { vec4 m0; vec4 m1; vec4 m2; vec4 m3; vec4 m4; vec4 m5; vec4 m6; };
 // m0 = difuso.rgb alfa | m1 = emision.rgb rugosidad | m2 = metalico f0 banderas ior | m3 = tex nmTex emTex rugTex | m4 = metTex alfaTex recorte transmision
-// m5 = (sin uso) | m6 = -, -, -, la fuerza de la emision
+// m5 = transTex iorTex - - (los mapas de la transmision y del IOR: -1 = el numero) | m6 = -, -, -, la fuerza de la emision
 struct Luz { vec4 p; vec4 d; vec4 c; vec4 amb; vec4 att; vec4 area; };
 // p = pos.xyz direccional | d = dir.xyz (la del sol, o hacia donde alumbra un foco o una de area) radio | c = color.rgb rayos |
 // amb = ambiente.rgb, coseno del cono del foco (-1 = sin cono) | att = constante lineal cuadratica, exponente del foco |
@@ -181,12 +181,17 @@ M MaterialEn(Hit h) {
     int b = int(r.m2.z); m.sinLuz = (b & 1) != 0; m.transp = (b & 2) != 0; m.aditivo = (b & 4) != 0;
     m.tex = int(r.m3.x); m.nm = int(r.m3.y); m.recorte = r.m4.z; m.ior = r.m2.w; m.trans = m.aditivo ? 0.0 : r.m4.w;
     int emT = int(r.m3.z), rugT = int(r.m3.w), metT = int(r.m4.x), alfaT = int(r.m4.y);
-    if (emT >= 0 || rugT >= 0 || metT >= 0 || alfaT >= 0) {
+    int trT = m.aditivo ? -1 : int(r.m5.x), iorT = int(r.m5.y);
+    if (emT >= 0 || rugT >= 0 || metT >= 0 || alfaT >= 0 || trT >= 0 || iorT >= 0) {
         vec2 uv = UVEn(h);
         if (emT >= 0) m.em = Muestrear(emT, uv).rgb * r.m6.w;   // (x la fuerza de la emision)
         if (rugT >= 0) m.rug = Muestrear(rugT, uv).r;
         if (metT >= 0) m.met = Muestrear(metT, uv).r;
         if (alfaT >= 0) { vec4 t = Muestrear(alfaT, uv); m.alfa = (t.a < 0.999) ? t.a : t.r; m.transp = true; }
+        // (la transmision: su R; el IOR = 1 + 2 x su R; el reflejo de frente sale del IOR, como en RayTracer.cpp MaterialIn)
+        if (trT >= 0) m.trans = Muestrear(trT, uv).r;
+        if (iorT >= 0) m.ior = 1.0 + 2.0 * Muestrear(iorT, uv).r;
+        if (trT >= 0 || iorT >= 0) { float q = (m.ior - 1.0) / (m.ior + 1.0); m.f0 = (m.ior > 1.0001) ? q * q : (m.trans > 0.0 ? 0.0 : 0.04); }
     }
     return m;
 }

@@ -427,7 +427,7 @@ namespace {
 bool ClipInScreen(Armature* a, int& clip, float& playhead) {
     if (!a->layers.empty()) return false;
     int c = -1, f = CurrentFrame;
-    float fTrack = -1.0f;   // (el cuadro del clip de su tira: con escala y repeticiones, con fraccion)
+    float fTrack = -1e9f;   // (el cuadro del clip de su tira: con escala y repeticiones, con fraccion)
     if (ActiveAnimKind == 1 && ActiveAnimArm == a) c = a->activeAnim;   // el clip que se edita en el timeline
     else if (ActiveAnimKind == 0 && ActiveSceneAnim >= 0 && ActiveSceneAnim < (int)SceneAnimations.size()) {
         // su TIRA en la animacion de escena activa: el frame 'frame' de la escena es el primero del clip
@@ -439,8 +439,9 @@ bool ClipInScreen(Armature* a, int& clip, float& playhead) {
                 c = W3dArmatureClipByName(a, tr.clip);
                 if (c >= 0 && a->animations[(size_t)c]) {
                     const SkeletalAnimation* cl = a->animations[(size_t)c];
-                    fTrack = W3dSkeletonTrackClipFrame(tr.frame, tr.scale, tr.repeat, cl->startFrame, cl->endFrame,
-                                                       (float)CurrentFrame);
+                    const bool part = tr.clipEnd >= tr.clipStart;
+                    fTrack = W3dSkeletonTrackClipFrame(tr.frame, tr.scale, tr.repeat, part ? tr.clipStart : cl->startFrame,
+                                                       part ? tr.clipEnd : cl->endFrame, (float)CurrentFrame);
                 }
                 break;
             }
@@ -448,7 +449,7 @@ bool ClipInScreen(Armature* a, int& clip, float& playhead) {
     if (c < 0 || c >= (int)a->animations.size() || !a->animations[(size_t)c]) return false;
     const SkeletalAnimation* cl = a->animations[(size_t)c];
     clip = c;
-    if (fTrack >= 0.0f) { playhead = fTrack - (float)cl->startFrame; return true; }
+    if (fTrack > -1e8f) { playhead = fTrack - (float)cl->startFrame; return true; }
     if (f > cl->endFrame) f = cl->endFrame;
     if (f < cl->startFrame) f = cl->startFrame;
     playhead = (float)(f - cl->startFrame);

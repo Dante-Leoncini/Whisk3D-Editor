@@ -1,0 +1,37 @@
+# PINTURA DE TEXTURA desde el EDITOR UV con un click real (uvtexclick): el boton "Edit" del editor UV pinta la imagen
+# que se ve en CUALQUIER modo del 3D (Object, Texture Paint o Edit). Antes el click pasaba por el "solo en Edit Mode"
+# de la seleccion de UVs y fuera de Edit Mode no pintaba nada, aunque el pincel y su circulo estaban a la vista.
+add cube
+selobj Cubo.001
+newtex lienzo 64 64 blank
+mode edit
+select all
+smartuv
+mode object
+texassign
+# el timeline pasa a ser un editor UV, y su boton "Edit" (pintura de textura)
+vpkind 5 3
+uvedit
+brushradius 6
+# en Object Mode
+brushcolor 1 0 0 1 1
+uvtexclick 0.25 0.25
+texpixel 0.25 0.25 255 0 0 10
+# en Texture Paint (el modo de pintura del 3D)
+mode texture
+brushcolor 0 1 0 1 1
+uvtexclick 0.75 0.25
+texpixel 0.75 0.25 0 255 0 10
+# en Edit Mode
+mode edit
+brushcolor 0 0 1 1 1
+uvtexclick 0.25 0.75
+texpixel 0.25 0.75 0 0 255 10
+# un trazo arrastrado (el del medio queda pintado) y su undo de una vez
+mode object
+brushcolor 1 1 0 1 1
+uvtexclick 0.6 0.7 0.9 0.7
+texpixel 0.75 0.7 255 255 0 10
+undo
+texpixel 0.75 0.7 128 128 128 1
+texpixel 0.25 0.25 255 0 0 10

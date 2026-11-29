@@ -1,0 +1,55 @@
+# ==========================================================================
+#  EL RENDER A ARCHIVO REGENERA SOLO LO QUE CAMBIA CON EL NIVEL DE RENDER (2026-11-28: el piso de Marte, con 1200
+#  piedritas del modificador Scatter, se regeneraba DOS veces por cuadro -al nivel de render y de vuelta al del visor-
+#  aunque saliera igual: 3,5 s por cuadro en vez de 0,2). Correr DESDE ESTA CARPETA:
+#    ../../platform/linux/build/whisk3d --script prueba_render_regenera.w3s
+#
+#  genver <malla> save|same|changed mira si la malla GENERADA por sus modificadores se volvio a armar.
+#  Se regeneran: una Subdivision con otro nivel de render (o que el visor de una GPU chica recorta), un Screw con otros
+#  pasos, y lo que sigue a OTRO objeto (el target de un Mirror / Array / Boolean, que puede estar animado). El resto
+#  (el Scatter, un Mirror sin target, una Subdivision con el mismo nivel) sale igual y no se toca.
+# ==========================================================================
+
+window 640 480
+scale 1
+scenedefault
+
+# ---- un piso con piedras del Scatter (unidas) ----
+add cube
+objname Piedra
+objpos 0 0 -30
+add plane
+objname Suelo
+modadd scatter
+modscatter source object target Piedra count 200 seed 3 emit faces mode merged
+# ---- una esfera con Subdivision de IGUAL nivel en el visor y en el render ----
+add uvsphere
+objname Igual
+objpos 3 0 0
+modadd subsurf
+modsubsurf 1
+# ---- y otra con MAS niveles en el render ----
+add uvsphere
+objname Distinta
+objpos -3 0 0
+modadd subsurf
+modsubsurf 1 render 2
+# ---- un Mirror con target (el target podria estar animado) ----
+add cube
+objname Espejada
+objpos 0 3 0
+modadd mirror
+modtarget Piedra
+
+genver Suelo save
+renderimage /tmp w3d_render_regenera.png
+genver Suelo same
+genver Igual save
+renderimage /tmp w3d_render_regenera.png
+genver Igual same
+genver Distinta save
+renderimage /tmp w3d_render_regenera.png
+genver Distinta changed
+genver Espejada save
+renderimage /tmp w3d_render_regenera.png
+genver Espejada changed

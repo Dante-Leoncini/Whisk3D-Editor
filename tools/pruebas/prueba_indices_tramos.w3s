@@ -1,0 +1,36 @@
+# ==========================================================================
+#  LAS MALLAS DE MAS DE 65536 VERTICES EN GL ES 2 SIN OES_element_index_uint (2026-11-28: el piso de Marte con 1200
+#  piedritas del Scatter, unidas en una malla de 190 mil vertices, no se dibujaba). Correr DESDE ESTA CARPETA, con el
+#  backend de shaders:
+#    ../../platform/linux/build/whisk3d --backend es2 --script prueba_indices_tramos.w3s
+#  (con OpenGL, el pipeline fijo, termina en 'pixelshading')
+#
+#  GL ES 2 solo dibuja indices de 16 bits sin la extension (muchos telefonos viejos). El backend ES2 parte esas mallas
+#  en TRAMOS de triangulos cuyos indices entran en 16 bits desde un vertice 'base', y al dibujar cada tramo los
+#  atributos arrancan en ese vertice. 'gles2tramos on' hace como un driver sin la extension aunque la PC la tenga.
+#  Se mira que la esfera de 130 mil vertices (subdividida 5 veces) salga IGUAL en tramos que con indices de 32 bits.
+#  (Antes la PC tampoco la dibujaba: el backend ES2 corre ahi sobre un contexto de escritorio, que dibuja indices de 32
+#   bits siempre, y solo se miraba la extension de GL ES.)
+# ==========================================================================
+
+window 640 480
+pixelshading
+scenedefault
+visible 0 Cubo
+add uvsphere
+modadd subsurf
+modsubsurf 5
+vporbit 0 0 0 4 20 30
+
+# ---- con indices de 32 bits (la PC) ----
+tick 2
+vpref
+
+# ---- como un telefono sin la extension: la misma esfera, en tramos ----
+gles2tramos on
+modsubsurf 4
+modsubsurf 5
+tick 2
+gles2tramos minimo 2
+vpdiff 8 0 0
+gles2tramos off

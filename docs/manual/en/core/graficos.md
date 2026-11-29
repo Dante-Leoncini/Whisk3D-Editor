@@ -27,6 +27,12 @@ The Core speaks the fixed pipeline's language. The shader backend **emulates** i
 | `pvr/` | Direct drawing to the Dreamcast's PVR | Optional module for native games |
 | `video/` | Video to texture | Optional: FFmpeg on desktop, `<video>` in the browser |
 
+**Meshes over 65536 vertices on OpenGL ES 2.0.** Without the `GL_OES_element_index_uint` extension (many older
+phones) GL ES 2 only draws 16-bit indices. The `gles2/` backend splits those meshes into **chunks**: consecutive
+triangles whose indices fit in 16 bits counted from a base vertex, and each chunk is drawn with the attributes
+starting at that vertex. They look the same as with 32-bit indices (a floor with 1200 merged Scatter pebbles goes past
+190 thousand vertices). On desktop OpenGL (the ES2 backend on PC) 32-bit indices always work.
+
 ## How it's chosen
 
 Almost always **at compile time**: each system compiles a single backend and the calls go straight to it, with no extra cost.

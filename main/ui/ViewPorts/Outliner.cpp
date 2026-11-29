@@ -727,14 +727,11 @@ void Outliner::DrawRow(Object* obj, bool hidden, int prof){
     const bool routineBad = OutlinerRoutineInvalid(obj);
     if (routineBad) w3dEngine::Color4f(0.92f, 0.28f, 0.24f, opacityRow);   // (el rojo de los errores del editor)
 
-    //icono desplegar (si no tiene hijos: flecha a la derecha). El armature 2D VIRTUAL tambien
-    //cuenta como "hijo" (una malla sin hijos objeto pero con huesos 2D se puede desplegar).
-    if (!OutHasChildren(obj) || !obj->expanded){
-        W3dDrawStrip4(IconMesh, IconsUV[static_cast<size_t>(IconType::arrowRight)]->uvs);
-    }
-    else {
-        W3dDrawStrip4(IconMesh, IconsUV[static_cast<size_t>(IconType::arrow)]->uvs);
-    }
+    //icono desplegar: flecha a la derecha (plegado) o abajo (desplegado). SIN HIJOS, NADA: el lugar queda vacio (asi
+    //se ve de un vistazo que se puede abrir y que no). El armature 2D VIRTUAL tambien cuenta como "hijo" (una malla
+    //sin hijos objeto pero con huesos 2D se puede desplegar).
+    if (OutHasChildren(obj))
+        W3dDrawStrip4(IconMesh, IconsUV[static_cast<size_t>(obj->expanded ? IconType::arrow : IconType::arrowRight)]->uvs);
 
     //icono de la coleccion
     w3dEngine::Translatef(IconSizeGS + gapGS, 0, 0);
@@ -1482,7 +1479,7 @@ void Outliner::ClickSelect(int mx, int my) {
             // la FLECHA de desplegar (primer icono, segun la profundidad)
             int xArrow = x + marginGS + PosX + prof * (IconSizeGS + gapGS);
             if (!inEye && !inCamera && mx >= xArrow && mx < xArrow + IconSizeGS &&
-                !hit->Childrens.empty()) {
+                OutHasChildren(hit)) {   // (la misma regla que la flecha: tambien los huesos 2D)
                 hit->expanded = !hit->expanded;
                 Resize(width, height); // recalcular el scroll
                 return;

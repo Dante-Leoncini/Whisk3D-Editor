@@ -231,6 +231,7 @@ Bakes the light of the static objects into the texture, through the UV of the me
 Baking here overwrites where their UVs overlap	Precalcolare qui sovrascrive dove le UV si sovrappongono
 Base Color	Colore base
 Base velocity	Velocità base
+Basic	Base
 Before Mode	Modalità prima
 Bevel	Smussatura
 Bevel Edges	Smussa spigoli
@@ -284,6 +285,7 @@ Branch %d	Ramo %d
 Branches	Rami
 Branches: %d (all)	Rami: %d (tutti)
 Branches: %d/%d	Rami: %d/%d
+Brush	Pennello
 Build game	Compila gioco
 Build: Symbian packs the saved project: save it first (File > Save)	Compila: Symbian impacchetta il progetto salvato: salvalo prima (File > Salva)
 Build: a build is already running	Compila: c'è già una compilazione in corso
@@ -365,6 +367,7 @@ Clear UV Group Weights	Azzera pesi del gruppo UV
 Clear and Keep Transformation	Rimuovi e mantieni trasformazione
 Clear color	Colore di pulizia
 Clear depth	Pulisci Z
+Clear history	Cancella la cronologia
 Clear screen	Pulisci schermo
 Clear with color	Pulisci con il colore
 Click the game to capture the mouse (Esc releases it)	Fai clic sul gioco per catturare il mouse (Esc lo rilascia)
@@ -372,7 +375,10 @@ Clip default	Predefinita della clip
 Clip to rect	Ritaglia al rettangolo
 Clipping	Clipping
 Clips	Clip
+Clone	Clona
 Clone screen	Clona schermo
+Clone: Ctrl + click where to copy from	Clona: Ctrl + clic da dove copiare
+Clone: copying from here	Clona: si copia da qui
 Close	Chiudi
 Close Viewport	Chiudi vista
 Close Whisk3D?	Chiudere Whisk3D?
@@ -391,6 +397,7 @@ Color buffer	Buffer colore
 Color pointer	Puntatore colore
 Colored grain	Grana colorata
 Colors	Colori
+Colors: history or a palette	Colori: la cronologia o una tavolozza
 Columns	Colonne
 Compile	Compila
 Compiled	Compilato
@@ -489,6 +496,7 @@ Cutoff	Taglio
 Cycles	Cicli
 Cylinder	Cilindro
 Cylinder Projection	Proiezione cilindro
+Darken	Scurisci
 Debug mode	Modalità debug
 Decal	Decal
 Decal pass	Passata decalcomanie
@@ -672,6 +680,7 @@ Extrude Bone	Estrudi osso
 Extrude Edges	Estrudi spigoli
 Extrude Faces	Estrudi facce
 Extrude Vertices	Estrudi vertici
+Eyedropper: pick a color from the screen	Contagocce: prendi un colore dallo schermo
 F-stop	Diaframma (f)
 FBX export: not available yet	Esporta FBX: non ancora disponibile
 FBX imported successfully!	FBX importato!
@@ -817,6 +826,7 @@ Hide Unselected	Nascondi non selezionati
 Hide/Show	Nascondi/Mostra
 Hierarchy Clip	Clip di gerarchia
 Hierarchy Clips	Clip di gerarchia
+History	Cronologia
 Hitbox	Hitbox
 Hover	Al passaggio
 Hue	Tonalità
@@ -825,9 +835,11 @@ IDE: could not save inside the project:	IDE: impossibile salvare dentro il proge
 IDE: could not write	IDE: impossibile scrivere
 IDE: saving failed:	IDE: salvataggio fallito:
 IOR	IOR
+IOR Map	Mappa IOR
 Icon	Icona
 Ignore order	Ignora ordine
 Image	Immagine
+Image of	Immagine di
 Import	Importa
 Import 3D model	Importa modello 3D
 Import FBX	Importa FBX
@@ -933,6 +945,7 @@ Keyframes	Keyframe
 Knife	Coltello
 Knife (cutting through): click = point, Enter = cut, Esc = cancel, Backspace = undo point, Z = only what you see	Coltello (attraverso): clic = punto, Invio = taglia, Esc = annulla, Backspace = togli il punto, Z = solo il visibile
 Knife: click = point, Enter = cut, Esc = cancel, Backspace = undo point, Z = cut through	Coltello: clic = punto, Invio = taglia, Esc = annulla, Backspace = togli il punto, Z = taglia attraverso
+Knife: drag the finger to place the point, "Next point" fixes it, the tick cuts, the monitor moves the view	Coltello: trascina il dito per posizionare il punto, "Punto successivo" lo fissa, la spunta taglia, il monitor sposta la vista
 Knife: enter Edit Mode first	Coltello: entra prima in Modalità Modifica
 Knife: the cut does not cross any face	Coltello: il taglio non attraversa nessuna faccia
 LOD	LOD
@@ -970,6 +983,7 @@ Light color	Colore luce
 Light on/off	Luce on/off
 Light position	Posizione luce
 Light probe baked: %d points	Sonda di luce precalcolata: %d punti
+Lighten	Schiarisci
 Lighting	Illuminazione
 Lighting baked	Illuminazione precalcolata
 Lighting on/off	Illuminazione on/off
@@ -991,6 +1005,7 @@ Linking	Collegamento
 List	Lista
 Load (camera x object)	Carica (camera x oggetto)
 Load .lua...	Carica .lua...
+Load Image...	Carica immagine...
 Load Texture	Carica texture
 Load UI	Carica UI
 Load font	Carica font
@@ -1043,6 +1058,8 @@ MKV and MP4 need ffmpeg installed	MKV e MP4 richiedono ffmpeg installato
 Make External...	Rendi esterna...
 Make Internal	Rendi interna
 Make Single User	Rendi unico
+Make the texture RGBA (not indexed)	Rendi la texture RGBA (non indicizzata)
+Make the texture indexed (this palette)	Rendi la texture indicizzata (questa tavolozza)
 Manual range	Intervallo manuale
 Margin	Margine
 Margin bottom	Marg giù
@@ -1128,6 +1145,7 @@ Move the current frame inside the sound to cut it	Porta il fotogramma attuale de
 Move the view	Sposta la vista
 Move to	Sposta in
 Move to Folder	Sposta in cartella
+Move, rotate and scale the stencil (G / R / S)	Sposta, ruota e scala lo stencil (G / R / S)
 Move: %d frames	Sposta: %d frame
 Move: %d frames, %.3f value%s	Sposta: %d frame, %.3f valore%s
 Multiply	Moltiplica
@@ -1167,6 +1185,8 @@ New Texture: could not save	Nuova texture: impossibile salvare
 New Texture: invalid size	Nuova texture: dimensione non valida
 New UV Map	Nuova mappa UV
 New W3D proxy of this element	Nuovo proxy W3D di questo elemento
+New color (the brush color)	Nuovo colore (quello del pennello)
+New color palette	Nuova tavolozza di colori
 New controller detected: %s	Nuovo controller rilevato: %s
 New file	Nuovo file
 New instance of this prefab	Nuova istanza di questo prefab
@@ -1185,6 +1205,7 @@ Next Keyframe	Key successivo
 Next Viewport Shading	Ombreggiatura successiva
 Next frame	Frame successivo
 Next keyframe	Keyframe successivo
+Next point	Punto successivo
 No	No
 No Cycles	Nessun ciclo
 No Normal Map	Nessuna mappa normali
@@ -1208,6 +1229,7 @@ No other scenes	Nessun'altra scena
 No prefabs yet	Ancora nessun prefab
 No results	Nessun risultato
 No source: this constraint does nothing.	Nessuna sorgente: questo vincolo non fa nulla.
+No stencil	Nessuno stencil
 No sun light in the scene: shadows come from the first sun light	Nessuna luce solare nella scena: le ombre vengono dalla prima luce solare
 Noise	Rumore
 None	Nessuno
@@ -1315,6 +1337,7 @@ Outliner	Outliner
 Outset	Verso l'esterno
 Overflow X	Overflow X
 Overflow Y	Overflow Y
+Overlay	Sovrapponi
 Overlays	Sovrapposizioni
 Overrides	Override
 Overwrite	Sovrascrivi
@@ -1372,6 +1395,9 @@ Pick Shortest Path: click the first	Percorso più breve: clic iniziale su
 Pictures	Immagini
 Pitch	Tono
 Pivot	Perno
+Pixel Art	Pixel Art
+Pixel Art size	Dimensione del Pixel Art
+Pixel size	Dimensione del pixel
 Pixels	Pixel
 Plane	Piano
 Platform	Piattaforma
@@ -1394,6 +1420,8 @@ Pos Z	Pos Z
 Pose	Posa
 Pose Mode	Modalità Posa
 Position	Posizione
+Position X	Posizione X
+Position Y	Posizione Y
 Positional (3D)	Posizionale (3D)
 Post Processing	Post-elaborazione
 Prefab	Prefab
@@ -1786,7 +1814,10 @@ Starts with	Inizia con
 State	Stato
 Static	Statico
 Statistics	Statistiche
+Stencil	Stencil
+Stencil blend	Fusione dello stencil
 Stencil buffer	Buffer stencil
+Stencil: an image the brush paints through	Stencil: un'immagine attraverso cui dipinge il pennello
 Step Size	Dimensione del passo
 Stepped	A scalini
 Steps	Passi
@@ -1808,6 +1839,7 @@ String	Testo
 Subdivision Surface	Superficie di suddivisione
 Subtract	Sottrai
 Subtract (darkens)	Sottrai (scurisce)
+Sum	Somma
 Summary	Riepilogo
 Sun	Sole
 Superellipse	Superellisse
@@ -1822,6 +1854,8 @@ Target	Obiettivo
 Test	Test
 Test + Write (opaque)	Test + scrittura (opaco)
 Test, no Write (decal)	Test, senza scrittura (decal)
+Texel	Texel
+Texel view: the exact texel the brush will paint	Vista del texel: il texel esatto che dipingerà il pennello
 Text	Testo
 Text Color	Colore testo
 Texture	Texture
@@ -1852,6 +1886,7 @@ The armature has its own clips	L'armatura ha clip proprie
 The button's function failed	La funzione del pulsante non è riuscita
 The cambiarEscena() calls in its .lua still point to the first one: edit them by hand.	Le chiamate cambiarEscena() nel suo .lua puntano ancora alla prima: modificale a mano.
 The clip library could not be read	Impossibile leggere la libreria di clip
+The clipboard has no color	Gli appunti non contengono un colore
 The clipboard has no hex color	Gli appunti non contengono un colore hex
 The default material can not be edited. Create a new material.	Il materiale predefinito non si può modificare. Crea un nuovo materiale.
 The default material can't be edited	Il materiale predefinito non si può modificare
@@ -1940,6 +1975,7 @@ Transform UV	Trasforma UV
 Translate	Trasla
 Translation	Traslazione
 Transmission	Trasmissione
+Transmission Map	Mappa di trasmissione
 Transparency layers	Livelli trasparenti
 Transparent	Trasparente
 Transparent pass	Passata trasparenti
@@ -2006,6 +2042,7 @@ Use new viewport	Usa nuova vista
 Use physics engine	Usa motore fisico
 Use sound	Usa suono
 Use system keyboard	Usa la tastiera di sistema
+Use the brush color	Usa il colore del pennello
 Use the material's UV index	Usa l'indice UV del materiale
 Use this file	Usa questo file
 Use this folder	Usa questa cartella

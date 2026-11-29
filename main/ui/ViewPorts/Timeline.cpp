@@ -1000,6 +1000,10 @@ static std::string DopeMatChannelName(int prop, int comp){
         char b[16]; snprintf(b, sizeof b, " %d", comp + 1);
         return std::string(T("Layer")) + b + " \xC2\xB7 " + T("Factor");
     }
+    if (prop == AnimMatFlag){   // un tilde: su nombre ("Culling", "Lines"...)
+        const char* f = W3dMatFlagName(comp);
+        return f ? std::string(T(f)) : std::string("?");
+    }
     const char* base = W3dMatChannelBase(prop);
     const char* suf = W3dMatChannelSuffix(prop, comp);
     std::string n = base ? std::string(T(base)) : std::string("?");
@@ -5163,7 +5167,7 @@ void Timeline::event_key_down(int keyCode, bool repeat){
     // numpad '.' = Frame Selected, igual que en el viewport 3D (ahi enfoca el objeto; aca encuadra los keyframes)
     if (k==W3dK_KP_PERIOD){ DopeFrameSelected(); return; }
     if (!dopeRows.empty()){
-        if (k==W3dK_B){ BoxSelectBuild(); BoxSelectMove(lastMx, lastMy); g_tlBox = this; g_redraw = true; return; } // B: caja
+        if (k==W3dK_B){ BoxSelectBuild(true); BoxSelectMove(lastMx, lastMy); g_tlBox = this; g_redraw = true; return; } // B: caja (suma)
         if (k==W3dK_ESCAPE && g_tlBox == this && BoxSelectActive()){ BoxSelectCancel(); g_tlBox = NULL; return; }
         if (k==W3dK_A && LAltPressed){ DopeSelectNone(); return; }    // Alt+A: deseleccionar todo
         if (k==W3dK_A)               { DopeSelectAll();  return; }    // A: seleccionar todos los keyframes

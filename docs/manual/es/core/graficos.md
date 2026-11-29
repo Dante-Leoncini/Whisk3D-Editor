@@ -27,6 +27,12 @@ El Core habla el idioma del pipeline fijo. El backend de shaders lo **emula** co
 | `pvr/` | Dibujo directo a la PVR de la Dreamcast | Módulo opcional para juegos nativos |
 | `video/` | Video a textura | Opcional: FFmpeg en escritorio, `<video>` en el navegador |
 
+**Mallas de más de 65536 vértices en OpenGL ES 2.0.** Sin la extensión `GL_OES_element_index_uint` (muchos teléfonos
+viejos) GL ES 2 solo dibuja índices de 16 bits. El backend `gles2/` parte esas mallas en **tramos**: triángulos seguidos
+cuyos índices entran en 16 bits contados desde un vértice base, y al dibujar cada tramo los atributos arrancan en ese
+vértice. Se ven igual que con índices de 32 bits (un piso con 1200 piedritas del Scatter unidas pasa de 190 mil
+vértices). Sobre OpenGL de escritorio (el backend ES2 en la PC) los índices de 32 bits andan siempre.
+
 ## Cómo se elige
 
 Casi siempre, **al compilar**: cada sistema compila un solo backend y las llamadas van directo, sin ningún costo extra.

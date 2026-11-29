@@ -1,0 +1,44 @@
+# GUARDAR EL PROYECTO GUARDA LO PINTADO: una textura que ya esta ADENTRO del .w3d (o un PNG de afuera), pintada despues de
+# abrir el proyecto, entra con sus pixeles nuevos al guardar el proyecto (el "Guardar" del cartel de cambios al cerrar
+# es este guardado). Antes solo entraban las texturas recien creadas en memoria: lo pintado en una que ya estaba
+# adentro se perdia al cerrar y volver a abrir, y el PNG de afuera no se escribia.
+deletefile /tmp/w3d_prueba_texguardar.w3d
+deletefile /tmp/w3d_prueba_texguardar_ext.png
+add cube
+selobj Cubo.001
+newtex lienzo 32 32 blank
+mode edit
+select all
+smartuv
+mode object
+texassign
+savew3d /tmp/w3d_prueba_texguardar.w3d
+# ---- abrir, pintar la textura que ya esta adentro y guardar el PROYECTO (no "Guardar textura") ----
+openw3d /tmp/w3d_prueba_texguardar.w3d
+selobj Cubo.001
+texlabel lienzo.png
+brushcolor 1 0 0 1 1
+texdab 0.5 0.5 4
+texpixel 0.5 0.5 255 0 0 30
+texlabel lienzo.png*
+savew3d /tmp/w3d_prueba_texguardar.w3d
+texlabel lienzo.png
+openw3d /tmp/w3d_prueba_texguardar.w3d
+selobj Cubo.001
+texpixel 0.5 0.5 255 0 0 30
+texpixel 0.1 0.1 128 128 128 1
+# ---- una textura de AFUERA (un PNG del disco): guardar el proyecto escribe el PNG ----
+texext /tmp/w3d_prueba_texguardar_ext.png
+savew3d /tmp/w3d_prueba_texguardar.w3d
+openw3d /tmp/w3d_prueba_texguardar.w3d
+selobj Cubo.001
+brushcolor 0 0 1 1 1
+texdab 0.2 0.2 3
+texlabel w3d_prueba_texguardar_ext.png*
+savew3d /tmp/w3d_prueba_texguardar.w3d
+openw3d /tmp/w3d_prueba_texguardar.w3d
+selobj Cubo.001
+texpixel 0.2 0.2 0 0 255 30
+texpixel 0.5 0.5 255 0 0 30
+deletefile /tmp/w3d_prueba_texguardar.w3d
+deletefile /tmp/w3d_prueba_texguardar_ext.png

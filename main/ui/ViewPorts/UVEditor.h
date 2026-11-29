@@ -419,6 +419,9 @@ bool UVMoveSelectionEdit(Mesh* m, float dU, float dV);
 // armatures de la malla, no solo el activo), re-aplica el skinning 2D.
 class UVEditor;
 void UVPaintWeights(UVEditor* uv, Mesh* m);
+// donde cae en la pantalla (coords globales) un punto (u, v) de la imagen que muestra el editor: el MISMO mapeo
+// (y aspecto) del Render. Para que el harness haga clicks y trazos reales sobre el editor (uvtexclick).
+void UVScreenOfUV(UVEditor* uv, float u, float v, int& mx, int& my);
 
 // ===== API LIBRE del ARMATURE 2D (sin instancia del editor): la comparten la tarjeta
 // "Armature 2D" del panel Properties, los atajos Ctrl+P / Alt+P (Parent.cpp) y el harness. =====

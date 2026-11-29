@@ -30,6 +30,10 @@ class Object;
 class GroupPropertie;
 struct W3dPanels;
 
+// la fila IMAGEN (una de tipo 'image') que se ve ahora (la tarjeta abierta del Vacio activo): el destino de una textura
+// soltada desde la biblioteca. NULL = no hay ninguna a la vista
+class PropButton;
+PropButton* W3dPanelsImageButton();
 // arma las tarjetas del texto y las agrega a 'cards' (son del panel: las libera con las demas)
 W3dPanels* W3dPanelsBuild(std::vector<GroupPropertie*>& cards);
 // suelta lo que el modulo guarda de esas tarjetas (llamar antes de que el panel libere las suyas)

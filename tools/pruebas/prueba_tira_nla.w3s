@@ -1,0 +1,61 @@
+# ==========================================================================
+#  LAS TIRAS DE ESQUELETO SON COMO LAS TIRAS NLA DE BLENDER (2026-11-28: la Scene_7 de Bongo Cat con los marcianos como
+#  PROXIES del asset: cada uno toca su accion en una tira con escala 0.77 y repetida 5 veces). Correr DESDE ESTA CARPETA:
+#    ../../platform/linux/build/whisk3d --script prueba_tira_nla.w3s
+#
+#  La tira (animations.scenes[].armatures del .w3d) tiene, ademas del clip y el cuadro donde empieza:
+#    scale   = cuantos cuadros de escena dura cada cuadro del clip (2 = a media velocidad, 0.5 = al doble)
+#    repeat  = cuantas veces se toca seguido (2.5 = dos veces y media); cada repeticion vuelve al principio
+#    clipStart / clipEnd = el pedazo del clip que toca (el "Action Clip" de Blender); sin ellos, el clip entero
+#  Antes de la tira, la primera pose; despues, la ultima (la de donde termino la ultima repeticion).
+#  trackframe <armature> <cuadro de escena> <cuadro del clip> mira la cuenta Y la pose (contra el clip tocado directo
+#  en ese cuadro, interpolando entre cuadros: con escala cae entre dos).
+#  El clip 'Caminar' de rigretarget va del 1 al 11 (10 cuadros).
+# ==========================================================================
+
+window 640 480
+scale 1
+scenedefault
+rigretarget Rig 2
+rigretarget Otro 1
+
+# ---- 1. una tira comun (como antes): el cuadro 5 de la escena es el 1 del clip ----
+armaturestrip RigA Caminar 5
+trackframe RigA 1 1
+trackframe RigA 5 1
+trackframe RigA 10 6
+trackframe RigA 15 11
+trackframe RigA 40 11
+
+# ---- 2. a media velocidad (escala 2) y dos veces y media: dura 10 x 2 x 2.5 = 50 cuadros, del 1 al 51 ----
+armaturestrip RigB Caminar 1 scale 2 repeat 2.5
+trackframe RigB 1 1
+trackframe RigB 2 1.5
+trackframe RigB 11 6
+# (la segunda vuelta empieza otra vez en el 1)
+trackframe RigB 21 1
+trackframe RigB 31 6
+trackframe RigB 46 3.5
+# (termina a mitad de la tercera: queda ahi)
+trackframe RigB 51 6
+trackframe RigB 80 6
+
+# ---- 3. un PEDAZO del clip (del 3 al 9), al doble de velocidad y dos veces, desde el cuadro -3 de la escena ----
+armaturestrip OtroA Caminar -3 scale 0.5 repeat 2 clipStart 3 clipEnd 9
+trackframe OtroA -5 3
+trackframe OtroA -3 3
+trackframe OtroA -2 5
+trackframe OtroA 0 3
+trackframe OtroA 1 5
+trackframe OtroA 2 7
+# (dos repeticiones enteras: termina en el final del pedazo)
+trackframe OtroA 3 9
+trackframe OtroA 10 9
+
+# ---- 4. se GUARDAN y se vuelven a leer (los valores de siempre no se escriben) ----
+savew3d /tmp/w3d_tira_nla.w3d
+openw3d /tmp/w3d_tira_nla.w3d
+trackframe RigA 10 6
+trackframe RigB 46 3.5
+trackframe OtroA 2 7
+trackframe OtroA 10 9

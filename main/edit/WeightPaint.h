@@ -83,6 +83,7 @@ BrushState& BrushGet(); // el estado global del pincel (unico)
 // oscuro (se ve sobre cualquier fondo, como el cursor del UV). Asume proyeccion 2D
 // LOCAL del viewport ya seteada (Ortho 0..w, 0..h, y hacia abajo). Solo dibuja.
 void BrushDrawCircle(float cx, float cy, float radiusPx);
+void BrushDrawPolygon(const float* xy, int n);   // poligono cerrado (x,y por punto): la vista del texel
 
 // ---- API de escritura de PESOS (por CONTROL-POINT) ----
 // peso del control-point 'cp' en el grupo 'grupo' (0 si no tiene entrada / rango invalido)
@@ -145,6 +146,8 @@ void BrushDrawMarks(Mesh* m, int mode, float sidePx, const unsigned char* colorR
 // 'onlyFaces' = la seleccion por cara que aporte el caller (NULL = derivarla del edit mesh).
 void BrushDrawFacesLocked(Mesh* m, WPProjector proj, void* ctx,
                                  const std::vector<char>* onlyFaces = NULL);
+// las caras de faces3d SELECCIONADAS en Modo Edicion (1 = elegida): la misma seleccion del velo y de la mascara
+void WeightPaintSelectedFaces(Mesh* m, std::vector<char>& out);
 
 // ============================================================================
 //  PINCEL DE VERTEX COLOR: la MISMA pasada que la de pesos (mismo circulo, mismo
