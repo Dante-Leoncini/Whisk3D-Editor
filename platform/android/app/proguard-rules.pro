@@ -99,8 +99,16 @@
     boolean audioAac(java.lang.String, java.lang.String, int);
     boolean hasNotch();
     void vibrate(int);
+    void w3dTextureCamera(int, java.lang.String[]);
+    void w3dTextureCameraPreview(int);
 }
 # (y el aviso del teclado que el C++ exporta como Java_com_whisk3d_Whisk3DActivity_nativeTecladoTapado: W3dKeyboard.cpp)
 -keepclasseswithmembernames,includedescriptorclasses class com.whisk3d.Whisk3DActivity {
+    native <methods>;
+}
+-keepclasseswithmembers class com.whisk3d.camera.TextureCameraActivity {
+    native <methods>;
+}
+-keepclasseswithmembers class com.whisk3d.camera.TextureCameraPreview {
     native <methods>;
 }

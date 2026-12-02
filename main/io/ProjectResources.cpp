@@ -456,6 +456,7 @@ static Material* NewMaterialWithUndo(const std::string& base, const Material* of
         const std::string name = n->name;
         *n = *of;                  // (las texturas se COMPARTEN: cada ranura de la copia retiene la suya)
         n->name = name;
+        n->shaderId=0; n->shaderState=0; n->shaderCPU=NULL;
         TextureRetain(n->texture);
         TextureRetain(n->normalTexture);
         TextureRetain(n->textureB);
@@ -836,6 +837,8 @@ static void UsersTextures(std::map<std::string, TexUse>& use, bool withObjects) 
             if (m->mapTex[k] && !m->mapTex[k]->path.empty()) s.insert(KeyTexture(m->mapTex[k]->path));
         for (size_t c = 0; c < m->layers.size(); c++)
             if (m->layers[c].tex && !m->layers[c].tex->path.empty()) s.insert(KeyTexture(m->layers[c].tex->path));
+        for (W3dShaderValues::const_iterator v=m->shaderValues.begin();v!=m->shaderValues.end();++v)
+            if (v->second.type==W3dShaderTexture && !v->second.TexturePath().empty()) s.insert(KeyTexture(v->second.TexturePath()));
         std::vector<std::string*> rd; PathsAsleep(m, rd);
         for (size_t k = 0; k < rd.size(); k++) s.insert(KeyTexture(*rd[k]));
     }
@@ -1071,6 +1074,9 @@ static void ChangeTexturePath(Texture* t, const std::string& old, const std::str
         if (p) RenamePath(*p, old, newValue);
         std::vector<std::string*> rd; PathsAsleep(Materials[i], rd);   // (normal map y capas dormidas)
         for (size_t k = 0; k < rd.size(); k++) RenamePath(*rd[k], old, newValue);
+        if (Materials[i])
+            for (W3dShaderValues::iterator v=Materials[i]->shaderValues.begin();v!=Materials[i]->shaderValues.end();++v)
+                if (v->second.type==W3dShaderTexture) RenamePath(v->second.path,old,newValue);
     }
     { std::vector<Object*> roots; W3dLiveRoots(roots);   // (las escenas/prefabs que no se miran tambien)
       for (size_t i = 0; i < roots.size(); i++) RenamePathsObjects(roots[i], old, newValue); }
@@ -1433,10 +1439,12 @@ static void DataLocation(const std::string& id, std::vector<W3dResourceData>& ou
 // el paso de undo del borrado de una textura EN USO: los materiales y los objetos que la nombraban la
 // recuperan (la textura vuelve de su cementerio: W3dResourcesCheckPurged)
 struct RemovedTexMat { Material* m; int where; Texture* t; };   // donde: -1 base, -2 normal map, >=0 capa
+struct RemovedTexShader { Material* m; std::string name, path; };
 struct RemovedTexObj { Object* o; int field; std::string path; };   // campo: 0 textura/fondo, 1 icono de un boton
 struct UndoRemovedTex {
     std::string key;
     std::vector<RemovedTexMat> mats;
+    std::vector<RemovedTexShader> shaders;
     std::vector<RemovedTexObj> objs;
     bool removed;
     RetainedEntry* ret;   // su entrada (si es de adentro), por si un guardado la saca del .w3d
@@ -1465,6 +1473,14 @@ static void UndoRemovedTexApply(void* d) {
         else if (u->mats[i].where == -3) m->textureB = t;
         else if (u->mats[i].where <= -10 && -10 - u->mats[i].where < W3D_MAPS) m->mapTex[-10 - u->mats[i].where] = t;   // (los mapas)
         else if (u->mats[i].where < (int)m->layers.size()) m->layers[(size_t)u->mats[i].where].tex = t;
+    }
+    for (size_t i=0;i<u->shaders.size();i++) {
+        const RemovedTexShader& x=u->shaders[i];
+        W3dShaderValue& v=x.m->shaderValues[x.name];
+        v=W3dShaderValue();
+        v.type=W3dShaderTexture;
+        v.explicitValue=set;
+        if(set) v.path=x.path;
     }
     for (size_t i = 0; i < u->objs.size(); i++) {
         if (!u->objs[i].o) continue;
@@ -1929,6 +1945,11 @@ public:
                 if (m->mapTex[k] && KeyTexture(m->mapTex[k]->path) == id) { x.where = -10 - k; x.t = m->mapTex[k]; u->mats.push_back(x); }
             for (size_t c = 0; c < m->layers.size(); c++)
                 if (m->layers[c].tex && KeyTexture(m->layers[c].tex->path) == id) { x.where = (int)c; x.t = m->layers[c].tex; u->mats.push_back(x); }
+            for (W3dShaderValues::const_iterator v=m->shaderValues.begin();v!=m->shaderValues.end();++v)
+                if(v->second.type==W3dShaderTexture && !v->second.TexturePath().empty() && KeyTexture(v->second.TexturePath())==id) {
+                    RemovedTexShader ref; ref.m=m; ref.name=v->first; ref.path=v->second.TexturePath();
+                    u->shaders.push_back(ref);
+                }
         }
         { std::vector<Object*> roots; W3dLiveRoots(roots);
           for (size_t i = 0; i < roots.size(); i++) CollectObjsTex(roots[i], id, u->objs); }
@@ -2205,6 +2226,8 @@ static bool MaterialNamesTexture(const Material* m, const Texture* t) {
     if (m->texture == t || m->normalTexture == t || m->textureB == t) return true;
     for (int k = W3D_MAP_EMISSION; k < W3D_MAPS; k++) if (m->mapTex[k] == t) return true;
     for (size_t c = 0; c < m->layers.size(); c++) if (m->layers[c].tex == t) return true;
+    for (W3dShaderValues::const_iterator v=m->shaderValues.begin();v!=m->shaderValues.end();++v)
+        if (v->second.texture==t) return true;
     return false;
 }
 // (la purgada no tenia referencias -la purga las cero-: la ranura solo toma una de la viva)
@@ -2215,6 +2238,8 @@ static void RepointTexture(Material* m, Texture* of, Texture* a) {
     if (m->textureB == of) { TextureRetain(a); m->textureB = a; }
     for (int k = W3D_MAP_EMISSION; k < W3D_MAPS; k++) if (m->mapTex[k] == of) { TextureRetain(a); m->mapTex[k] = a; }
     for (size_t c = 0; c < m->layers.size(); c++) if (m->layers[c].tex == of) { TextureRetain(a); m->layers[c].tex = a; }
+    for (W3dShaderValues::iterator v=m->shaderValues.begin();v!=m->shaderValues.end();++v)
+        if(v->second.texture==of) { TextureRetain(a); v->second.texture=a; }
 }
 // cuantas RANURAS de material (y cuadros de materiales animados) apuntan a 't': lo que la textura revivida tiene que
 // tener de referencias (TextureRevive la deja en 1; las ranuras son las duenas, Textures.h). Tambien los pasos de
@@ -2230,6 +2255,8 @@ static int SlotsOf(const Texture* t) {
         if (m->textureB == t) n++;
         for (int k = W3D_MAP_EMISSION; k < W3D_MAPS; k++) if (m->mapTex[k] == t) n++;
         for (size_t c = 0; c < m->layers.size(); c++) if (m->layers[c].tex == t) n++;
+        for (W3dShaderValues::const_iterator v=m->shaderValues.begin();v!=m->shaderValues.end();++v)
+            if(v->second.texture==t) n++;
     }
     for (size_t i = 0; i < AnimatedMaterials.size(); i++)
         if (AnimatedMaterials[i])

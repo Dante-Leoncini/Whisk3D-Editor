@@ -63,6 +63,9 @@ void PropsShadowsBuild(Properties* p) {
     p->propShadowOn->value = &g_shadows.on;
     p->propShadowOn->onChange = ActionOn;
     p->propShadows->properties.push_back(p->propShadowOn);
+    p->propShadowRenderOnly = new PropBool(T("Only during render"));
+    p->propShadowRenderOnly->onChange = Change;
+    p->propShadows->properties.push_back(p->propShadowRenderOnly);
     p->propShadowDist = RowMeters("Max distance", 0.5f, 100000.0f);
     p->propShadows->properties.push_back(p->propShadowDist);
     p->propShadowCascades = new PropFloat(T("Cascades"));
@@ -129,6 +132,7 @@ void PropsShadowsUpdate(Properties* p, bool visible) {
     p->propShadows->visible = visible;
     if (!visible) return;
     const bool on = g_shadows.on;
+    BindB(p->propShadowRenderOnly, on ? &g_shadows.renderOnly : NULL);
     const int n = g_shadows.cascades;
     if (g_propFloatEditing != p->propShadowCascades) gCascades = (float)n;
     if (g_propFloatEditing != p->propShadowBlur) gBlurPct = g_shadows.blur * 100.0f;

@@ -5,6 +5,7 @@
 #include "W3dLang.h"   // T(): los textos salen en el idioma del sistema
 #include "Undo.h" // Ctrl+Z: capturar modo / seleccion
 #include "app/W3dShortcuts.h" // atajos reasignados: la tecla apretada -> la de la funcion
+#include "ar/W3dArView.h"
 #include "ViewPorts/PopUp/ConfirmPopup.h" // OpenConfirmDelete (popup de confirmar borrado)
 #include "ViewPorts/PopUp/NamePopup.h"    // "Guardar layout": el nombre
 #include "config/W3dLayouts.h"            // los layouts guardados (del programa, no del proyecto)
@@ -18,6 +19,7 @@
 #include "edit/UVUnwrap.h"
 #include "edit/Proportional.h"
 #include "PopUp/NewTexturePopup.h"
+#include "PopUp/PhotoTexturePopup.h"
 #include "ViewPorts/PopUp/ExportUVPopup.h"   // Export UV Layout (menu guardar del editor UV)
 #include "edit/ModeMemory.h"            // la memoria de los modos: se suelta al dejarlos
 #include "io/EditedTexture.h"          // Save Texture / Make External / Make Internal + el "*" de las sin guardar // "New Texture..." del dropdown Texture del UV editor    // proportional editing: pesos de los vertices no seleccionados
@@ -347,7 +349,8 @@ void LayoutResizeActiveViewport(int dx, int dy, float step) {
         ViewportBase* parent = LayoutParentOf(rootViewport, node);
         if (!parent) break;
         bool isRow = (parent->ContainerKind() == 1);
-        if (horizontal == isRow) { anc = parent; break; } // Row<->H, Column<->V
+        const bool tabStrip = !isRow && ((ViewportColumn*)parent)->IsTabs();
+        if (!tabStrip && horizontal == isRow) { anc = parent; break; }
         node = parent;
     }
     if (!anc) return; // no hay divisor en ese eje
@@ -388,7 +391,7 @@ void LayoutResizeCorner(ViewportBase* aVp, int dx, int dy) {
         while (node) {
             ViewportBase* parent = LayoutParentOf(rootViewport, node);
             if (!parent) break;
-            if (parent->ContainerKind() == 2 && ((ViewportColumn*)parent)->childB == node) {
+            if (parent->ContainerKind() == 2 && !((ViewportColumn*)parent)->IsTabs() && ((ViewportColumn*)parent)->childB == node) {
                 ((ViewportColumn*)parent)->SetSizeChildrens(dy); break; // dy<0 (arrastrar arriba) = crece aVp
             }
             node = parent;
@@ -665,6 +668,9 @@ void LayoutScreenSize(int w, int h) {
     extern bool g_w3dPhone;
     if (!g_w3dPhone || w <= 0 || h <= 0 || !rootViewport) return;
     const int o = (w > h) ? 1 : 0;
+    // The system camera can change the SDL surface dimensions while the photo is open.
+    // Keep the actual editor tree and resize it in place for those dimensions.
+    if (W3dPhotoTextureActive()) { gOrientation = o; return; }
     if (gOrientation < 0) { gOrientation = o; return; }
     if (o == gOrientation) return;
     gLayoutOfOrientation[gOrientation] = W3dLayoutTextOf(NULL);
@@ -3400,6 +3406,7 @@ static void LayoutActionView(int aId) {
         case 422: Viewport3DActive->LocalViewToggle(); break; // Local View (/): aisla la seleccion en el viewport activo
         // el candado de la vista de camara (Viewport3D::LockCameraClick): navegar mueve la camara activa
         case 423: Viewport3DActive->CameraToView = !Viewport3DActive->CameraToView; g_redraw = true; break;
+        case 424: W3dArToggle(Viewport3DActive); break;
     }
 }
 
@@ -4020,7 +4027,7 @@ static Mesh*      gUVTexMesh   = NULL;
 static PopupMenu* gMenuUVTex   = NULL;
 static std::vector<std::string> gUVTexPaths;   // rutas de las opciones de proyecto (id 9001+k)
 static void LayoutActionUVTex(int id) {
-    if (id == 8999) { OpenNewTexturePopup(); g_redraw = true; return; }   // "New Texture...": el formulario
+    if (id == 8999) { OpenNewTexturePopupForUV(); g_redraw = true; return; }
     if (id >= 9001) {                                   // textura del PROYECTO (por ruta)
         size_t k = (size_t)(id - 9001);
         if (k < gUVTexPaths.size()) UVSetTexProject(gUVTexPaths[k]);
@@ -5315,6 +5322,8 @@ bool LayoutOpenBarMenu(ViewportBase* vp, int mx, int my) {
         if (MenuItemLockedCamera && Viewport3DActive) MenuItemLockedCamera->green = Viewport3DActive->CameraToView;
         extern MenuItem* MenuItemLocalView;
         if (MenuItemLocalView && Viewport3DActive) MenuItemLocalView->green = Viewport3DActive->localViewActive;
+        extern MenuItem* MenuItemQrAR;
+        if (MenuItemQrAR) MenuItemQrAR->green = W3dArActive(Viewport3DActive);
     } else if (MenuSelect && bSel && bSel->visible && bSel->Contains(mx, my)) {
         target = MenuSelect; button = bSel;
         LayoutRebuildMenuSelect();   // mode-aware: agrega Loop Select en Edit (cara/borde)
@@ -8554,6 +8563,7 @@ bool LayoutToggleEditMode() {
 
 
 void LayoutRenderMenu(int screenW, int screenH) {
+    W3dArCheckVisible(rootViewport);
     // (lo ultimo de CADA cuadro de la UI, PC y Symbian) el foco de texto que se puso a mano en este
     // cuadro anota su texto de antes, asi un Esc posterior lo descarta; y el campo que un Esc
     // descarto ya lo re-escribieron sus duenos en vivo (ver TextFieldCancel)

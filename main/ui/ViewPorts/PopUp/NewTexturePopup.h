@@ -2,8 +2,7 @@
 #define NEW_TEXTURE_POPUP_H
 // ============================================================================
 //  NewTexturePopup.h - "Nueva textura" del UV editor: nombre, tamano, color, alpha y tipo
-//  (liso / grilla UV / grilla de colores). Crear genera el PNG, lo mete en el proyecto y se lo
-//  asigna al material de la parte activa (io/GeneratedTexture.h).
+//  (liso / grilla UV / grilla de colores). Crear agrega la textura al proyecto.
 //  El formulario es SIEMPRE el popup activo: el selector de color y el desplegable del tipo se
 //  dibujan encima y reciben los eventos a traves de el (asi ningun click "de afuera" lo cierra).
 // ============================================================================
@@ -41,4 +40,5 @@ class NewTexturePopup : public PopUpBase {
         void OpenList();
 };
 void OpenNewTexturePopup();
+void OpenNewTexturePopupForUV();
 #endif // NEW_TEXTURE_POPUP_H

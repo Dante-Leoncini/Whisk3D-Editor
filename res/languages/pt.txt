@@ -183,6 +183,7 @@ Array on/off	Ligar/desligar array
 Array: a memory @name[i] = count, then first/last triangle pairs (last -1 = max). Empty = the parts.	Array: uma memória @nome[i] = quantidade, depois pares primeiro/último triângulo (último -1 = máximo). Vazio = as partes.
 Array: a memory @name[i] = count, then first/last triangle pairs (last -1 = max). Empty = the whole part.	Array: uma memória @nome[i] = quantidade, depois pares primeiro/último triângulo (último -1 = máximo). Vazio = a parte inteira.
 Aspect	Aspecto
+Aspect ratio	Proporção
 Assets	Assets
 Assign	Atribuir
 At Center	No centro
@@ -216,6 +217,8 @@ Axis Angle	Ângulo de Eixo
 Axis X	Eixo X
 Axis Y	Eixo Y
 Axis Z	Eixo Z
+Bottom left	Inferior esquerdo
+Bottom right	Inferior direito
 BSP (pending)	BSP (pendente)
 BSP: the .w3dbsp file is missing (Culling.bsp)	BSP: falta o arquivo .w3dbsp (Culling.bsp)
 Back	Traseira
@@ -326,7 +329,12 @@ By words	Por palavras
 Bytes	Bytes
 C+Left	C+Esq
 C+Right	C+Dir
+Camera permission was denied	A permissão da câmera foi negada
+Camera resolution	Resolução da câmera
+Capturing photo	Capturando foto
+Could not capture photo	Não foi possível tirar a foto
 COULD NOT INSTALL on the phone (low on space?): the APK stays in build/android23	NÃO FOI POSSÍVEL INSTALAR no telefone (pouco espaço?): o APK fica em build/android23
+Could not switch camera	Não foi possível trocar de câmera
 CPU memory	Memória de CPU
 Call Lua	Chamar Lua
 Call routine	Chamar rotina
@@ -484,6 +492,7 @@ Cover	Cobrir
 Create	Criar
 Create Folder	Criar pasta
 Create Prefab	Criar prefab
+Crop position	Posição do recorte
 Cross	Cruz
 Cube	Cubo
 Cube Projection	Projeção de Cubo
@@ -1377,6 +1386,7 @@ Open project	Abrir projeto
 Open without saving	Abrir sem salvar
 Open...	Abrir...
 OpenGL ES 1.1: the GPU and the CPU compute them (not real time)	OpenGL ES 1.1: a GPU e a CPU as calculam (não em tempo real)
+Opening camera	Abrindo câmera
 Opening project...	Abrindo projeto...
 Operation	Operação
 Optimize Vertex Groups	Otimizar Grupos de Vértices
@@ -1388,9 +1398,11 @@ Orient	Orient.
 Orientation	Orientação
 Origin to 3D Cursor	Origem para Cursor 3D
 Origin to Geometry	Origem para Geometria
+Original aspect	Proporção original
 Original file forgotten	Arquivo original esquecido
 Original file not found	Arquivo original não encontrado
 Original file of an imported mesh (only where it came from: the mesh is inside the project)	Arquivo original de uma malha importada (só de onde veio: a malha está dentro do projeto)
+Original size	Tamanho original
 Origins	Origens
 Orphan (no users)	Órfão (sem usuários)
 Orphans purged	Órfãos purgados
@@ -1939,6 +1951,7 @@ Sun	Sol
 Superellipse	Superelipse
 Swap	Trocar
 Swing	Giro
+Switch camera	Trocar câmera
 Switch Direction	Inverter direção
 Switch to 0-100%	Mudar para 0-100%
 Switch to 0-255	Mudar para 0-255
@@ -1947,6 +1960,7 @@ Symbian project ready: %s (build it on Windows with build_symbian.bat)	Projeto d
 Sync Selection	Sincronizar Seleção
 Tab Mode	Modo abas
 Tag	Etiqueta
+Take photo	Tirar foto
 Target	Alvo
 Target Space	Espaço do alvo
 Target Up	Cima do alvo
@@ -1972,6 +1986,7 @@ Texture not reloaded	Textura não recarregada
 Texture of	Textura de
 Texture on/off	Textura liga/desliga
 Texture reloaded	Textura recarregada
+Texture resolution	Resolução da textura
 Texture saved	Textura salva
 Texture wrap	Repetição de textura
 Textures	Texturas
@@ -2075,6 +2090,8 @@ Toggle Cyclic (curve)	Abrir / fechar (curva)
 Toggle Free/Aligned	Alternar livre/alinhada
 Toggle Snap	Ativar/desativar ímã
 Top	Superior
+Top left	Superior esquerdo
+Top right	Superior direito
 Top View	Vista superior
 Top-Left	Superior esquerda
 Top-Right	Superior direita
@@ -2415,3 +2432,7 @@ with mipmaps	com mipmaps
 with transparency	com transparência
 without mipmaps	sem mipmaps
 you want to select (Esc to cancel)	a selecionar (Esc para cancelar)
+Augmented Reality	Realidade aumentada
+Could not open AR camera	Não foi possível abrir a câmera para RA
+Marker out of view	Marcador fora do quadro
+Point the camera at a marker	Aponte a câmera para um marcador

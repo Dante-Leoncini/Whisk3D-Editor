@@ -201,6 +201,13 @@ endif()
 # ---------------------------------------------------
 
 add_executable(whisk3d ${SRC_FILES})
+add_subdirectory(libs/Whisk3DCore/ar)
+target_link_libraries(whisk3d PRIVATE whisk3d_ar)
+target_sources(whisk3d PRIVATE libs/Whisk3DCore/ar/W3dCameraTexture.cpp)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT ANDROID)
+    find_package(Threads REQUIRED)
+    target_link_libraries(whisk3d PRIVATE Threads::Threads)
+endif()
 
 # el header de version se regenera antes de compilar (ver el bloque de arriba)
 add_dependencies(whisk3d w3dversion)

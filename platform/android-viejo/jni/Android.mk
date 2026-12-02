@@ -32,6 +32,9 @@ SRC_FILES += $(PROJECT_ROOT)/libs/$(CORE)/io/W3dContainer.cpp
 SRC_FILES += $(PROJECT_ROOT)/libs/$(CORE)/script/BindsGame.cpp
 SRC_FILES += $(PROJECT_ROOT)/libs/$(CORE)/io/w3dFilesystem.cpp
 SRC_FILES += $(PROJECT_ROOT)/libs/$(CORE)/graphics/w3dTexture.cpp
+SRC_FILES += $(PROJECT_ROOT)/libs/$(CORE)/ar/W3dQrTracking.cpp $(PROJECT_ROOT)/libs/$(CORE)/ar/W3dCameraTexture.cpp
+SRC_FILES += $(PROJECT_ROOT)/libs/$(CORE)/ar/W3dPatternMarker.cpp
+SRC_FILES += $(wildcard $(PROJECT_ROOT)/libs/$(CORE)/thirdparty/quirc/*.c)
 SRC_FILES += $(PROJECT_ROOT)/libs/$(CORE)/io/w3dCompress.cpp
 SRC_FILES += $(PROJECT_ROOT)/libs/$(CORE)/io/W3dZip.cpp
 SRC_FILES += $(PROJECT_ROOT)/libs/$(CORE)/io/W3dText.cpp
@@ -91,6 +94,7 @@ $(PROJECT_ROOT)/libs/$(CORE)/edit \
 $(PROJECT_ROOT)/libs/$(CORE)/script \
 $(PROJECT_ROOT)/libs/$(CORE)/importers \
 $(PROJECT_ROOT)/libs/$(CORE)/thirdparty \
+$(PROJECT_ROOT)/libs/$(CORE)/thirdparty/quirc \
 $(PROJECT_ROOT)/libs \
 $(PROJECT_ROOT)/libs/WhiskUI/widgets \
 $(PROJECT_ROOT)/libs/WhiskUI/text \

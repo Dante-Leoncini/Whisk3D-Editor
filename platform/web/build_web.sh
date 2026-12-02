@@ -21,6 +21,13 @@ mkdir -p "$OUT"
 # --- fuentes: mismo set que el CMakeLists, pero con el backend ES2 en vez del de desktop ---
 SRC=$(find main "$CORE/objects" "$CORE/animation" "$CORE/render" "$CORE/config" "$CORE/edit" "$CORE/importers" libs/WhiskUI -name '*.cpp')
 SRC="$SRC $CORE/io/w3dFilesystem.cpp $CORE/graphics/w3dTexture.cpp $CORE/io/w3dCompress.cpp $CORE/io/W3dZip.cpp"
+SRC="$SRC $CORE/ar/W3dQrTracking.cpp $CORE/ar/W3dPatternMarker.cpp $CORE/ar/W3dCameraTexture.cpp"
+QR_OBJECTS=""
+for qr_src in quirc identify version_db; do
+    qr_obj="$OUT/qr_$qr_src.o"
+    emcc -O2 -c "$CORE/thirdparty/quirc/$qr_src.c" -o "$qr_obj"
+    QR_OBJECTS="$QR_OBJECTS $qr_obj"
+done
 # OJO: los .cpp del Core de io/ NO entran por el find de arriba (que solo barre main/, objects/,
 # animation/ y WhiskUI) -> van A MANO, igual que en el CMakeLists. Estos tres son el formato v4
 # (el .w3d contenedor): W3dTexto = round-trip exacto de floats, W3dMalla = el .w3dm, W3dAlmacen =
@@ -77,7 +84,7 @@ INC="$INC -Ilibs/WhiskUI/theme -Ilibs/WhiskUI/core -Ithirdparty -Ilibs/Whisk3DCo
 # --- defines: solo el backend WebGL. OJO: NO va -DW3D_STB_IMPL: en el editor la
 #     implementacion de stb_image ya la instancia constructor.cpp (una sola vez). Con
 #     W3D_STB_IMPL w3dTexture.cpp la instanciaria de nuevo -> "duplicate symbol stbi_*". ---
-DEF="-DW3D_WEBGL -DW3D_ENABLE_AUDIO"
+DEF="-DW3D_WEBGL -DW3D_ENABLE_AUDIO -I$CORE/thirdparty/quirc"
 
 # --- flags de Emscripten ---
 #   -sUSE_SDL=2            ventana + eventos (mismo SDL2 que los ejemplos web)
@@ -108,7 +115,7 @@ EMFLAGS="$EMFLAGS -lidbfs.js"
 EMFLAGS="$EMFLAGS --preload-file res@/res --shell-file platform/web/shell.html"
 
 echo "Compilando editor Whisk3D para WebGL ($(echo $SRC | wc -w) fuentes)..."
-emcc -std=c++17 -O2 $DEF $INC $SRC "$LUA_A" $EMFLAGS -o "$OUT/whisk3d.html"
+emcc -std=c++17 -O2 $DEF $INC $SRC $QR_OBJECTS "$LUA_A" $EMFLAGS -o "$OUT/whisk3d.html"
 
 echo ""
 echo "Listo -> $OUT/whisk3d.html"

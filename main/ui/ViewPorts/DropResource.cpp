@@ -291,6 +291,12 @@ static PreviewView gPreview;
 static Material* gPreviewShader = NULL;   // la copia del material de la parte con el shader arrastrado (sin registrar)
 void W3dReleasePreviewViewEnd() {
     if (!gPreview.m) return;
+    if (gPreview.placed == gPreviewShader && gPreviewShader) {
+        for (W3dShaderValues::iterator v=gPreviewShader->shaderValues.begin();v!=gPreviewShader->shaderValues.end();++v) {
+            v->second.path=v->second.TexturePath();
+            TextureSetIn(v->second.texture,NULL);
+        }
+    }
     if (gPreview.part < (int)gPreview.m->materialsGroup.size() &&
         gPreview.m->materialsGroup[(size_t)gPreview.part].material == gPreview.placed)
         gPreview.m->materialsGroup[(size_t)gPreview.part].material = gPreview.original;

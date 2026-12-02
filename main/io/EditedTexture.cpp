@@ -75,7 +75,12 @@ static std::string InternalFreeName(const std::string& name) {
 }
 Texture* TexEditCreate(const std::string& name, const std::vector<unsigned char>& rgba, int w, int h, bool alpha) {
     if (w <= 0 || h <= 0 || rgba.size() < (size_t)w * h * 4) return NULL;
+#ifdef W3D_SYMBIAN
+    // Camera textures can have any aspect. Keep the saved dimensions even when the GPU needs POT storage.
+    const unsigned int id = w3dEngine::UploadRGBA(&rgba[0], w, h, true, true, true);
+#else
     const unsigned int id = w3dEngine::UploadRGBA(&rgba[0], w, h, true, true);
+#endif
     if (!id) return NULL;
     Texture* t = new Texture(InternalFreeName(name));
     t->iID = id; t->width = w; t->height = h; t->withMipmaps = w3dEngine::TexHasMips(id);
@@ -92,6 +97,24 @@ void TexEditUpload(TextureEditable* te, int x0, int y0, int x1, int y1, bool str
     if (x1 <= x0 || y1 <= y0) return;
     const int rw = x1 - x0, rh = y1 - y0;
     if (stroke) te->mipsPending = true;
+#ifdef W3D_SYMBIAN
+    int gpuW, gpuH;
+    if (w3dEngine::TextureSize(te->tex->iID, gpuW, gpuH) && (gpuW != te->w || gpuH != te->h)) {
+        // Match UploadRGBA's nearest-neighbor mapping in the portion touched by the brush.
+        const int left = (x0 * gpuW + te->w - 1) / te->w, right = (x1 * gpuW + te->w - 1) / te->w;
+        const int top = (y0 * gpuH + te->h - 1) / te->h, bottom = (y1 * gpuH + te->h - 1) / te->h;
+        if (left >= right || top >= bottom) return;
+        const int width = right - left, height = bottom - top;
+        std::vector<unsigned char> scaled((size_t)width * height * 4);
+        for (int y = top; y < bottom; ++y) for (int x = left; x < right; ++x) {
+            const size_t source = ((size_t)(y * te->h / gpuH) * te->w + x * te->w / gpuW) * 4;
+            const size_t dest = ((size_t)(y - top) * width + x - left) * 4;
+            memcpy(&scaled[dest], &te->rgba[source], 4);
+        }
+        w3dEngine::UpdateRGBA(te->tex->iID, left, top, width, height, &scaled[0], !stroke);
+        return;
+    }
+#endif
     if (rw == te->w && rh == te->h) { w3dEngine::UpdateRGBA(te->tex->iID, 0, 0, te->w, te->h, &te->rgba[0], !stroke); return; }
     std::vector<unsigned char> tmp((size_t)rw * rh * 4);
     for (int y = 0; y < rh; y++) memcpy(&tmp[(size_t)y * rw * 4], &te->rgba[((size_t)(y0 + y) * te->w + x0) * 4], (size_t)rw * 4);

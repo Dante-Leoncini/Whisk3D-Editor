@@ -8,6 +8,22 @@ La **Vista 3D** es el viewport donde se ve y se edita la escena: ahí se modela,
 - **Navegar** (orbitar, desplazarse, zoom, las vistas, la cámara): [Navegación en la Vista 3D](navegacion.md) y el tutorial [Navegar en la Vista 3D](../tutoriales/navegacion.md).
 - **Mover, rotar y escalar**, el gizmo, el pivote y la orientación: [Mover, rotar y escalar](transformar.md).
 
+## Realidad aumentada
+
+En la Vista 3D abrí **Vista → Realidad aumentada**. En Linux se usa la webcam. En Android y Symbian se usa la cámara trasera. En la versión web habilitá la cámara desde una dirección HTTPS. El video llena el viewport y se recorta desde el centro para conservar sus proporciones.
+
+Apoyá el marcador en L sobre una superficie plana y mantené visible el cuadrado con su margen blanco. Podés apuntar de costado si todavía se distinguen la L y el borde. Para que la escala de la escena coincida con la real, el cuadrado negro tiene que medir **2 × 2 metros**. Su centro corresponde al origen del suelo XZ y el eje Y positivo sale de la superficie. [Marcador en L imprimible](img/marcador-l.svg)
+
+Usá un solo marcador para fijar el anclaje. También se pueden usar los marcadores numerados de S60 o un QR estándar. Podés editar los objetos mientras el marcador esté visible. Al perderlo, el visor mantiene el video y oculta temporalmente la escena hasta reconocer el marcador. [Hoja de S60](https://github.com/Dante-Leoncini/S60_AR_Model_Viewer/blob/main/pattern.png) · [QR estándar](img/marcador-qr.svg)
+
+Elegí de nuevo **Realidad aumentada** para volver a la vista normal o usar otro marcador. Al salir se libera la cámara y el archivo conserva la cámara de la escena.
+
+### Marcador cúbico
+
+Imprimí la plantilla en A4 al 100 %, recortá por la línea continua y doblá por las líneas punteadas. Pegá las pestañas por dentro y dejá los seis dibujos hacia afuera. Cada cara mide 48 mm y sus dos bloques negros indican qué lado está mirando la cámara. [Plantilla del cubo en SVG](img/marcador-cubo.svg)
+
+El mismo modo **Realidad aumentada** reconoce el cubo. Una cara legible alcanza para ubicar el modelo. Si se ven dos o tres, Whisk3D combina sus poses y da más peso a las caras que ocupan más píxeles. El origen del modelo está en el centro de la cara superior, donde el suelo de la escena queda apoyado en `Y = 0`. Cada arista equivale a dos unidades de la escena.
+
 ## Los modos
 
 La Vista 3D trabaja en distintos **modos**: lo que hacen los clicks, las teclas y los menús depende del modo en el que está. El modo se elige con el primer botón de la barra de menús, que muestra el modo actual, o con <kbd>Tab</kbd> (Objeto ↔ Edición; en el Nokia N95, <kbd>OK</kbd>).

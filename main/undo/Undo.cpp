@@ -1038,8 +1038,7 @@ class MaterialModUndo : public UndoCmd {
     // b[10], o sea FUERA del arreglo, pisando el miembro de al lado (rmode), y Differs() comparaba
     // el bool basura de cb[10] (daba "cambio" un material que no cambio). GCC lo cantaba con
     // -Waggressive-loop-optimizations. Si se agrega un flag: sumarlo en Leer/Escribir y aca.
-    static const int NFLAGS = 14;   // [10] = lineas (aristas por material), [11] = perPixel (sombreado por pixel),
-                                    // [12] = lightIndirect (luz indirecta), [13] = ssr (reflejos en pantalla)
+    static const int NFLAGS = 16;
     Material* mat;
     bool b[NFLAGS]; int rmode; float shin; // rmode = reflectMode (era el bool chromeEquirect, ahora int de 3 modos)
     float glinea;                          // thicknessLine (px): viaja con el flag lineas
@@ -1063,6 +1062,8 @@ class MaterialModUndo : public UndoCmd {
     // de la lista con su PROPIA referencia de cada textura (asi no se libera mientras el paso exista). Aplicar
     // INTERCAMBIA la lista viva con la guardada: cada una sigue duena de sus referencias
     std::vector<TexLayer> layers;
+    std::string shaderFile;
+    W3dShaderValues shaderValues;
     static bool LayersEqual(const std::vector<TexLayer>& a, const std::vector<TexLayer>& b) {
         if (a.size() != b.size()) return false;
         for (size_t i = 0; i < a.size(); i++)
@@ -1075,6 +1076,7 @@ class MaterialModUndo : public UndoCmd {
         bo[4]=s->lighting; bo[5]=s->repeat; bo[6]=s->uv8bit; bo[7]=s->culling;
         bo[8]=s->depth_test; bo[9]=s->chrome; bo[10]=s->lines; bo[11]=s->perPixel;
         bo[12]=s->lightIndirect; bo[13]=s->ssr;
+        bo[14]=s->fastShader; bo[15]=s->shaderOn;
         rm=s->reflectMode; sh=s->shininess; gl=s->thicknessLine; ac=s->alphaTest; mb=s->mixB;
     }
     static void Write(Material* s, const bool* bo, int rm, float sh, float gl, float ac, float mb) {
@@ -1082,6 +1084,7 @@ class MaterialModUndo : public UndoCmd {
         s->lighting=bo[4]; s->repeat=bo[5]; s->uv8bit=bo[6]; s->culling=bo[7];
         s->depth_test=bo[8]; s->chrome=bo[9]; s->lines=bo[10]; s->perPixel=bo[11];
         s->lightIndirect=bo[12]; s->ssr=bo[13];
+        s->fastShader=bo[14]; s->shaderOn=bo[15];
         s->reflectMode=rm; s->shininess=sh; s->thicknessLine=gl; s->alphaTest=ac; s->mixB=mb;
     }
 public:
@@ -1089,6 +1092,7 @@ public:
         if (mat) {
             Read(mat, b, rmode, shin, glinea, acorte, mezb); maps.Read(mat);
             layers = mat->layers;
+            shaderFile=mat->shaderFile; shaderValues=mat->shaderValues;
             for (size_t i = 0; i < layers.size(); i++) if (layers[i].tex) TextureRetain(layers[i].tex);
         }
     }
@@ -1100,6 +1104,7 @@ public:
         for (int i=0;i<NFLAGS;i++) if (cb[i]!=b[i]) return true;
         Maps cmp; cmp.Read(mat); if (!cmp.Equal(maps)) return true;
         if (!LayersEqual(mat->layers, layers)) return true;
+        if (shaderFile!=mat->shaderFile || !W3dShaderValuesEqual(shaderValues,mat->shaderValues)) return true;
         return crm != rmode || cs != shin || cg != glinea || ca != acorte || cm != mezb;
     }
     void Apply() {
@@ -1111,6 +1116,11 @@ public:
         for (int i=0;i<NFLAGS;i++) b[i]=cb[i]; rmode=crm; shin=cs; glinea=cg; acorte=ca; mezb=cm; // guarda lo vivo (para rehacer)
         maps = live;
         mat->layers.swap(layers);   // (las capas: la guardada vuelve, la viva queda para rehacer)
+        if (mat->shaderFile!=shaderFile) {
+            W3dShaderMaterialForget(mat);
+            mat->shaderFile.swap(shaderFile);
+        }
+        mat->shaderValues.swap(shaderValues);
     }
     // b[NFLAGS] es un arreglo FIJO de flags del material, NO un vector paralelo a una lista.
     W3D_UNDO_NO_INDICES // mat: (a) Material* REVALIDADO al aplicar (MaterialLive); b/rmode/shin/glinea/acorte: (d) valores propios
@@ -4175,7 +4185,22 @@ void UndoCaptureCurveSettings(Curve* curve) {
 void UndoCaptureColor(GLfloat* target, const GLfloat* old) {
     if (!target || !old) return;
     bool change = false; for (int i=0;i<4;i++) if (target[i] != old[i]) change = true;
-    if (change) Push(new ColorUndo(target, old));
+    if (!change) return;
+    for (size_t i=0;i<Materials.size();++i) {
+        Material* material=Materials[i];
+        if (!material) continue;
+        for (W3dShaderValues::iterator v=material->shaderValues.begin();v!=material->shaderValues.end();++v) {
+            if (v->second.value!=target) continue;
+            GLfloat newer[4];
+            for (int k=0;k<4;k++) { newer[k]=target[k]; target[k]=old[k]; }
+            MaterialModUndo* snapshot=new MaterialModUndo(material);
+            for (int k=0;k<4;k++) target[k]=newer[k];
+            v->second.explicitValue=true;
+            Push(snapshot);
+            return;
+        }
+    }
+    Push(new ColorUndo(target, old));
 }
 
 // MODIFICACION de material (checkbox/shininess): pendiente -> snapshot al empezar a tocar, push al soltar.

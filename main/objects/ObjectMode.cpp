@@ -4,6 +4,7 @@
 #include "objects/Routine.h"   // duplicar una rutina
 #include "objects/Sound.h"     // duplicar un sonido + su canal animable (AnimSound)
 #include "ObjectMode.h"
+#include "ar/W3dArView.h"
 #include "edit/Proportional.h" // proportional editing: peso de los objetos no seleccionados
 #include "w3dlog.h"    // w3dLogfW: los renames automaticos quedan registrados
 #include "W3dLang.h"   // T(): los textos salen en el idioma del sistema
@@ -1279,7 +1280,7 @@ bool saveState(){
     ProportionalObjectsMeasure(); // proportional editing: pesos de los no seleccionados (sin seleccion, vacia)
     const Viewport3D* vp = (viewPortActive && viewPortActive->ViewportKind() == 1)
         ? static_cast<Viewport3D*>(viewPortActive) : Viewport3DActive;
-    g_transformViewedCamera = vp && vp->ViewFromCameraActive && CameraActive && objectState.size() == 1 &&
+    g_transformViewedCamera = vp && !W3dArActive(vp) && vp->ViewFromCameraActive && CameraActive && objectState.size() == 1 &&
         objectState[0].obj == CameraActive;
 
 	if (objectState.empty()) {

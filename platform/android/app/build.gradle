@@ -60,6 +60,7 @@ android {
         }
     }
     namespace 'com.whisk3d'
+    sourceSets.main.java.srcDir '../shared/src'
 
     // UN solo APK universal (fat), ya firmado y con nombre que lista las 3 ABIs que
     // trae adentro: whisk3d-editor-<fecha>-arm64-v8a_armeabi-v7a_x86_64.apk

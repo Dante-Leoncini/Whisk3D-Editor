@@ -905,6 +905,7 @@ static void WriteMaterials(std::string& s, CtxSave* cx) {
         // LA FUERZA DE LA EMISION (formato/material-animado.md): solo si no es el default
         if (mt->emissionStrength != 1.0f) { s += ",\n      \"emissionStrength\": "; JNum(s, mt->emissionStrength); }
         // SHADER ESCRITO (objects/WrittenShader.h): el archivo (la entrada "shaders/x.glsl" o una ruta del disco) y el tilde
+        if (mt->fastShader) s += ",\n      \"shaderModel\": \"fast\"";
         if (!mt->shaderFile.empty()) {
             // (uno del disco -el de un proyecto que todavia no se habia guardado- entra al .w3d como las texturas, y el
             //  material y el IDE pasan a usar la entrada)
@@ -912,7 +913,27 @@ static void WriteMaterials(std::string& s, CtxSave* cx) {
             const std::string ref = Asset(cx, mt->shaderFile);
             if (mt->shaderFile != prev) { extern void IDEFileMoved(const std::string&, const std::string&); IDEFileMoved(prev, mt->shaderFile); }
             s += ",\n      \"shader\": "; JEsc(s, ref);
-            if (mt->shaderOn) s += ",\n      \"shaderOn\": true";
+        }
+        if (mt->shaderOn) s += ",\n      \"shaderOn\": true";
+        if (!mt->shaderValues.empty()) {
+            bool first=true;
+            for (W3dShaderValues::iterator it=mt->shaderValues.begin();it!=mt->shaderValues.end();++it) {
+                if (!it->second.explicitValue) continue;
+                s += first ? ",\n      \"shaderInputs\": [" : ", ";
+                first=false;
+                s += "{\"name\":"; JEsc(s,it->first);
+                s += ",\"type\":"; JInt(s,it->second.type);
+                W3dShaderValue& v=it->second;
+                if (v.type==W3dShaderTexture) {
+                    s += ",\"texture\":"; JEsc(s,v.texture ? MatTexture(cx,v.texture) : Asset(cx,v.path));
+                } else {
+                    s += ",\"value\":[";
+                    for (int k=0;k<4;k++) { if (k) s+=','; JNum(s,v.value[k]); }
+                    s += ']';
+                }
+                s += '}';
+            }
+            if (!first) s += ']';
         }
         // SOMBREADO TOON: la textureB es la rampa (solo si no es el default, como el resto de lo opcional)
         if (mt->toon != 0) { s += ",\n      \"toon\": "; JNum(s, (float)mt->toon); }
@@ -1464,6 +1485,7 @@ static void WriteRender(std::string& s, CtxSave* cx) {
     // LAS SOMBRAS EN TIEMPO REAL (la tarjeta de abajo de Render): lo que no es de fabrica
     { const W3dShadowsOpt so = g_shadows, sd;
       if (so.on != sd.on) E::B(c, "shadows", so.on);
+      if (so.renderOnly != sd.renderOnly) E::B(c, "shadowsRenderOnly", so.renderOnly);
       if (so.distance != sd.distance) E::F(c, "shadowDistance", so.distance);
       if (so.cascades != sd.cascades) E::I(c, "shadowCascades", so.cascades);
       if (so.cuts[0] != sd.cuts[0] || so.cuts[1] != sd.cuts[1] || so.cuts[2] != sd.cuts[2]) {

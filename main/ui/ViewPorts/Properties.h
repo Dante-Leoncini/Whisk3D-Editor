@@ -417,6 +417,7 @@ struct PropertiesRows {
     // LAS SOMBRAS EN TIEMPO REAL (ViewPorts/PropsShadows.cpp): debajo de la tarjeta Render
     GroupPropertie* propShadows;
     PropBool*   propShadowOn;
+    PropBool*   propShadowRenderOnly;
     PropFloat*  propShadowDist;
     PropFloat*  propShadowCascades;
     PropFloat*  propShadowCut[3];
@@ -846,10 +847,13 @@ struct PropertiesRows {
     // (propMap[W3D_MAP_TRANSMISSION] y propMap[W3D_MAP_IOR]: la transmision y el IOR, numero o textura como los demas mapas)
     PropBool*   propMatSSR;      // REFLEJOS EN PANTALLA (luz por pixel)
     // SHADER ESCRITO (objects/WrittenShader.h): el tilde, el archivo, Compile (+ el lapiz: editar en el IDE) y el resultado
-    PropBool*   propMatShaderOn;
+    PropButton* propBtnShaderModel;
     PropButton* propBtnShader;
     PropButton* propBtnShaderComp;
     PropLabel*  propMatShaderMsg;
+    PropFloat*  propShaderNumber[w3dEngine::ShaderNumberInputs];
+    PropColor*  propShaderColor[w3dEngine::ShaderNumberInputs];
+    PropButton* propShaderTexture[w3dEngine::ShaderTextureInputs];
     PropButton* propBtnReflectMode; // dropdown del MODO de Reflection (Matcap/Sphere Map/Equirect; visible si Reflection ON)
     PropButton* propBtnShading;
     PropBool*   propMatLightInd;      // "Indirect light": la sonda de luz por vertice en el pipeline fijo (Material::lightIndirect)   // dropdown del SOMBREADO: por vertice / por pixel (solo con shaders y Lighting ON)

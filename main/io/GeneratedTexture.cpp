@@ -168,10 +168,17 @@ void W3dGenerateTexture(int type, int w, int h, const float* color, bool alpha, 
 std::string W3dCreateTextureProject(const std::string& name, int type, int w, int h, const float* color, bool alpha, std::string& msg) {
     if (w < 1 || h < 1 || w > 8192 || h > 8192) { msg = "New Texture: invalid size"; return std::string(); }
     std::vector<unsigned char> px; W3dGenerateTexture(type, w, h, color, alpha, px);
-    // en MEMORIA (con "*" hasta que se guarde): no se asigna a ningun material, solo se muestra en el UV editor
-    Texture* t = TexEditCreate(name, px, w, h, alpha);
+    const std::string path = W3dCreateTextureProjectFromPixels(name, px, w, h, alpha, msg);
+    if (!path.empty()) UVSetTexProject(path);
+    return path;
+}
+
+std::string W3dCreateTextureProjectFromPixels(const std::string& name, const std::vector<unsigned char>& rgba,
+                                             int w, int h, bool alpha, std::string& msg) {
+    if (w < 1 || h < 1 || w > 8192 || h > 8192) { msg = "New Texture: invalid size"; return std::string(); }
+    // Textura de proyecto en memoria, disponible para todos los editores.
+    Texture* t = TexEditCreate(name, rgba, w, h, alpha);
     if (!t) { msg = "New Texture: could not load"; return std::string(); }
-    UVSetTexProject(t->path);
     msg.clear();
     return t->path;
 }

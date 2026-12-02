@@ -199,7 +199,7 @@ static bool IdeIsKeywordGLSL(const char* p, size_t n) {
         "void", "float", "int", "bool", "vec2", "vec3", "vec4", "ivec2", "ivec3", "ivec4", "bvec2", "bvec3", "bvec4",
         "mat2", "mat3", "mat4", "sampler2D", "samplerCube", "in", "out", "inout", "const", "return", "if", "else", "for",
         "while", "do", "break", "continue", "discard", "true", "false", "struct", "uniform", "varying", "attribute",
-        "precision", "highp", "mediump", "lowp", "@vertex", "@fragment", 0 };
+        "precision", "highp", "mediump", "lowp", "@vertex", "@fragment", "@input", 0 };
     for (int i = 0; kw[i]; i++) if (strncmp(p, kw[i], n) == 0 && kw[i][n] == 0) return true;
     return false;
 }
@@ -1904,8 +1904,14 @@ void IDE::CompileShader() {
     for (size_t i = 0; i < Materials.size() && !used; i++) used = Materials[i] && Materials[i]->shaderFile == file;
     if (used) { if (dirty) Save(); else IdeSavedShader(file); return; }   // (guardar ya compila)
     // nadie lo usa: se prueba lo que hay en el editor
-    std::string vs, fs; W3dShaderSplit(GetText(), vs, fs);
-    if (!w3dEngine::ShadersWritten()) {   // (sin shaders: solo el @vertex, que es lo que corre aca, en la CPU)
+    std::string vs, fs, parseError;
+    std::vector<W3dShaderInput> inputs;
+    const bool gpu=w3dEngine::ShadersWritten();
+    if(!W3dShaderSplit(GetText(),vs,fs,inputs,parseError,gpu)){
+        Notify(std::string(T("The shader does not compile")) + " " + parseError,true);
+        return;
+    }
+    if (!gpu) {   // (sin shaders: solo el @vertex, que es lo que corre aca, en la CPU)
         std::string e;
         W3dVertCPU* p = strstr(vs.c_str(), "Vertex") ? W3dVertCPUCompile(vs, e) : NULL;
         if (p || !strstr(vs.c_str(), "Vertex")) { W3dVertCPUDelete(p); Notify(IDEScriptName(file) + " " + T("compiled"), false); }

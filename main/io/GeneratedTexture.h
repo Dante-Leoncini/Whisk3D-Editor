@@ -24,6 +24,8 @@ void W3dGenerateTexture(int type, int w, int h, const float* color, bool alpha, 
 // genera + registra la textura EN MEMORIA ("textures/<slug>.png", con "*" hasta que se guarde; ver
 // EditedTexture.h) y la muestra en el UV editor. No se la asigna a ningun material. "" + 'msg' si falla.
 std::string W3dCreateTextureProject(const std::string& name, int type, int w, int h, const float* color, bool alpha, std::string& msg);
+std::string W3dCreateTextureProjectFromPixels(const std::string& name, const std::vector<unsigned char>& rgba,
+                                             int w, int h, bool alpha, std::string& msg);
 
 int W3dGeneratedTexturesClear();   // (compatibilidad de las pruebas: ya no se escribe nada al crear)
 #endif // GENERATED_TEXTURE_H

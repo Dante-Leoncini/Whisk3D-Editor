@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="600" height="600" viewBox="0 0 6 6" shape-rendering="crispEdges">
+  <title>Marcador en L de Whisk3D</title>
+  <desc>Cuadrado negro con una L blanca y un margen blanco uniforme.</desc>
+  <rect width="6" height="6" fill="#fff"/>
+  <rect x="1" y="1" width="4" height="4" fill="#000"/>
+  <path d="M2 2h2v1H3v1H2z" fill="#fff"/>
+</svg>

@@ -13,13 +13,23 @@ Muestra cómo se apoya la textura sobre la malla. Para editar, la malla tiene qu
 | UV | Mover, Rotar, Escalar, Deslizar vértices e Imán. | Menú |
 | Vista | Sincronizar selección (la selección UV es la misma que la de la malla), Repetir textura (mosaico), Mostrar chrome UV; qué se ve: la **malla (UV)**, los **esqueletos 2D**, el **cursor 2D** y el **gizmo**; el **Mipmap** (un nivel en particular, para revisarlo); Encuadrar selección, Encuadrar todo. Lo que se ve queda guardado en el proyecto. | Menú; <kbd>Num.</kbd> |
 | Textura | Qué textura se muestra: Nueva textura…, Auto (la de la parte activa), o cualquiera del proyecto. | Menú |
-| Nueva textura | Crea una imagen (nombre, tamaño, color, transparencia; lisa, grilla UV o grilla de colores), la guarda en el proyecto y la asigna al material. | Textura → Nueva textura… |
+| Nueva textura | Crea una imagen lisa, una grilla o una textura a partir de una foto. La imagen queda disponible en el proyecto. | Textura → Nueva textura… |
 | Mapa UV | Qué mapa UV se ve, se edita y se pinta (o uno nuevo). Está en la barra de **abajo** (icono de malla), siempre que haya una malla elegida. | Botón de abajo |
 | Gizmo | Sobre lo elegido, para mover, rotar o escalar con el dedo. Un toque sin arrastrar cambia entre mover, rotar y escalar. Se oculta desde Vista. | Arrastrar sus manijas |
 | Edición de textura | Un modo del selector (icono de textura): pintar sobre la imagen. Se sale eligiendo otro modo. | Botón de modo |
 | Guardar (diskette, siempre visible) | Guardar, Guardar como…, Guardar fuera del w3d…, Guardar en el w3d, Exportar mapa UV… | Menú |
 | Exportar mapa UV | Guarda un PNG con fondo transparente: caras semitransparentes (más opacas donde se superponen) y líneas opacas. Se elige nombre, carpeta y resolución (de fábrica 512, 256 en el N95, o el tamaño de la textura mostrada). | Guardar → Exportar mapa UV… |
 | Animación | Insertar, borrar o limpiar keyframes de la capa UV, o de la pose 2D. | Menú |
+
+## Crear una textura con la cámara
+
+En Android, Symbian y la versión web, abrí **Textura → Nueva textura…**, escribí el nombre y pulsá **Sacar foto**. En el visor a pantalla completa, elegí la definición de captura entre las que ofrece la cámara y tocá el icono de cámara de abajo. **Cancelar** vuelve al formulario.
+
+Cuando hay dos cámaras disponibles, el botón con la flecha circular a la derecha del disparador permite cambiar entre la trasera y la delantera. En Symbian podés hacer todo con el teclado. Usá las flechas para enfocar cada control y **OK** para activarlo. Al abrir el visor, el foco arranca en el disparador. Después de la foto, elegí los ajustes y bajá a **Crear** para confirmar con **OK**.
+
+Después de disparar, podés conservar el aspecto de la foto o elegir otro, como cuadrado, vertical o panorámico. Si cambiás el aspecto, usá **Posición del recorte** para centrarlo, desplazarlo hacia un lado o llevarlo a una esquina. **Definición de la textura** muestra el tamaño original del recorte y las opciones más chicas. Pulsá **Crear** para agregar la imagen al proyecto. La foto se incluye en el `.w3d` al guardar.
+
+En Android, concedé el permiso de cámara cuando se pida. En Safari y otros navegadores, abrí Whisk3D por HTTPS para habilitar el visor en vivo. Si el navegador ofrece su propio selector de cámara, elegí **Sacar foto** ahí y ajustá la imagen al volver al editor.
 
 ## Modo Objeto (UV)
 

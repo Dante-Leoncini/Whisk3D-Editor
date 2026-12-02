@@ -1,0 +1,41 @@
+# Ejecutar desde tools/pruebas. Usa el piso y el sol de prueba_sombras_vidrio.w3d.
+window 1200 850
+openw3d prueba_sombras_vidrio.w3d
+layoutdefault
+deselectall
+view3d shading 2
+view3d gizmo 0
+view3d overlays 0
+vporbit 0 0 0 12 -40 0
+shadows on
+scenepx 1.2 0 0.2 darkerthan -1.5 0 1.5 40
+propstab 0
+propcard file 0
+propcard render 0
+propcard shadows 1
+propclick Only during render
+propvalue 1 Only during render
+scenepx 1.2 0 0.2 sameas -1.5 0 1.5 3
+shadows expect 0
+
+savew3d /tmp/whisk3d-sombras-solo-render.w3d
+openw3d /tmp/whisk3d-sombras-solo-render.w3d
+scenepx 1.2 0 0.2 sameas -1.5 0 1.5 3
+shadows expect 0
+frame 1
+rendersize 320 240
+renderformat png
+renderfinal 1 0 0
+deletefile /tmp/whisk3d-sombras-solo-render-on_0001.png
+deletefile /tmp/whisk3d-sombras-solo-render-off_0001.png
+renderimage /tmp whisk3d-sombras-solo-render-on.png
+shadows expect 2
+scenepx 1.2 0 0.2 sameas -1.5 0 1.5 3
+shadows expect 0
+
+shadows off
+renderimage /tmp whisk3d-sombras-solo-render-off.png
+shadows expect 0
+exists /tmp/whisk3d-sombras-solo-render-on_0001.png
+exists /tmp/whisk3d-sombras-solo-render-off_0001.png
+fail pngdiff /tmp/whisk3d-sombras-solo-render-on_0001.png /tmp/whisk3d-sombras-solo-render-off_0001.png 0.05 20

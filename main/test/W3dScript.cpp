@@ -6861,11 +6861,20 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
         g_redraw = true;
         return true;
     }
-    // ---- shadows on|off | dist <m> | cascadas <n> | cortes <a> <b> <c> | borde <m> | desenf <0..1> | res <n> |
+    // ---- shadows on|off | renderonly <0|1> | dist <m> | cascadas <n> | cortes <a> <b> <c> | borde <m> | desenf <0..1> | res <n> |
     //      suaves 0|1 | int <0..1> | sesgo <x> | estado : LAS SOMBRAS EN TIEMPO REAL (la tarjeta de la pestania Render) ----
     if (cmd == "shadows") {
         std::string q; ss >> q;
         if (q == "on" || q == "off") g_shadows.on = (q == "on");
+        else if (q == "renderonly") {
+            int v; if (!(ss >> v) || (v != 0 && v != 1)) { err = "shadows renderonly: se espera 0 o 1"; return false; }
+            g_shadows.renderOnly = v != 0;
+        }
+        else if (q == "expect") {
+            int v; if (!(ss >> v) || W3dShadowsState() != v) {
+                err = "shadows expect: estado del último pase = " + std::to_string(W3dShadowsState()); return false;
+            }
+        }
         else if (q == "dist") ss >> g_shadows.distance;
         else if (q == "cascades") { ss >> g_shadows.cascades; if (g_shadows.cascades < 1) g_shadows.cascades = 1; if (g_shadows.cascades > 4) g_shadows.cascades = 4; }
         else if (q == "cuts") ss >> g_shadows.cuts[0] >> g_shadows.cuts[1] >> g_shadows.cuts[2];
@@ -7326,8 +7335,8 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
                 if (v >= 1.0f) mt->thicknessLine = v; }
             else if (that2 == "nolines") { mt->lines = false; }
             // pixel / vertice: el sombreado (el desplegable "Sombreado" del panel; solo cambia algo con shaders)
-            else if (that2 == "pixel")    { mt->perPixel = true; }
-            else if (that2 == "vertex")  { mt->perPixel = false; }
+            else if (that2 == "pixel")   { mt->fastShader=false; mt->perPixel=true; }
+            else if (that2 == "vertex")  { mt->fastShader=false; mt->perPixel=false; }
             else { err = "matflags set: decal|nodecal|mezcla|profundidad|transparente|sesgo|pasada|lineas|nolineas|pixel|vertice"; return false; }
             printf("      [matflags] set %s aplicado a '%s'\n", that2.c_str(), mt->name.c_str());
             return true;
@@ -37603,9 +37612,12 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
         Material* mat = ScriptActiveMaterial();
         if (!mat) { err = "matshader: no hay material activo"; return false; }
         if (a == "off" || a == "on") { mat->shaderOn = (a == "on"); return true; }
-        if (a == "check") {   // el tilde del panel, como un click (con su onChange)
-            if (!ScriptProps() || !PropsActive->propMatShaderOn || !PropsActive->propMatShaderOn->value) { err = "matshader tilde: el tilde no esta en el panel"; return false; }
-            PropsActive->propMatShaderOn->EditPropertie();
+        if (a == "check") {   // selector del modelo y creación de un shader desde el panel
+            if (!ScriptProps() || !PropsActive->propBtnShaderModel || PropsActive->propBtnShaderModel->hidden) {
+                err = "matshader: falta el selector en el panel"; return false;
+            }
+            extern bool W3dNewShaderForMaterial(Material*);
+            if (!W3dNewShaderForMaterial(mat)) { err = "matshader: no se pudo crear el shader"; return false; }
             if (rootViewport) rootViewport->Render();
             return true;
         }

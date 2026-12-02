@@ -3,6 +3,7 @@
 //  Extraido de LayoutInput.cpp (Fase 2 del reorg). Ver Pick3D.h.
 // ===================================================================================================
 #include "w3dGraphics.h" // abstraccion de graficos (independencia de OpenGL)
+#include "ar/W3dArView.h"
 #include "W3dLang.h"   // T(): los textos salen en el idioma del sistema
 #include "Undo.h" // Ctrl+Z: capturar modo / seleccion
 #include "edit/CircleSelect.h"   // el pincel de seleccion (tecla C)
@@ -1683,6 +1684,13 @@ void LoopCutRenderPreview(){
 
 bool ScenePick3D(int mx, int my, int vx, int vy, int vw, int vh, int screenH) {
     if (!SceneCollection || mx < vx || mx >= vx + vw || my < vy || my >= vy + vh) return false;
+    const bool arView = W3dArActive(Viewport3DActive);
+    if (arView) {
+        if (!W3dArCamera(Viewport3DActive)) return true;
+        float aspect, nx, ny;
+        W3dArFrame(Viewport3DActive, aspect, nx, ny);
+        if (fabsf(2.0f * (mx - vx) / vw - 1.0f) > nx || fabsf(2.0f * (my - vy) / vh - 1.0f) > ny) return true;
+    }
     // WEIGHT PAINT: el click sobre el 3D PINTA (Viewport3D::button_left arranca el trazo); NO
     // re-pickea objetos (cambiar de malla mientras pintas seria un accidente) ni ensucia el undo.
     // Para cambiar de objeto en este modo esta el Outliner.
@@ -1765,10 +1773,11 @@ bool ScenePick3D(int mx, int my, int vx, int vy, int vw, int vh, int screenH) {
     w3dEngine::Enable(w3dEngine::DepthTest);
     ScenePickOptions options;
     options.view = Viewport3DActive;
-    options.cameraGuides = g_showCamera && options.view && options.view->showOverlays && !options.view->ViewFromCameraActive;
+    const bool throughSceneCamera = !arView && options.view && options.view->ViewFromCameraActive;
+    options.cameraGuides = g_showCamera && options.view && options.view->showOverlays && !throughSceneCamera;
     options.curveWires = options.view && options.view->showOverlays && options.view->showCurves;
 #ifndef W3D_SYMBIAN
-    if (options.view && options.view->ViewFromCameraActive) options.curveWires = false;
+    if (throughSceneCamera) options.curveWires = false;
 #endif
     const bool nearPick = options.cameraGuides || !W3dLiveOfType((int)ObjectType::curve).empty();
     const int radius = nearPick ? std::min(16, (PickIsTouch() ? 6 : 3) * GlobalScale) : 0;

@@ -2,6 +2,8 @@
 #include <sys/stat.h>   // mkdir (la carpeta temporal del usuario en --script)
 #endif
 #include "app/W3dKeyboard.h"   // teclado en pantalla de Android + pantalla completa automatica
+#include "ViewPorts/PopUp/PhotoTexturePopup.h"
+#include "ar/W3dArView.h"
 #include "audio/W3dAudio.h"    // pausa del mixer con el juego en pausa
 #include "w3dGraphics.h" // abstraccion de graficos (independencia de OpenGL)
 #include "render/RenderOptions.h"
@@ -859,6 +861,9 @@ extern bool W3dWebRenderTick();
 static bool W3dWebRenderInProgress() { return false; }
 #endif
 static void ProcessEvent(SDL_Event& e) {
+#ifndef __ANDROID__
+    if (e.type == SDL_APP_WILLENTERBACKGROUND) W3dArStop();
+#endif
     // lo que tapa el teclado del sistema cambio (Android en pantalla completa: ver W3dKeyboardCovered)
     if (W3dKeyboardIsEvent(e)) { WindowRearrange(); g_redraw = true; return; }
     {   extern bool CompileGameInProgress();
@@ -1008,6 +1013,7 @@ static void MainLoopFrame() {
     // CAPTURA + RESET de g_redraw al INICIO del frame: los subsistemas (anim de materiales, eventos, notificaciones,
     // carga diferida de texturas) lo vuelven a PRENDER si generan cambios este frame -> el idle-block de abajo lo ve el
     // frame SIGUIENTE (toasts/import fluidos) y en reposo REAL (nada prende g_redraw) bloquea en eventos (0% CPU).
+    W3dPhotoTextureTick();
     bool _needRender = g_redraw; g_redraw = false;
 
     // dt REAL del frame (el gameplay y las animaciones son proporcionales al
@@ -1984,6 +1990,7 @@ int main(int argc, char* argv[]) {
 #endif
 
     W3dDockProgressEnd(); // ultimo seguro: cerrar el editor no puede dejar la barra prendida en el dock
+    W3dArStop();
     if (controller) SDL_GameControllerClose(controller);
 #ifdef W3D_3DS
     // citro3d se cierra ANTES que la ventana: SDL_Quit apaga las pantallas (gfxExit) y citro3d tiene enganchados al

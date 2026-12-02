@@ -7,6 +7,9 @@
 
     <uses-sdk android:minSdkVersion="10" android:targetSdkVersion="10" />
     <uses-feature android:glEsVersion="0x00020000" />
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" />
     <!-- jugar en red (net/W3dRed.cpp): sin esto, socket() falla -->
     <uses-permission android:name="android.permission.INTERNET" />
@@ -24,5 +27,8 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <activity android:name="com.whisk3d.camera.TextureCameraActivity"
+                  android:exported="false"
+                  android:configChanges="keyboardHidden|orientation|screenSize" />
     </application>
 </manifest>

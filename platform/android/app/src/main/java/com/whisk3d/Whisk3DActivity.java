@@ -12,6 +12,24 @@ import org.libsdl.app.SDLActivity;
 // Actividad principal de Whisk3D. Extiende SDLActivity (SDL2). Antes de arrancar,
 // SDL carga las librerias nativas que devuelve getLibraries(): libSDL2.so + libmain.so.
 public class Whisk3DActivity extends SDLActivity {
+    public void w3dTextureCamera(int session, String[] labels) {
+        com.whisk3d.camera.TextureCameraActivity.launch(this, session, labels);
+    }
+
+    public void w3dTextureCameraPreview(int session) {
+        com.whisk3d.camera.TextureCameraPreview.request(this, session);
+    }
+
+    @Override protected void onPause() {
+        com.whisk3d.camera.TextureCameraPreview.pause(this);
+        super.onPause();
+    }
+
+    @Override public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
+        if (!com.whisk3d.camera.TextureCameraPreview.permissionResult(this, code, results))
+            super.onRequestPermissionsResult(code, permissions, results);
+    }
+
     // EL VIDEO DEL RENDER (W3dVideo: el codificador del telefono). Lo llama el codigo nativo por JNI (Properties.cpp,
     // W3D_VIDEO_ANDROID): por la actividad, para que las clases se busquen con el class loader de la app
     private final W3dVideo video = new W3dVideo();

@@ -11,6 +11,7 @@ Está en la pestaña **Render** (el disquete), debajo de la tarjeta Render. Vien
 | Propiedad | Qué hace |
 |---|---|
 | Habilitado | Prende las sombras en tiempo real. |
+| Solo durante el render | Calcula las sombras en el render final de imágenes y animaciones. Guarda este ajuste en el proyecto y omite el cálculo en la vista 3D y en el juego. |
 | Distancia máxima | Hasta dónde hay sombras, en metros desde la cámara. Más lejos no se calculan. Cuanto más corta, más nítidas se ven. |
 | Cascadas | En cuántos tramos se corta la distancia (de 1 a 4). Cada tramo tiene su propio mapa de sombras: los de cerca cubren poco y se ven nítidos; los de lejos cubren mucho y se ven más gruesos. Más cascadas, sombras más lindas cerca de la cámara, pero cada una dibuja otra vez lo que proyecta. |
 | Corte 1, 2, 3 | Hasta dónde llega cada cascada, en metros (aparecen las que hacen falta según la cantidad). La última siempre llega a la distancia máxima. |

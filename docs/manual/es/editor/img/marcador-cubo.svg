@@ -1,0 +1,178 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<svg
+   width="210mm"
+   height="297mm"
+   viewBox="0 0 210 297"
+   version="1.1"
+   id="svg19"
+   sodipodi:docname="marcador-cubo.svg"
+   inkscape:version="1.4.4 (1:1.4.4+202605061436+dcaf3e7d9e)"
+   xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
+   xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"
+   xmlns:xlink="http://www.w3.org/1999/xlink"
+   xmlns="http://www.w3.org/2000/svg"
+   xmlns:svg="http://www.w3.org/2000/svg">
+  <sodipodi:namedview
+     id="namedview19"
+     pagecolor="#ffffff"
+     bordercolor="#000000"
+     borderopacity="0.25"
+     inkscape:showpageshadow="2"
+     inkscape:pageopacity="0.0"
+     inkscape:pagecheckerboard="0"
+     inkscape:deskcolor="#d1d1d1"
+     inkscape:document-units="mm"
+     inkscape:zoom="0.35767747"
+     inkscape:cx="230.65473"
+     inkscape:cy="510.23622"
+     inkscape:window-width="1854"
+     inkscape:window-height="1011"
+     inkscape:window-x="0"
+     inkscape:window-y="0"
+     inkscape:window-maximized="1"
+     inkscape:current-layer="svg19" />
+  <title
+     id="title1">Cubo marcador de realidad aumentada de Whisk3D</title>
+  <desc
+     id="desc1">Plantilla A4 con seis caras exteriores de 48 mm. Cortar por la línea continua, doblar por las líneas punteadas y pegar las pestañas por dentro.</desc>
+  <defs
+     id="defs1">
+    <path
+       id="marca-l"
+       fill-rule="evenodd"
+       d="M10 10h28v28H10z M17 17h14v7h-7v7h-7z" />
+    <rect
+       id="bit"
+       width="5.6"
+       height="4" />
+  </defs>
+  <rect
+     width="210"
+     height="297"
+     fill="#fff"
+     id="rect1" />
+  <g
+     id="g20"
+     transform="translate(-2,6.500001)">
+    <path
+       d="m 138.29114,14.227848 v 62.582279 l 9.12658,-9.126583 h 44.32912 l 9.12658,9.126583 L 210,85.936709 v 44.329111 l -9.12658,9.12659 -9.12658,9.12658 h -44.32912 l -9.12658,-9.12658 v 125.16455 l -9.12658,5.21519 H 84.835443 l -9.126582,-5.21519 V 139.39241 l -9.126583,9.12658 H 22.253165 L 13.126582,139.39241 4,130.26582 V 85.936709 l 9.126582,-9.126582 9.126583,-9.126583 h 44.329113 l 9.126583,9.126583 V 14.227848 Z"
+       fill="none"
+       stroke="#222222"
+       stroke-width="0.391139"
+       id="path1" />
+    <path
+       d="M 200.87342,76.810127 H 13.126582 M 200.87342,139.39241 H 13.126582 M 138.29114,201.97468 H 75.708861 m 62.582279,62.58228 H 75.708861 M 200.87342,76.810127 V 139.39241 M 138.29114,76.810127 V 139.39241 M 75.708861,76.810127 V 139.39241 M 13.126582,76.810127 v 62.582283"
+       fill="none"
+       stroke="#666666"
+       stroke-width="0.325949"
+       stroke-dasharray="1.8, 1.5"
+       id="path2" />
+    <g
+       fill="#000000"
+       id="g19"
+       transform="matrix(0,1.3037975,-1.3037975,0,292.13924,2.4936709)">
+      <g
+         id="frente"
+         transform="translate(57,118)">
+        <use
+           xlink:href="#marca-l"
+           id="use2" />
+        <use
+           xlink:href="#bit"
+           x="10.7"
+           y="3"
+           id="use3" />
+        <use
+           xlink:href="#bit"
+           x="17.700001"
+           y="3"
+           id="use4" />
+      </g>
+      <g
+         id="derecha"
+         transform="translate(105,118)">
+        <use
+           xlink:href="#marca-l"
+           id="use5" />
+        <use
+           xlink:href="#bit"
+           x="10.7"
+           y="3"
+           id="use6" />
+        <use
+           xlink:href="#bit"
+           x="24.700001"
+           y="3"
+           id="use7" />
+      </g>
+      <g
+         id="dorso"
+         transform="translate(153,118)">
+        <use
+           xlink:href="#marca-l"
+           id="use8" />
+        <use
+           xlink:href="#bit"
+           x="17.700001"
+           y="3"
+           id="use9" />
+        <use
+           xlink:href="#bit"
+           x="24.700001"
+           y="3"
+           id="use10" />
+      </g>
+      <g
+         id="izquierda"
+         transform="translate(9,118)">
+        <use
+           xlink:href="#marca-l"
+           id="use11" />
+        <use
+           xlink:href="#bit"
+           x="10.7"
+           y="3"
+           id="use12" />
+        <use
+           xlink:href="#bit"
+           x="31.700001"
+           y="3"
+           id="use13" />
+      </g>
+      <g
+         id="arriba"
+         transform="translate(57,70)">
+        <use
+           xlink:href="#marca-l"
+           id="use14" />
+        <use
+           xlink:href="#bit"
+           x="17.700001"
+           y="3"
+           id="use15" />
+        <use
+           xlink:href="#bit"
+           x="31.700001"
+           y="3"
+           id="use16" />
+      </g>
+      <g
+         id="abajo"
+         transform="translate(57,166)">
+        <use
+           xlink:href="#marca-l"
+           id="use17" />
+        <use
+           xlink:href="#bit"
+           x="24.700001"
+           y="3"
+           id="use18" />
+        <use
+           xlink:href="#bit"
+           x="31.700001"
+           y="3"
+           id="use19" />
+      </g>
+    </g>
+  </g>
+</svg>

@@ -70,6 +70,7 @@
 #include "ViewPorts/LayoutInput.h" // Notificar (toasts de exito/error)
 #include "objects/Camera.h"   // selector de target de la camara
 #include "objects/WrittenShader.h" // el shader escrito de un material (tarjeta Material: "Custom shader")
+#include "ViewportTabs.h"
 #ifdef _WIN32
     #include <direct.h>   // _mkdir: la carpeta de trabajo de los shaders sin proyecto
 #else
@@ -1960,21 +1961,79 @@ static void ActionMenuShading(){
 //  proyecto, uno nuevo o uno del disco), "Compile" (con el lapiz que lo abre en el IDE) y el resultado de compilar
 // ===========================================================================
 static PopupMenu* MenuShader = NULL;
+static PopupMenu* MenuShaderModel = NULL;
+static PopupMenu* MenuShaderInputTexture = NULL;
 static std::vector<std::string> gShaderPaths;   // las entradas del menu (por id)
 static const int kNewShader = 100000, kShaderDisk = 100001;
+enum ShaderModelItem { ShaderFast, ShaderQuality, ShaderCustom };
+static const char* ShaderModelName(int model) {
+    return T(model==ShaderFast ? "Fast" : model==ShaderQuality ? "Special (PBR)" : "Custom shader");
+}
+static int ShaderModelOf(const Material& mat) {
+    return mat.shaderOn ? ShaderCustom : mat.fastShader ? ShaderFast : ShaderQuality;
+}
+static void ActionPickShaderModel(int id) {
+    Material* mat=ActiveMaterialUI();
+    if (!MaterialEditableUI(mat) || id==ShaderModelOf(*mat)) return;
+    UndoMaterialModStart(mat);
+    mat->shaderOn = id==ShaderCustom;
+    if (id!=ShaderCustom) {
+        const bool fromFast=mat->fastShader;
+        mat->fastShader=id==ShaderFast;
+        if(id==ShaderQuality && fromFast) mat->perPixel=true;
+    }
+    UndoMaterialModCommit();
+    W3dTouchedChanges(); RTInvalidate();
+    RebindMaterialMeshPart();
+    g_redraw=true;
+}
+static void ActionMenuShaderModel() {
+    Material* mat=ActiveMaterialUI();
+    if (!PropsActive || !MaterialEditableUI(mat)) return;
+    if (!MenuShaderModel) { MenuShaderModel=new PopupMenu(); MenuShaderModel->action=ActionPickShaderModel; }
+    MenuShaderModel->Clear();
+    MenuShaderModel->title=T("Shader");
+    for(int id=ShaderFast;id<=ShaderCustom;id++) {
+        MenuItem* item=MenuShaderModel->Add(ShaderModelName(id),id,IconType::material);
+        if(item) item->green=id==ShaderModelOf(*mat);
+    }
+    OpenMenuUnderButton(MenuShaderModel,PropsActive->propBtnShaderModel->button);
+}
 std::string W3dShaderName(const std::string& path) {   // "shaders/vidrio.glsl" -> "vidrio.glsl"
     const size_t b = path.find_last_of("/\\");
     return b == std::string::npos ? path : path.substr(b + 1);
 }
 // el material pasa a usar el archivo 'ruta' y se compila (el resultado lo muestra la tarjeta)
 static void ShaderAssign(Material* mat, const std::string& path) {
-    if (!mat) return;
+    if (!MaterialEditableUI(mat) || path.empty()) return;
+    UndoMaterialModStart(mat);
     mat->shaderFile = path;
     mat->shaderOn = true;
     W3dShaderMaterialCompile(mat);
+    UndoMaterialModCommit();
     W3dTouchedChanges();
     RebindMaterialMeshPart();
     g_redraw = true;
+}
+static bool ShaderOpenIDE(const std::string& path) {
+    extern bool IDEOpenScript(const std::string&);
+    if(IDEOpenScript(path)) return true;
+    if(!PropsActive) return false;
+    ViewportTabs* tabs=LayoutTabsOf(PropsActive);
+    if(!tabs){
+        LayoutTabsToggle(PropsActive);
+        tabs=LayoutTabsOf(PropsActive);
+    }
+    if(!tabs) return false;
+    for(int i=0;i<tabs->Count();i++){
+        ViewportBase* tab=tabs->Content(i);
+        if(tab && tab->ViewportKind()==8){
+            LayoutTabsActivate(tabs,i);
+            return IDEOpenScript(path);
+        }
+    }
+    extern bool LayoutTabsAddKind(ViewportTabs*,int);
+    return LayoutTabsAddKind(tabs,7) && IDEOpenScript(path);
 }
 // Sin proyecto guardado (no hay .w3d montado) el shader se escribe en una carpeta de TRABAJO del editor y se usa en el
 // acto; al guardar el proyecto entra adentro del .w3d (SaveW3D: Asset) y el material pasa a usar esa entrada.
@@ -2004,10 +2063,9 @@ bool W3dNewShaderForMaterial(Material* mat) {
     bool ok = !path.empty();
     if (ok && inside) ok = W3dContainerWriteEntry(path, t, strlen(t));
     else if (ok) { FILE* f = fopen(path.c_str(), "wb"); ok = f && fwrite(t, 1, strlen(t), f) == strlen(t); if (f) fclose(f); }
-    if (!ok) { Notify(T("Could not write the file"), true); mat->shaderOn = false; return false; }
+    if (!ok) { Notify(T("Could not write the file"), true); return false; }
     ShaderAssign(mat, path);
-    extern bool IDEOpenScript(const std::string& path);
-    IDEOpenScript(path);
+    ShaderOpenIDE(path);
     return true;
 }
 static void ActionShaderPickedDisk(const std::string& path) {
@@ -2032,17 +2090,18 @@ static void ActionMenuShader() {
     gShaderPaths.clear();
     std::vector<std::string> ents;
     W3dContainerListFolder("shaders/", ents);
+    for(size_t i=0;i<Materials.size();i++){
+        Material* m=Materials[i];
+        if(m && !m->shaderFile.empty() && !W3dIsEntryName(m->shaderFile) &&
+           std::find(ents.begin(),ents.end(),m->shaderFile)==ents.end())
+            ents.push_back(m->shaderFile);
+    }
     for (size_t i = 0; i < ents.size(); i++) {
         const std::string& e = ents[i];
         if (e.size() < 5 || e.compare(e.size() - 5, 5, ".glsl") != 0) continue;
         gShaderPaths.push_back(e);
         MenuItem* it = MenuShader->Add(W3dShaderName(e), (int)gShaderPaths.size() - 1, IconType::script);
         if (it && mat) it->green = (mat->shaderFile == e);
-    }
-    if (mat && !mat->shaderFile.empty() && !W3dIsEntryName(mat->shaderFile)) {   // (uno del disco)
-        gShaderPaths.push_back(mat->shaderFile);
-        MenuItem* it = MenuShader->Add(W3dShaderName(mat->shaderFile), (int)gShaderPaths.size() - 1, IconType::script);
-        if (it) it->green = true;
     }
     MenuShader->Add(T("New shader"), kNewShader, IconType::plus);
     MenuShader->Add(T("Load from disk..."), kShaderDisk, IconType::folder);
@@ -2060,16 +2119,76 @@ static void ActionShaderCompile() {
 static void ActionShaderEdit() {
     Material* mat = ActiveMaterialUI();
     if (!mat || mat->shaderFile.empty()) return;
-    extern bool IDEOpenScript(const std::string& path);
-    if (!IDEOpenScript(mat->shaderFile)) Notify(T("There is no script editor (IDE) in the layout"), true);
+    if (!ShaderOpenIDE(mat->shaderFile)) Notify(T("There is no script editor (IDE) in the layout"), true);
 }
-static void OnMatShaderOn() {
-    Material* mat = ActiveMaterialUI();
-    if (mat && mat->shaderOn && mat->shaderFile.empty()) W3dNewShaderForMaterial(mat);   // (sin archivo: uno nuevo)
-    W3dTouchedChanges();
-    RebindMaterialMeshPart();
-    PropertiesLayoutDirty = true;
-    g_redraw = true;
+static const W3dShaderInput* ShaderInputAt(const Material* mat,int slot,bool texture) {
+    if (!mat || !mat->shaderOn || mat->shaderState!=1) return NULL;
+    for(size_t i=0;i<mat->shaderInputs.size();i++){
+        const W3dShaderInput& in=mat->shaderInputs[i];
+        if(in.slot==slot && (in.type==W3dShaderTexture)==texture) return &in;
+    }
+    return NULL;
+}
+static W3dShaderValue& ShaderInputValue(Material& mat,const W3dShaderInput& in) {
+    W3dShaderValues::iterator it=mat.shaderValues.find(in.name);
+    if(it!=mat.shaderValues.end() && it->second.type==in.type) return it->second;
+    W3dShaderValue& v=mat.shaderValues[in.name];
+    v=W3dShaderValue();
+    v.type=in.type; v.explicitValue=false;
+    memcpy(v.value,in.defaults,sizeof(v.value));
+    return v;
+}
+template<int Slot> static void ShaderNumberChanged() {
+    Material* mat=ActiveMaterialUI();
+    const W3dShaderInput* in=ShaderInputAt(mat,Slot,false);
+    if(!in || !MaterialEditableUI(mat)) return;
+    ShaderInputValue(*mat,*in).explicitValue=true;
+    W3dTouchedChanges(); RTInvalidate(); g_redraw=true;
+}
+static unsigned gShaderTextureMaterial=0;
+static std::string gShaderTextureName;
+static void AssignShaderTexture(Texture* tex) {
+    Material* mat=ActiveMaterialUI();
+    if(!MaterialEditableUI(mat) || mat->serial!=gShaderTextureMaterial || !mat->shaderOn) return;
+    W3dShaderValues::iterator it=mat->shaderValues.find(gShaderTextureName);
+    if(it==mat->shaderValues.end() || it->second.type!=W3dShaderTexture) return;
+    UndoMaterialModStart(mat);
+    TextureSetIn(it->second.texture,tex);
+    it->second.path=tex ? tex->path : std::string();
+    it->second.explicitValue=tex!=NULL;
+    UndoMaterialModCommit();
+    W3dTouchedChanges(); RTInvalidate(); RebindMaterialMeshPart(); g_redraw=true;
+}
+static void PickShaderTextureDisk(const std::string& path) {
+    if(path.empty()) return;
+    Texture* tex=TextureTake(W3dLoadExternal(path,"textures"));
+    if(!tex) { Notify(T("Could not load texture"),true); return; }
+    AssignShaderTexture(tex);
+    TextureRelease(tex);
+}
+static void PickShaderTexture(int id) {
+    if(id==1){ OpenFileBrowser(T("Load Texture"),T("Open"),".png .jpg .jpeg .bmp .tga .webp",PickShaderTextureDisk); return; }
+    if(id==0) AssignShaderTexture(NULL);
+    else if((size_t)(id+3)<Textures.size()) AssignShaderTexture(Textures[(size_t)id+3]);
+}
+template<int Slot> static void OpenShaderTextureMenu() {
+    Material* mat=ActiveMaterialUI();
+    const W3dShaderInput* in=ShaderInputAt(mat,Slot,true);
+    if(!PropsActive || !in || !MaterialEditableUI(mat)) return;
+    gShaderTextureMaterial=mat->serial; gShaderTextureName=in->name;
+    if(!MenuShaderInputTexture){ MenuShaderInputTexture=new PopupMenu(); MenuShaderInputTexture->action=PickShaderTexture; }
+    MenuShaderInputTexture->Clear();
+    MenuShaderInputTexture->title=in->name;
+    PickerGrid(MenuShaderInputTexture);
+    MenuShaderInputTexture->Add(T("None"),0,IconType::close);
+    MenuShaderInputTexture->Add(T("Load Texture"),1,IconType::archive);
+    const std::string current=ShaderInputValue(*mat,*in).TexturePath();
+    for(size_t i=5;i<Textures.size();i++){
+        if(ReflectionProbeIsOwn(Textures[i])) continue;
+        MenuItem* item=MenuShaderInputTexture->Add(TextureName(Textures[i]),(int)i-3,IconType::texture);
+        if(item) item->green=Textures[i]->path==current;
+    }
+    OpenMenuUnderButton(MenuShaderInputTexture,PropsActive->propShaderTexture[Slot]->button);
 }
 
 static PopupMenu* MenuReflectMode = NULL;
@@ -10563,6 +10682,40 @@ void Properties::BuildGroups(){
     // se estiran hasta el borde y los tildes llevan la casilla a la derecha; sin rombo, sin el hueco de su columna
     propMaterial->labelsLeft = true;
     propMaterial->valueWidth = 0.30f;
+    propBtnShaderModel=new PropButton(T("Shader"),IconType::material);
+    propBtnShaderModel->withLabel=true; propBtnShaderModel->button->dropdown=true;
+    propBtnShaderModel->action=ActionMenuShaderModel;
+    propMaterial->properties.push_back(propBtnShaderModel);
+    propBtnShader=new PropButton(T("Shader file"),IconType::script);
+    propBtnShader->withLabel=true; propBtnShader->button->dropdown=true;
+    propBtnShader->action=ActionMenuShader;
+    propBtnShader->AddExtra(IconType::script,ActionShaderEdit,"Edit in the IDE");
+    propMaterial->properties.push_back(propBtnShader);
+    propBtnShaderComp=new PropButton(T("Compile"),IconType::notifOk);
+    propBtnShaderComp->action=ActionShaderCompile;
+    propMaterial->properties.push_back(propBtnShaderComp);
+    propMatShaderMsg=new PropLabel("",true);
+    propMaterial->properties.push_back(propMatShaderMsg);
+    void (*numberChanged[w3dEngine::ShaderNumberInputs])()={
+        ShaderNumberChanged<0>,ShaderNumberChanged<1>,ShaderNumberChanged<2>,ShaderNumberChanged<3>,
+        ShaderNumberChanged<4>,ShaderNumberChanged<5>,ShaderNumberChanged<6>,ShaderNumberChanged<7>
+    };
+    for(int i=0;i<w3dEngine::ShaderNumberInputs;i++){
+        propShaderNumber[i]=new PropFloat("");
+        propShaderNumber[i]->onChange=numberChanged[i];
+        propMaterial->properties.push_back(propShaderNumber[i]);
+        propShaderColor[i]=new PropColor("");
+        propMaterial->properties.push_back(propShaderColor[i]);
+    }
+    void (*textureMenu[w3dEngine::ShaderTextureInputs])()={
+        OpenShaderTextureMenu<0>,OpenShaderTextureMenu<1>,OpenShaderTextureMenu<2>,OpenShaderTextureMenu<3>
+    };
+    for(int i=0;i<w3dEngine::ShaderTextureInputs;i++){
+        propShaderTexture[i]=new PropButton("",IconType::texture);
+        propShaderTexture[i]->withLabel=true; propShaderTexture[i]->button->dropdown=true;
+        propShaderTexture[i]->action=textureMenu[i]; propShaderTexture[i]->hidden=true;
+        propMaterial->properties.push_back(propShaderTexture[i]);
+    }
     // LAS CAPAS DE MATERIAL del mesh part: una lista con el material ADENTRO (la capa 1 arranca en el por defecto y
     // siempre queda una). Cada fila: doble click = renombrar el material, la FLECHA = cambiarlo por otro, el TACHO =
     // borrar la capa. A la derecha subir / bajar / opciones. Abajo "Nuevo material". Lo de mas abajo en la tarjeta
@@ -10726,18 +10879,6 @@ void Properties::BuildGroups(){
     propMatLightInd = new PropBool(T("Indirect light"));
     propMatLightInd->onChange = RebindMaterialMeshPart;
     propMaterial->properties.push_back(propMatLightInd);
-    // SHADER ESCRITO (al FINAL de la tarjeta: es lo avanzado): el tilde; con el, el archivo (su boton chico lo abre en el
-    // IDE), "Compile" y lo que dijo el compilador
-    propMatShaderOn = new PropBool(T("Advanced: custom shader"));
-    propMatShaderOn->onChange = OnMatShaderOn;
-    propBtnShader = new PropButton(T("Shader"));
-    propBtnShader->withLabel = true;
-    propBtnShader->button->dropdown = true;
-    propBtnShader->action = ActionMenuShader;
-    propBtnShader->AddExtra(IconType::script, ActionShaderEdit, "Edit in the IDE");   // (el lapiz: al IDE)
-    propBtnShaderComp = new PropButton(T("Compile"), IconType::notifOk);
-    propBtnShaderComp->action = ActionShaderCompile;
-    propMatShaderMsg = new PropLabel("", true /*wrap*/);
     propMaterial->properties.push_back(propMatChk[2]);  // Vertex Color (sobre Base Color)
     propMaterial->properties.push_back(propMatChk[0]);  // Filtering
     propMaterial->properties.push_back(propMatChk[4]);  // Repeat
@@ -10801,10 +10942,6 @@ void Properties::BuildGroups(){
     // el viejo checkbox "Depth Test" queda OCULTO: lo reemplaza el desplegable de arriba,
     // que ademas expone la escritura de z (la mitad que faltaba).
     propMaterial->properties.push_back(propMatChk[6]);
-    propMaterial->properties.push_back(propMatShaderOn);    // Avanzado: shader personalizado (ABAJO DE TODO)
-    propMaterial->properties.push_back(propBtnShader);
-    propMaterial->properties.push_back(propBtnShaderComp);
-    propMaterial->properties.push_back(propMatShaderMsg);
     GroupProperties.push_back(propMaterial);
     PropsBakeBuild(this);   // PRECALCULAR LA ILUMINACION, debajo de la tarjeta Material (PropsBake.cpp)
 
@@ -13811,11 +13948,11 @@ void Properties::Rebind(){
         propBtnShading->button->text = T(ShadingName(material && material->perPixel));
     if (propMatLightInd) propMatLightInd->value = (isDefault || !material || !material->lighting) ? NULL : &material->lightIndirect;
     }
-    // SHADER ESCRITO: el archivo y Compile solo con el tilde; el mensaje dice si compilo, el error, o que este backend
-    // no tiene shaders (el material se dibuja como siempre)
-    if (propMatShaderOn) {
-        propMatShaderOn->value = isDefault ? NULL : &material->shaderOn;
-        const bool with = !isDefault && material && material->shaderOn;
+    const bool withShader = !isDefault && material->shaderOn;
+    if (propBtnShaderModel) {
+        HiddenIfChanges(propBtnShaderModel,isDefault);
+        if(!isDefault) propBtnShaderModel->button->text=ShaderModelName(ShaderModelOf(*material));
+        const bool with=withShader;
         HiddenIfChanges(propBtnShader, !with);
         HiddenIfChanges(propBtnShaderComp, !with || material->shaderFile.empty());
         std::string msg; bool red = false;
@@ -13823,8 +13960,7 @@ void Properties::Rebind(){
             extern std::string W3dShaderName(const std::string& path);
             const std::string t = material->shaderFile.empty() ? std::string(T("Choose a shader")) : W3dShaderName(material->shaderFile);
             if (propBtnShader->button->text != t) { propBtnShader->button->text = t; g_redraw = true; }
-            // (sin shaders en este backend: el @vertex corre en la CPU y el resto del material se dibuja como siempre)
-            if (!w3dEngine::ShadersWritten() && material->shaderState == 0) W3dShaderVertexCPU(material);
+            if (!material->shaderFile.empty() && material->shaderState == 0) W3dShaderMaterialCompile(material);
             if (material->shaderState == -1) { msg = material->shaderError; red = true; }
             else if (!w3dEngine::ShadersWritten())
                 msg = material->shaderCPU ? T("This graphics backend has no shaders: the @vertex section runs on the CPU and the rest of the material is drawn as usual")
@@ -13987,15 +14123,19 @@ void Properties::Rebind(){
         }
     }
 
-    // CON EL SHADER AVANZADO TILDADO el material lo dibuja el shader: las opciones de arriba se van (quedan el selector del
-    // material, renombrarlo y las filas del shader). Cada pasada de Rebind las vuelve a poner, asi que al destildarlo vuelven
-    if (propMaterial && !isDefault && material && material->shaderOn) {
+    if (!isDefault && material->UsesFastShader()) {
+        HiddenIfChanges(propBtnShading,true); HiddenIfChanges(propBtnNormalTex,true);
+        HiddenIfChanges(propBtnReflectMode,true);
+        propMatChk[8]->value=NULL; propMatChk[10]->value=NULL;
+        propMatSSR->value=NULL; propMatLightInd->value=NULL;
+        HiddenIfChanges(propMap[W3D_MAP_METALLIC],true); HiddenIfChanges(propMap[W3D_MAP_ROUGHNESS],true);
+        HiddenIfChanges(propMap[W3D_MAP_IOR],true); HiddenIfChanges(propMap[W3D_MAP_TRANSMISSION],true);
+    }
+    if (propMaterial && withShader) {
         std::vector<PropertieBase*>& v = propMaterial->properties;
-        for (size_t q = 0; q < v.size(); q++) {
-            PropertieBase* p = v[q];
-            if (p == propBtnRenameMat || p == propMatShaderOn || p == propBtnShader ||
-                p == propListLayersMat || p == propLayerMatAdd || p == propLayerMatChange ||
-                p == propBtnShaderComp || p == propMatShaderMsg) continue;
+        for (std::vector<PropertieBase*>::iterator row=std::find(v.begin(),v.end(),propListLayersMat);row!=v.end();++row) {
+            PropertieBase* p=*row;
+            if (p == propBtnRenameMat || p == propListLayersMat || p == propLayerMatAdd || p == propLayerMatChange) continue;
             switch (p->GetType()) {
                 case PropertyType::Bool:   ((PropBool*)p)->value = NULL; break;
                 case PropertyType::Float:  ((PropFloat*)p)->value = NULL; break;
@@ -14007,6 +14147,29 @@ void Properties::Rebind(){
                     else if (p == propListLayers) propListLayers->hidden = true;   // (con el shader: sin las capas de textura)
                     break;
             }
+        }
+    }
+    for(int i=0;i<w3dEngine::ShaderNumberInputs;i++){
+        const W3dShaderInput* in=withShader ? ShaderInputAt(material,i,false) : NULL;
+        float* value=in ? ShaderInputValue(*material,*in).value : NULL;
+        PropFloat* number=propShaderNumber[i];
+        PropColor* color=propShaderColor[i];
+        float* numVal=in && in->type==W3dShaderFloat ? value : NULL;
+        float* colorVal=in && in->type==W3dShaderColor ? value : NULL;
+        if(number->value!=numVal || color->value!=colorVal || (in && number->name!=in->name)) {
+            number->value=numVal; color->value=colorVal;
+            if(in) { number->name=in->name; color->name=in->name; }
+            PropertiesLayoutDirty=true;
+        }
+    }
+    for(int i=0;i<w3dEngine::ShaderTextureInputs;i++){
+        const W3dShaderInput* in=withShader ? ShaderInputAt(material,i,true) : NULL;
+        PropButton* row=propShaderTexture[i];
+        HiddenIfChanges(row,!in);
+        if(in){
+            const std::string& tex=ShaderInputValue(*material,*in).TexturePath();
+            row->button->text=tex.empty() ? std::string(T("None")) : W3dShaderName(tex);
+            if(row->name!=in->name){ row->name=in->name; PropertiesLayoutDirty=true; }
         }
     }
 

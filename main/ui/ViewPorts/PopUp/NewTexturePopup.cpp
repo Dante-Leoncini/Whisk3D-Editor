@@ -9,6 +9,9 @@
 #include "app/W3dKeyboard.h"   // W3dKeyboardOpen: el teclado del celular (y el layout que se adapta)
 #include "W3dLang.h"
 #include "NewTexturePopup.h"
+#include "PhotoTexturePopup.h"
+#include "app/W3dPhotoCamera.h"
+#include "ViewPorts/UVEditor.h"
 #include "WhiskUI/Propieties/PropText.h"
 #include "WhiskUI/Propieties/PropColor.h"
 #include "WhiskUI/Propieties/PropBool.h"
@@ -31,6 +34,8 @@ extern bool g_redraw;
 
 static NewTexturePopup* gNT = NULL;
 extern void (*g_newCreatedTextureHook)(const std::string& path);
+static void (*gNTCreatedHook)(const std::string& path) = NULL;
+static bool gNTShowInUV = false;
 static float gNTWidth = 256.0f, gNTHeight = 256.0f;
 static float gNTcolor[4] = { 0.5f, 0.5f, 0.5f, 1.0f };
 static bool  gNTalpha = true;
@@ -39,6 +44,7 @@ static int   gNTType = TexGenUVGrid;
 static void NTClose() { if (gNT) gNT->Close(); }
 static void NTCancel() { NTClose(); }
 static void NTCreate();
+static void NTPhoto();
 static void NTOpenList() { if (gNT) gNT->OpenList(); }
 // el COLOR y el ALFA son del "Color plano" (las grillas tienen los suyos): con otro tipo no se ven
 static void NTTypeRows() {
@@ -82,6 +88,11 @@ NewTexturePopup::NewTexturePopup()
     pType = new PropButton(T("Type"));
     pType->withLabel = true; pType->button->text = T(TexGenTypeName(gNTType)); pType->action = NTOpenList;
     group->properties.push_back(pType);
+    if (W3dCameraAvailable()) {
+        PropButton* photo = new PropButton(T("Take photo"), (int)IconType::camera);
+        photo->action = NTPhoto;
+        group->properties.push_back(photo);
+    }
     pButtons = new PropButtonRow();
     pButtons->Add(T("Cancel"), NTCancel);
     pButtons->Add(T("Create"), NTCreate);
@@ -290,7 +301,7 @@ bool NewTexturePopup::Key(int key) {
             if (!sel) break;
             const PropertyType::Enum type = sel->GetType();
             if (type == PropertyType::Bool) sel->EditPropertie();
-            else if (type == PropertyType::Button) NTsetType((gNTType + (key == LayoutKey::Right ? 1 : TexGenTypes - 1)) % TexGenTypes);
+            else if (sel == pType) NTsetType((gNTType + (key == LayoutKey::Right ? 1 : TexGenTypes - 1)) % TexGenTypes);
             else if (type == PropertyType::Float) { PropFloat* pf = static_cast<PropFloat*>(sel); pf->Set(*pf->value * (key == LayoutKey::Right ? 2.0f : 0.5f)); }
             else if (type == PropertyType::ButtonRow) { PropButtonRow* row = static_cast<PropButtonRow*>(sel); row->active += (key == LayoutKey::Right) ? 1 : -1; row->ActiveClamp(); }
             break;
@@ -334,6 +345,25 @@ void NewTexturePopup::Close() {
     g_redraw = true;
 }
 
+static void NTCreated(const std::string& path) {
+    Notify(std::string(T("New Texture")) + ": " + gNT->pName->field.text, false);
+    if (gNTShowInUV) UVSetTexProject(path);
+    if (gNTCreatedHook) { void (*h)(const std::string&) = gNTCreatedHook; gNTCreatedHook = NULL; h(path); }
+    NTClose();
+}
+
+static void NTPhoto() {
+    if (!gNT) return;
+    std::string name = gNT->pName->field.text;
+    if (name.find_first_not_of(" \t") == std::string::npos) {
+        gNT->pName->error = true;
+        g_redraw = true;
+        return;
+    }
+    g_activeTextField = NULL;
+    OpenPhotoTexturePopup(name, gNT, NTCreated);
+}
+
 static void NTCreate() {
     if (!gNT) return;
     std::string name = gNT->pName ? gNT->pName->field.text : std::string("Texture");
@@ -342,18 +372,21 @@ static void NTCreate() {
     std::string msg;
     const std::string path = W3dCreateTextureProject(name, gNTType, w, h, gNTcolor, gNTType == TexGenBlank && gNTalpha, msg);
     if (path.empty()) { Notify(T(msg.c_str()), true); return; }
-    Notify(std::string(T("New Texture")) + ": " + name, false);
-    if (g_newCreatedTextureHook) { void (*h)(const std::string&) = g_newCreatedTextureHook; g_newCreatedTextureHook = NULL; h(path); }
-    NTClose();
+    NTCreated(path);
 }
 
 // quien abrio el popup quiere la textura nueva (la tarjeta "Bake Lighting"): se llama una vez, al crearla
 void (*g_newCreatedTextureHook)(const std::string& path) = NULL;
-void OpenNewTexturePopup() {
+static void OpenNewTexture(bool showInUV) {
     if (gNT) { if (PopUpActive == gNT) PopUpActive = NULL; delete gNT; gNT = NULL; }
     gNT = new NewTexturePopup();
+    gNTShowInUV = showInUV;
+    gNTCreatedHook = g_newCreatedTextureHook;
+    g_newCreatedTextureHook = NULL;
     NTTypeRows();
     gNT->ResizeGroup(); gNT->Relocate();
     PopUpActive = gNT;
     g_redraw = true;
 }
+void OpenNewTexturePopup() { OpenNewTexture(false); }
+void OpenNewTexturePopupForUV() { OpenNewTexture(true); }

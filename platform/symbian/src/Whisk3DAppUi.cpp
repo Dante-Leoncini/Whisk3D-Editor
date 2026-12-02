@@ -36,6 +36,8 @@ static void ExitConfirmed(){
 // LA TECLA ROJA: con algo sin guardar, el cartel de los cambios (Guardar y salir / Salir sin guardar / Cancelar); sin
 // nada, "Salir de Whisk3D?". Minimizar es la tecla del menu
 #include "ViewPorts/PopUp/ConfirmPopup.h"
+#include "ViewPorts/PopUp/PhotoTexturePopup.h"
+#include "ar/W3dArView.h"
 #include "W3dLang.h"
 bool W3dChangesDialogOpen();
 static void AskExit(){
@@ -375,6 +377,10 @@ typedef enum { AnimPosition, AnimRotation, AnimScale };
 void CWhisk3DAppUi::HandleForegroundEventL( TBool aForeground )
     {
     CAknAppUi::HandleForegroundEventL( aForeground );
+    if (!aForeground) {
+        W3dPhotoTextureCancel();
+        W3dArStop();
+    }
     if ( iAppContainer ) iAppContainer->SetFirstPlane( aForeground );
     }
 

@@ -26,6 +26,7 @@ EPOCHEAPSIZE    0x10000 0x6000000  // heap: 64 KB min, 96 MB max (subido de 64 M
 // Fase 3 unificacion: el codigo compartido del core se compila con este
 // define (activa el dialecto Symbian: GLES/gl.h, shims de app-state, etc.)
 MACRO           W3D_SYMBIAN
+MACRO           W3D_QR_AR
 #ifdef W3D_MMP_GLES2
 // backend de shaders: W3D_GLES2 = "Symbian con ES 2.0"; W3D_WEBGL = el backend emulado (Light.cpp, etc.)
 MACRO           W3D_GLES2
@@ -210,6 +211,7 @@ SOURCE          W3dPen.cpp // el lapiz de la tableta (en Symbian: stubs)
 SOURCE          W3dInitUI.cpp // init de UI compartido
 SOURCE          W3dShortcuts.cpp // atajos de teclado reasignables (la tabla + el traductor + atajos.ini)
 SOURCE          W3dKeyboard.cpp // teclado en pantalla (Android); en Symbian son stubs vacios
+SOURCE          W3dPhotoCamera.cpp
 SOURCE          controls.cpp // el input de PC/Android: los gestos tactiles (Symbian les manda los mismos eventos)
 SOURCE          W3dTouchEditor.cpp // los dedos del Core (input/W3dTactil) -> SDL_Event -> controls.cpp
 SOURCE          W3dMouseEditor.cpp // el mouse Bluetooth -> SDL_Event -> controls.cpp (como el mouse de la PC)
@@ -238,6 +240,7 @@ SOURCE          PropSelectText.cpp PropButton.cpp PropLabel.cpp
 // pila de UI de PC (fase outliner real)
 SOURCEPATH      ..\..\..\main\ui\ViewPorts\PopUp
 SOURCE          PopUpBase.cpp ColorPicker.cpp FileBrowser.cpp RedoMeshPanel.cpp ConfirmPopup.cpp ProgressPopup.cpp SaveAsPopup.cpp TransformRedoPanel.cpp TimelineRedoPanel.cpp ShortcutsPopup.cpp FindPopup.cpp ExportUVPopup.cpp NewTexturePopup.cpp UVMapPopup.cpp TimePopup.cpp HomePopup.cpp NamePopup.cpp
+SOURCE          PhotoTexturePopup.cpp
 SOURCE          FalloffEditor.cpp // popup del editor de curva de falloff del pincel
 SOURCE          ChangesPopup.cpp // el cartel "Se perderan los cambios en:" (al salir / abrir otro proyecto)
 
@@ -268,6 +271,16 @@ SOURCE          W3dRoots.cpp   // las ESCENAS 3D y los PREFABS del proyecto (rai
 SOURCEPATH      ..\..\..\main
 SOURCEPATH      ..\..\..\main\io
 SOURCE          SaveW3D.cpp W3dContainer.cpp UI2DFormat.cpp Texture2D.cpp Font2D.cpp SkinAtlas.cpp Video2DCache.cpp GeneratedTexture.cpp UVExport.cpp EditedTexture.cpp W3dWeb.cpp W3dMp4.cpp W3dAac.cpp W3dH264.cpp
+SOURCE          PhotoTexture.cpp
+SOURCEPATH      ..\src
+SOURCE          w3dSymbianCamera.cpp
+SOURCEPATH      ..\..\..\main\ar
+SOURCE          W3dArView.cpp
+SOURCEPATH      ..\..\..\libs\Whisk3DCore\ar
+SOURCE          W3dQrTracking.cpp W3dPatternMarker.cpp W3dCameraTexture.cpp
+SOURCEPATH      ..\..\..\libs\Whisk3DCore\thirdparty\quirc
+SOURCE          quirc.c identify.c version_db.c
+SOURCEPATH      ..\..\..\main\io
 SOURCE          ProjectMeshes.cpp // editor: publicar/hacer unica/duplicar y el guardado de las mallas como recurso
 SOURCE          W3dNodes.cpp   // oclusion por nodos de riel (.w3dnodos, estilo SLST de PS1)
 SOURCE          SaveAnimSets.cpp   // el guardado de los ANIMSETS (.w3da): plan + dedup por clip (lo llama GuardarW3D)
@@ -426,6 +439,7 @@ USERINCLUDE     ..\..\..\main\undo
 // capas reutilizables en libs/: la UI externa se incluye como "WhiskUI/draw/icons.h" (libs/WhiskUI)
 // (igual que en PC, que tiene libs/ en su include path).
 USERINCLUDE     ..\..\..\libs
+USERINCLUDE     ..\..\..\libs\Whisk3DCore\thirdparty\quirc
 // WhiskUI reorganizado por tema: sus subcarpetas son include dir para los includes INTERNOS pelados ("icons.h")
 USERINCLUDE     ..\..\..\libs\WhiskUI\widgets
 USERINCLUDE     ..\..\..\libs\WhiskUI\text
@@ -452,7 +466,7 @@ SYSTEMINCLUDE   \epoc32\include\platform
 SYSTEMINCLUDE   \epoc32\include\platform\mw
 
 LIBRARY         avkon.lib euser.lib apparc.lib cone.lib eikcore.lib
-LIBRARY         eikcoctl.lib estlib.lib fbscli.lib
+LIBRARY         eikcoctl.lib estlib.lib fbscli.lib ecam.lib
 LIBRARY         efsrv.lib
 LIBRARY         hal.lib // HAL::Get(EMemoryRAMFree): la RAM libre en el log ([mem], w3dlog.cpp)
 LIBRARY         hwrmvibraclient.lib // CHWRMVibra: el vibrador del telefono (W3dVibrate.cpp: el OK mantenido, vibrar() de lua)
@@ -493,7 +507,7 @@ END
 // ("funcion no admitida"). La app no las usaba (el acelerometro esta
 // comentado); si algun dia hacen falta, hay que firmarse con Open Signed.
 // NetworkServices (auto-firmable): los juegos en red (net/W3dNet.cpp); el telefono pregunta por el punto de acceso
-CAPABILITY ReadUserData WriteUserData NetworkServices
+CAPABILITY ReadUserData WriteUserData NetworkServices UserEnvironment
 
 SOURCEPATH ..\..\..\main\ui\ViewPorts\PopUp
 SOURCE NumPad.cpp

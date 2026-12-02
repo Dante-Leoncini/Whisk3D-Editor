@@ -176,8 +176,10 @@ Color at death A	Alfa final
 Color at death B	Color final B
 Color at death G	Color final G
 Color at death R	Color final R
+Could not switch camera	No se pudo cambiar de cámara
 Decimate	Reducir malla
 Emission start	Inicio de emisión
+Switch camera	Cambiar cámara
 Un-Subdivide	Desubdividir
 Planar	Planar
 Ratio	Proporción
@@ -203,6 +205,7 @@ Array on/off	Prender/apagar array
 Array: a memory @name[i] = count, then first/last triangle pairs (last -1 = max). Empty = the parts.	Array: una memoria @nombre[i] = cantidad, después pares primer/último triángulo (último -1 = máximo). Vacío = las partes.
 Array: a memory @name[i] = count, then first/last triangle pairs (last -1 = max). Empty = the whole part.	Array: una memoria @nombre[i] = cantidad, después pares primer/último triángulo (último -1 = máximo). Vacío = la parte entera.
 Aspect	Aspecto
+Aspect ratio	Relación de aspecto
 Assets	Assets
 Assign	Asignar
 At Center	En el centro
@@ -301,6 +304,8 @@ Both	Ambos
 Both splines must be of the same type	Las dos splines tienen que ser del mismo tipo
 Bottom	Inferior
 Bottom View	Vista inferior
+Bottom left	Abajo a la izquierda
+Bottom right	Abajo a la derecha
 Bottom-Left	Abajo-Izquierda
 Bottom-Right	Abajo-Derecha
 Bounce	Rebote
@@ -352,11 +357,14 @@ Call Lua	Llamar Lua
 Call routine	Llamar rutina
 Camera	Cámara
 Camera View	Vista de cámara
+Camera permission was denied	Se denegó el permiso de cámara
+Camera resolution	Definición de la cámara
 Cameras	Cámaras
 Cancel	Cancelar
 Cancel (Esc)	Cancelar (Esc)
 Cancel (right key)	Cancelar (tecla derecha)
 Cancelled	Cancelado
+Capturing photo	Sacando foto
 Cargar textura (imagen)	Cargar textura (imagen)
 Cascades	Cascadas
 Cast shadows	Proyectar sombras
@@ -480,6 +488,7 @@ Copying results	Copiando resultados
 Copying the Android template	Copiando la plantilla Android
 Core (advanced)	Núcleo (avanzado)
 Correct UVs	Corregir UVs
+Could not capture photo	No se pudo sacar la foto
 Could not copy the objects	No se pudieron copiar los objetos
 Could not create a viewport on the external display: cloning the screen	No se pudo crear un viewport en la pantalla externa: se clona la pantalla
 Could not create the texture	No se pudo crear la textura
@@ -504,6 +513,7 @@ Cover	Cubrir
 Create	Crear
 Create Folder	Crear carpeta
 Create Prefab	Crear prefab
+Crop position	Posición del recorte
 Cross	Cruz
 Cube	Cubo
 Cube Projection	Proyección de Cubo
@@ -750,6 +760,7 @@ Far	Lejos
 Far fade from	Lejos: entera hasta
 Far fade to	Lejos: invisible desde
 Far shadow blur	Desenfoque lejano
+Fast	Rápido
 Fast Mode	Modo rápido
 File	Archivo
 File name	Nombre de archivo
@@ -1382,6 +1393,7 @@ Offset Relative	Desplazamiento relativo
 On	Activo
 On Surface	Sobre la superficie
 Only active camera	Solo cámara activa
+Only during render	Solo durante el render
 Only external display (faster)	Solo pantalla externa (más rápido)
 Only in Object Mode	Solo en Object Mode
 Only its visibility and script values are saved	Solo se guardan su visibilidad y los valores de sus scripts
@@ -1398,6 +1410,7 @@ Open project	Abrir proyecto
 Open without saving	Abrir sin guardar
 Open...	Abrir...
 OpenGL ES 1.1: the GPU and the CPU compute them (not real time)	OpenGL ES 1.1: las calculan la GPU y la CPU (no en tiempo real)
+Opening camera	Abriendo cámara
 Opening project...	Abriendo proyecto...
 Operation	Operación
 Optimize Vertex Groups	Optimizar Grupos de Vértices
@@ -1409,9 +1422,11 @@ Orient	Orient.
 Orientation	Orientación
 Origin to 3D Cursor	Origen al Cursor 3D
 Origin to Geometry	Origen a Geometría
+Original aspect	Aspecto original
 Original file forgotten	Archivo original olvidado
 Original file not found	No se encontró el archivo original
 Original file of an imported mesh (only where it came from: the mesh is inside the project)	Archivo original de una malla importada (solo de dónde vino: la malla está adentro del proyecto)
+Original size	Tamaño original
 Origins	Orígenes
 Orphan (no users)	Huérfano (sin usuarios)
 Orphans purged	Huérfanos purgados
@@ -1820,6 +1835,7 @@ Settings saved	Ajustes guardados
 Shade Flat	Sombrear Plano
 Shade Smooth	Sombrear Suave
 Shader	Shader
+Shader file	Archivo de shader
 Shader of	Shader de
 Shaders	Shaders
 Shading	Sombreado
@@ -1906,6 +1922,7 @@ Sound	Sonido
 Sounds	Sonidos
 Source	Fuente
 Spawn box	Caja de nacimiento
+Special (PBR)	Especial (PBR)
 Specular	Especular
 Speed	Velocidad
 Sphere	Esfera
@@ -1977,6 +1994,7 @@ Symbian project ready: %s (build it on Windows with build_symbian.bat)	Proyecto 
 Sync Selection	Sincronizar Selección
 Tab Mode	Modo pestañas
 Tag	Etiqueta
+Take photo	Sacar foto
 Target	Objetivo
 Target Space	Espacio del target
 Target Up	Arriba del target
@@ -2002,6 +2020,7 @@ Texture not reloaded	No se actualizó la textura
 Texture of	Textura de
 Texture on/off	Textura on/off
 Texture reloaded	Textura actualizada
+Texture resolution	Definición de la textura
 Texture saved	Textura guardada
 Texture wrap	Repetición de textura
 Textures	Texturas
@@ -2106,6 +2125,8 @@ Toggle Free/Aligned	Alternar libre/alineada
 Toggle Snap	Activar/desactivar imán
 Top	Superior
 Top View	Vista superior
+Top left	Arriba a la izquierda
+Top right	Arriba a la derecha
 Top-Left	Arriba-Izquierda
 Top-Right	Arriba-Derecha
 Track Axis	Eje que apunta
@@ -2469,3 +2490,7 @@ Acceleration Z	Aceleración Z
 Random spawn position X	Posición inicial al azar X
 Random spawn position Y	Posición inicial al azar Y
 Random spawn position Z	Posición inicial al azar Z
+Augmented Reality	Realidad aumentada
+Could not open AR camera	No se pudo abrir la cámara para AR
+Marker out of view	Marcador fuera de cuadro
+Point the camera at a marker	Apuntá la cámara a un marcador

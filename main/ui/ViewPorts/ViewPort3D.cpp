@@ -72,6 +72,7 @@ static float FrameAspect(float va) {
     return (ra < 1e-4f) ? va : ra;
 }
 #include "ViewPorts/LayoutInput.h" // LayoutDeleteEdit (menu Delete en edit mode)
+#include "ar/W3dArView.h"
 #include "ViewPorts/UVEditor.h"    // roles TBR_Pincel*/TBR_Group (toolbar del modo Weight Paint, compartidos con el UV)
 #include "edit/WeightPaint.h"      // pincel + escritura de pesos (modo Weight Paint)
 #include "edit/ModeMemory.h"     // la memoria de la pintura se suelta al dejar sus modos
@@ -152,6 +153,7 @@ PopupMenu* MenuView = NULL;      // boton "View" (antes de Select): submenus Cam
 MenuItem* MenuItemLockOrbit = NULL; // el item "Lock Orbit" del menu View (para refrescar su tilde al abrir)
 MenuItem* MenuItemLockedCamera = NULL; // "Mover la camara con la vista" (el candado de la vista de camara) en el menu View
 MenuItem* MenuItemLocalView = NULL; // el item "Local View" del menu View (tilde = local view activo en el viewport)
+MenuItem* MenuItemQrAR = NULL;
 PopupMenu* MenuViewpoint = NULL; // submenu de View: Camera/Top/Bottom/Front/Back/Right/Left (numpad)
 PopupMenu* MenuCameras = NULL;   // submenu de View: Set Active Object as Camera / Active Camera
 PopupMenu* MenuOverlays = NULL;  // overlays del viewport (checkboxes)
@@ -483,6 +485,7 @@ Viewport3D::Viewport3D(Vector3 pos){
         // teclado) lleva titulo -- es lo unico que te dice que estas mirando. Si lo abre un boton/item que YA
         // decia el texto, NO lleva: repetirlo es ruido. El boton View ahora es un icono -> titulo.
         MenuView = new PopupMenu(); MenuView->title = T("View");
+        if (W3dArSupported()) MenuItemQrAR = MenuView->Add(T("Augmented Reality"), 424, IconType::camera);
         MenuView->Add(T("Cameras"),   0, -1, MenuCameras);   // abre submenu (antes de Viewpoint)
         MenuView->Add(T("Viewpoint"), 0, -1, MenuViewpoint); // abre submenu
         MenuView->Add(T("Frame Selected"), 420)->shortcut = "@3d.focus"; // enfocar la seleccion (FocusObject)
@@ -594,6 +597,7 @@ Viewport3D::Viewport3D(Vector3 pos){
 }
 
 Viewport3D::~Viewport3D() {
+    if (W3dArActive(this)) W3dArStop();
     // si este viewport era el dueno del lienzo del juego (modo juego con UI
     // dinamica), soltarlo: un override colgado apuntaria a un viewport muerto
     UI2D_OverrideWindowRemove(this);
@@ -818,6 +822,7 @@ void Viewport3D::LocalViewToggle(){
 }
 
 void Viewport3D::Zoom(float delta){
+    if (W3dArActive(this)) return;
     // vista de camara: el zoom es de INSPECCION (escala la vista + el marco), NO mueve la camara.
     if (ViewFromCameraActive){
         if (g_pureGame) return;   // (sin la UI se ve el juego tal cual: nada de inspeccion)
@@ -848,6 +853,7 @@ void Viewport3D::Zoom(float delta){
 // escena si se esta mirando "por" ella, o la orbita propia del viewport. UNA sola fuente: la
 // usan el bind al core y la matriz de vista de GL, que no pueden salirse una de la otra.
 CameraBase Viewport3D::ViewCam() const {
+    if (!onlyScene) if (const CameraBase* ar = W3dArCamera(this)) return *ar;
     if (ViewFromCameraActive && CameraActive) return CameraActive->WorldView();
     CameraBase cam;
     cam.pos = viewPos;
@@ -877,7 +883,7 @@ void Viewport3D::UpdateViewOrbit() {
     // lampara y su color. En material/solid preview usa la CAMARA (headlight) en blanco -> el material preview NO
     // depende de las luces de escena (no se tienen que ver las luces de escena en material preview).
     Vector3 lightPos = v.cam.pos, lightCol(1, 1, 1);   // headlight neutro
-    if (view == RenderType::Rendered && !Lights.empty() && Lights[0]) {
+    if (view == RenderType::Rendered && (onlyScene || !W3dArActive(this)) && !Lights.empty() && Lights[0]) {
         Matrix4 LW; Lights[0]->GetWorldMatrix(LW);
         lightPos = Vector3(LW.m[12], LW.m[13], LW.m[14]);
         lightCol = Vector3(Lights[0]->diffuse[0], Lights[0]->diffuse[1], Lights[0]->diffuse[2]);
@@ -889,6 +895,7 @@ void Viewport3D::UpdateViewOrbit() {
 }
 
 void Viewport3D::RotateOrbit() {
+    if (W3dArActive(this)) return;
     // VISTA DE CAMARA: con el CANDADO cerrado se orbita la CAMARA (alrededor de un punto adelante suyo); abierto, orbitar
     // te SACA de la vista de camara y sigue como la orbita de siempre desde donde estaba la camara. Sin la UI (juego
     // puro) nada; con "Lock Orbit" el arrastre panea la inspeccion, como antes
@@ -948,6 +955,7 @@ void Viewport3D::OrbitArrow(int ndx, int ndy){
 }
 
 void Viewport3D::Pan(){
+    if (W3dArActive(this)) return;
     // vista de camara: el paneo es de INSPECCION (mueve la VISTA + el marco), NO mueve la camara.
     if (ViewFromCameraActive){
         if (g_pureGame) return;   // (sin la UI se ve el juego tal cual: nada de inspeccion)
@@ -1005,6 +1013,7 @@ bool Viewport3D::event_finger_scroll(int px, int py, int dx, int dy){
 }
 
 void Viewport3D::RollOrbit(float angleDeg) {
+    if (W3dArActive(this)) return;
     // Eje Z local (0, 0, 1) o (0, 0, -1).
     // Usamos -1 para que sea consistente con la dirección de la vista (Forward).
     Quaternion qRoll = Quaternion::FromAxisAngle(Vector3(0, 0, -1), angleDeg);
@@ -1123,6 +1132,14 @@ Viewport3D::Lens Viewport3D::CurrentLens() const {
     L.right = cam.rot * Vector3(1, 0, 0);
     L.arr   = cam.rot * Vector3(0, 1, 0);
     L.fwd   = cam.rot * Vector3(0, 0, -1);      // hacia la escena
+    if (!onlyScene && W3dArCamera(this)) {
+        float ra, nx, ny;
+        W3dArFrame(this, ra, nx, ny);
+        const float h = tanf(cam.fov * 3.14159265f / 360.0f);
+        L.ortho = false; L.zoom = 1.0f; L.panX = L.panY = 0.0f;
+        L.sx = h * ra / nx; L.sy = h / ny;
+        return L;
+    }
     const bool camFrame = (ViewFromCameraActive && CameraActive);
     const float va = (height > 0) ? (float)width / (float)height : 1.0f;
     float fov = fovDeg, ra = va, nx = 1.0f, ny = 1.0f;
@@ -1143,6 +1160,7 @@ Viewport3D::Lens Viewport3D::CurrentLens() const {
 }
 
 bool Viewport3D::ProjectPoint(const Vector3& p, float& sx, float& sy, float* outW){
+    if (!onlyScene && W3dArActive(this) && !W3dArCamera(this)) return false;
     const Lens L = CurrentLens();
     Vector3 rel = p - L.pos;
     float ez = rel.Dot(L.fwd);                // distancia hacia adelante
@@ -1351,7 +1369,8 @@ void Viewport3D::SetViewpoint(Viewpoint value) {
 
 // Ejemplo de implementación de un método
 void Viewport3D::ReloadLights() {
-    ::view = view;
+    const RenderType mode = !onlyScene && W3dArActive(this) ? RenderType(RenderType::MaterialPreview) : view;
+    ::view = mode;
     // "Show Overlays" MANDA, tambien con el juego corriendo. Aca habia un gate duro
     // (`&& !W3dGameRunning()`) que apagaba los overlays al dar Play pasara lo que
     // pasara: el checkbox quedaba mentiroso (marcado y sin efecto) y no habia manera
@@ -1360,7 +1379,7 @@ void Viewport3D::ReloadLights() {
     // GamePrepareViewports(true), que apaga showOverlays AL INICIAR la partida: el
     // default sigue siendo limpio y ahora el usuario puede volver a prenderlos.
     ::showOverlayGlobal = showOverlays;
-    ::ViewFromCameraActiveGlobal = ViewFromCameraActive;
+    ::ViewFromCameraActiveGlobal = ViewFromCameraActive && (onlyScene || !W3dArActive(this));
     // OJO: el ACTIVO lo decide el hover del mouse, no el render (con dos
     // viewports 3D, el ultimo dibujado robaba la orbita y el G/R/S)
     if (!Viewport3DActive) Viewport3DActive = this;
@@ -1375,7 +1394,7 @@ void Viewport3D::ReloadLights() {
 #endif
     // LAS LUCES DEL PASE (apagar las 8 de GL + la luz frontal de los modos de preview)
     // viven en EscenaRender, compartidas con el runtime del juego compilado.
-    W3dScene3DLights((int)(RenderType::Enum)view);
+    W3dScene3DLights((int)(RenderType::Enum)mode);
 }
 
 // Cicla los modos de vista: MaterialPreview -> Solid -> NormalView -> Wireframe -> ZBuffer -> Alpha -> Rendered -> (vuelve)
@@ -2732,13 +2751,17 @@ void Viewport3D::LoadProjectionView() {
     vst.frameNY       = camNY;
     vst.imageHeightPx = (float)height * ((camNY > 1e-4f) ? camNY : 1.0f) * ((camFrame && camViewZoom > 0.0f) ? camViewZoom : 1.0f);
     if (camFrame) { vst.zoom = camViewZoom; vst.panX = camViewPanX; vst.panY = camViewPanY; }
+    if (!onlyScene) W3dArProjection(this, vst);
     W3dScene3DProjection(vst);   // (deja el MatrixMode en ModelView con identidad)
 }
 
 void Viewport3D::Render() {
+    if (!onlyScene) W3dArUpdate(this);
+    const bool arView = !onlyScene && W3dArActive(this);
+    const RenderType drawMode = arView ? RenderType(RenderType::MaterialPreview) : view;
     g_editPointPx = 6.0f * (float)(GlobalScale > 0 ? GlobalScale : 1);   // los puntos del Edit Mode, con la escala de la UI
     // la PANTALLA DIVIDIDA (setVistas(2) de un juego): las dos mitades y el HUD, ver RenderSplit
-    if (!gSessionView && W3dViewsCount() > 1 && RenderSplit()) return;
+    if (!arView && !gSessionView && W3dViewsCount() > 1 && RenderSplit()) return;
     double _tVp0 = W3dNowMs(); // profiler: tiempo total de este viewport 3D
     ReloadLights();
 
@@ -2750,7 +2773,7 @@ void Viewport3D::Render() {
     // g_renderAspect) ENCUADRADO adentro (letterbox/pillarbox). Se ajusta el frustum para que el render ocupe un
     // sub-rectangulo centrado del viewport; afuera se oscurece. Asi sabes que se va a renderizar. Responsive.
     camFrameOn = false;
-    bool camFrame = (ViewFromCameraActive && CameraActive);
+    bool camFrame = !arView && (ViewFromCameraActive && CameraActive);
     float camNX = 1.0f, camNY = 1.0f; // medias-extensiones NDC del marco (1 = todo el viewport)
     // Con el juego corriendo, el aspecto declarado por la camara o su riel usa bandas negras y un marco sin margen.
     camFrameLetterbox = false;
@@ -2783,7 +2806,7 @@ void Viewport3D::Render() {
     const int glY = W3dScreenHeight - y - height; // arbol arriba-izq -> GL
     w3dEngine::Enable(w3dEngine::ScissorTest);
     w3dEngine::Scissor(x, glY, width, height);
-    if (!onlyScene) WP3DOcclusionPass(this);   // modos de pintura: mapa "que cara se ve en cada pixel" (lo pisa el Clear de abajo)
+    if (!onlyScene && (!arView || W3dArCamera(this))) WP3DOcclusionPass(this);   // mapa de oclusión de pintura
 
     // ZBuffer: fog de profundidad con rango FIJO en unidades de mundo (NO depende de la escena ni del
     // zoom). Es SOLO la distancia camera->object: en la camara = blanco, a fogFar o mas lejos = negro.
@@ -2815,20 +2838,20 @@ void Viewport3D::Render() {
     const bool analysisMode = (view == RenderType::ZBuffer || view == RenderType::Alpha || view == RenderType::NormalView ||
                                view == RenderType::Vectors);
     const bool projectClean = W3dHasConstructor() && W3dScene3DActive();   // (lua dibujar3D(false): no corre)
-    const bool cleanProject = projectClean && !analysisMode;
-    g_w3dClearColorFixed = projectClean && analysisMode;
+    const bool cleanProject = projectClean && !analysisMode && !arView;
+    g_w3dClearColorFixed = projectClean && (analysisMode || arView);
     // el "Clear color" del proyecto en AUTO: en la vista Render (y jugando) el fondo del render; en las otras, el fondo de
     // este visor (con el que lo limpiaria un proyecto sin constructor). Se suelta despues del pase de la escena
     if (cleanProject && view != RenderType::Rendered && !g_pureGame)
         W3dBackgroundAutoSet(bgSolid[3] >= 0.0f ? bgSolid : ColorList[static_cast<int>(ColorID::background)]);
     else W3dBackgroundAutoSet(NULL);
     // (una mitad de la pantalla dividida recorta siempre: el "Clear" del proyecto no borra la otra)
-    const bool cropScene = projectClean && (!g_pureGame || gSessionView);
+    const bool cropScene = arView || (projectClean && (!g_pureGame || gSessionView));
     const bool floorAfter = cleanProject;
     if (cleanProject) {
         // (nada: ni color ni profundidad)
     } else {
-        if (view == RenderType::ZBuffer || view == RenderType::Alpha) {
+        if (arView || view == RenderType::ZBuffer || view == RenderType::Alpha) {
             w3dEngine::ClearColor(0.0f, 0.0f, 0.0f, 1.0f); // ZBuffer y Alpha: fondo NEGRO
         } else if (view == RenderType::NormalView) {
             // Normal: fondo = AZUL de normal-map. Una normal que mira de frente a la camara es
@@ -2855,6 +2878,19 @@ void Viewport3D::Render() {
 
     if (!cropScene) w3dEngine::Disable(w3dEngine::ScissorTest);
     w3dEngine::Viewport(x, glY, width, height);
+    if (arView) {
+        State2D();
+        W3dArDrawVideo(this);
+        if (!W3dArCamera(this)) {
+            w3dEngine::Disable(w3dEngine::ScissorTest);
+            g_w3dClearColorFixed = false;
+            RenderUI();
+            W3dArDrawStatus(this);
+            return;
+        }
+        LoadProjectionView();
+        w3dEngine::Scissor(x, glY, width, height);
+    }
 
     w3dEngine::Disable(w3dEngine::Texture2D);
     w3dEngine::Disable(w3dEngine::Blend);
@@ -2876,7 +2912,7 @@ void Viewport3D::Render() {
     // ponerla despues de cargar la matriz de vista deja la escena oscura.
     // La derivacion vive en EscenaRender, compartida con el runtime del juego: si el
     // juego eligiera otra, el .deb se veria distinto del Play.
-    W3dScene3DMode((int)(RenderType::Enum)view);
+    W3dScene3DMode((int)(RenderType::Enum)drawMode);
 
     UpdateViewOrbit();
 
@@ -2910,7 +2946,7 @@ void Viewport3D::Render() {
         // `if (showOverlays)`). Antes el piso quedaba fuera del corte de modo juego y
         // jugando se veia la grilla pero no los contornos: "Mostrar Superposiciones"
         // significaba dos cosas distintas segun la rama.
-        if (!floorAfter && (showFloor || showXaxis || showYaxis)) RenderFloor();
+        if (!arView && !floorAfter && (showFloor || showXaxis || showYaxis)) RenderFloor();
         w3dEngine::DepthMask(true);
     }
 
@@ -2957,7 +2993,7 @@ void Viewport3D::Render() {
 
     // ZBuffer: RE-seteamos el fog de profundidad JUSTO antes de dibujar las mallas (RenderFloor lo pisa
     // con su propio fog). Asi las mallas se sombrean por profundidad: cerca claro -> lejos oscuro.
-    if (view == RenderType::ZBuffer) {
+    if (drawMode == RenderType::ZBuffer) {
         w3dEngine::Enable(w3dEngine::Fog);
         w3dEngine::FogMode(0);
         w3dEngine::FogStart(fogNear); // mismo rango FIJO que arriba
@@ -2992,10 +3028,10 @@ void Viewport3D::Render() {
       //     los overlays del editor (huesos, motion trail, passepartout, UI). La modelview
       //     quedo en la matriz de VISTA -> se dibujan en coords de MUNDO.
       // (El resync del cache de estado y el sello de lote tambien pasaron para alla.)
-      if (view == RenderType::Vectors) VectorView();   // (en vez de la escena: el color de su movimiento)
+      if (drawMode == RenderType::Vectors) VectorView();   // (en vez de la escena: el color de su movimiento)
       else {
           // (los objetos Postproceso actuan durante el recorrido: ver PostInTree)
-          const bool withPost = (view == RenderType::Rendered) && camFrameOn;
+          const bool withPost = (drawMode == RenderType::Rendered) && camFrameOn;
           if (withPost) { gVpPost = this; gVpPostGlY = glY; g_postInTree = PostInTree; gDeferedPost.clear(); }
           // la UI del juego se ve mirando por la camara o jugando (ver RenderUI): ahi puede ir en su lugar del arbol
           gHudInTree = false;
@@ -3036,10 +3072,11 @@ void Viewport3D::Render() {
         w3dEngine::DepthMask(true);
     }
     if (cropScene) w3dEngine::Disable(w3dEngine::ScissorTest);
+    if (arView) g_w3dClearColorFixed = false;
 
     // TRAZADO DE RAYOS (vista Rendered con "Ray Tracing" tildado): avanza unos tiles y pega la imagen trazada
     // sobre la escena GL (una textura del tamano del viewport). Los overlays del editor siguen encima con GL.
-    if (view == RenderType::Rendered && g_rt.on) {
+    if (drawMode == RenderType::Rendered && g_rt.on) {
         RTViewportStep(this);
         RunDeferredPost(this, glY);
     }
@@ -3047,7 +3084,7 @@ void Viewport3D::Render() {
     // la imagen trazada tapa lo que el pase de escena dibujo como overlay (la piramide de las CAMARAS, la linea de las
     // LUCES): se dibujan otra vez encima, contra el z de la escena. (Sin el trazado, el postprocesado los deja como
     // estaban en la imagen: redibujarlos encima duplicaba los semitransparentes)
-    if (view == RenderType::Rendered && g_rt.on && ovl) RTGizmosOnTop(SceneCollection);
+    if (drawMode == RenderType::Rendered && g_rt.on && ovl) RTGizmosOnTop(SceneCollection);
     // el VELO de "solo lo seleccionado" de la pintura: contra el z de la escena (antes de lo que lo pisa)
     if (!onlyScene) WP3DVeil3D(this);
 
@@ -3851,6 +3888,8 @@ bool Viewport3D::RenderStripes(int outW, int outH, RenderType::Enum pass, W3dStr
     unsigned char* tile = new unsigned char[(size_t)tileW * tileH * 4];
     unsigned char* big = (S > 1) ? new unsigned char[(size_t)tileW * S * tileH * S * 4] : NULL;   // (el tile sin promediar)
     bool ok = true;
+    const bool onlyScenePrev = onlyScene;
+    onlyScene = true;  // La cámara del QR pertenece al visor interactivo.
 
     // extension del frustum de la imagen COMPLETA (aspect = outW/outH, NO el del viewport)
     float top, bottom, left, right;
@@ -3962,7 +4001,7 @@ bool Viewport3D::RenderStripes(int outW, int outH, RenderType::Enum pass, W3dStr
             // y las SOMBRAS EN TIEMPO REAL. Sin esto el render a archivo (PNG, JPG, el MP4 del telefono) salia sin ellas.
             // (Los pases de analisis -profundidad, normales, alfa- no: son datos)
             const bool imageFinal = (pass == RenderType::Rendered);
-            if (imageFinal) { LightProbeNewPass(); W3dShadowsPass(); W3dScene3DBackgroundFile(); }
+            if (imageFinal) { LightProbeNewPass(); W3dShadowsPass(true); W3dScene3DBackgroundFile(); }
             W3dLightsPrePass(SceneCollection);   // las luces ANTES de la geometria (el fogonazo ilumina todo)
             SceneCollection->Render();
             W3dLightsPrePassEnd();
@@ -4018,6 +4057,7 @@ bool Viewport3D::RenderStripes(int outW, int outH, RenderType::Enum pass, W3dStr
     w3dRenderAlpha = false; w3dRenderNoLight = false; w3dRenderNormalColor = false;
     g_w3dClearColorFixed = clearFixedPrev;
     w3dEngine::w3dRenderFinal = finalPrev;
+    onlyScene = onlyScenePrev;
     ReloadLights();
 
     delete[] stripe;
@@ -6101,6 +6141,7 @@ static void GamePrepareViewportsRec(ViewportBase* v, bool turnOffOverlays) {
 // turnOffOverlays: true SOLO al INICIAR el juego (si el usuario los prende en
 // pausa, reanudar no se los vuelve a apagar)
 void GamePrepareViewports(bool turnOffOverlays) {
+    if (turnOffOverlays) W3dArStop();
     GamePrepareViewportsRec(rootViewport, turnOffOverlays);
     g_redraw = true;
 }

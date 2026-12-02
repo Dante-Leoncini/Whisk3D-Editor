@@ -32,19 +32,35 @@ No entiende matrices, arreglos, `while` ni `#define`: si los usás, el error lo 
 
 ## Usar un shader en un material
 
-1. Elegí el objeto y abrí la pestaña **Material** de Propiedades.
-2. Abajo de todo, tildá **Avanzado: shader personalizado**. Si el material todavía no tiene archivo, se crea uno nuevo (`shader.glsl`) con una plantilla, se usa en el acto y se abre en el IDE.
-3. En **Shader** elegís el archivo:
-   - los `.glsl` que ya están en el proyecto;
-   - **Shader nuevo**: otro archivo con la plantilla;
-   - **Cargar del disco...**: un `.glsl` de tu computadora. Queda afuera, como las texturas y los scripts que se cargan de un archivo (para meterlo adentro del .w3d: la Biblioteca).
-4. El botoncito a la derecha de **Shader** abre el archivo en el **IDE** (hace falta un IDE en el layout).
-5. Escribís, y **Ctrl+S** guarda y compila. También podés tocar **Compilar** en el material o en la barra del IDE (aparece al lado del nombre del archivo cuando es un `.glsl`).
-6. Debajo de **Compilar** queda el resultado: **Compilado**, o el error en rojo con su renglón.
+El selector **Shader** está arriba en **Propiedades → Material**. Podés combinar estos modos en una misma escena, incluso en distintas partes de la misma malla.
 
-No hace falta guardar el proyecto para empezar. Si todavía no lo guardaste, el shader se escribe en una carpeta de trabajo del editor; al guardar el proyecto entra adentro del `.w3d`, en la carpeta `shaders/`, y el material y el IDE pasan a usar esa copia. Desde ahí viaja con el proyecto (en el celular, en el juego compilado, en otra computadora). Sacás el tilde y el material vuelve a dibujarse como siempre; el archivo queda elegido.
+- **Rápido** es el modo inicial de los materiales creados en el editor. Usa iluminación difusa por vértice, color, textura base y emisión de color. Conserva las capas de textura y el recorte alfa. Las superficies con brillos, mapas de normales o reflejos necesitan **Especial (PBR)**.
+- **Especial (PBR)** habilita los controles de metal, rugosidad, normales, reflejos y transmisión. Los materiales de proyectos anteriores conservan el modo con el que se guardaron.
+- **Shader personalizado** muestra **Archivo de shader**. Elegí uno del proyecto, **Shader nuevo** para crear una plantilla o **Cargar del disco…** para importar un archivo `.glsl`.
 
-Si un shader no compila, el objeto se dibuja con su material normal hasta que lo arregles. El editor no se cae.
+**Shader nuevo** abre el archivo en el IDE. El botón junto a **Archivo de shader** vuelve a abrirlo. Guardá con **Ctrl+S** para compilar y actualizar los materiales que lo usan. También podés usar **Compilar** y ver el resultado debajo del botón.
+
+Podés empezar sin guardar el proyecto. Al guardar el `.w3d`, se incluye el shader y sus texturas. Al cambiar de modo se conservan el archivo y los valores del material. Si la compilación falla, Whisk3D dibuja el material con la iluminación integrada y muestra el error.
+
+### Entradas públicas
+
+Declaralas al principio del archivo con `@input`. El mismo shader puede tener valores distintos en cada material. Para un valor fijo que solo se edita en el IDE, usá una constante de GLSL.
+
+```glsl
+@input float fuerza 0.8
+@input color tinte 1.0 0.75 0.5 1.0
+@input texture detalle
+
+@fragment
+const float ESCALA_UV = 2.0;
+
+vec4 Fragment() {
+    vec4 base = texture2D(detalle, w3d_uv * ESCALA_UV) * tinte;
+    return vec4(base.rgb * fuerza, base.a);
+}
+```
+
+Se pueden declarar hasta ocho entradas `float` o `color` y cuatro texturas. Un color se lee como `vec4` en orden RGBA. Una textura se lee como `sampler2D` en `Fragment()` y usa blanco si el material todavía no tiene una asignada. Los números y colores están disponibles en las dos etapas en OpenGL ES 2.0 y Vulkan. Para el `@vertex` interpretado por CPU, usá las entradas integradas y las constantes de GLSL.
 
 ### Desde la Biblioteca: arrastrar un shader a una malla
 
