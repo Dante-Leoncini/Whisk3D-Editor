@@ -1,0 +1,74 @@
+window 1200 800
+layoutdefault
+selobj Cubo
+objname Decimado
+decimateui add
+menuitem Decimate
+menupick Decimate
+expect faces 6
+gentris 12
+decimateui mode
+menuitem Collapse
+menuitem Un-Subdivide
+menuitem Planar
+menupick Collapse
+decimateui ratio 0.5
+decimateui triangulate
+gentris 6
+expect faces 6
+savew3d /tmp/whisk3d-prueba-decimate.w3d
+openw3d /tmp/whisk3d-prueba-decimate.w3d
+selobj Decimado
+decimateui faces 6
+gentris 6
+decimateui apply
+expect tris3d 6
+decimateui stack 0
+undo
+decimateui stack 1
+expect quads 6
+gentris 6
+redo
+expect tris3d 6
+
+# Planar disuelve las diagonales, con las aristas de 90 grados intactas.
+add cube
+objname PlanarCubo
+mode edit
+selmode face
+select all
+triangulate
+expect tris3d 12
+mode object
+decimateui add
+menupick Decimate
+decimateui mode
+menupick Planar
+decimateui faces 6
+decimateui apply
+expect quads 6
+
+# Dos iteraciones de Desubdividir revierten un nivel Simple.
+add cube
+objname Rejilla
+modadd subsurf
+modsubsurf 1 simple
+gentris 48
+decimateui add
+menupick Decimate
+decimateui mode
+menupick Un-Subdivide
+decimateui faces 24
+decimateui iterations 2
+decimateui faces 6
+gentris 12
+modadd array
+gentris 24
+decimateui select 1
+decimateui apply
+decimateui stack 1
+expect quads 6
+gentris 24
+undo
+decimateui stack 3
+gentris 24

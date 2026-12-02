@@ -1,0 +1,50 @@
+# X > Disolver vértices simplifica caras sin borrarlas y se puede deshacer.
+window 1000 720
+scale 1
+layoutdefault
+add plane
+mode edit
+selmode vertex
+selverts 0
+expect faces 1
+expect quads 1
+expect tris 2
+keyreal 3d X
+menuitem Dissolve Vertices
+menupick Dissolve Vertices
+expect verts 3
+expect edges 3
+expect faces 1
+expect tris3d 1
+expect tris 1
+keyreal 3d Ctrl+Z
+expect verts 4
+expect quads 1
+expect tris 2
+keyreal 3d Ctrl+Y
+expect tris3d 1
+
+# Quitar otra esquina ahora dejaría menos de tres vértices.
+selverts 0
+keyreal 3d X
+menupick Dissolve Vertices
+expect verts 3
+expect tris3d 1
+
+# Tres caras incidentes se unen en un solo contorno.
+mode object
+add cube
+mode edit
+selmode vertex
+selverts 0
+keyreal 3d X
+menupick Dissolve Vertices
+expect verts 7
+expect faces 4
+expect edges 9
+expect ngons 1
+expect tris 10
+keyreal 3d Ctrl+Z
+expect verts 8
+expect quads 6
+expect tris 12

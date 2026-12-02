@@ -1,0 +1,57 @@
+window 1000 720
+scale 1
+layoutdefault
+objname PickOccluder
+objpos -40 30 20
+add cube
+objname PickOther
+objpos 40 30 20
+bezadd bezier
+objname PickTube
+objpos 0 1 0
+bezshape 0.25 4 0 1
+bezinfo
+bezadd bezier
+objname PickWire
+objpos 0 -1 0
+bezinfo
+vporbit 0 0 0 5 20 0
+selobj PickOther
+tick
+
+# Superficie visible lejos del origen y de la línea central.
+mouse down 478 151
+mouse up 478 151
+checkactive PickTube
+
+# Con las superposiciones apagadas el tubo sigue siendo geometría.
+selobj PickOther
+view3d overlays 0
+tick
+mouse down 478 151
+mouse up 478 151
+checkactive PickTube
+selobj PickOther
+mouse down 445 469
+mouse up 445 469
+checkactive PickOther
+
+# Una malla delante se lleva el clic.
+selobj PickOccluder
+objpos 0 1 0
+selobj PickOther
+tick
+mouse down 478 151
+mouse up 478 151
+checkactive PickOccluder
+selobj PickOccluder
+objpos -40 30 20
+selobj PickOther
+
+# La línea vuelve a seleccionarse con un toque cercano.
+view3d overlays 1
+tick
+finger down 445 474
+finger up 445 474
+checkactive PickWire
+

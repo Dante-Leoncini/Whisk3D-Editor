@@ -163,8 +163,8 @@ Nomi dei tasti: lettere e numeri così come sono, `Enter`, `Esc`, `Tab`, `Space`
 | Inquadra selezionati | <kbd>Num.</kbd> | <kbd>0</kbd> | `tl.focus` |
 | Frame precedente | <kbd>Left</kbd> | — | `tl.prevFrame` |
 | Frame successivo | <kbd>Right</kbd> | — | `tl.nextFrame` |
-| Keyframe precedente | <kbd>Down</kbd> | — | `tl.prevKey` |
-| Keyframe successivo | <kbd>Up</kbd> | — | `tl.nextKey` |
+| Keyframe precedente | <kbd>Up</kbd> | — | `tl.prevKey` |
+| Keyframe successivo | <kbd>Down</kbd> | — | `tl.nextKey` |
 | Vai all'inizio | <kbd>Home</kbd> | — | `tl.start` |
 | Vai alla fine | <kbd>End</kbd> | — | `tl.end` |
 

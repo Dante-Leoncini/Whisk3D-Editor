@@ -1,0 +1,80 @@
+window 1000 720
+layoutdefault
+add plane
+selobj Plano
+objname PlanoUV
+vpkind 5 3
+vpmenutype 4
+menupick Maximize
+uvopt mode edit
+uvopt syncSelection 0
+uvopt showGizmo 0
+selmode face
+select all
+uvreset
+uvcheck area 1 0.001
+uvopt bar edge
+uvopt click 0.5 0.006
+key g
+key g
+text 0.5
+key Return
+uvcheck area 0.5 0.001
+undo
+uvcheck area 1 0.001
+redo
+uvcheck area 0.5 0.001
+savew3d /tmp/whisk3d-uv-edit-check.w3d
+openw3d /tmp/whisk3d-uv-edit-check.w3d
+selobj PlanoUV
+uvopt mode edit
+selmode face
+select all
+uvcheck area 0.5 0.001
+uvopt bar uv
+menuitem Slide Vertices
+key Escape
+uvopt click 0.5 0.5 right
+menuitem Slide Vertices
+key Escape
+
+# La edición con G también debe actualizar la capa que guarda el proyecto.
+uvopt bar face
+uvopt click 0.5 0.75
+key g
+key x
+text 0.25
+key Return
+fail uvcheck inrange
+savew3d /tmp/whisk3d-uv-edit-check.w3d
+openw3d /tmp/whisk3d-uv-edit-check.w3d
+selobj PlanoUV
+uvopt mode edit
+select all
+fail uvcheck inrange
+
+# Seleccionar una cara, cancelar con clic derecho y confirmar desde el menú contextual.
+mode object
+add plane
+selobj Plano
+uvopt mode edit
+uvopt syncSelection 0
+uvopt showGizmo 0
+selmode face
+select all
+uvreset
+loopcut 0 1 0
+select all
+uvcheck area 1 0.001
+uvopt bar face
+uvopt click 0.25 0.5
+key g
+key g
+text 0.5
+uvopt click 0.25 0.5 right
+uvcheck area 1 0.001
+uvopt click 0.25 0.5 right
+menupick Slide Vertices
+text 0.5
+uvopt click 0.25 0.5
+uvcheck area 0.75 0.001 islands 1

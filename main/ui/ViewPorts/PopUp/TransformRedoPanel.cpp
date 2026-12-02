@@ -105,7 +105,7 @@ void TransformRedoCapture(Viewport3D* vp) {
         ValuesFromWorld(gOp.world, OrientPanel(gOp.orient), gTRv);
     } else if (state == rotation) {
         gTRang = gAngleTransform;
-        gOp.free = (axisSelect == OrbitalAxis);   // el giro libre no es un angulo sobre un eje: no se re-edita
+        gOp.free = (axisSelect == OrbitalAxis || (axisSelect == ViewAxis && TransformingViewedCamera()));
     } else {
         gTRv[0] = gTRv[1] = gTRv[2] = 1.0f;
         if (edit) {

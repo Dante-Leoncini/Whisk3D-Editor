@@ -4,7 +4,7 @@
 # Solo reescribe el archivo si el contenido CAMBIO, asi no fuerza un recompile por build:
 # a lo sumo uno por dia, cuando cambia la fecha.
 string(TIMESTAMP _w3d_date "%y.%m.%d")
-set(_w3d_nuevo "#define W3D_VERSION \"${_w3d_date}\"\n")
+set(_w3d_nuevo "#define W3D_VERSION \"${_w3d_date}${SUFFIX}\"\n")
 
 set(_w3d_viejo "")
 if(EXISTS "${OUT}")

@@ -1,0 +1,68 @@
+# El humo ya emitido queda en el mundo mientras se transforma la taza.
+window 1400 900
+scale 2
+layoutdefault
+add cube
+objname Taza
+add particles
+objname Vapor
+parent Vapor Taza
+objpos 0 0 0
+propstab 2
+tick
+propclick Rate
+text 30
+key Return
+propclick Lifetime
+text 4
+key Return
+propclick Velocity
+text 1
+key Return
+propclick Spread
+text 0
+key Return
+propclick Emission start
+text -1
+key Return
+frame 1
+partinfo Vapor 30 30
+partpos Vapor 0 0 1 0
+partpos Vapor 29 0 0.033333 0
+
+# Mover directamente el emisor con el cabezal detenido conserva la nube.
+keyreal 3d G
+keyreal 3d X
+textreal 3d 2
+keyreal 3d Enter
+tick
+partinfo Vapor 30 30
+partpos Vapor 0 0 1 0
+partpos Vapor 29 0 0.033333 0
+
+# Mover y girar el padre tampoco arrastra a las partículas ya nacidas.
+selobj Taza
+objpos 6 0 0
+objrot 90 0 0 1
+tick
+partpos Vapor 0 0 1 0
+partpos Vapor 29 0 0.033333 0
+
+# Al avanzar, el humo anterior sigue subiendo y el nuevo sale por el eje del emisor.
+frame 2
+partinfo Vapor 31 31
+partpos Vapor 0 0 1.033333 0
+partpos Vapor 29 0 0.066667 0
+partpos Vapor 30 5.966667 2 0
+
+# Crear otro objeto no rebobina la nube.
+add cube
+tick
+partpos Vapor 0 0 1.033333 0
+partpos Vapor 30 5.966667 2 0
+
+# Consultar el fotograma anterior para dibujar vectores no rebobina la simulación.
+vpview vectors
+tick
+partpos Vapor 0 0 1.033333 0
+partpos Vapor 30 5.966667 2 0

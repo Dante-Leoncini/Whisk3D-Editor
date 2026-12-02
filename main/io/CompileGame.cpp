@@ -1822,6 +1822,7 @@ static const char* kSources3D[] = {
     "${CORE}/edit/MeshEdit.cpp",          // genera la malla de render (modificadores, bordes, PVS)
     "${CORE}/edit/BooleanMod.cpp",        // BooleanPoly: el modificador booleano de Mesh_ApplyStack
     "${CORE}/edit/ScatterMod.cpp",        // W3dScatterRun: el modificador Scatter (copias de otros objetos sobre la malla)
+    "${CORE}/edit/Decimate.cpp",
     "${CORE}/objects/EditMesh.cpp",
     "${CORE}/objects/Primitives.cpp",
     "${CORE}/objects/Camera.cpp",         // camara + riel (el encuadre del juego sale de aca)

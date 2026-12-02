@@ -14,6 +14,7 @@
 #    6) de un .w3d EXTERNO (una libreria): las piedras viven en otro archivo
 #    7) se GUARDA y vuelve igual (las mismas copias)
 #    8) Apply: en instancias, un objeto por copia en una coleccion (Ctrl+Z las saca); en unida, una malla con quads
+#    9) Una colección que contiene al emisor se rechaza y los archivos que ya la usan abren sin dispersar.
 # ==========================================================================
 selobj Cubo
 delete
@@ -90,3 +91,43 @@ scatterinfo 10 2 2
 modscatter source object target Piedra mode merged
 scatterapply
 meshpolys 0 61 0
+
+# ---- 9) Colección circular, directa o a través de una subcolección ----
+newcollection Interior
+newcollection Circular Interior
+add plane
+objname EmisorCircular
+parent EmisorCircular Interior
+modadd scatter
+modscatter source collection target Piedras mode instances count 4
+scatterinfo 4 2 2
+propstab 4
+propclick Collection
+menupick Interior
+scatterinfo 4 2 2
+propclick Collection
+menupick Circular
+scatterinfo 4 2 2
+
+# Al cambiar la jerarquía, las instancias se invalidan y se recuperan con Undo.
+parent Interior Piedras
+tick
+scatterinfo 0 0 2
+undo
+tick
+scatterinfo 4 2 2
+redo
+tick
+scatterinfo 0 0 2
+
+# Al abrir una referencia circular preexistente, el emisor se conserva incluso oculto por el modificador.
+modscatter mode merged showEmitter 0
+scatterinfo 0 0 2
+savew3d /tmp/w3d_scatter_circular.w3d
+openw3d /tmp/w3d_scatter_circular.w3d
+selobj EmisorCircular
+scatterinfo 0 0 2
+propstab 4
+propclick The source collection contains the emitter
+propclick Apply Modifier
+scatterinfo 0 0 2

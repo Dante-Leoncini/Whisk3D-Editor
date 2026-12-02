@@ -13,6 +13,10 @@
 | Caída | Cómo se suaviza el borde del pincel; se puede dibujar una curva propia. | Botón de caída |
 | Vista (táctil) | Prendido: el dedo navega. Apagado: el dedo pinta. | Botón con forma de monitor |
 
+## Lo oculto en Modo Edición
+
+Lo que se ocultó en Modo Edición (<kbd>H</kbd>) sigue oculto al pintar: no se ve ni se pinta, así se trabaja cómodo sobre lo demás. El **ojo** de la barra de abajo (cerrado, de fábrica) lo muestra: abierto, lo oculto se ve y se puede pintar.
+
 ## Pintura de pesos
 
 Pinta cuánto influye un hueso en cada vértice (azul = nada, rojo = todo). Es lo que hace que la malla se deforme bien con el esqueleto.

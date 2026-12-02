@@ -1,0 +1,42 @@
+window 1000 720
+layoutdefault
+add cube
+keyobj 1 0
+keyobj 20 2
+tl curves
+
+# La barra del Timeline recibe el clic de confirmación durante el movimiento.
+tl selframe 1
+mouse move 450 694
+key g
+tl value 3
+mouse down 16 642
+mouse up 16 642
+tlframes 4 20
+undo
+tlframes 1 20
+redo
+tlframes 4 20
+
+# Un clic izquierdo en Propiedades confirma el movimiento de la curva.
+tl selframe 4
+mouse move 450 694
+key g
+tl value 3
+mouse down 940 394
+mouse up 940 394
+tlframes 7 20
+undo
+tlframes 4 20
+redo
+tlframes 7 20
+
+# Un clic derecho en la Vista 3D restaura la curva.
+tl selframe 7
+mouse move 450 694
+key g
+tl value 3
+mouse down 420 225 right
+mouse up 420 225 right
+fail menuitem Set Origin
+tlframes 7 20

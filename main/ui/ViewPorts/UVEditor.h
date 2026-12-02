@@ -21,9 +21,10 @@ enum BarRoleUV {
                     // (desplegable, como el Mode del 3D; ver el enum UVModo* mas abajo). El modo OBJETO
                     // es el de arriba de todo: elige QUE se edita (la geometria o uno de los rigs 2D).
     BRUV_View,      // checkboxes (Sync Selection / Repeat Texture / Chrome UV) + Frame Selected / Frame All
-    BRUV_SelMode,   // Vertex/Edge/Face (solo icono)
+    BRUV_SelMode,   // VERTICE (solo icono). Con BRUV_SelEdge / BRUV_SelFace: los tres de un click, como el 3D
     BRUV_Pivot,     // Transform Pivot (solo icono, = el del 3D)
-    BRUV_Snap,      // boton "Cursor": las ops del CURSOR 2D (Cursor to Selection / Selection to Cursor /
+    BRUV_Snap,      // menu "UV" (pedido del duenio, 2026-11-29): Mover / Rotar / Escalar y el Iman (Snap: las ops del
+                    // CURSOR 2D). Antes era el boton "Cursor": (Cursor to Selection / Selection to Cursor /
                     // Cursor to Center). SE LLAMA "Cursor" y NO "Snap" a proposito: en el viewport 3D
                     // "Snap" es el IMAN (BR_Snap, g_snap) y estas ops viven en Mesh > Snap. Tener dos
                     // botones con el mismo nombre y distinto significado era la trampa de consistencia
@@ -38,7 +39,9 @@ enum BarRoleUV {
     BRUV_Select,    // menu Select (icono seleccion, CALCADO del BR_Select del 3D): All / None /
                     // Invert / Select Linked. Contextual: en edicion opera los UVs, en Huesos/Pose
                     // los huesos 2D. Oculto en pintura de pesos (ahi no hay seleccion que operar).
-    BRUV_UVMap      // dropdown: QUE mapa UV de la malla se ve y se edita (el activo, en verde) + "New UV Map"
+    BRUV_UVMap,     // dropdown: QUE mapa UV de la malla se ve y se edita (el activo, en verde) + "New UV Map"
+    BRUV_SelEdge,   // ARISTA (un click; ver BRUV_SelMode)
+    BRUV_SelFace    // CARA (un click)
 };
 
 // MODO del editor UV. Es un estado PROPIO del viewport, NO el InteractionMode global del 3D:
@@ -82,6 +85,14 @@ enum ToolbarRoleUV {
                          // (lista de presets + curva custom), el popup reutilizable
     TBR_ColorBrush,     // VERTEX PAINT: cuadradito con el color del pincel; abre el ColorPicker
                          // (sus pestanias dan color libre, y la de Paleta el color POR INDICE)
+    TBR_ShowHidden,     // EL OJO de la pintura (solo 3D): cerrado = lo oculto con H en Edit Mode sigue oculto (no se
+                         // ve ni se pinta); abierto = se ve (g_w3dPaintShowHidden)
+    TBR_UVMapSel = 40,  // EDITOR UV: el MAPA UV que se ve, se edita y se pinta (icono de malla). Va abajo, con cualquier
+                         // malla (antes estaba arriba y solo editando)
+    TBR_UVOnlySel,      // EDITOR UV, Edit Mode: el CUADRADO PUNTEADO. Prendido = solo se ven las caras seleccionadas en el
+                         // 3D; apagado (el de fabrica) = todo el mapa (uvOnlySel)
+    TBR_UVShowHidden,   // EDITOR UV, Edit Mode: EL OJO. Abierto (el de fabrica) = se ve tambien lo oculto con H; cerrado =
+                         // no (uvShowHidden). Como el de la pintura, al reves de fabrica
     // acciones de HUESO 2D (solo visibles en UVModeBones), pensadas para pantallas tactiles
     TBR_BoneExtrude = 30, // E: hueso nuevo desde el tail del activo
     TBR_BoneDup,          // Shift+D: duplicar los seleccionados (sueltos)
@@ -127,10 +138,17 @@ class UVEditor : public ViewportBase, public WithBorder, public Gizmo2DClient {
         bool  syncSelection;
         bool  repeatTexture; // true: textura repetida (tiling)
         bool  showChromeUV; // overlay LIVE de las UV del reflejo chrome equirect (demo/debug; off = 0 CPU extra)
+        // LO QUE SE VE (menu View; viajan con el layout del .w3d): el wireframe de la malla (las UV), los armatures 2D,
+        // el cursor 2D y el GIZMO 2D (toque = mover / rotar / escalar, para el dedo)
+        bool  showUV, showArm2D, showCursor2D, showGizmo;
+        // LO QUE SE VE EDITANDO (la barra de abajo, pedido del duenio, 2026-11-29): solo las caras seleccionadas en el 3D
+        // (el cuadrado punteado; apagado = todo el mapa) y lo oculto con H (el ojo; abierto = se ve). Ver FacesShown
+        bool  uvOnlySel, uvShowHidden;
         int   lastMx, lastMy;// para el delta del paneo
 
         // --- TRANSFORM 2D de la seleccion UV (G/R/S en PC; 1/2/3 en Symbian) ---
-        int   uvXform;              // 0=nada 1=mover 2=rotar 3=escalar
+        enum { UVSlide = 4 };
+        int   uvXform;              // 0=nada 1=mover 2=rotar 3=escalar 4=deslizar
         int   uvXAxis;              // BLOQUEO DE EJE (teclas X/Y durante el transform): 0=libre 1=X 2=Y.
                                     // Siempre en espacio de la VISTA (en el UV no hay local/global).
         float uvXPivotU, uvXPivotV; // pivot: MEDIANA de la seleccion (promedio de posiciones UV UNICAS)
@@ -145,6 +163,7 @@ class UVEditor : public ViewportBase, public WithBorder, public Gizmo2DClient {
         float uvXValU, uvXValV, uvXValAng, uvXValFac;
         std::vector<int>   uvXIdx;  // verts de render seleccionados (los que se mueven)
         std::vector<float> uvXOrig; // su uv ORIGINAL (2 por vert): base estable + para cancelar
+        std::vector<std::vector<std::pair<float, float> > > uvSlideDirs;
         std::vector<float> uvXPivots; // pivote POR VERT (2 por vert; solo con Pivot=Individual en modo
                                       // cara: cada cara rota/escala alrededor de SU centro). Vacio = global
         float uvCursorU, uvCursorV; // CURSOR 2D (en UV): pivot opcional (modo "3D Cursor") + snap
@@ -186,6 +205,11 @@ class UVEditor : public ViewportBase, public WithBorder, public Gizmo2DClient {
         // el UV editor esta OPERATIVO: el objeto activo es una malla y esta en Edit Mode (g_editMesh).
         // Es la condicion de visibilidad de los botones de barra propios (SelMode/Snap/Animation/Modo).
         bool InEditUV() const;
+        // EL MODO OBJETO DEL UV, de verdad o porque la malla no esta en Edit Mode (ahi cualquier modo del UV, menos la
+        // edicion de textura, es el Modo Objeto: la barra lo dice). Anda con la malla elegida en el Modo Objeto del 3D
+        // (pedido del duenio, 2026-11-29): el click elige el objeto del UV (la geometria o un esqueleto 2D) y el "+"
+        // crea esqueletos 2D
+        bool ObjectModeNow() const;
         // estado de la BARRA superior (visibilidad/iconos/textos por rol). Separado del Render
         // (que es GL) para poder testearlo headless (comando uvbar). Render la llama por frame.
         void SyncBar();
@@ -208,6 +232,7 @@ class UVEditor : public ViewportBase, public WithBorder, public Gizmo2DClient {
         // alrededor del pivote del menu Pivot (la mediana, o el cursor 2D) =====
         bool Gizmo2DPivot(float& lx, float& ly) W3D_OVERRIDE;
         bool Gizmo2DInZone(float lx, float ly) const W3D_OVERRIDE;
+        bool Gizmo2DVisible() const W3D_OVERRIDE { return showGizmo; }   // (su tilde del menu View, no el del 3D)
         bool Gizmo2DStart(int mode, int axis) W3D_OVERRIDE;
         void Gizmo2DApply(float dx, float dy, float ang, float f) W3D_OVERRIDE;
         void Gizmo2DConfirm() W3D_OVERRIDE;
@@ -232,16 +257,20 @@ class UVEditor : public ViewportBase, public WithBorder, public Gizmo2DClient {
         // outFilter (opcional) devuelve el FILTRO ya calculado (1 por cara de faces3d) para que
         // el Render no lo recalcule.
         void SyncFilter3D(Mesh* m, std::vector<char>* outFilter = NULL);
+        // LAS CARAS QUE ESTE EDITOR MUESTRA (y deja seleccionar, mover, encuadrar...): un solo lugar. sel3d = las
+        // seleccionadas en el 3D (UVFacesFilter3D)
+        void FacesShown(Mesh* m, const std::vector<char>& sel3d, std::vector<char>& vis) const;
         // modo de seleccion EFECTIVO: si syncSelection -> EditSelectMode (3D); si no -> uvSelMode (propio).
         int UVMode() const;
         // parametros del mapeo UV->screen (centro cx,cy y escala s), iguales que el Render.
         void ParamsUV(float& cx, float& cy, float& s) const;
         // transform 2D (COMPARTIDO; Symbian llama Iniciar desde 1/2/3 y Confirmar/Cancelar desde sus teclas).
-        void StartXform(Mesh* m, int mode);          // 1=mover 2=rotar 3=escalar (snapshot + pivot)
+        void StartXform(Mesh* m, int mode);
         void ApplyXform(Mesh* m, float curU, float curV); // deriva delta/angulo/factor del cursor y aplica
         // nucleo del apply (el lock de eje se aplica ADENTRO): lo comparten el mouse (ApplyXform)
         // y la entrada numerica exacta (XformNumValue), sin duplicar los loops.
         void ApplyXformValues(Mesh* m, float dU, float dV, float ang, float f);
+        void ApplySlide(Mesh* m, float dU, float dV, const float* fraction);
         void ConfirmXform();                          // fija el cambio
         void CancelXform(Mesh* m);                    // restaura los uv originales
 

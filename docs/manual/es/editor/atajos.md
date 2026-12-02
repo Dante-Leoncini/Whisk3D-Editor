@@ -146,6 +146,7 @@ Nombres de teclas: letras y números tal cual, `Enter`, `Esc`, `Tab`, `Space`, `
 | Separar | <kbd>P</kbd> | — | `3d.separate` |
 | Fusionar | <kbd>M</kbd> | — | `3d.merge` |
 | Triangular | <kbd>Ctrl+T</kbd> | — | `3d.triangulate` |
+| Triángulos a cuadriláteros | <kbd>Alt+J</kbd> | — | `3d.trianglesToQuads` |
 | Menú UV | <kbd>U</kbd> | — | `3d.menuUV` |
 | Insertar caras | <kbd>I</kbd> | — | `3d.inset` |
 | Biselar aristas | <kbd>Ctrl+B</kbd> | — | `3d.bevel` |
@@ -228,8 +229,8 @@ Nombres de teclas: letras y números tal cual, `Enter`, `Esc`, `Tab`, `Space`, `
 | Encuadrar Selección | <kbd>Num.</kbd> | <kbd>0</kbd> | `tl.focus` |
 | Fotograma anterior | <kbd>Left</kbd> | — | `tl.prevFrame` |
 | Fotograma siguiente | <kbd>Right</kbd> | — | `tl.nextFrame` |
-| Keyframe anterior | <kbd>Down</kbd> | — | `tl.prevKey` |
-| Keyframe siguiente | <kbd>Up</kbd> | — | `tl.nextKey` |
+| Keyframe anterior | <kbd>Up</kbd> | — | `tl.prevKey` |
+| Keyframe siguiente | <kbd>Down</kbd> | — | `tl.nextKey` |
 | Ir al inicio | <kbd>Home</kbd> | — | `tl.start` |
 | Ir al final | <kbd>End</kbd> | — | `tl.end` |
 | Hoja de claves | — | — | `tl.showDope` |

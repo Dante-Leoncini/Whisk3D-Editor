@@ -334,6 +334,8 @@ class ViewportColumn : public ViewportBase {
 
         bool isLeaf() const W3D_OVERRIDE;
         int ContainerKind() const W3D_OVERRIDE { return 2; }
+        // el MODO PESTANIAS (ViewportTabs.h) es una columna: childA = la tira de pestanias, childB = la pestania activa
+        virtual bool IsTabs() const { return false; }
 
         void Resize(int newW, int newH) W3D_OVERRIDE;
         void SetSizeChildrens(int move);

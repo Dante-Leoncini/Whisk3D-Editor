@@ -18,6 +18,7 @@ enum { W3D_THUMBNAIL_SIDE = 64 };
 
 // la textura GL de la miniatura (0 = todavia no / el tipo no tiene: se dibuja su icono). 'w'/'h' opcionales.
 unsigned int W3dThumbnail(int type, const std::string& id, int* w, int* h);
+void W3dRefreshMaterialThumbnail(const std::string& id);
 // los PIXELES de la miniatura (RGBA, W3D_THUMBNAIL_SIDE de lado), generados en el momento (el harness los mira).
 // false = el tipo no tiene miniatura o no se pudo.
 bool W3dThumbnailPixels(int type, const std::string& id, std::vector<unsigned char>& rgba, int& w, int& h);

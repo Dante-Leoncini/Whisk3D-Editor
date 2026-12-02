@@ -22,3 +22,18 @@ vpdiff 12 0 0 obj Cubo.001 12
 objtoend PostProcess
 vpdiff 12 300 -1 obj Cubo 40
 vpdiff 12 30 -1 obj Cubo.001 12
+# Un material de la pasada transparente tambien recibe Bloom si el Postprocesado cierra la escena.
+selobj Cubo.001
+matnew VidrioConBrillo
+matset flag 0 0
+matcolor 0.7 0.7 0.7
+matalpha 0.8 1
+matpass 2
+deselectall
+view3d overlays 0
+post clear
+post add bloom 1.5 0.24 0.5 1 5 0
+post off
+vpref
+post on
+vpdiff 12 50 -1 obj Cubo.001 12

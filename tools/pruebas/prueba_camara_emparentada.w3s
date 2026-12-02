@@ -1,0 +1,37 @@
+# Num 0 sigue la pose mundial del mismo objeto cuyo gizmo se ve en la escena.
+window 1000 720
+layoutdefault
+selobj Cubo
+objname Padre
+objpos 11 0.5 0
+objrot 90
+objscale 2 3 4
+add camera
+objname CamaraHija
+parent CamaraHija Padre
+selobj CamaraHija
+objpos 0 1 5
+objrot 0
+camactive set CamaraHija
+mouseview3d
+vpcamera off
+key Keypad_0
+checkcameraworld 31 3.5 0 -1 0 0
+key Keypad_0
+vpstate view no
+
+# Mover el padre cambia el origen y la dirección desde los que se mira.
+selobj Padre
+objpos -2 0 1
+objrot 180
+key Keypad_0
+checkcameraworld -2 3 -19 0 0 1
+vpstate camera save
+vpstate lock si
+vpstate orbit 0 0
+vpstate camera equal
+vpstate lock no
+
+# Un padre también puede ser el objetivo de la cámara.
+camlooktarget Padre
+checkcameraworld -2 3 -19 0 -3 20

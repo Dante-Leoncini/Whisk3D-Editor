@@ -10,7 +10,7 @@
 #    3) H en modo vertice: el vertice se lleva sus 3 aristas y sus 3 caras
 #    4) Shift+H: se oculta lo NO elegido
 #    5) lo oculto sobrevive a una operacion que rearma la jaula (borrar otra cara)
-#    6) al volver a Modo Objeto la malla se ve entera (y al volver a Edit Mode, tambien)
+#    6) en Modo Objeto la malla se ve entera, y al volver a Edit Mode lo oculto sigue oculto
 # ==========================================================================
 selobj Cubo
 mode edit
@@ -42,9 +42,12 @@ select face 1
 editdelete
 edithidden 0 0 1
 expect faces 5
-# ---- 6) Modo Objeto: se ve todo ----
+# ---- 6) Modo Objeto: la malla se ve entera, pero al VOLVER a Edit Mode lo oculto SIGUE oculto (pedido del duenio,
+#      2026-11-29: ocultar lo que estorba y que no vuelva a aparecer cada vez); Alt+H lo muestra ----
 mode object
 mode edit
+edithidden 0 0 1
+edithide reveal
 edithidden 0 0 0
 # ---- 7) CTRL+Z: ocultar y mostrar se deshacen (y se rehacen) como cualquier paso de la edicion ----
 selmode face

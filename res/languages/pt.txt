@@ -395,6 +395,8 @@ Clone: copying from here	Clonar: copiando daqui
 Close	Fechar
 Close Viewport	Fechar viewport
 Close Whisk3D?	Fechar o Whisk3D?
+Close all the minimized tabs?	Fechar todas as abas minimizadas?
+Close them	Fechá-las
 Close without saving	Fechar sem salvar
 Closest	Mais Próximo
 Codec	Codec
@@ -502,6 +504,7 @@ Curve segment	Trecho da curva
 Curves	Curvas
 Custom	Personalizado
 Custom Normal	Normal Personalizada
+Custom Render Resolution	Render independente
 Custom shader	Shader personalizado
 Custom: edit the curve	Personalizado: edite a curva
 Cut	Cortar
@@ -580,6 +583,7 @@ Disconnect Bone	Desconectar osso
 Disk	Disco
 Display in Edit Mode	Mostrar no Modo Edição
 Display in Viewport	Mostrar na Viewport
+Dissolve Vertices	Dissolver vértices
 Distance	Distância
 Distance X	Distância X
 Distances	Distâncias
@@ -659,6 +663,7 @@ Error: could not save the render	Erro: não foi possível salvar o render
 Errors only	Só erros
 Esc closes the game	Esc fecha o jogo
 Esto modificara el vertex group y lo simplificara a 1 hueso por vertice (skinning mas rapido). Puede haber perdida de datos.	Isto modificará o grupo de vértices e o simplificará para 1 osso por vértice (skinning mais rápido). Pode haver perda de dados.
+Even	Uniforme
 Exclude X (plane)	Excluir X (plano)
 Exclude Y (plane)	Excluir Y (plano)
 Exclude Z (plane)	Excluir Z (plano)
@@ -752,6 +757,7 @@ Flip Normals	Inverter Normais
 Flipbook	Flipbook
 Flipbook frames	Quadros do flipbook
 Flipbooks	Flipbooks
+Flipped	Invertido
 Float	Decimal
 Floor	Piso
 Floor Axis	Eixo do piso
@@ -1251,6 +1257,7 @@ New paint texture	Nova textura para pintar
 New project	Novo projeto
 New shader	Novo shader
 New sound object here	Novo objeto de som aqui
+New tab	Nova aba
 Next	Próximo
 Next Frame	Próximo frame
 Next Keyframe	Próxima key
@@ -1272,7 +1279,6 @@ No UVs to export	Não há UV para exportar
 No active 3D viewport	Nenhuma viewport 3D ativa
 No active object	Nenhum objeto ativo
 No axes: this constraint does nothing.	Sem eixos: esta restrição não faz nada.
-No bone constraints to bake	Não há restrições de osso para o bake
 No file	Sem arquivo
 No library	Sem biblioteca
 No mipmaps (off or NPOT texture)	Sem mipmaps (desligados ou textura NPOT)
@@ -1281,6 +1287,7 @@ No original file to forget	Não há arquivo original a esquecer
 No other scenes	Não há outras cenas
 No prefabs yet	Ainda não há prefabs
 No results	Sem resultados
+No selected vertices can be dissolved	Nenhum vértice selecionado pode ser dissolvido
 No source: this constraint does nothing.	Sem fonte: esta restrição não faz nada.
 No stencil	Sem stencil
 No sun light in the scene: shadows come from the first sun light	Não há luz solar na cena: as sombras vêm da primeira luz solar
@@ -1590,7 +1597,6 @@ Reload the project to generate mipmaps	Recarregue o projeto para gerar os mipmap
 Reload the project to upload the textures again	Recarregue o projeto para enviar as texturas de novo
 Remaining: ~	Falta: ~
 Remove	Remover
-Remove Constraints After Bake	Remover as restrições ao fazer o bake
 Remove Repeat	Remover repetição
 Remove physics	Remover física
 Remove script	Remover script
@@ -1600,6 +1606,7 @@ Rename Material	Renomear Material
 Render	Render
 Render Animation	Renderizar Animação
 Render Audio	Renderizar áudio
+Render Curve Resolution	Resolução no render
 Render FPS	FPS do render
 Render Image	Renderizar Imagem
 Render Preview	Prévia Render
@@ -1806,14 +1813,20 @@ Shininess	Brilho
 Shortest Path (Fill Region)	Caminho Mais Curto (Preencher Região)
 Shortest path selected	Caminho mais curto selecionado
 Shortest path: region filled	Caminho mais curto: região preenchida
+Show 2D Cursor	Mostrar o cursor 2D
+Show Armatures 2D	Mostrar os esqueletos 2D
 Show Chrome UV	Mostrar Chrome UV
 Show Emitter	Mostrar emissor
+Show Gizmo	Mostrar o gizmo
 Show Handles	Mostrar alças
+Show Mesh UV	Mostrar a malha (UV)
 Show Overlays	Mostrar Sobreposições
 Show Panel	Mostrar painel
 Show active	Mostrar o ativo
 Show in Edit Mode	Ver no modo de edição
+Show only the selected faces	Mostrar só as faces selecionadas
 Show selection	Ver seleção
+Show the geometry hidden in Edit Mode	Mostrar o que foi ocultado no Modo Edição
 Show/Hide	Mostrar/Ocultar
 Shrink/Fatten	Encolher/Engrossar
 Shrink/Fatten / Clear Scale	Engordar / Limpar escala
@@ -1932,6 +1945,7 @@ Switch to 0-255	Mudar para 0-255
 Symbian .sisx: this target is not wired to this button yet.	Symbian .sisx: este destino ainda não está ligado a este botão.
 Symbian project ready: %s (build it on Windows with build_symbian.bat)	Projeto do Symbian pronto: %s (compile no Windows com build_symbian.bat)
 Sync Selection	Sincronizar Seleção
+Tab Mode	Modo abas
 Tag	Etiqueta
 Target	Alvo
 Target Space	Espaço do alvo
@@ -1946,6 +1960,7 @@ Text Color	Cor do texto
 Texture	Textura
 Texture %d	Textura %d
 Texture B	Segunda textura
+Texture Edit	Edição de textura
 Texture Layers	Camadas de textura
 Texture Paint	Pintura de Textura
 Texture Paint: the active part has no texture	Pintura de Textura: a parte ativa não tem textura
@@ -2002,7 +2017,9 @@ The mesh has no faces	A malha não tem faces
 The objects of the 3D meshes will be deleted too (Undo brings them back).	Os objetos das malhas 3D também serão excluídos (Desfazer os traz de volta).
 The original file of the texture is not known	O arquivo original da textura é desconhecido
 The phone could not encode the sound to AAC: the video has no sound	O telefone não conseguiu codificar o som em AAC: o vídeo ficou sem som
+The remaining constraints or curves prevent baking this pose	As restrições ou curvas restantes impedem o bake desta pose
 The scene has no sounds	A cena não tem sons
+The selected bone constraint has no effect to bake	A restrição de osso selecionada não tem efeito para fazer o bake
 The selected folders are deleted too if they end up empty.	As pastas selecionadas também são excluídas se ficarem vazias.
 The shader does not compile	O shader não compila
 The sound couldn't be decoded	Não foi possível decodificar o som
@@ -2038,7 +2055,7 @@ This resource can't be dropped in the 3D view	Este recurso não pode ser solto n
 This resource can't be renamed	Este recurso não pode ser renomeado
 This resource type can't be deleted	Este tipo de recurso não pode ser excluído
 This resource type can't be duplicated	Este tipo de recurso não pode ser duplicado
-This rig can not be baked (no rest pose, or a rebuilt biped)	Este rig não pode receber bake (sem pose de repouso, ou um biped reconstruído)
+This rig does not support baking to keys	Este esqueleto não suporta bake para keyframes
 This script doesn't define	Este script não define
 This step has nothing to animate	Este passo não tem nada para animar
 This texture already has the baked light of	Esta textura já tem a luz pré-calculada de
@@ -2179,6 +2196,7 @@ View in 3D	Ver em 3D
 View options	Opções de visualização
 Viewpoint	Ponto de Vista
 Viewport	Viewport
+Viewport Resolution	Resolução na vista
 Visibility icons	Ícones de visibilidade
 Visibility test	Teste de visibilidade
 Visible	Visível

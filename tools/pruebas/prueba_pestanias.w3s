@@ -1,0 +1,66 @@
+# ===========================================================================
+#  EL MODO PESTANIAS DE UN VIEWPORT (pedido del duenio, 2026-11-29): un viewport con pestanias arriba; cada una queda
+#  viva y como estaba; el "+" abre otra eligiendo el tipo; la cruz la cierra; se guarda con el proyecto
+#   1) el tilde "Modo pestanias" del timeline: un grupo con una pestania
+#   2) el "+": Propiedades y despues el Editor UV, cada una a la vista al abrirse
+#   3) un click en la primera pestania vuelve al timeline; la cruz de Propiedades la cierra
+#   4) guardar y abrir: vuelven las pestanias y la activa
+#   5) destildar con pestanias minimizadas: pregunta y queda la de ahora
+#   6) el telefono: abajo, Timeline / Propiedades / Outliner, con Propiedades a la vista
+#   7) ARRASTRAR una pestania la cambia de lugar (la que estaba a la vista sigue a la vista)
+#   8) el tilde del menu de la esquina dos veces, con el menu abierto: prende y apaga (antes el segundo no hacia nada)
+#  Correr DESDE ESTA CARPETA:
+#    ../../platform/linux/build/whisk3d --script prueba_pestanias.w3s
+# ===========================================================================
+layout structure F(C(3D,TL),C(OUT,PROP))
+# --- 1)
+tabs toggle 5
+tabs count 5 1 0
+layout structure F(C(3D,T(TL:0)),C(OUT,PROP))
+# --- 2)
+tabs add 5 2
+tabs count 3 2 1
+tabs add 3 3
+tabs count 4 3 2
+layout structure F(C(3D,T(TL,PROP,UV:2)),C(OUT,PROP))
+uishot /tmp/w3d_prueba_pestanias.png
+# --- 7) arrastrar: el Editor UV (el de la vista) al principio y de vuelta; despues el timeline (minimizado) al medio
+tabs drag 4 2 0
+layout structure F(C(3D,T(UV,TL,PROP:0)),C(OUT,PROP))
+uishot /tmp/w3d_prueba_pestanias_arrastre.png
+tabs drag 4 0 2
+layout structure F(C(3D,T(TL,PROP,UV:2)),C(OUT,PROP))
+tabs drag 4 0 1
+layout structure F(C(3D,T(PROP,TL,UV:1)),C(OUT,PROP))
+tabs drag 5 1 0
+layout structure F(C(3D,T(TL,PROP,UV:0)),C(OUT,PROP))
+tabs click 5 2
+layout structure F(C(3D,T(TL,PROP,UV:2)),C(OUT,PROP))
+# --- 3)
+tabs click 4 0
+tabs count 5 3 0
+tabs click 5 1 close
+tabs count 5 2 0
+layout structure F(C(3D,T(TL,UV:0)),C(OUT,PROP))
+# --- 4)
+savew3d /tmp/w3d_prueba_pestanias.w3d
+openw3d /tmp/w3d_prueba_pestanias.w3d
+layout structure F(C(3D,T(TL,UV:0)),C(OUT,PROP))
+tabs count 5 2 0
+# --- 5)
+tabs toggle 5
+confirm si
+layout structure F(C(3D,TL),C(OUT,PROP))
+# --- 6) el telefono (la ventana de la prueba es apaisada: 3D a la izquierda, las pestanias a la derecha)
+layout phone 1
+layout set default
+layout structure F(3D,T(TL,PROP,OUT:1))
+uishot /tmp/w3d_prueba_pestanias_telefono.png
+layout phone 0
+layout set default
+# --- 8) el tilde dos veces con el menu abierto
+vpmenutype 5
+menupick Tab Mode
+layout structure F(C(3D,T(TL:0)),C(OUT,PROP))
+menupick Tab Mode
+layout structure F(C(3D,TL),C(OUT,PROP))

@@ -96,7 +96,7 @@ UVEditor* UVEditorInEditModeUV() {
 bool UVEditorTakeTab(ViewportBase* vp) {
     if (!vp || !vp->isLeaf() || vp->ViewportKind() != 4) return false;
     UVEditor* uv = (UVEditor*)vp;
-    if (!uv->InEditUV()) return false;
+    if (!uv->InEditUV()) return uv->ObjectModeNow();   // (el Modo Objeto del UV sin Edit Mode: entra a editar lo elegido)
     return ((Mesh*)ActiveObj)->HasArm2D() || uv->uvMode == UVModeObject;
 }
 
@@ -112,6 +112,10 @@ UVEditor::UVEditor() {
     nextFilter = 0; filterSerial = 0; filterSync = false; // sin inicializar (el 1er frame inicializa)
     repeatTexture = false;
     showChromeUV = false; // off por defecto: no gasta CPU dibujando el overlay
+    // lo que se ve (menu View): todo a la vista; el GIZMO 2D tambien (pedido del duenio, 2026-11-29: el toque cambia
+    // entre mover, rotar y escalar, como el del timeline). Se oculta desde el menu y queda guardado en el .w3d
+    showUV = true; showArm2D = true; showCursor2D = true; showGizmo = true;
+    uvOnlySel = false; uvShowHidden = true;   // (editando se ve TODO el mapa, tambien lo oculto con H)
     lastMx = 0; lastMy = 0;
     uvXform = 0; uvXAxis = 0; uvXPivotU = uvXPivotV = uvXStartU = uvXStartV = 0.0f;
     uvXCurU = uvXCurV = 0.0f;                                 // cursor virtual (wrap-safe)
@@ -135,19 +139,26 @@ UVEditor::UVEditor() {
     Button* b;
     b = new Button(T("Edit Mode"), (int)IconType::mesh); b->role = BRUV_Mode; // selector de modo (icono = el modo, como el 3D)
         b->dropdown = true; b->visible = false; BarButtons.push_back(b); // solo operativo (Edit Mode)
-    b = new Button("", (int)IconType::selVertex); b->role = BRUV_SelMode; // SelMode UV (SOLO icono)
-        b->dropdown = true; b->visible = false; BarButtons.push_back(b); // solo donde hay sub-seleccion
+    // VERTICE / ARISTA / CARA: tres botones de UN click, como los de la Vista 3D (pedido del duenio, 2026-11-29: antes era
+    // un desplegable). El del modo de ahora, en verde. Solo editando UVs
+    b = new Button("", (int)IconType::selVertex); b->role = BRUV_SelMode; b->square = true; b->help = "Vertex";
+        b->joinNext = true; b->visible = false; BarButtons.push_back(b);
+    b = new Button("", (int)IconType::selEdge); b->role = BRUV_SelEdge; b->square = true; b->help = "Edge";
+        b->joinNext = true; b->visible = false; BarButtons.push_back(b);
+    b = new Button("", (int)IconType::selFace); b->role = BRUV_SelFace; b->square = true; b->help = "Face";
+        b->visible = false; BarButtons.push_back(b);
     b = new Button("", (int)IconType::pivotMedian); b->role = BRUV_Pivot; // Pivot (SOLO icono, = el 3D)
         b->dropdown = true; b->visible = false; BarButtons.push_back(b); // solo donde hay transform
-    // ops del CURSOR 2D. Se llama "Cursor" (no "Snap"): el "Snap" del 3D es el IMAN. Ver BRUV_Snap.
-    b = new Button(T("Cursor"), (int)IconType::pivotCursor); b->role = BRUV_Snap;
-        b->dropdown = true; b->visible = false; BarButtons.push_back(b);
     b = new Button("", IconType::monitor); b->role = BRUV_View;        // checkboxes (Sync/Repeat/Chrome) + Frame
         BarButtons.push_back(b);
     // menu Select: MISMO icono y MISMO lugar (pegado a View) que el del viewport 3D, para que la
     // barra del UV no diverja de la del 3D. Solo operativo y fuera de la pintura de pesos.
     b = new Button("", IconType::selection); b->role = BRUV_Select;    // All / None / Invert / Select Linked
         b->help = "Select";
+        b->dropdown = true; b->visible = false; BarButtons.push_back(b);
+    // el menu "UV" (pedido del duenio, 2026-11-29): Mover / Rotar / Escalar y el Iman (las ops del cursor 2D, que antes
+    // tenian su boton "Cursor"). Lo mismo sale con el click derecho sobre el editor
+    b = new Button("UV"); b->role = BRUV_Snap;
         b->dropdown = true; b->visible = false; BarButtons.push_back(b);
     b = new Button("", IconType::plus); b->role = BRUV_Add;             // menu Add: Armature 2D / Bone
         b->help = "Add";
@@ -179,8 +190,16 @@ UVEditor::UVEditor() {
     }
     // (radio y valor no tienen boton: son la fila de barras deslizables de arriba de la toolbar,
     //  ViewportBase::RenderBrushBar -- la misma que el viewport 3D, con el mismo pincel detras)
+    // el MAPA UV que se ve / edita / pinta (icono de malla): con cualquier malla, no solo editando
+    b = new Button("UVMap", (int)IconType::mesh); b->role = TBR_UVMapSel; b->dropdown = true; b->visible = false; ToolButtons.push_back(b);
+    // editando: el CUADRADO PUNTEADO (solo lo seleccionado en el 3D) y el OJO (lo oculto con H)
+    b = new Button("", (int)IconType::selection); b->role = TBR_UVOnlySel; b->centered = true; b->square = true; b->visible = false;
+        b->help = "Show only the selected faces"; ToolButtons.push_back(b);
+    b = new Button("", (int)IconType::visible); b->role = TBR_UVShowHidden; b->centered = true; b->square = true; b->visible = false;
+        b->help = "Show the geometry hidden in Edit Mode"; ToolButtons.push_back(b);
     b = new Button("+");     b->role = TBR_BrushMode;   b->centered = true; b->square = true; b->visible = false; ToolButtons.push_back(b);
-    b = new Button(T("Group")); b->role = TBR_Group;        b->dropdown = true; b->visible = false; ToolButtons.push_back(b);
+    // el GRUPO que se pinta (icono del esqueleto: son pesos de huesos)
+    b = new Button(T("Group"), (int)IconType::armature); b->role = TBR_Group; b->dropdown = true; b->visible = false; ToolButtons.push_back(b);
     // marcas + falloff: los MISMOS del 3D (el pincel es uno solo). En el UV las marcas van por
     // CORNER, que es la unidad que pinta este editor (los uv groups son por render-vert).
     b = new Button("", (int)IconType::mesh); b->role = TBR_Marks; b->centered = true; b->square = true; b->visible = false; ToolButtons.push_back(b);
@@ -206,6 +225,10 @@ int UVEditor::UVMode() const { return syncSelection ? EditSelectMode : uvSelMode
 // el UV esta OPERATIVO: el activo es una malla y esta en edicion (mismo criterio que el wireframe).
 bool UVEditor::InEditUV() const {
     return ActiveObj && ActiveObj->getType() == ObjectType::mesh && (Object*)ActiveObj == g_editMesh;
+}
+bool UVEditor::ObjectModeNow() const {
+    if (!ActiveObj || ActiveObj->getType() != ObjectType::mesh || uvMode == UVModeTexture) return false;
+    return uvMode == UVModeObject || !InEditUV();
 }
 
 static void UVForgetEditor(UVEditor* uv); // el estado de trazo/transform que apunta a este editor (mas abajo)
@@ -291,6 +314,23 @@ void UVEditor::ToolbarSync(){
                                 : (md == WPEqualize) ? ColorList[static_cast<int>(ColorID::accent)] : NULL;
             }
             else                              btn->text = lGroup;
+        } else if (role == TBR_UVMapSel){
+            // el mapa UV activo: con una malla (que puede tener UV), en cualquier modo
+            Mesh* mm = (ActiveObj && ActiveObj->getType() == ObjectType::mesh) ? (Mesh*)ActiveObj : NULL;
+            btn->visible = (mm != NULL) && !transforming;
+            if (mm && mm->uvActiveMap >= 0 && mm->uvActiveMap < (int)mm->uvMaps.size()) btn->text = mm->uvMaps[(size_t)mm->uvActiveMap]->name;
+            else btn->text = "UVMap";
+            btn->tint = NULL; btn->textColor = NULL;
+        } else if (role == TBR_UVOnlySel){
+            btn->visible = edit && !transforming;
+            btn->tint = uvOnlySel ? TbGreenBg() : NULL;
+            btn->textColor = uvOnlySel ? ColorList[static_cast<int>(ColorID::accent)] : white;
+        } else if (role == TBR_UVShowHidden){
+            // (con la seleccion sincronizada lo oculto no se ve nunca: seleccionarlo aca lo seleccionaria en el 3D)
+            btn->visible = (edit || paint) && !transforming && !syncSelection;
+            btn->icon = uvShowHidden ? (int)IconType::visible : (int)IconType::hidden;
+            btn->tint = uvShowHidden ? TbGreenBg() : NULL;
+            btn->textColor = uvShowHidden ? ColorList[static_cast<int>(ColorID::accent)] : white;
         } else if (role == TBR_Marks){
             btn->visible = paint;
             const bool onM = (BrushGet().marks != MarksOff);
@@ -323,7 +363,7 @@ void UVEditor::ToolbarSync(){
     //   S (escalar) -> X / Y visibles (escala solo ese eje; el otro queda en 1.0)
     //   R (rotar)   -> OCULTOS: una rotacion 2D no tiene eje (el unico eje seria el Z de la
     //                 pantalla, que es justamente lo que ya se rota) -> -1
-    const int axisUI = uvXform ? ((uvXform == 2) ? -1 : uvXAxis) : B2DAxisUI(this);
+    const int axisUI = uvXform ? ((uvXform == 2 || uvXform == UVSlide) ? -1 : uvXAxis) : B2DAxisUI(this);
     ToolbarSyncTransform2D(ToolButtons, transforming && operational, axisUI);
     PaintBarSync(ToolButtons, uvMode == UVModeTexture && !transforming);   // la barra de pintura (pincel / texel / colores)
 }
@@ -344,7 +384,15 @@ void UVEditor::ToolbarActionRole(int role){
     }
     Mesh* m = (ActiveObj && ActiveObj->getType() == ObjectType::mesh) ? (Mesh*)ActiveObj : NULL;
     if (role == TBR_Undo){ UndoUndo(); RebindMaterialMeshPart(); g_redraw = true; return; }
+    if (role == TBR_UVMapSel){   // el menu de los mapas UV, abierto para arriba desde la barra de abajo
+        Button* bm = BarRoleBtn(ToolButtons, TBR_UVMapSel);
+        extern void LayoutOpenMenuUVMapsToolbar(UVEditor* uv, int x, int yTop);
+        LayoutOpenMenuUVMapsToolbar(this, bm ? bm->sx : x, y + height - ToolbarHeight());
+        return;
+    }
     if (role == TBR_Redo){ UndoRedo(); RebindMaterialMeshPart(); g_redraw = true; return; }
+    if (role == TBR_UVOnlySel)    { uvOnlySel = !uvOnlySel; g_redraw = true; return; }
+    if (role == TBR_UVShowHidden) { uvShowHidden = !uvShowHidden; g_redraw = true; return; }
     // botones de TRANSFORM compartidos (tilde/cruz/X/Y): mismo camino que las teclas
     if (XformInProgress() && ToolbarActionTransform2D(this, role)) return;
     if (uvMode == UVModeWeights){
@@ -1121,7 +1169,7 @@ static void UVRenderBones2D(UVEditor* uv, Mesh* m, float cx, float cy, float s) 
     std::vector<float> buf, dimBuf, bufSel, bufAct, dash, pts, ptsSel;
     for (size_t a = 0; a < m->armatures2d.size(); a++) {
         const Armature2D* arm = m->armatures2d[a];
-        if (!arm || arm->bones.empty()) continue;
+        if (!arm || arm->bones.empty() || !arm->visible) continue;   // (oculto con su ojo del outliner)
         const bool isActive = ((int)a == m->armature2dActive);
         const bool withSel  = isActive && editing;   // seleccion por hueso: solo el que se edita
         std::vector<float> M;
@@ -1243,18 +1291,25 @@ void UVEditor::SyncBar() {
     // "Edit Bones" en cambio SI difiere a proposito: en el UV conviven la edicion de la GEOMETRIA
     // (Edit Mode = los UVs) y la de los HUESOS 2D en el mismo viewport, y hay que poder distinguirlas.
     if (bMode) {
-        bMode->visible = inEditUV;
+        // SIEMPRE con una malla (pedido del duenio, 2026-11-29: desaparecia al salir de Edit Mode y no habia como
+        // volver). Fuera de Edit Mode dice Modo Objeto (salvo pintando la textura); elegir un modo de edicion entra
+        bMode->visible = (m != NULL);
+        if (!inEditUV && uvMode != UVModeTexture) {
+            bMode->text = T("Object Mode"); bMode->icon = (int)IconType::object;
+        } else {
         bMode->text = (uvMode == UVModeWeights)  ? T("Weight Paint") :
-                      (uvMode == UVModeTexture) ? T("Texture Paint") :
+                      (uvMode == UVModeTexture) ? T("Texture Edit") :
                       (uvMode == UVModeBones) ? T("Edit Bones") :
                       (uvMode == UVModePose)   ? T("Pose Mode") :
                       (uvMode == UVModeObject) ? T("Object Mode") : T("Edit Mode");
-        bMode->icon = (uvMode == UVModeBones || uvMode == UVModePose) ? (int)IconType::armature :
+        bMode->icon = (uvMode == UVModeBones || uvMode == UVModePose || uvMode == UVModeWeights) ? (int)IconType::armature :
+                      (uvMode == UVModeTexture)                       ? (int)IconType::texture :
                       (uvMode == UVModeObject)                        ? (int)IconType::object :
                                                                         (int)IconType::mesh;
+        }
     }
     // Add (Armature 2D / Bone): solo operativo, como el resto de los botones propios
-    if (bAdd) bAdd->visible = inEditUV;
+    if (bAdd) bAdd->visible = inEditUV || ObjectModeNow();   // (el Modo Objeto del UV anda sin Edit Mode: crea esqueletos 2D)
     // menu Armature (Extrude/Duplicate/Delete/Set Parent/Clear Parent): SOLO editando huesos
     { Button* bArm = BarRoleBtn(BarButtons, BRUV_Armature);
       if (bArm) bArm->visible = inEditUV && uvMode == UVModeBones && m && !m->Arm2DBones().empty(); }
@@ -1268,11 +1323,17 @@ void UVEditor::SyncBar() {
       if (bSelMenu) bSelMenu->visible = inEditUV && uvMode != UVModeWeights && uvMode != UVModeObject; }
     // SelMode/Pivot/Cursor/Animation: SOLO en los modos donde operan (ver el bloque de arriba);
     // los iconos dicen el sub-modo / el pivote actual.
-    if (bSel) {
-        bSel->visible = withSubSel;
-        int mUV = UVMode();
-        bSel->icon = (mUV == SelEdge) ? (int)IconType::selEdge :
-                     (mUV == SelFace) ? (int)IconType::selFace : (int)IconType::selVertex;
+    // VERTICE / ARISTA / CARA: el del modo de ahora (el propio del UV, o el del 3D sincronizado) en verde, como el 3D
+    {   static float selGreen[3]; const float* acc = ColorList[static_cast<int>(ColorID::accent)];
+        for (int k = 0; k < 3; k++) selGreen[k] = acc[k] * 0.4f;
+        const int roles[3] = { BRUV_SelMode, BRUV_SelEdge, BRUV_SelFace }, modes[3] = { SelVertex, SelEdge, SelFace };
+        const int mUV = UVMode();
+        for (int k = 0; k < 3; k++) {
+            Button* bs = BarRoleBtn(BarButtons, roles[k]); if (!bs) continue;
+            bs->visible = withSubSel;
+            const bool on = (mUV == modes[k]);
+            bs->tint = on ? selGreen : NULL; bs->textColor = on ? acc : NULL;
+        }
     }
     if (bPiv) {
         bPiv->visible = withXform;
@@ -1291,6 +1352,7 @@ void UVEditor::SyncBar() {
     // activa. El texto = nombre de archivo de la MOSTRADA.
     if (bTex) {
         bTex->visible = (uvMode != UVModeTexture);
+        bTex->icon = (int)IconType::texture;   // (el de la textura: el mapa UV va abajo con el de malla, el grupo con el esqueleto)
         std::string lbl = T("Texture");
         const std::string* path = NULL;
         if (!UVTexProjectPath().empty()) path = &UVTexProjectPath();
@@ -1312,7 +1374,8 @@ void UVEditor::SyncBar() {
       Texture* tm = UVShownTexture(m);
       const bool texpaint = (uvMode == UVModeTexture);
       if (bEd) {
-          bEd->visible = (tm != NULL) || texpaint;
+          // (el boton "Editar" ya no va: la edicion de textura es un modo del selector, ver LayoutOpenMenuUVMode)
+          bEd->visible = false;
           const float* acc = ColorList[static_cast<int>(ColorID::accent)];
           static float greenEd[3]; for (int i = 0; i < 3; i++) greenEd[i] = acc[i] * 0.4f;
           bEd->tint = texpaint ? greenEd : NULL;
@@ -1323,7 +1386,7 @@ void UVEditor::SyncBar() {
     // el MAPA UV que se ve y se edita (el activo de la malla): su nombre en el boton
     { Button* bMap = BarRoleBtn(BarButtons, BRUV_UVMap);
       if (bMap) {
-          bMap->visible = (m != NULL) && uvMode != UVModeTexture;
+          bMap->visible = false;   // (el selector del mapa UV ahora va ABAJO, en la barra de herramientas: TBR_UVMapSel)
           if (m && m->uvActiveMap >= 0 && m->uvActiveMap < (int)m->uvMaps.size()) bMap->text = m->uvMaps[m->uvActiveMap]->name;
           else bMap->text = "UVMap";   // (todavia sin capas: la del render, que es la primera)
       }
@@ -1333,7 +1396,7 @@ void UVEditor::SyncBar() {
     { Button* bMip = BarRoleBtn(BarButtons, BRUV_Mipmap);
       if (bMip) {
           unsigned int tid = UVShownTextureId(m);
-          bMip->visible = (tid != 0) && uvMode != UVModeTexture;
+          bMip->visible = false;   // (el mipmap ahora va en el menu View, el del monitor)
           if (tid) {
               int level = UVMipLevel();
               if (level < 0 || !w3dEngine::TexHasMips(tid)) bMip->text = std::string("Mip: ") + T("Auto");
@@ -1380,6 +1443,39 @@ static void UVFacesFilter3D(Mesh* m, std::vector<char>& fsel) {
     // (la misma regla del resaltado del edit mesh y de Delete > Faces). Asi seleccionar verts o
     // bordes en el 3D tambien "abre" sus caras en el UV, sin obligar a pasar a modo cara.
     m->FacesSelByMode(fsel);
+}
+
+// LO QUE EL EDITOR UV MUESTRA (pedido del duenio, 2026-11-29). Lo usan el dibujo, el relleno de los pesos, el pick, la caja,
+// el encuadre, All / Invert / Select Linked y la seleccion con la que arranca (SyncFilter3D):
+//  - fuera de Edit Mode: todo el mapa;
+//  - en Edit Mode: TODO el mapa (el de fabrica); con el CUADRADO PUNTEADO de la barra de abajo (uvOnlySel), solo las caras
+//    seleccionadas en el 3D (el modelo de antes: la seleccion del 3D como mascara);
+//  - lo OCULTO con H: con el OJO abierto (uvShowHidden, el de fabrica aca: al reves que en la pintura) se ve; cerrado, no.
+//    Con la seleccion sincronizada no se ve nunca (seleccionarlo aca lo seleccionaria en el 3D, donde esta oculto)
+void UVEditor::FacesShown(Mesh* m, const std::vector<char>& sel3d, std::vector<char>& vis) const {
+    vis.assign(m ? m->faces3d.size() : 0, 1);
+    if (!m || (Object*)m != g_editMesh) return;
+    if (uvOnlySel)
+        for (size_t f = 0; f < vis.size(); f++) if (!(f < sel3d.size() && sel3d[f])) vis[f] = 0;
+    if (syncSelection || !uvShowHidden) {
+        std::vector<char> hid;
+        if (W3dMeshHiddenFaces(m, hid))
+            for (size_t f = 0; f < vis.size() && f < hid.size(); f++) if (hid[f]) vis[f] = 0;
+    }
+}
+
+// (harness) donde cae en la pantalla el punto (u, v) de este editor
+void UVEditorUVToScreen(UVEditor* uv, float u, float v, int& sx, int& sy) {
+    float cx, cy, s; uv->ParamsUV(cx, cy, s);
+    float fx, fy; UVtoScreen(u, v, cx, cy, s, fx, fy);
+    sx = uv->x + (int)(fx + 0.5f); sy = uv->y + (int)(fy + 0.5f);
+}
+// (harness) cuantas caras muestra este editor ahora
+int UVFacesShownCount(UVEditor* uv, Mesh* m) {
+    if (!uv || !m) return -1;
+    std::vector<char> sel3d, vis; UVFacesFilter3D(m, sel3d); uv->FacesShown(m, sel3d, vis);
+    int n = 0; for (size_t f = 0; f < vis.size(); f++) if (vis[f]) n++;
+    return n;
 }
 
 // punto dentro del poligono (ray casting) — para el pick de cara (quads/ngons).
@@ -1523,11 +1619,11 @@ void UVEditor::Render() {
             // pintar) las caras seleccionadas en el viewport 3D. El relleno por peso recorria
             // TODAS las caras -> aparecia color donde no habia wireframe, o sea color en zonas
             // donde el pincel no puede pintar. Ahora los dos dibujan exactamente lo mismo.
-            std::vector<char> selWeight; UVFacesFilter3D(m, selWeight);
+            std::vector<char> selWeight, shownW; UVFacesFilter3D(m, selWeight); FacesShown(m, selWeight, shownW);
             if ((int)m->weightPaintColor.size() == nVw * 4) {
                 std::vector<float> P; std::vector<unsigned char> C;
                 for (size_t f = 0; f < m->faces3d.size(); f++) {
-                    if (!syncSelection && !(f < selWeight.size() && selWeight[f])) continue;
+                    if (!(f < shownW.size() && shownW[f])) continue;   // (lo que se ve: FacesShown)
                     const std::vector<int>& id = m->faces3d[f].idx;
                     const int nc = (int)id.size();
                     for (int c = 1; c + 1 < nc; c++) {  // fan (0, c, c+1): tri/quad/ngon
@@ -1553,13 +1649,15 @@ void UVEditor::Render() {
                 }
             }
         }
-        if (m->uv && !m->faces3d.empty() && inEdit) {
+        if (m->uv && !m->faces3d.empty() && (inEdit || ObjectModeNow()) && showUV) {   // (View > el wireframe de la malla; en
+            // el Modo Objeto del UV tambien sin Edit Mode: es lo que se elige con el click)
             const int nVerts = m->vertexSize;
             // relacion 3D <-> UV (UN solo punto): en sync espeja la seleccion del 3D; fuera de
             // sync solo INICIALIZA la seleccion propia cuando cambia el filtro (ver el header).
             // Devuelve de paso el FILTRO (caras seleccionadas en el 3D) que usa el dibujo.
             std::vector<char> sel3d;
             SyncFilter3D(m, &sel3d);
+            std::vector<char> shown; FacesShown(m, sel3d, shown);   // (todo el mapa, o solo lo seleccionado; lo oculto con el ojo)
             std::vector<float> Lsel, Luns;          // ARISTAS: cara sel en 3D (accent) / no (gris)
             std::vector<float> Psel, Puns;          // PUNTOS del sub-modo (vertex/face)
             std::vector<float> Lwhite, Pwhite;      // SELECCION del editor UV (blanco): aristas / puntos
@@ -1576,7 +1674,7 @@ void UVEditor::Render() {
                 if (nc < 2) continue;
                 // en Object Mode todo cuenta como "seleccionado" (no hay sub-seleccion)
                 const bool selFace = inEdit ? (f < sel3d.size() && sel3d[f]) : true;
-                if (!syncSelection && !selFace) continue; // OFF: solo las seleccionadas
+                if (!(f < shown.size() && shown[f])) continue;   // (lo que se ve: FacesShown)
                 std::vector<float>& L = selFace ? Lsel : Luns;
                 std::vector<float>& P = selFace ? Psel : Puns;
                 float fcu = 0, fcv = 0; int fn = 0;     // para el centro de la cara (modo face)
@@ -1613,7 +1711,7 @@ void UVEditor::Render() {
             // MAS GRUESO y todo en accent -> la misma pista visual que el rig resaltado cuando el
             // objeto activo es un armature (ver UVRenderBones2D). Sin esto el modo objeto no daba
             // NINGUNA senal de que lo seleccionado era la malla.
-            const bool geoHighlighted = (uvMode == UVModeObject && !uvObjArm);
+            const bool geoHighlighted = (ObjectModeNow() && !uvObjArm);
             gfx::LineWidth(geoHighlighted ? 2.0f : 1.0f);
             if (!Luns.empty()) {
                 if (geoHighlighted) gfx::Color4f(ac[0],ac[1],ac[2],1.0f);
@@ -1657,7 +1755,7 @@ void UVEditor::Render() {
     // ===== ARMATURES 2D DEL MESH: SIEMPRE visibles (pedido del dueno: "NO OCULTARSE"). Se dibujan
     // TODOS, en azul, en CUALQUIER modo del UV -- en Pose salen posados, en el resto en rest. El
     // activo va en azul pleno (mas grueso si ademas es el objeto activo) y los otros en tenue. =====
-    if (m && inEditUV)
+    if (m && (inEditUV || ObjectModeNow()) && showArm2D)   // (View > los armatures 2D; cada uno, con su ojo del outliner)
         UVRenderBones2D(this, m, cx, cy, s);
 
     // LINEA DE EJE del transform con BLOQUEO (X/Y): como el 3D, una linea del color del eje que
@@ -1676,7 +1774,7 @@ void UVEditor::Render() {
     }
 
     // CURSOR 2D (en el espacio UV): cruz roja con halo blanco (estilo cursor 3D). Pivot opcional + snap.
-    if (inEditUV) {
+    if (inEditUV && showCursor2D) {   // (View > el cursor 2D)
         float ccx, ccy; UVtoScreen(uvCursorU, uvCursorV, cx,cy,s, ccx,ccy);
         float r = (float)GlobalScale * 3.0f;
         float cross[8] = { ccx-r,ccy, ccx+r,ccy,  ccx,ccy-r, ccx,ccy+r };
@@ -1911,8 +2009,7 @@ static void UVFacesSel(UVEditor* uv, Mesh* m, std::vector<char>& fsel) {
 //  una cara SELECCIONADA y una NO seleccionada se DUPLICA para las seleccionadas (split de esquina):
 //  mover una cara afecta EXACTAMENTE sus UVs. Se mantienen coherentes los arrays paralelos
 //  (posRep / vertCtrlPoint / uvSelVert / uv2dRest) y los keyframes de vertex anim (RemapVertexAnims:
-//  el vert duplicado SIGUE la animacion de su origen). Si se CANCELA el transform, los duplicados
-//  quedan con el MISMO uv que su origen y el proximo GenerateRender los re-mergea (inofensivo).
+//  el vert duplicado SIGUE la animacion de su origen). Si se cancela, se restaura el snapshot.
 // ===================================================================================================
 static void UVSeparateFacesSel(Mesh* m, const std::vector<char>& fsel) {
     const int oldN = m->vertexSize;
@@ -1977,6 +2074,15 @@ static void UVSeparateFacesSel(Mesh* m, const std::vector<char>& fsel) {
             m->uv2dRest.push_back(m->uv2dRest[dupSrc[d]*2]);
             m->uv2dRest.push_back(m->uv2dRest[dupSrc[d]*2+1]);
         }
+    for (size_t layer = 0; layer < m->uvExtra.size(); layer++) {
+        std::vector<GLfloat>& extra = m->uvExtra[layer];
+        if ((int)extra.size() != oldN * 2) continue;
+        extra.resize(newN * 2);
+        for (size_t d = 0; d < dupSrc.size(); d++) {
+            extra[(oldN + d)*2] = extra[dupSrc[d]*2];
+            extra[(oldN + d)*2+1] = extra[dupSrc[d]*2+1];
+        }
+    }
     // UV GROUPS (pesos por corner / render-vert): el duplicado hereda el peso de su origen, igual
     // que el control-point y los keyframes de vertex anim. Sin esto, mover una cara en el UV (que
     // la separa por esquinas) le borraba los pesos pintados encima.
@@ -2022,7 +2128,67 @@ static bool UVSplitNeeded(Mesh* m, const std::vector<char>& fsel) {
     return false;
 }
 
-// snapshot de la seleccion + pivot + mouse inicial. modo: 1=mover 2=rotar 3=escalar.
+// Cierra una edicion de UV tanto en el buffer de render como en la capa que guarda el archivo.
+static void CommitUVEdit(Mesh* m, const std::vector<char>& changed) {
+    m->Armature2DRestFromUV();
+    const int layer = m->uvActiveMap;
+    if (layer >= 0 && layer < (int)m->uvMaps.size() && m->uvMaps[layer]) {
+        std::vector<GLfloat>& corners = m->uvMaps[layer]->uv;
+        const size_t count = (size_t)m->CountCorners() * 2;
+        const bool initialize = corners.size() != count;
+        corners.resize(count);
+        const GLfloat* uv = ((int)m->uv2dRest.size() == m->vertexSize * 2 && m->vertexSize)
+            ? &m->uv2dRest[0] : m->uv;
+        size_t corner = 0;
+        for (size_t f = 0; f < m->faces3d.size(); f++) {
+            const std::vector<int>& indices = m->faces3d[f].idx;
+            for (size_t c = 0; c < indices.size(); c++, corner++) {
+                const int v = indices[c];
+                if (v < 0 || v >= m->vertexSize || (!initialize && !changed[v])) continue;
+                corners[corner*2] = uv[v*2];
+                corners[corner*2+1] = uv[v*2+1];
+            }
+        }
+    }
+    m->skinGeomVersion++;
+    W3dMeshMarkEdited(m);
+}
+
+// Los rieles se capturan desde los UV originales y siguen las aristas de cada isla.
+static bool UVSlideDirections(const Mesh* m, const std::vector<int>& selected,
+                              std::vector<std::vector<std::pair<float, float> > >& directions) {
+    std::vector<int> slot(m->vertexSize, -1);
+    for (size_t i = 0; i < selected.size(); i++) slot[selected[i]] = (int)i;
+    directions.assign(selected.size(), std::vector<std::pair<float, float> >());
+    std::vector<std::vector<std::pair<float, float> > > boundary(selected.size());
+    bool hasRail = false;
+    for (size_t f = 0; f < m->faces3d.size(); f++) {
+        const std::vector<int>& indices = m->faces3d[f].idx;
+        const size_t n = indices.size();
+        for (size_t c = 0; c < n; c++) {
+            const int v = indices[c];
+            if (v < 0 || v >= m->vertexSize || slot[v] < 0) continue;
+            const int neighbors[] = { indices[(c+n-1)%n], indices[(c+1)%n] };
+            for (int j = 0; j < 2; j++) {
+                const int other = neighbors[j];
+                if (other < 0 || other >= m->vertexSize) continue;
+                const float u = m->uv[other*2] - m->uv[v*2];
+                const float w = m->uv[other*2+1] - m->uv[v*2+1];
+                if (u == 0.0f && w == 0.0f) continue;
+                std::vector<std::pair<float, float> >& rails =
+                    (slot[other] < 0 ? boundary : directions)[slot[v]];
+                const std::pair<float, float> rail(u, w);
+                if (std::find(rails.begin(), rails.end(), rail) == rails.end()) rails.push_back(rail);
+                hasRail = true;
+            }
+        }
+    }
+    for (size_t i = 0; i < selected.size(); i++)
+        if (!boundary[i].empty()) directions[i].swap(boundary[i]);
+    return hasRail;
+}
+
+// snapshot de la seleccion + pivot + mouse inicial.
 // PIVOT (correccion del dueño): la MEDIANA de la seleccion = el promedio de las posiciones UV
 // UNICAS de los verts seleccionados. Antes se promediaban TODOS los render-verts seleccionados:
 // las esquinas duplicadas por splits (flat shading / costuras) contaban DOBLE y corrian el pivote.
@@ -2042,8 +2208,12 @@ void UVEditor::StartXform(Mesh* m, int mode) {
         if (!has) return;
         // UNDO (pendiente hasta confirmar): el tipo de snapshot se decide ANTES de mutar. Con
         // split de esquinas el liviano no alcanza -> MeshGeoUndo completo PRE-split.
-        if (UVSplitNeeded(m, fsel)) UndoUVStartComplete(m); else UndoUVStart(m);
-        UVSeparateFacesSel(m, fsel);
+        if (mode != UVSlide) {
+            if (UVSplitNeeded(m, fsel)) {
+                UndoUVStartComplete(m);
+                UVSeparateFacesSel(m, fsel);
+            } else UndoUVStart(m);
+        }
         std::vector<char> seen(m->vertexSize, 0);
         for (size_t f = 0; f < fsel.size(); f++) {
             if (!fsel[f]) continue;
@@ -2066,7 +2236,8 @@ void UVEditor::StartXform(Mesh* m, int mode) {
     if (uvXIdx.empty()) { UndoUVCancel(); return; } // nada seleccionado -> no arranca (descarta el pendiente)
     // UNDO liviano para verts/bordes: recien aca se sabe que el transform ARRANCA (nada muto todavia).
     // El modo cara ya inicio el suyo arriba (antes del split).
-    if (curUVMode != SelFace) UndoUVStart(m);
+    if (mode == UVSlide && !UVSlideDirections(m, uvXIdx, uvSlideDirs)) return;
+    if (curUVMode != SelFace || mode == UVSlide) UndoUVStart(m);
     // PIVOT segun el menu (mismo g_transformPivot que el 3D): 3D Cursor = el cursor 2D;
     // Individual (en modo cara) = cada cara alrededor de su centro; el resto = MEDIANA.
     if (g_transformPivot == PivotCursor3D) { uvXPivotU = uvCursorU; uvXPivotV = uvCursorV; }
@@ -2081,7 +2252,7 @@ void UVEditor::StartXform(Mesh* m, int mode) {
         uvXPivotU = (float)(su / (double)unique.size());
         uvXPivotV = (float)(sv / (double)unique.size());
     }
-    if (g_transformPivot == PivotIndividual && curUVMode == SelFace) {
+    if (mode != UVSlide && g_transformPivot == PivotIndividual && curUVMode == SelFace) {
         // ORIGENES INDIVIDUALES (modo cara): el pivote de cada vert = el promedio de los centros
         // de las caras seleccionadas que lo usan (una esquina en 2 caras sel no se desgarra).
         std::vector<float> acU(m->vertexSize, 0.0f), acV(m->vertexSize, 0.0f);
@@ -2105,11 +2276,11 @@ void UVEditor::StartXform(Mesh* m, int mode) {
     }
     UVMouseAUV(this, lastMx, lastMy, uvXStartU, uvXStartV); // mouse actual = arranque (sin salto)
     uvXCurU = uvXStartU; uvXCurV = uvXStartV;               // cursor virtual (wrap-safe)
-    uvXValU = uvXValV = uvXValAng = 0.0f; uvXValFac = 1.0f; // valores de la barra de info
+    uvXValU = uvXValV = uvXValAng = 0.0f; uvXValFac = (mode == UVSlide) ? 0.0f : 1.0f;
     NumInputReset();                                        // sin restos de una entrada anterior
     uvXform = mode;
     // historial MRU de la toolbar del UV: teclado (G/R/S) y toolbar alimentan el mismo historial
-    ToolbarMRU(UVToolHist(), (mode == 1) ? TBMove : (mode == 2) ? TBRotate : TBScale);
+    if (mode != UVSlide) ToolbarMRU(UVToolHist(), (mode == 1) ? TBMove : (mode == 2) ? TBRotate : TBScale);
     g_redraw = true;
 }
 
@@ -2117,6 +2288,10 @@ void UVEditor::StartXform(Mesh* m, int mode) {
 // de la posicion del cursor (virtual) y delega en ApplyXformValues (que aplica el lock).
 void UVEditor::ApplyXform(Mesh* m, float curU, float curV) {
     if (!uvXform || uvXIdx.empty() || !m || !m->uv) return;
+    if (uvXform == UVSlide) {
+        ApplySlide(m, curU - uvXStartU, curV - uvXStartV, NULL);
+        return;
+    }
     float dU = 0.0f, dV = 0.0f, ang = 0.0f, f = 1.0f;
     if (uvXform == 1) {                    // MOVER
         dU = curU - uvXStartU; dV = curV - uvXStartV;
@@ -2163,6 +2338,45 @@ void UVEditor::ApplyXformValues(Mesh* m, float dU, float dV, float ang, float f)
     uvXValU = dU; uvXValV = dV;                 // valores para la barra de INFO
     uvXValAng = ang * 57.29578f;                // en grados
     uvXValFac = f;
+    m->vboGeomVer = 0xFFFFFFFFu;
+    g_redraw = true;
+}
+
+void UVEditor::ApplySlide(Mesh* m, float dU, float dV, const float* fraction) {
+    float cx, cy, scale, aspectU, aspectV;
+    ParamsUV(cx, cy, scale);
+    aspectU = g_uvAspU > 1e-6f ? g_uvAspU : 1.0f;
+    aspectV = g_uvAspV > 1e-6f ? g_uvAspV : 1.0f;
+    float x = dU * aspectU, y = dV * aspectV;
+    if (fraction && *fraction < 0.0f) { x = -x; y = -y; }
+    std::vector<const std::pair<float, float>*> rail(uvXIdx.size(), NULL);
+    float alignment = 0.0f, movement = 0.0f;
+    for (size_t i = 0; i < rail.size(); i++) {
+        float best = -1.0f;
+        for (size_t j = 0; j < uvSlideDirs[i].size(); j++) {
+            const std::pair<float, float>& dir = uvSlideDirs[i][j];
+            const float dx = dir.first * aspectU, dy = dir.second * aspectV;
+            const float length2 = dx*dx + dy*dy;
+            if (length2 <= 0.0f) continue;
+            const float dot = x*dx + y*dy;
+            const float score = dot / sqrtf(length2);
+            if (rail[i] && score <= best) continue;
+            rail[i] = &dir;
+            best = score;
+            if (score > alignment) {
+                alignment = score;
+                movement = dot / length2;
+            }
+        }
+    }
+    const float t = std::min(1.0f, fraction ? fabsf(*fraction) : movement);
+    for (size_t i = 0; i < uvXIdx.size(); i++) {
+        const int v = uvXIdx[i];
+        m->uv[v*2] = uvXOrig[i*2] + (rail[i] ? t * rail[i]->first : 0.0f);
+        m->uv[v*2+1] = uvXOrig[i*2+1] + (rail[i] ? t * rail[i]->second : 0.0f);
+    }
+    uvXValFac = t;
+    m->vboGeomVer = 0xFFFFFFFFu;
     g_redraw = true;
 }
 
@@ -2172,21 +2386,24 @@ void UVEditor::ConfirmXform() {          // deja el cambio aplicado
     // hubo cambio REAL? comparar los uv vivos contra la base del transform (uvXOrig). Un
     // confirmar sin mover (o un split de esquinas sin mover) NO pushea un paso de undo.
     bool change = false;
-    if (hadXform && m && m->uv)
-        for (size_t i = 0; i < uvXIdx.size() && !change; i++) { int k = uvXIdx[i];
+    std::vector<char> changed;
+    if (hadXform && m && m->uv) {
+        changed.assign(m->vertexSize, 0);
+        for (size_t i = 0; i < uvXIdx.size(); i++) {
+            const int k = uvXIdx[i];
             if (k >= 0 && k < m->vertexSize &&
-                (m->uv[k*2] != uvXOrig[i*2] || m->uv[k*2+1] != uvXOrig[i*2+1])) change = true; }
-    uvXform = 0; uvXAxis = 0; uvXIdx.clear(); uvXOrig.clear(); uvXPivots.clear(); g_redraw = true;
+                (m->uv[k*2] != uvXOrig[i*2] || m->uv[k*2+1] != uvXOrig[i*2+1])) {
+                changed[k] = 1;
+                change = true;
+            }
+        }
+    }
+    if (hadXform && !change) { CancelXform(m); return; }
+    uvXform = 0; uvXAxis = 0; uvXIdx.clear(); uvXOrig.clear(); uvXPivots.clear(); uvSlideDirs.clear(); g_redraw = true;
     NumInputReset(); // la entrada numerica muere con el transform (como el Aceptar del 3D)
     if (!hadXform) return;
     UndoUVConfirm(change); // pushea el pendiente (liviano o completo); sin cambio lo descarta
-    if (change && m) W3dMeshMarkEdited(m);   // la malla de un RECURSO: la ven todos sus objetos
-    // ARMATURE 2D - INVARIANTE uv = f(uv2dRest, pose) (ver Mesh.h): editar los UV a mano REDEFINE
-    // el rest. Con la pose en identidad el rest ES el uv; con una pose puesta se invierte el
-    // skinning para que la edicion quede donde el usuario la solto y SOBREVIVA al re-evaluar.
-    // Antes esto solo limpiaba el rest con pose identidad: con una pose activa (o con el rest
-    // capturado y el armature borrado) la edicion se perdia en el proximo Armature2DApply.
-    if (m) m->Armature2DRestFromUV();
+    CommitUVEdit(m, changed);
     // AUTO KEY de UV: si hay una vertex anim de ESTA malla activa en el timeline y Auto Key
     // esta prendido, editar el mapeo captura un keyframe EN LA CURVA UV (separada de la de
     // vertices: VertexAnimInsertKeyframeUV guarda SOLO el mapeo de la pose actual).
@@ -2197,11 +2414,14 @@ void UVEditor::ConfirmXform() {          // deja el cambio aplicado
 }
 
 void UVEditor::CancelXform(Mesh* m) {    // restaura los uv originales
-    if (uvXform) UndoUVCancel();         // el pendiente de undo se descarta (no hubo operacion)
-    if (uvXform && m && m->uv)
+    const bool restoredSplit = uvXform && UndoUVRestoreSplit();
+    if (uvXform) UndoUVCancel();
+    if (uvXform && !restoredSplit && m && m->uv) {
         for (size_t i = 0; i < uvXIdx.size(); i++) { int k = uvXIdx[i];
             if (k >= 0 && k < m->vertexSize) { m->uv[k*2] = uvXOrig[i*2]; m->uv[k*2+1] = uvXOrig[i*2+1]; } }
-    uvXform = 0; uvXAxis = 0; uvXIdx.clear(); uvXOrig.clear(); uvXPivots.clear(); g_redraw = true;
+        m->vboGeomVer = 0xFFFFFFFFu;
+    }
+    uvXform = 0; uvXAxis = 0; uvXIdx.clear(); uvXOrig.clear(); uvXPivots.clear(); uvSlideDirs.clear(); g_redraw = true;
     NumInputReset(); // la entrada numerica muere con el transform (como la cruz del 3D)
 }
 
@@ -2242,16 +2462,12 @@ bool UVMoveSelectionEdit(Mesh* m, float dU, float dV) {
     if ((Object*)m != g_editMesh) return false;              // solo en Edit Mode de esta malla
     if (dU == 0.0f && dV == 0.0f) return false;              // no-op: ni undo ni redraw
     m->UninstantiateData(W3DMD_UV);                          // COW (recurso compartido)
-    W3dMeshMarkEdited(m);
     std::vector<char> sv;
     if (!UVVertsSelEffective(m, sv)) return false;
     UndoUVStart(m);                                        // snapshot ANTES (pendiente)
     for (int i = 0; i < m->vertexSize; i++) if (sv[i]) { m->uv[i*2] += dU; m->uv[i*2+1] += dV; }
     UndoUVConfirm(true);                                   // un paso de undo por edicion de campo
-    // igual que ConfirmXform: editar los UV a mano REDEFINE el rest del skinning 2D
-    // (invariante uv = f(uv2dRest, pose), ver Mesh.h)
-    m->Armature2DRestFromUV();
-    m->skinGeomVersion++;                                    // re-subir el VBO de uv
+    CommitUVEdit(m, sv);
     g_redraw = true;
     return true;
 }
@@ -2276,6 +2492,7 @@ void UVEditor::XformNumValue(float v) {
     if (uvXform) {
         if (uvXform == 1)      ApplyXformValues(m, v, v, 0.0f, 1.0f);
         else if (uvXform == 2) ApplyXformValues(m, 0.0f, 0.0f, v * DEG, 1.0f);
+        else if (uvXform == UVSlide) ApplySlide(m, uvXCurU - uvXStartU, uvXCurV - uvXStartV, &v);
         else                   ApplyXformValues(m, 0.0f, 0.0f, 0.0f, v);
         return;
     }
@@ -2307,6 +2524,7 @@ void UVEditor::XformCancel() {
 // toolbar entran por aca (UN solo camino) TANTO para el G/R/S de UVs como para el transform
 // modal de HUESOS 2D. Re-aplica al instante con el eje nuevo (o con el valor tipeado).
 void UVEditor::XformToggleAxis(int axis) {
+    if (uvXform == UVSlide) return;
     Mesh* m = (ActiveObj && ActiveObj->getType() == ObjectType::mesh) ? (Mesh*)ActiveObj : NULL;
     if (uvXform) {
         uvXAxis = (axis == 1) ? ((uvXAxis == 1) ? 0 : 1) : ((uvXAxis == 2) ? 0 : 2);
@@ -2332,6 +2550,9 @@ void UVEditor::XformToggleAxis(int axis) {
 
 // texto de la barra de INFO (formato compartido con el 3D y el 2D; valores en unidades UV)
 std::string UVEditor::XformTextBar() {
+    if (uvXform == UVSlide)
+        return std::string(T("Slide Vertices")) + "  " +
+            (NumInputActive() ? TransformUITextNum("") : W3dFmtFloat(uvXValFac, 4));
     if (uvXform) return TransformUIText2D(uvXform, uvXValU, uvXValV, uvXValAng, uvXValFac,
                                            uvXAxis, "X", "Y", "");
     if (Bone2DXformActive() && gB2D.uv == this)
@@ -2541,6 +2762,11 @@ void UVEditor::event_key_down(int keyCode, bool repeat) {
         return;
     }
     if (uvXform) {                          // dentro de un transform: confirmar/cancelar/eje
+        if (uvXform == 1 && k == W3dK_G && !repeat && !LCtrlPressed && !LAltPressed && !LShiftPressed) {
+            CancelXform(m);
+            StartXform(m, UVSlide);
+            return;
+        }
         // todo via los hooks compartidos (TransformUI): mismo camino que la toolbar y el
         // teclado numerico. El Enter con una expresion invalida NO confirma (feedback "?").
         if (k == W3dK_ESCAPE) { XformCancel(); return; }
@@ -2661,6 +2887,8 @@ void UVEditor::button_left() {
         if (UVTexStrokeStart(this)) { gUVPaintingTex = this; UVPaintTexture(this); }
         return;
     }
+    // EL MODO OBJETO DEL UV SIN EDIT MODE (la malla elegida en el Modo Objeto del 3D): el click elige el objeto del UV
+    if (m && !InEditUV() && ObjectModeNow()) { PickObjectUV(m, (float)(lastMx - x), (float)(lastMy - y)); return; }
     if (!m || !m->uv || (Object*)m != g_editMesh) return; // solo en Edit Mode sobre esta malla
     // ===== BOX SELECT ARMADO (tecla B): este press ABRE el rectangulo; el arrastre lo agranda y
     // el soltar (mouse_button_up) lo aplica. Consume el click: no pickea nada. =====
@@ -2738,6 +2966,13 @@ void UVEditor::button_right() {
     // ARMATURE 2D del mesh: el derecho cancela el transform de huesos en curso
     if (Bone2DXformActive() && gB2D.uv == this) { XformCancel(); g_redraw = true; return; }
     if (uvXform) { XformCancel(); return; }
+    // SHIFT + derecho: el CURSOR 2D en el mouse (como Blender). El derecho solo abre el MENU de lo que se puede hacer aca
+    // (pedido del duenio, 2026-11-29)
+    if (!LShiftPressed) {
+        extern bool LayoutMenuContextUV(UVEditor* uv, int mx, int my);
+        if (LayoutMenuContextUV(this, lastMx, lastMy)) { g_redraw = true; return; }
+        if (uvMode != UVModeWeights) return;   // (sin menu: no pasa nada; pintando pesos el derecho sigue siendo el cursor)
+    }
     UVMouseAUV(this, lastMx, lastMy, uvCursorU, uvCursorV); // mismo mapeo (con aspecto) que el render
     g_redraw = true;
 }
@@ -2760,7 +2995,6 @@ void UVEditor::SnapSelToCursor() {
     Mesh* m = (ActiveObj && ActiveObj->getType() == ObjectType::mesh) ? (Mesh*)ActiveObj : NULL;
     if (!m || !m->uv) return;
     m->UninstantiateData(W3DMD_UV);   // COW (recurso compartido)
-    W3dMeshMarkEdited(m);
     std::vector<char> sel;                 // seleccion EFECTIVA (la propia del UV, o la del 3D en sync)
     if (!UVVertsSelEffective(m, sel)) return;
     const int nV = m->vertexSize;
@@ -2772,8 +3006,7 @@ void UVEditor::SnapSelToCursor() {
     UndoUVStart(m);                        // snapshot ANTES de escribir (liviano: no hay split de caras)
     for (int i = 0; i < nV; i++) if (sel[i]) { m->uv[i*2] += dU; m->uv[i*2+1] += dV; }
     UndoUVConfirm(true);                 // un paso de undo por snap
-    m->Armature2DRestFromUV(); // escribio uv[] a mano -> re-derivar el rest (invariante, ver Mesh.h)
-    m->skinGeomVersion++;      // re-subir el VBO de uv
+    CommitUVEdit(m, sel);
     g_redraw = true;
 }
 
@@ -2814,11 +3047,10 @@ bool UVEditor::BBoxUV(Mesh* m, bool all, float& u0, float& v0, float& u1, float&
     // que el pick, el All y el Invert del UV).
     if (!m->uv || m->faces3d.empty()) return false;
     const int nV = m->vertexSize;
-    std::vector<char> fsel; UVFacesFilter3D(m, fsel);
+    std::vector<char> fsel, shown; UVFacesFilter3D(m, fsel); FacesShown(m, fsel, shown);
     const bool hasSel = ((int)m->uvSelVert.size() == nV);
     for (size_t f = 0; f < m->faces3d.size(); f++) {
-        const bool visible = (f < fsel.size() && fsel[f]);
-        if (!syncSelection && !visible) continue;
+        if (!(f < shown.size() && shown[f])) continue;   // (lo que se ve: FacesShown)
         const std::vector<int>& id = m->faces3d[f].idx;
         for (size_t c = 0; c < id.size(); c++) {
             int k = id[c]; if (k < 0 || k >= nV) continue;
@@ -2929,12 +3161,11 @@ int UVEditor::BoxSelectApply(Mesh* m, bool add) {
     const int nV = m->vertexSize;
     if (nV <= 0) return 0;
     if ((int)m->uvSelVert.size() != nV) m->uvSelVert.assign(nV, 0);
-    std::vector<char> fsel; UVFacesFilter3D(m, fsel);
+    std::vector<char> fsel, shown; UVFacesFilter3D(m, fsel); FacesShown(m, fsel, shown);
     const int curUVMode = UVMode();
     std::vector<char> newValue(nV, 0);
     for (size_t f = 0; f < m->faces3d.size(); f++) {
-        const bool visible = (f < fsel.size() && fsel[f]);
-        if (!syncSelection && !visible) continue;
+        if (!(f < shown.size() && shown[f])) continue;   // (lo que se ve: FacesShown)
         const std::vector<int>& id = m->faces3d[f].idx;
         const int nc = (int)id.size();
         if (nc < 2) continue;
@@ -3040,7 +3271,11 @@ void UVEditor::SyncFilter3D(Mesh* m, std::vector<char>* outFilter) {
     if ((Object*)m != g_editMesh) return;      // sin Edit Mode no hay filtro que seguir
     if (XformInProgress()) return;             // transform en curso: la seleccion esta en uso
     const int nV = m->vertexSize;
-    const unsigned next = UVFilterSignature(fsel);
+    // (arranca seleccionado lo seleccionado en el 3D QUE SE VE; y se vuelve a arrancar si cambia eso o lo que se ve)
+    std::vector<char> shown; FacesShown(m, fsel, shown);
+    for (size_t f = 0; f < fsel.size(); f++) if (!(f < shown.size() && shown[f])) fsel[f] = 0;
+    unsigned next = UVFilterSignature(fsel) * 31u + UVFilterSignature(shown);
+    if (!next) next = 1u;
     const bool sizeBad = ((int)m->uvSelVert.size() != nV); // la topologia cambio por afuera
     if (!sizeBad && nextFilter == next && filterSerial == m->serial && !filterSync) return; // nada cambio
     nextFilter = next; filterSerial = m->serial; filterSync = false;
@@ -3074,6 +3309,7 @@ void UVEditor::PickUV(Mesh* m, int lx, int ly, bool add) {
     // pickear ADENTRO de el (lo que no se ve no se selecciona).
     const bool inEdit = ((Object*)m == g_editMesh);
     std::vector<char> sel3d; UVFacesFilter3D(m, sel3d);
+    std::vector<char> shown; FacesShown(m, sel3d, shown);   // (lo que se ve es lo que se pickea)
 
     const int curUVMode = UVMode();                       // vertex/edge/face efectivo
     const float clx = (float)lx, cly = (float)ly;
@@ -3086,8 +3322,7 @@ void UVEditor::PickUV(Mesh* m, int lx, int ly, bool add) {
         const std::vector<int>& id = m->faces3d[f].idx;
         const int nc = (int)id.size();
         if (nc < 2) continue;
-        const bool selFace = inEdit ? (f < sel3d.size() && sel3d[f]) : true;
-        if (!syncSelection && !selFace) continue;
+        if (!(f < shown.size() && shown[f])) continue;
         if (curUVMode == SelVertex) {
             for (int c = 0; c < nc; c++) { int ka = id[c]; if (ka < 0 || ka >= nV) continue;
                 float sx,sy; UVtoScreen(m->uv[ka*2], m->uv[ka*2+1], cx,cy,s, sx,sy);
@@ -3171,7 +3406,20 @@ void UVEditor::PickUV(Mesh* m, int lx, int ly, bool add) {
 // el Tab GLOBAL hace lo de siempre. Un transform a medio hacer se CANCELA (como el Tab del 3D, que
 // no deja un grab colgado). No toca InteractionMode: el modo del UV es propio del viewport.
 bool UVEditor::TabToggleBones() {
-    if (!InEditUV()) return false;                       // el UV no esta operativo: Tab global
+    if (!InEditUV()) {
+        // EL MODO OBJETO DEL UV con la malla en el Modo Objeto del 3D: el Tab entra a editar lo elegido (la geometria: sus
+        // UV; un esqueleto 2D: sus huesos). Eso necesita la malla en Edit Mode: entra
+        if (!ObjectModeNow()) return false;
+        Mesh* mo = (Mesh*)ActiveObj;
+        const bool toArm = uvObjArm && mo->HasArm2D();
+        LayoutModePick(EditMode);
+        if (!InEditUV()) return true;
+        uvPreviousMode = UVModeObject;
+        uvMode = toArm ? UVModeBones : UVModeEdit;
+        if (toArm) PropsGoToArmature2D();
+        g_redraw = true;
+        return true;
+    }
     Mesh* m = (Mesh*)ActiveObj;                          // InEditUV ya garantizo mesh + g_editMesh
     // sin rig 2D el Tab solo es del UV si hay que SALIR del modo objeto (ver el ciclo en UVEditor.h)
     if (!m->HasArm2D() && uvMode != UVModeObject) return false;
@@ -3210,7 +3458,7 @@ int UVEditor::Bone2DPickAll(Mesh* m, float lx, float ly, int* outArm) const {
     float bestD = 14.0f * 14.0f;      // mismo radio que el pick de cuerpo de hueso / de vertices
     for (size_t a = 0; a < m->armatures2d.size(); a++) {
         const Armature2D* arm = m->armatures2d[a];
-        if (!arm || arm->bones.empty()) continue;
+        if (!arm || arm->bones.empty() || !arm->visible || !showArm2D) continue;   // (lo que no se ve no se agarra)
         std::vector<float> M;
         if (pose) m->Armature2DMatricesOf(arm, M);
         for (size_t i = 0; i < arm->bones.size(); i++) {
@@ -3749,9 +3997,9 @@ void UVEditor::SelectAllUV(Mesh* m, bool sel) {
     const int nV = m->vertexSize;
     m->uvSelVert.assign((size_t)nV, 0);
     if (sel) {
-        std::vector<char> fsel; UVFacesFilter3D(m, fsel);
-        for (size_t f = 0; f < m->faces3d.size() && f < fsel.size(); f++) {
-            if (!fsel[f]) continue;
+        std::vector<char> fsel, shown; UVFacesFilter3D(m, fsel); FacesShown(m, fsel, shown);
+        for (size_t f = 0; f < m->faces3d.size() && f < shown.size(); f++) {
+            if (!shown[f]) continue;
             const std::vector<int>& id = m->faces3d[f].idx;
             for (size_t c = 0; c < id.size(); c++) { int k = id[c];
                 if (k >= 0 && k < nV) m->uvSelVert[k] = 1; }
@@ -3770,8 +4018,7 @@ void UVEditor::InvertSelectionUV(Mesh* m) {
     const int nV = m->vertexSize;
     if ((int)m->uvSelVert.size() != nV) m->uvSelVert.assign((size_t)nV, 0);
     std::vector<char> fsel; UVFacesFilter3D(m, fsel);
-    // sin Edit Mode no hay filtro: se ve TODO el mapa (misma regla que el pick)
-    if ((Object*)m != g_editMesh) fsel.assign(m->faces3d.size(), 1);
+    { std::vector<char> sh; FacesShown(m, fsel, sh); fsel.swap(sh); }   // (lo que se ve: FacesShown)
     std::vector<unsigned char> visible((size_t)nV, 0);
     for (size_t f = 0; f < m->faces3d.size() && f < fsel.size(); f++) {
         if (!fsel[f]) continue;
@@ -3848,7 +4095,7 @@ bool UVEditor::UVSelectLinked(Mesh* m, int seed, bool extend) {
     // no dibuja, y nunca queda seleccionado algo que no se ve. Sin Edit Mode no hay filtro que
     // seguir -> se ve todo el mapa (misma regla que el pick).
     std::vector<char> fsel; UVFacesFilter3D(m, fsel);
-    if ((Object*)m != g_editMesh) fsel.assign((size_t)nF, 1);
+    { std::vector<char> sh; FacesShown(m, fsel, sh); fsel.swap(sh); }   // (lo que se ve: FacesShown)
     const bool hasRep = ((int)m->posRep.size() == nV);
 
     // 1) todos los bordes de las caras visibles, con su clave
@@ -3930,12 +4177,10 @@ int UVEditor::VertUnderCursorUV(Mesh* m) const {
     if (!m || !m->uv || m->vertexSize <= 0) return -1;
     float cx, cy, s; ParamsUV(cx, cy, s);
     const float clx = (float)(lastMx - x), cly = (float)(lastMy - y);
-    std::vector<char> fsel; UVFacesFilter3D(m, fsel);
-    const bool inEdit = ((Object*)m == g_editMesh);
+    std::vector<char> fsel, shown; UVFacesFilter3D(m, fsel); FacesShown(m, fsel, shown);
     int best = -1; float bestD = 0.0f;
     for (size_t f = 0; f < m->faces3d.size(); f++) {
-        const bool vis = inEdit ? (f < fsel.size() && fsel[f] != 0) : true;
-        if (!syncSelection && !vis) continue;       // fuera de sync solo cuenta lo que se dibuja
+        if (!(f < shown.size() && shown[f])) continue;   // solo cuenta lo que se dibuja (FacesShown)
         const std::vector<int>& id = m->faces3d[f].idx;
         for (size_t c = 0; c < id.size(); c++) {
             int k = id[c]; if (k < 0 || k >= m->vertexSize) continue;

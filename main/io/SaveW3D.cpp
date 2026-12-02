@@ -97,6 +97,8 @@
 #include "ViewPorts/ViewPorts.h"      // rootViewport: el arbol VIVO de viewports (layout)
 #include "ViewPorts/ViewPort3D.h"     // la VISTA (pivot/orbit/rotacion) viaja con el layout
 #include "ViewPorts/Timeline.h"       // el MODO del timeline (dope/curvas) tambien viaja con el layout
+#include "ViewPorts/UVEditor.h"       // lo que se ve en el editor UV (menu View) tambien viaja con el layout
+#include "ViewPorts/ViewportTabs.h"   // el MODO PESTANIAS: todas sus pestanias (tambien las minimizadas) y la activa
 #include "ViewPorts/Outliner.h"       // la VISTA del outliner (escena / mallas / materiales...) tambien
 #include "io/ProjectResources.h"      // carpetas del outliner por recursos + texturas purgadas
 #include "io/ExternalLibrary.h"   // "librerias": las vinculadas a la biblioteca
@@ -991,6 +993,7 @@ static void WriteAnimsVertex(std::string& s, Mesh* m, int ind, CtxSave* cx) {
         s += ", \"fps\": "; JNum(s, (float)a->fps);
         s += ", \"speed\": "; JNum(s, a->speed);
         s += ", \"repeat\": "; s += a->repeat ? "true" : "false";
+        if (a->syncSceneFrame) s += ", \"syncSceneFrame\": true";
         s += ", \"normals\": "; s += a->UseNormals ? "true" : "false";
         s += ", \"next\": "; JNum(s, (float)a->nextAnimation);
         // referencia .obj legacy (retrocompat / info); la fuente real es el blob de abajo.
@@ -1082,6 +1085,15 @@ static const char* LayoutLeafName(int kind) {
 static void LayoutWriteNode(std::string& s, ViewportBase* v, int ind) {
     if (!v) return;   // hueco en un contenedor: BuildLayout lo rellena con un 3D
     int ck = v->ContainerKind();
+    // un grupo de PESTANIAS: cada pestania (la activa y las minimizadas) en orden, y cual esta a la vista
+    if (ck == 2 && ((ViewportColumn*)v)->IsTabs()) {
+        ViewportTabs* t = (ViewportTabs*)v;
+        JSang(s, ind); s += "ViewportTabs {\n";
+        for (int i = 0; i < t->Count(); i++) LayoutWriteNode(s, t->Content(i), ind + 1);
+        JSang(s, ind + 1); s += "Active: "; JNum(s, (float)t->active); s += "\n";
+        JSang(s, ind); s += "}\n";
+        return;
+    }
     if (ck == 1 || ck == 2) {
         ViewportBase* a; ViewportBase* b; float split;
         if (ck == 1) { ViewportRow* r = (ViewportRow*)v; a = r->childA; b = r->childB; split = r->splitFrac; }
@@ -1134,6 +1146,12 @@ static void LayoutWriteNode(std::string& s, ViewportBase* v, int ind) {
         // volvia a abrir con ellos prendidos, y como el Play respeta ese tilde, el juego del editor tambien.
         struct { const char* k; bool v, def; } ov[] = {
             { "showOverlays", v3->showOverlays, true },
+            { "OverlayFps", v3->OverlayFps, false },
+            { "OverlayStatVertices", v3->OverlayStatVertices, false },
+            { "OverlayStatFaces", v3->OverlayStatFaces, false },
+            { "OverlayStatGL", v3->OverlayStatGL, false },
+            { "OverlayStatModgen", v3->OverlayStatModgen, false },
+            { "OverlayStatTimes", v3->OverlayStatTimes, false },
             { "showArmature", v3->showArmature, true }, { "showLights", v3->showLights, true },
             { "showCamera", v3->showCamera, true }, { "showEmpty", v3->showEmpty, true },
             { "showParticles", v3->showParticles, true }, { "showCurves", v3->showCurves, true },
@@ -1154,7 +1172,6 @@ static void LayoutWriteNode(std::string& s, ViewportBase* v, int ind) {
         // no se escribian -> un layout de dos vistas (una por la camara en Rendered, otra libre para ver aparecer y
         // desaparecer el culling) volvia como dos vistas iguales. Solo si difieren del default del viewport.
         if (v3->ViewFromCameraActive) { JSang(s, ind + 1); s += "ViewFromCameraActive: true\n"; }
-        if (v3->OverlayFps) { JSang(s, ind + 1); s += "OverlayFps: true\n"; }   // (el contador de fps del overlay)
         if (v3->view != RenderType::MaterialPreview) {
             static const char* kView[] = { "Solid", "MaterialPreview", "Rendered", "ZBuffer", "Wireframe", "NormalView", "Alpha", "MotionVectors" };
             const int vi = (int)v3->view;
@@ -1163,6 +1180,26 @@ static void LayoutWriteNode(std::string& s, ViewportBase* v, int ind) {
         if (v3->farClip != 1000.0f) { JSang(s, ind + 1); s += "farClip: "; JNum(s, v3->farClip); s += "\n"; }
         JSang(s, ind); s += "}\n";
         return;
+    }
+    // ---- LO QUE SE VE EN EL EDITOR UV (su menu View) VIAJA CON EL LAYOUT ----------
+    //  Pedido del duenio, 2026-11-29: "ocultar el gizmo ... se puede guardar en el w3d que no lo queres ver al igual
+    //  que el resto de opciones". Solo lo que difiere del de fabrica: un layout comun sale igual que antes
+    if (v->ViewportKind() == 4) {
+        const UVEditor* uv = (const UVEditor*)v;
+        struct { const char* k; bool v, def; } op[] = {
+            { "syncSelection", uv->syncSelection, false }, { "repeatTexture", uv->repeatTexture, false },
+            { "showUV", uv->showUV, true }, { "showArm2D", uv->showArm2D, true },
+            { "showCursor2D", uv->showCursor2D, true }, { "showGizmo", uv->showGizmo, true },
+            { "onlySelected", uv->uvOnlySel, false }, { "showHidden", uv->uvShowHidden, true } };
+        bool any = false;
+        for (size_t k = 0; k < sizeof(op) / sizeof(op[0]); k++) if (op[k].v != op[k].def) any = true;
+        if (any) {
+            JSang(s, ind); s += name; s += " {\n";
+            for (size_t k = 0; k < sizeof(op) / sizeof(op[0]); k++)
+                if (op[k].v != op[k].def) { JSang(s, ind + 1); s += op[k].k; s += ": "; s += op[k].v ? "true" : "false"; s += "\n"; }
+            JSang(s, ind); s += "}\n";
+            return;
+        }
     }
     // ---- EL MODO Y LA VISTA DEL TIMELINE VIAJAN CON EL LAYOUT -----------------
     //  Reporte del dueno: "no recuerda si quedo en curva o dope sheet el timeline"
@@ -1656,6 +1693,7 @@ static void WriteRigMesh(std::string& s, Mesh* m, int ind) {
                     }
                     JSang(s, ind + 2); s += "]";
                     if (arm->activeAnim >= 0) { s += ",\n"; JSang(s, ind + 2); s += "\"activeAnim\": "; JNum(s, (float)arm->activeAnim); }
+                    if (!arm->visible) { s += ",\n"; JSang(s, ind + 2); s += "\"visible\": false"; }   // (el ojo del outliner)
                 }
                 s += "\n"; JSang(s, ind + 1);
             }
@@ -1694,6 +1732,7 @@ static const char* ModTypeStr(int t) {
         case ModifierType::Boolean:            return "boolean";
         case ModifierType::CullingTri:         return "cullingtri";
         case ModifierType::Scatter:            return "scatter";
+        case ModifierType::Decimate:           return "decimate";
     }
     return NULL;   // Armature va aparte (modArmature); un tipo nuevo se agrega aca y en el lector
 }
@@ -1737,6 +1776,26 @@ static void WriteModifiers(std::string& s, Mesh* m, int ind) {
             s += ", \"level\": "; JNum(s, md->subLevel);
             s += ", \"renderLevel\": "; JNum(s, md->subRenderLevel);
             s += ", \"simple\": "; s += md->subSimple ? "true" : "false";
+        } else if (md->type == ModifierType::Decimate) {
+            const DecimateOptions& d = md->decimate;
+            s += ", \"mode\": ";
+            JEsc(s, d.mode == DecimateOptions::Planar ? "planar" :
+                    d.mode == DecimateOptions::Unsubdivide ? "unsubdivide" : "collapse");
+            s += ", \"ratio\": "; JNum(s, d.ratio);
+            s += ", \"iterations\": "; JNum(s, d.iterations);
+            s += ", \"angleLimit\": "; JNum(s, d.angleLimit);
+            s += ", \"symmetry\": "; s += d.symmetry ? "true" : "false";
+            s += ", \"axis\": "; JNum(s, (float)d.axis);
+            s += ", \"triangulate\": "; s += d.triangulate ? "true" : "false";
+            s += ", \"vertexGroup\": "; JEsc(s, d.group);
+            s += ", \"invertGroup\": "; s += d.invertGroup ? "true" : "false";
+            s += ", \"factor\": "; JNum(s, d.factor);
+            s += ", \"normal\": "; s += d.delimitNormal ? "true" : "false";
+            s += ", \"material\": "; s += d.delimitMaterial ? "true" : "false";
+            s += ", \"seam\": "; s += d.delimitSeam ? "true" : "false";
+            s += ", \"sharp\": "; s += d.delimitSharp ? "true" : "false";
+            s += ", \"uv\": "; s += d.delimitUV ? "true" : "false";
+            s += ", \"boundaries\": "; s += d.boundaries ? "true" : "false";
         } else if (md->type == ModifierType::Screw) {
             s += ", \"angle\": "; JNum(s, md->screwAngle);
             s += ", \"height\": "; JNum(s, md->screwHeight);
@@ -2565,6 +2624,12 @@ static void WriteObject(std::string& s, Object* o, int ind, CtxSave* cx, bool* f
         s += ",\n"; JSang(s, ind + 1); s += "\"vel\": ";        JNum(s, pt->vel);
         s += ",\n"; JSang(s, ind + 1); s += "\"dispersion\": "; JNum(s, pt->dispersion);
         s += ",\n"; JSang(s, ind + 1); s += "\"gravity\": ";   JNum(s, pt->gravity);
+        if (pt->startTime != 0.0f) {
+            s += ",\n"; JSang(s, ind + 1); s += "\"startTime\": "; JNum(s, Particles::ClampStart(pt->startTime));
+        }
+        if (pt->seed != 0.0f) {
+            s += ",\n"; JSang(s, ind + 1); s += "\"seed\": "; JNum(s, Particles::ClampSeed(pt->seed));
+        }
         // MODO DE MEZCLA (w3dEngine::Mezcla): reemplaza a aditivo/sustractivo. Solo se escribe si NO es el
         // default MixAlpha, asi los emisores comunes quedan igual que antes.
         if (pt->mix != w3dEngine::MixAlpha) {
@@ -2586,7 +2651,7 @@ static void WriteObject(std::string& s, Object* o, int ind, CtxSave* cx, bool* f
         // quedan byte a byte como antes, mismo criterio que "sustractivo")
         if (pt->rotation)            { s += ",\n"; JSang(s, ind + 1); s += "\"rotation\": true"; }
         if (pt->velRotation != 0.0f) { s += ",\n"; JSang(s, ind + 1); s += "\"rotationSpeed\": "; JNum(s, pt->velRotation); }
-        if (pt->flipFrames > 0) {   // FLIPBOOK por edad (solo si anima)
+        if (pt->flipFrames > 0 || pt->flipCols != 1 || pt->flipRows != 1) {
             s += ",\n"; JSang(s, ind + 1); s += "\"flipFrames\": "; JNum(s, (float)pt->flipFrames);
             s += ", \"flipCols\": ";  JNum(s, (float)pt->flipCols);
             s += ", \"flipRows\": "; JNum(s, (float)pt->flipRows);
@@ -2628,7 +2693,9 @@ static void WriteObject(std::string& s, Object* o, int ind, CtxSave* cx, bool* f
                 JNum(s, pt->fadeFar[1]); s += "]";
             }
             if (pt->flipOnce)     { s += ",\n"; JSang(s, ind + 1); s += "\"flipOnce\": true"; }
-            if (pt->useColorFinal) {
+            if (pt->useColorFinal || pt->colorFinal[0] != 1.0f || pt->colorFinal[1] != 1.0f ||
+                pt->colorFinal[2] != 1.0f || pt->colorFinal[3] != 1.0f) {
+                if (!pt->useColorFinal) { s += ",\n"; JSang(s, ind + 1); s += "\"useColorFinal\": false"; }
                 s += ",\n"; JSang(s, ind + 1); s += "\"colorFinal\": [";
                 for (int k = 0; k < 4; k++) { if (k) s += ", "; JNum(s, pt->colorFinal[k]); }
                 s += "]";
@@ -2680,6 +2747,9 @@ static void WriteObject(std::string& s, Object* o, int ind, CtxSave* cx, bool* f
         // LA FORMA (tubo / cinta) y su material: solo lo que se aparta del default (una curva de siempre no
         // cambia ni un byte)
         if (cv->resolution != 12.0f)     { s += ",\n"; JSang(s, ind + 1); s += "\"resolution\": "; JNum(s, cv->resolution); }
+        if (cv->overrideSplineResolution) { s += ",\n"; JSang(s, ind + 1); s += "\"overrideSplineResolution\": true"; }
+        if (cv->renderResolution != 12.0f) { s += ",\n"; JSang(s, ind + 1); s += "\"renderResolution\": "; JNum(s, cv->renderResolution); }
+        if (cv->useRenderResolution)    { s += ",\n"; JSang(s, ind + 1); s += "\"useRenderResolution\": true"; }
         if (cv->bevelDepth != 0.0f)      { s += ",\n"; JSang(s, ind + 1); s += "\"bevelDepth\": "; JNum(s, cv->bevelDepth); }
         if (cv->bevelResolution != 4.0f) { s += ",\n"; JSang(s, ind + 1); s += "\"bevelResolution\": "; JNum(s, cv->bevelResolution); }
         if (cv->extrude != 0.0f)         { s += ",\n"; JSang(s, ind + 1); s += "\"extrude\": "; JNum(s, cv->extrude); }
@@ -3181,6 +3251,7 @@ struct RestOne {
     float attC, attL, attQ, spotCut, spotExp, intens;
     GLenum lightID;
     bool  directional;
+    std::vector<float> particleValues;
 };
 
 class RestAnimObjects {
@@ -3248,6 +3319,10 @@ class RestAnimObjects {
                     l->spotCutoff = g.spotCut; l->spotExponent = g.spotExp; l->intensity = g.intens;
                     l->SetLightID(g.lightID);
                     l->directional = g.directional;
+                } else if (o->getType() == ObjectType::particles) {
+                    Particles& pt = *static_cast<Particles*>(o);
+                    for (size_t k = 0; k < g.particleValues.size(); ++k)
+                        W3dParticleChannelSet(pt, (int)k, g.particleValues[k]);
                 }
             }
         }
@@ -3329,6 +3404,11 @@ class RestAnimObjects {
                 g.attC = l->attConstant; g.attL = l->attLinear; g.attQ = l->attQuadratic;
                 g.spotCut = l->spotCutoff; g.spotExp = l->spotExponent; g.intens = l->intensity;
                 g.lightID = l->LightID; g.directional = l->directional;
+            } else if (o->getType() == ObjectType::particles) {
+                const Particles& pt = *static_cast<Particles*>(o);
+                g.particleValues.resize(PartChannelCount);
+                for (int k = 0; k < PartChannelCount; ++k)
+                    g.particleValues[k] = W3dParticleChannelGet(pt, k);
             }
             previous.push_back(g);
         }

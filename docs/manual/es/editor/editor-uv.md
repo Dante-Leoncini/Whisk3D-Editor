@@ -7,39 +7,44 @@ Muestra cómo se apoya la textura sobre la malla. Para editar, la malla tiene qu
 | Función | Descripción | Cómo se usa |
 |---|---|---|
 | Zoom / Desplazar | Acerca hacia el puntero / mueve la vista. Con dos dedos, el zoom es alrededor de los dedos. | Rueda / botón del medio o flechas; táctil: 1 dedo desplaza, 2 dedos zoom |
-| Modo | Modo Objeto, Modo Edición, Pintura de pesos, Editar huesos y Modo Pose (estos dos si la malla tiene esqueleto 2D). | Botón de modo, <kbd>Tab</kbd> |
-| Vértice / Arista / Cara | Qué se selecciona en Modo Edición. | Botón |
+| Modo | Modo Objeto, Modo Edición, Pintura de pesos, Editar huesos y Modo Pose (estos dos si la malla tiene esqueleto 2D). Está siempre que haya una malla elegida: el **Modo Objeto** del UV anda con la malla elegida en el Modo Objeto de la Vista 3D; elegir Modo Edición, Pintura de pesos, Editar huesos o Modo Pose pone la malla en Modo Edición. Ninguno la saca. | Botón de modo, <kbd>Tab</kbd> |
+| Vértice / Arista / Cara | Qué se selecciona en Modo Edición: tres botones de un click, como en la Vista 3D (el elegido, en verde). | Botones |
 | Pivote | Cursor, orígenes individuales o punto medio. | Botón |
-| Cursor | Cursor a la selección, selección al cursor, cursor al centro. | Menú |
-| Vista | Sincronizar selección (la selección UV es la misma que la de la malla), Repetir textura (mosaico), Mostrar chrome UV, Encuadrar selección, Encuadrar todo. | Menú; <kbd>Num.</kbd> |
+| UV | Mover, Rotar, Escalar, Deslizar vértices e Imán. | Menú |
+| Vista | Sincronizar selección (la selección UV es la misma que la de la malla), Repetir textura (mosaico), Mostrar chrome UV; qué se ve: la **malla (UV)**, los **esqueletos 2D**, el **cursor 2D** y el **gizmo**; el **Mipmap** (un nivel en particular, para revisarlo); Encuadrar selección, Encuadrar todo. Lo que se ve queda guardado en el proyecto. | Menú; <kbd>Num.</kbd> |
 | Textura | Qué textura se muestra: Nueva textura…, Auto (la de la parte activa), o cualquiera del proyecto. | Menú |
 | Nueva textura | Crea una imagen (nombre, tamaño, color, transparencia; lisa, grilla UV o grilla de colores), la guarda en el proyecto y la asigna al material. | Textura → Nueva textura… |
-| Mipmap | Muestra un nivel de mipmap en particular, para revisarlo. | Botón Mip |
-| Editar | Entra y sale de la pintura de textura sobre la imagen. | Botón Editar |
+| Mapa UV | Qué mapa UV se ve, se edita y se pinta (o uno nuevo). Está en la barra de **abajo** (icono de malla), siempre que haya una malla elegida. | Botón de abajo |
+| Gizmo | Sobre lo elegido, para mover, rotar o escalar con el dedo. Un toque sin arrastrar cambia entre mover, rotar y escalar. Se oculta desde Vista. | Arrastrar sus manijas |
+| Edición de textura | Un modo del selector (icono de textura): pintar sobre la imagen. Se sale eligiendo otro modo. | Botón de modo |
 | Guardar (diskette, siempre visible) | Guardar, Guardar como…, Guardar fuera del w3d…, Guardar en el w3d, Exportar mapa UV… | Menú |
 | Exportar mapa UV | Guarda un PNG con fondo transparente: caras semitransparentes (más opacas donde se superponen) y líneas opacas. Se elige nombre, carpeta y resolución (de fábrica 512, 256 en el N95, o el tamaño de la textura mostrada). | Guardar → Exportar mapa UV… |
 | Animación | Insertar, borrar o limpiar keyframes de la capa UV, o de la pose 2D. | Menú |
 
 ## Modo Objeto (UV)
 
-Click elige qué se edita: un esqueleto 2D (si se toca un hueso) o la geometría. <kbd>Tab</kbd> entra a editar lo elegido.
+Anda con la malla elegida, aunque la Vista 3D esté en Modo Objeto: se ven la malla UV y los esqueletos 2D. Click elige qué se edita: un esqueleto 2D (si se toca un hueso) o la geometría. <kbd>Tab</kbd> entra a editar lo elegido (pone la malla en Modo Edición). El **+** de la barra (o el click derecho) crea un esqueleto 2D, o un hueso.
 
 ## Modo Edición (UV)
 
 | Función | Descripción | Atajo |
 |---|---|---|
-| Seleccionar | Vértices, aristas o caras UV. Sin sincronizar, la Vista 3D filtra: solo se ven las caras seleccionadas en 3D. | Click; <kbd>Shift</kbd>+click |
+| Seleccionar | Vértices, aristas o caras UV. Al cambiar la selección en la Vista 3D, arranca seleccionado lo elegido ahí. | Click; <kbd>Shift</kbd>+click |
+| Solo lo seleccionado (cuadrado punteado, abajo) | Apagado (de fábrica) se ve **todo** el mapa; prendido, solo las caras seleccionadas en la Vista 3D. Queda guardado en el proyecto. | Botón de abajo |
+| Lo oculto (el ojo, abajo) | Abierto (de fábrica) se ve también lo oculto con <kbd>H</kbd> en Modo Edición; cerrado, no se ve ni se toca. Con la selección sincronizada lo oculto no se ve nunca (y el ojo no está). Queda guardado en el proyecto. | Botón de abajo |
 | Todo / Ninguno / Invertir | Sobre lo visible. | <kbd>A</kbd> / <kbd>Alt+A</kbd> / <kbd>Ctrl+I</kbd> |
 | Seleccionar vinculado | La isla UV bajo el puntero (<kbd>Shift</kbd> suma). | <kbd>L</kbd> |
 | Selección por caja | Rectángulo; <kbd>Shift</kbd> suma. | <kbd>B</kbd> |
 | Mover / Rotar / Escalar | Transforma los UV. <kbd>X</kbd> / <kbd>Y</kbd> bloquean un eje; se puede tipear el valor (1.0 = una baldosa). | <kbd>G</kbd> / <kbd>R</kbd> / <kbd>S</kbd> |
+| Deslizar vértices | Mueve los vértices UV de las aristas o caras seleccionadas a lo largo de las aristas que llegan a cada vértice. Mové el puntero para elegir la dirección y la distancia. El clic izquierdo confirma y el derecho cancela. | <kbd>G</kbd> dos veces, menú **UV** o clic derecho |
 | Gizmo | Aparece sobre el pivote de los UV elegidos (punto medio, o el cursor 2D). Mover: flecha roja = U, verde = V, círculo del centro = libre. Rotar: el anillo azul. Escalar: puntas cuadradas por eje, el círculo del centro escala parejo. Un toque sin arrastrar pasa al modo siguiente; soltar confirma. | Arrastrar el gizmo |
-| Ubicar el cursor 2D | Pone el cursor donde se clickea. | Click derecho |
+| Menú de lo que se puede hacer | Mover, Rotar, Escalar, Deslizar vértices, Imán, Seleccionar y Animación (en Editar huesos, el menú Armature). | Click derecho |
+| Ubicar el cursor 2D | Pone el cursor donde se clickea. | <kbd>Shift</kbd> + click derecho |
 | Insertar keyframe | Guarda la capa UV en la animación de vértices activa. | <kbd>I</kbd> |
 
 ## Pintura de pesos (UV)
 
-Pinta los pesos de los huesos 2D sobre el mapa UV, con los mismos controles que en la Vista 3D (modo +/−/=, grupo, marcas, caída, solo lo seleccionado). <kbd>Ctrl</kbd>+click sobre un hueso lo elige para pintar.
+Pinta los pesos de los huesos 2D sobre el mapa UV, con los mismos controles que en la Vista 3D (modo +/−/=, grupo, marcas, caída, solo lo seleccionado). En la barra de abajo están el **mapa UV** sobre el que se pinta (icono de malla) y el **grupo** (icono de esqueleto), con la opción de crear uno. <kbd>Ctrl</kbd>+click sobre un hueso lo elige para pintar.
 
 ## Editar huesos y Modo Pose (esqueleto 2D)
 
@@ -54,4 +59,4 @@ Pinta los pesos de los huesos 2D sobre el mapa UV, con los mismos controles que 
 
 ## Pintura de textura (UV)
 
-Con el botón **Editar** se pinta directamente sobre la imagen, con color, caída, radio y fuerza. Se guarda desde el diskette.
+Con el modo **Edición de textura** (en el selector de modo) se pinta directamente sobre la imagen, con color, caída, radio y fuerza. Se guarda desde el diskette.

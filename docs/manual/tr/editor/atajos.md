@@ -163,8 +163,8 @@ Tuş adları: harfler ve rakamlar olduğu gibi, `Enter`, `Esc`, `Tab`, `Space`, 
 | Seçileni Çerçevele | <kbd>Num.</kbd> | <kbd>0</kbd> | `tl.focus` |
 | Önceki kare | <kbd>Left</kbd> | — | `tl.prevFrame` |
 | Sonraki kare | <kbd>Right</kbd> | — | `tl.nextFrame` |
-| Önceki anahtar kare | <kbd>Down</kbd> | — | `tl.prevKey` |
-| Sonraki anahtar kare | <kbd>Up</kbd> | — | `tl.nextKey` |
+| Önceki anahtar kare | <kbd>Up</kbd> | — | `tl.prevKey` |
+| Sonraki anahtar kare | <kbd>Down</kbd> | — | `tl.nextKey` |
 | Başa git | <kbd>Home</kbd> | — | `tl.start` |
 | Sona git | <kbd>End</kbd> | — | `tl.end` |
 

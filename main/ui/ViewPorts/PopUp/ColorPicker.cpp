@@ -1121,35 +1121,6 @@ bool ColorPicker::Motion(int mx, int my) {
                 dragX = nx; // que el salto no cuente como delta
                 return true;
             }
-        } else if (drag == 1) {
-            // el cursor NO se sale del circulo cromatico: se frena en su
-            // borde (radio), nada de aparecer en otro lado del cuadrado
-            float cx = (float)(x + circX) + circSide * 0.5f;
-            float cy = (float)(y + circY) + circSide * 0.5f;
-            float dxp = (float)mx - cx;
-            float dyp = (float)my - cy;
-            float dist = sqrtf(dxp * dxp + dyp * dyp);
-            float radius = circSide * 0.5f - 1.0f;
-            if (dist > radius && dist > 0.0f) {
-                int nx = (int)(cx + dxp / dist * radius);
-                int ny = (int)(cy + dyp / dist * radius);
-                if (LayoutWarpMouse) LayoutWarpMouse(nx, ny);
-                mx = nx;
-                my = ny;
-            }
-        } else {
-            // barra V: el cursor queda sobre la barra
-            int nx = mx;
-            int ny = my;
-            if (nx < x + barX) nx = x + barX;
-            if (nx > x + barX + barW) nx = x + barX + barW;
-            if (ny < y + circY) ny = y + circY;
-            if (ny > y + circY + circSide) ny = y + circY + circSide;
-            if (nx != mx || ny != my) {
-                if (LayoutWarpMouse) LayoutWarpMouse(nx, ny);
-                mx = nx;
-                my = ny;
-            }
         }
     } else {
         // sin arrastre: si el mouse se aleja mucho se cierra solo
@@ -1170,7 +1141,7 @@ bool ColorPicker::Motion(int mx, int my) {
     int lx = mx - x;
     int ly = my - y;
     if (drag == 1) {
-        // H por angulo (rojo ABAJO, horario), S por distancia al centro
+        // El marcador se proyecta al punto más cercano del disco, con el cursor libre.
         float cx = circX + circSide * 0.5f;
         float cy = circY + circSide * 0.5f;
         float dx = (lx - cx) / (circSide * 0.5f);

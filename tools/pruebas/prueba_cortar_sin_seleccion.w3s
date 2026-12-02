@@ -1,0 +1,25 @@
+# ===========================================================================
+#  EL CUCHILLO Y EL LOOP CUT ARRANCAN SIN NADA ELEGIDO (pedido del duenio, 2026-11-29: "asi se puede ver mas claro que
+#  se esta cortando"). Lo elegido se guarda: si se cancela, vuelve tal cual
+#   1) el cuchillo: con todo elegido, al arrancar no queda nada; al cancelarlo vuelve todo
+#   2) el loop cut (desde la arista activa): al arrancar no queda nada elegido; al cancelarlo vuelve la arista
+#  Correr DESDE ESTA CARPETA:
+#    ../../platform/linux/build/whisk3d --script prueba_cortar_sin_seleccion.w3s
+# ===========================================================================
+selobj Cubo
+mode edit
+selmode vert
+select all
+selcount 8
+# --- 1) el cuchillo
+knife start
+selcount 0
+knife cancel
+selcount 8
+# --- 2) el loop cut
+selmode edge
+loopcutmodal 0
+selcount 0
+loopcutmodal cancel
+selcount 1
+mode object

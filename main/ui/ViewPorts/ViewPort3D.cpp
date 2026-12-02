@@ -1,6 +1,7 @@
 #include <algorithm>   // std::fill (el sello de los texels pintados en cada toque)
 #include "objects/Empty.h"          // la REFERENCIA (Vacio con imagen) encima de la imagen trazada
 #include "objects/LightProbe.h"        // LightProbeNewPass: las sondas de luz tambien en el render a archivo
+#include "objects/Collection.h"
 #include "render/RealTimeShadows.h"    // W3dShadowsPass / Fin: las sombras en tiempo real en el render a archivo
 #include "objects/Routine.h"   // g_w3dOnlyGame / W3dHasConstructor: quien limpia la pantalla
 #include "W3dScene.h"          // W3dScene3DActive (lua dibujar3D(false): el "Clear" del proyecto no corre)
@@ -63,6 +64,10 @@ extern int g_pureGame;
 static float FrameAspect(float va) {
     if (g_pureGame == 2 || gSessionView) return va;
     if (g_pureGame && !(CameraActive && CameraActive->DeclaredAspect() > 0.01f)) return va;
+    if (!g_pureGame && !(AnimIsGame && (PlayAnimation || GameSimActive()))) {
+        const int w = (int)(g_render.w + 0.5f), h = (int)(g_render.h + 0.5f);
+        return (float)(w < 1 ? 1 : w) / (float)(h < 1 ? 1 : h);
+    }
     const float ra = W3dGameAspect();
     return (ra < 1e-4f) ? va : ra;
 }
@@ -248,6 +253,8 @@ Viewport3D::Viewport3D(Vector3 pos){
     // (cuadrado = solo icono, ancho = alto: antes lo forzaba el layout de la toolbar a mano)
     b = new Button("", (int)IconType::undo); b->role = TBR_Undo; b->centered = true; b->square = true; ToolButtons.push_back(b);
     b = new Button("", (int)IconType::redo); b->role = TBR_Redo; b->centered = true; b->square = true; ToolButtons.push_back(b);
+    b = new Button("", IconType::lockOpen); b->role = TBR_CameraLock; b->centered = true; b->square = true;
+    b->visible = false; b->help = "Lock the camera to the view"; ToolButtons.push_back(b);
     b = new Button("", (int)IconType::notifOk);    b->role = TBR_Accept;  b->centered = true; ToolButtons.push_back(b);
     // "Repeat" (solo en extrude): acepta el extrude y vuelve a extruir la seleccion, sin buscar el boton Extrude.
     b = new Button(T("Repeat")); b->role = TBR_Repeat; b->centered = true; ToolButtons.push_back(b);
@@ -280,7 +287,7 @@ Viewport3D::Viewport3D(Vector3 pos){
     // El RADIO y el VALOR no tienen boton: son la fila de barras deslizables de arriba de la
     // toolbar (ViewportBase::RenderBrushBar), que se arrastran sin abrir ningun desplegable.
     b = new Button("+");     b->role = TBR_BrushMode;   b->centered = true; b->square = true; b->visible = false; ToolButtons.push_back(b);
-    b = new Button(T("Group")); b->role = TBR_Group;        b->dropdown = true; b->visible = false; ToolButtons.push_back(b);
+    b = new Button(T("Group"), (int)IconType::armature); b->role = TBR_Group; b->dropdown = true; b->visible = false; ToolButtons.push_back(b);
     // MARCAS: icono de malla. Prendido = se ven los cuadraditos pintables y el pincel trabaja
     // sobre ELLOS (al valor de la barra, sin falloff), no sobre la superficie.
     b = new Button("", (int)IconType::mesh); b->role = TBR_Marks; b->centered = true; b->square = true; b->visible = false; ToolButtons.push_back(b);
@@ -294,6 +301,9 @@ Viewport3D::Viewport3D(Vector3 pos){
     // "editar solo lo seleccionado" (mascara de pintura): toggle GLOBAL compartido con la
     // toolbar del UV editor (WeightPaintOnlySel); icono de seleccion, tinte accent = ON
     b = new Button("", (int)IconType::selection); b->role = TBR_OnlySel; b->centered = true; b->square = true; b->visible = false; ToolButtons.push_back(b);
+    // EL OJO de la pintura: lo oculto con H en Edit Mode (cerrado, por defecto) o a la vista (abierto)
+    b = new Button("", (int)IconType::hidden); b->role = TBR_ShowHidden; b->centered = true; b->square = true; b->visible = false;
+    b->help = "Show the geometry hidden in Edit Mode"; ToolButtons.push_back(b);
     for (int i = 0; i < 8; i++){ // historial de acciones (MRU, hasta 8)
         b = new Button(""); b->role = TBR_Hist + i; b->visible = false; ToolButtons.push_back(b);
     }
@@ -434,6 +444,7 @@ Viewport3D::Viewport3D(Vector3 pos){
         MenuMesh->Add(T("Vertex"), 0, -1, LayoutSubmenuEditVertex());   // los de W, los tres (como las barras de Blender)
         MenuMesh->Add(T("Edge"), 0, -1, LayoutSubmenuEditEdge());
         MenuMesh->Add(T("Face"), 0, -1, LayoutSubmenuEditFace());
+        MenuMesh->Add(T("Triangles to Quads"), 325)->shortcut = "@3d.trianglesToQuads";
         MenuMesh->Add(T("Duplicate"), 314)->shortcut = "@3d.duplicate";          // comun a vertice/borde/cara
         MenuMesh->Add(T("Separate"), 316)->shortcut = "@3d.separate";                 // caras selec -> mesh NUEVO
         MenuMesh->Add(T("Knife"), 347)->shortcut = "@3d.knife";   // el cuchillo (corta la malla entera, no solo caras)
@@ -445,8 +456,11 @@ Viewport3D::Viewport3D(Vector3 pos){
         MenuMesh->AddCheck(T("Auto Merge"), 390, &g_autoMerge);
         MenuMesh->AddFloat(T("Threshold"), 391, &g_autoMergeThreshold, 0.0f, 0.1f)->gray = &g_autoMerge;
         MenuMesh->Add(T("Normals"), 0, -1, LayoutSubmenuNormals()); // Recalculate Normals + Flip
-        { extern PopupMenu* LayoutSubmenuShowHide();
-          MenuMesh->Add(T("Show/Hide"), 0, -1, LayoutSubmenuShowHide()); }   // H / Shift+H / Alt+H
+        // OCULTAR / MOSTRAR, a la vista en Malla (pedido del duenio, 2026-11-29: en el submenu Show/Hide no se
+        // encontraban). Van aca y no en Vertice / Borde / Cara: actuan sobre lo elegido, sea lo que sea
+        MenuMesh->Add(T("Hide Selected"), 395, IconType::hidden)->shortcut = "@3d.hideSelected";     // H
+        MenuMesh->Add(T("Hide Unselected"), 396)->shortcut = "@3d.hideUnselected";                          // Shift+H
+        MenuMesh->Add(T("Reveal Hidden"), 397, IconType::visible)->shortcut = "@3d.reveal";              // Alt+H
         MenuMesh->Add(T("Snap"), 0, -1, LayoutSubmenuSnap())->shortcut = "@global.menuSnap";
         MenuMesh->Add(T("Delete"), 360, -1, LayoutSubmenuDelete())->shortcut = "@3d.delete"; // abajo de todo
     }
@@ -520,8 +534,8 @@ Viewport3D::Viewport3D(Vector3 pos){
         MenuMode->Add(T("Object Mode"), 0, IconType::object); // icono de objeto
         MenuMode->Add(T("Edit Mode"), 1, IconType::mesh);     // icono de malla 3d
         MenuMode->Add(T("Vertex Paint"), 2, IconType::mesh);
-        MenuMode->Add(T("Weight Paint"), 3, IconType::mesh);
-        MenuMode->Add(T("Texture Paint"), 4, IconType::mesh);
+        MenuMode->Add(T("Weight Paint"), 3, IconType::armature);
+        MenuMode->Add(T("Texture Paint"), 4, IconType::texture);
     }
     if (!MenuSelMode){
         // sub-elemento de Edit Mode (la seleccion -todo/nada/invertir- y el render
@@ -834,14 +848,10 @@ void Viewport3D::Zoom(float delta){
 // escena si se esta mirando "por" ella, o la orbita propia del viewport. UNA sola fuente: la
 // usan el bind al core y la matriz de vista de GL, que no pueden salirse una de la otra.
 CameraBase Viewport3D::ViewCam() const {
+    if (ViewFromCameraActive && CameraActive) return CameraActive->WorldView();
     CameraBase cam;
-    if (ViewFromCameraActive && CameraActive) {
-        cam.pos = CameraActive->pos;
-        cam.rot = CameraActive->Rot();
-    } else {
-        cam.pos = viewPos;
-        cam.rot = viewRot;
-    }
+    cam.pos = viewPos;
+    cam.rot = viewRot;
     return cam;
 }
 
@@ -1015,17 +1025,15 @@ void Viewport3D::PublishAxesView(){
 }
 void Viewport3D::OrbitFromCamera(){
     if (!CameraActive) return;
-    viewRot = CameraActive->Rot();
-    viewRot.normalize();
+    const CameraBase cam = CameraActive->WorldView();
+    viewRot = cam.rot;
     if (orbitDistance < 0.02f) orbitDistance = 0.02f;
-    pivot = CameraActive->pos + (viewRot * Vector3(0, 0, -1)) * orbitDistance;
+    pivot = cam.pos + (viewRot * Vector3(0, 0, -1)) * orbitDistance;
     RecalcOrbitPosition();
 }
 void Viewport3D::CameraFromOrbit(){
-    if (!CameraActive) return;
+    if (!CameraActive || !CameraActive->SetWorldPose(viewPos, viewRot)) return;
     W3dViewCacheChanged();   // (se mueve el objeto camara: sus valores en Properties cambian)
-    CameraActive->pos = viewPos;
-    CameraActive->SetRot(viewRot);
     extern void W3dTouchedChanges();
     W3dTouchedChanges();
     RTInvalidate();
@@ -1033,7 +1041,7 @@ void Viewport3D::CameraFromOrbit(){
 }
 bool Viewport3D::LockCameraVisible() const {
     extern bool AnimIsGame;
-    return ViewFromCameraActive && CameraActive && camFrameOn && showOverlays && !g_pureGame &&
+    return ViewFromCameraActive && CameraActive && camFrameOn && !g_pureGame &&
            !(AnimIsGame && GameSimActive());
 }
 // el BOTON del candado: un boton de la UI (fondo + borde), cuadrado, con el icono rojo (abierto) o verde (cerrado)
@@ -1050,25 +1058,37 @@ static Button* ButtonLock(bool closed) {
     gButtonLock->Resize(10000);
     return gButtonLock;
 }
-// DEBAJO del marco de la camara (afuera, centrado con el), sin taparse con la barra de herramientas (ni con la de menu
-// si esta abajo); si abajo del marco no entra, lo mas abajo posible
-void Viewport3D::LockCameraRect(int& rx, int& ry, int& side) const {
-    Button* b = ButtonLock(CameraToView);
-    side = b->height > b->width ? b->height : b->width;
+// Prioridad: debajo del marco, en una banda lateral o encima. Nunca encima de la toma.
+bool Viewport3D::LockCameraRect(int& rx, int& ry, int& side) const {
+    side = UIButtonHeight();
     const float W = (float)width, H = (float)height;
     const float cx = (camViewPanX * 0.5f + 0.5f) * W, cy = (0.5f - camViewPanY * 0.5f) * H;   // (RenderCamPassepartout)
-    const float hh = camFrameNY * camViewZoom * H * 0.5f;
+    const float hw = camFrameNX * camViewZoom * W * 0.5f, hh = camFrameNY * camViewZoom * H * 0.5f;
     int down = (barCard && barDown) ? BarHeight() : 0;
     if (ToolbarVisible()) down += ToolbarHeight();
-    rx = (int)cx - side / 2;
-    ry = (int)(cy + hh) + gapGS;
-    const int limit = height - down - side - gapGS;
-    if (ry > limit) ry = limit;
-    if (rx < gapGS) rx = gapGS; if (rx > width - side - gapGS) rx = width - side - gapGS;
+    down += BrushBarHeight();
+    const int top = BarTopOffset() + gapGS;
+    const int bottom = height - down - side - gapGS;
+    const int left = gapGS, right = width - side - gapGS;
+    if (bottom < top || right < left) return false;
+
+    const int below = (int)ceilf(cy + hh) + gapGS;
+    const int above = (int)floorf(cy - hh) - side - gapGS;
+    const int besideRight = (int)ceilf(cx + hw) + gapGS;
+    const int besideLeft = (int)floorf(cx - hw) - side - gapGS;
+    rx = std::max(left, std::min((int)cx - side / 2, right));
+    ry = std::max(top, std::min((int)cy - side / 2, bottom));
+    if (below <= bottom) ry = std::max(top, below);
+    else if (besideRight <= right) rx = std::max(left, besideRight);
+    else if (besideLeft >= left) rx = std::min(right, besideLeft);
+    else if (above >= top) ry = std::min(bottom, above);
+    else return false;
+    return true;
 }
 bool Viewport3D::LockCameraClick(int mx, int my){
-    if (!LockCameraVisible()) return false;
-    int rx, ry, side; LockCameraRect(rx, ry, side);
+    if (state != editNavigation || !LockCameraVisible()) return false;
+    int rx, ry, side;
+    if (!LockCameraRect(rx, ry, side)) return false;
     const int lx = mx - x, ly = my - y;
     if (lx < rx || lx >= rx + side || ly < ry || ly >= ry + side) return false;
     CameraToView = !CameraToView;
@@ -1077,7 +1097,8 @@ bool Viewport3D::LockCameraClick(int mx, int my){
 }
 void Viewport3D::RenderLockCamera(){
     if (!LockCameraVisible()) return;
-    int rx, ry, side; LockCameraRect(rx, ry, side);
+    int rx, ry, side;
+    if (!LockCameraRect(rx, ry, side)) return;
     Button* b = ButtonLock(CameraToView);
     b->sx = x + rx; b->sy = y + ry;   // (rect absoluto: el hover y el cartel de ayuda)
     w3dEngine::Enable(w3dEngine::Texture2D);
@@ -1186,7 +1207,7 @@ float Viewport3D::DragVelocityWorld(){
     const Lens L = CurrentLens();
     float ez = 1.0f;                             // ortho: mundo-por-pixel constante (no depende de z)
     if (!L.ortho) {
-        ez = (GizmoPivot() - L.pos).Dot(L.fwd);  // profundidad (eye-space) del pivot de transform
+        ez = TransformingViewedCamera() ? std::max(orbitDistance, 1.0f) : (GizmoPivot() - L.pos).Dot(L.fwd);
         if (ez < nearClip) ez = nearClip;        // no detras de la camara
     }
     // alto visible a esa profundidad, repartido en 'height' pixeles = mundo por pixel
@@ -1194,6 +1215,7 @@ float Viewport3D::DragVelocityWorld(){
 }
 
 void Viewport3D::UpdateLineTransform(int mx, int my){
+    if (TransformingViewedCamera()) { gLineValid = false; return; }
     if ((state == rotation || state == EditScale) && ActiveObj){
         float px, py;
         if (ProjectPoint(GizmoPivot(), px, py)){
@@ -1706,10 +1728,12 @@ static void WP3DProjBuild(WP3DProj& c, Viewport3D* vp, Mesh* m, int part, int tw
         }
         return;
     }
+    std::vector<char> hid; W3dMeshHiddenFaces(m, hid);   // (lo oculto con H, con el ojo cerrado: no se pinta)
     for (size_t f = 0; f < m->faces3d.size(); f++) {
         const MeshFace& F = m->faces3d[f];
         const int fn = (int)F.idx.size();
         if (F.mat != part || fn < 3) continue;
+        if (!hid.empty() && hid[f]) continue;
         bool ok = true;
         for (int k = 0; k < fn; k++) { const int rv = F.idx[(size_t)k]; if (rv < 0 || rv >= nv || !c.ok[(size_t)rv]) { ok = false; break; } }
         if (!ok || !WP3DFront(c, &F.idx[0], fn)) continue;
@@ -2271,8 +2295,10 @@ static void WP3DOcclusionPass(Viewport3D* vp) {
             }
         }
         if (tp.size() % 9 != 0) { tp.clear(); tc.clear(); }   // (un indice roto: sin mapa antes que triangulos corridos)
-    } else
+    } else {
+    std::vector<char> hid; W3dMeshHiddenFaces(m, hid);   // (lo oculto no se ve: no tapa)
     for (size_t f = 0; f < m->faces3d.size(); f++) {
+        if (!hid.empty() && hid[f]) continue;
         tri.clear(); W3dTriangulateFace(pos, m->faces3d[f].idx, tri);
         const int id = (int)f + 1;
         const GLubyte r = (GLubyte)((id & 0x1F) << 3), g = (GLubyte)(((id >> 5) & 0x3F) << 2), b = (GLubyte)(((id >> 11) & 0x1F) << 3);
@@ -2282,6 +2308,7 @@ static void WP3DOcclusionPass(Viewport3D* vp) {
             tp.push_back(wp.x); tp.push_back(wp.y); tp.push_back(wp.z);
             tc.push_back(r); tc.push_back(g); tc.push_back(b); tc.push_back(255);
         }
+    }
     }
     if (!tp.empty()) {
         gfx::VertexPointer3f(0, &tp[0]);
@@ -2407,8 +2434,10 @@ static void WP3DVeil3D(Viewport3D* vp) {
     } else {
         const GLfloat* pos = (m->skinArmature && m->skinVertex) ? m->skinVertex : m->vertex;
         std::vector<MeshIndex>& tri = g_wpOclTri;
+        std::vector<char> hid; W3dMeshHiddenFaces(m, hid);   // (lo oculto no se ve: no se oscurece)
         for (size_t f = 0; f < m->faces3d.size(); f++) {
             if (f < sel.size() && sel[f]) continue;
+            if (!hid.empty() && hid[f]) continue;
             tri.clear(); W3dTriangulateFace(pos, m->faces3d[f].idx, tri);
             if (tri.size() % 3 != 0) continue;
             bool ok = true;
@@ -2554,14 +2583,55 @@ static void WP3DRenderBrush(Viewport3D* vp) {
 }
 
 // EL POSTPROCESADO EN EL ARBOL: cuando el pase de escena de un viewport llega a un objeto Postproceso, sus efectos se
-// aplican a lo dibujado HASTA AHI (RunPostProcess: mirando por la camara, adentro de su marco) y lo que sigue se dibuja
-// limpio y adelante (la profundidad se borra, como el Limpiar Z). Con el trazado de rayos la imagen trazada se pega
-// DESPUES de la escena: ahi se aplican al final, en el mismo orden
+// aplican a lo dibujado hasta ahi. Los que cierran el arbol esperan las pasadas de transparentes y particulas.
+// Con trazado de rayos la imagen completa se pega despues de la escena y todos los efectos se aplican ahi.
 static Viewport3D* gVpPost = NULL;   // el viewport que esta dibujando su escena (NULL: nadie, ej. el pick)
 static int gVpPostGlY = 0;
 static bool gInPost = false;         // (los pases de datos del postprocesado vuelven a dibujar la escena: no re-entrar)
 static std::vector<PostProcess*> gDeferedPost;
 static bool gCpuProfReady = false, gCpuVecReady = false;   // (los datos de antemano por CPU: PostPreviousData)
+
+static bool HasContentAfterPost(Object* node) {
+    if (!node->visible) return false;
+    const ObjectType type = node->getType();
+    if (type != ObjectType::postProcess && type != ObjectType::collection && node->DrawsSomething()) return true;
+    for (size_t i = 0; i < node->Childrens.size(); ++i)
+        if (HasContentAfterPost(node->Childrens[i])) return true;
+    return false;
+}
+
+static bool PostClosesScene(PostProcess* post) {
+    for (size_t i = 0; i < post->Childrens.size(); ++i)
+        if (HasContentAfterPost(post->Childrens[i])) return false;
+    Object* node = post;
+    for (; node->Parent && node != SceneCollection; node = node->Parent) {
+        Object* parent = node->Parent;
+        if (parent->getType() == ObjectType::collection) {
+            Collection* collection = (Collection*)parent;
+            if (collection->sortByCamera || collection->sortOnce) return false;
+        }
+        const std::vector<Object*>& siblings = parent->Childrens;
+        std::vector<Object*>::const_iterator it = std::find(siblings.begin(), siblings.end(), node);
+        if (it == siblings.end()) return false;
+        for (++it; it != siblings.end(); ++it)
+            if (HasContentAfterPost(*it)) return false;
+    }
+    return node == SceneCollection;
+}
+
+static void RunDeferredPost(Viewport3D* vp, int glY) {
+    if (gDeferedPost.empty()) return;
+    gInPost = true;
+    for (size_t i = 0; i < gDeferedPost.size(); ++i) {
+        W3dPostUse(&gDeferedPost[i]->opt);
+        vp->RunPostProcess(glY);
+    }
+    W3dPostUse(NULL);
+    gInPost = false;
+    gDeferedPost.clear();
+}
+
+static void PostAfterRasterScene() { RunDeferredPost(gVpPost, gVpPostGlY); }
 // LA UI EN SU LUGAR DEL ARBOL (UI::inTree): cuando el recorrido llega a la UI que se muestra, se dibuja AHI como el overlay
 // de siempre (DrawHUDGame); lo que sigue en el outliner se dibuja encima (un Limpiar Z y un cubo: adelante de la UI)
 static Viewport3D* gVpUI = NULL;
@@ -2598,7 +2668,10 @@ static void PostInTree(PostProcess* p) {
     const bool does = W3dPostHas();
     W3dPostUse(NULL);
     if (!does) return;   // (prendido sin efectos que hagan algo: ni lo toca)
-    if (g_rt.on) { gDeferedPost.push_back(p); return; }
+    if (g_rt.on || (!w3dReflecting && !w3dEngine::w3dPassProbe && PostClosesScene(p))) {
+        gDeferedPost.push_back(p);
+        return;
+    }
     namespace gfx = w3dEngine;
     float P[16], MV[16];
     gfx::GetMatrix(gfx::Projection, P);
@@ -2646,7 +2719,6 @@ void Viewport3D::LoadProjectionView() {
     // zoomear agrande/achique igual que en perspectiva (y al alternar perspectiva/orto el objeto quede del
     // mismo tamaño). El far se corre con la distancia asi el objeto no se corta por el far al alejarse.
     W3dView3D vst;
-    vst.cam            = ViewCam();
     vst.fov            = projFov;
     vst.nearC          = projNear;
     vst.farC           = projOrtho ? (orbitDistance + projFar) : projFar;
@@ -2680,23 +2752,17 @@ void Viewport3D::Render() {
     camFrameOn = false;
     bool camFrame = (ViewFromCameraActive && CameraActive);
     float camNX = 1.0f, camNY = 1.0f; // medias-extensiones NDC del marco (1 = todo el viewport)
-    // ENCUADRE DECLARADO + LETTERBOX DURO: si la camara declara un aspecto (propio o
-    // heredado del riel, ver Camera::aspecto), ESE es el aspecto del marco -- no el del
-    // render -- y con el juego corriendo el marco ocupa todo el viewport (sin aire) y
-    // lo de afuera se tapa con BARRAS NEGRAS opacas: el jugador ve EXACTAMENTE el
-    // frustum declarado, como en el dispositivo. Sin declarar, todo como siempre.
+    // Con el juego corriendo, el aspecto declarado por la camara o su riel usa bandas negras y un marco sin margen.
     camFrameLetterbox = false;
     if (camFrame) {
         float va = (aspect > 1e-4f) ? aspect : 1.0f; // aspecto del viewport
-        float ra = W3dGameAspect(); // declarado por la camara, o el del render (ver Camera.h)
-        extern bool AnimIsGame; extern bool PlayAnimation;
         // MODO JUEGO PURO "COVER" (VERDE+0 dos veces, g_pureGame == 2): el marco
         // ES el viewport (ra = va -> NX = NY = 1): sin bandas, el frustum llena la
         // pantalla (vertical u horizontal) y el culling publicado es EXACTAMENTE lo
         // que se ve -- nada se esfuma en los bordes. La UI del juego se encaja al
         // marco, asi que se adapta sola al viewport y los contadores quedan visibles.
         // (una mitad de la pantalla dividida: igual, la mitad entera). Ver FrameAspect
-        ra = FrameAspect(va);
+        const float ra = FrameAspect(va);
         // en el modo juego puro (sin la UI) la inspeccion no va: el juego tal cual, sin zoom ni paneo
         if (g_pureGame) { camViewZoom = 1.0f; camViewPanX = 0.0f; camViewPanY = 0.0f; }
         camFrameLetterbox = (CameraActive->DeclaredAspect() > 0.01f) && g_pureGame != 2 && !gSessionView &&
@@ -2935,7 +3001,7 @@ void Viewport3D::Render() {
           gHudInTree = false;
           const bool withUI = !onlyScene && (camFrameOn || g_pureGame || AnimIsGame);
           if (withUI) { gVpUI = this; gVpUIglY = glY; g_uiInTree = UIInTree; }
-          W3dScene3DPass();
+          W3dScene3DPass(withPost && !g_rt.on ? PostAfterRasterScene : 0);
           W3dBackgroundAutoSet(NULL);   // (el color de Auto de este visor: lo que se dibuje despues usa el del render)
           if (withPost) { gVpPost = NULL; g_postInTree = 0; }
           if (withUI) { gVpUI = NULL; g_uiInTree = 0; }
@@ -2973,16 +3039,9 @@ void Viewport3D::Render() {
 
     // TRAZADO DE RAYOS (vista Rendered con "Ray Tracing" tildado): avanza unos tiles y pega la imagen trazada
     // sobre la escena GL (una textura del tamano del viewport). Los overlays del editor siguen encima con GL.
-    if (view == RenderType::Rendered && g_rt.on) RTViewportStep(this);
-    // EL POSTPROCESADO con el trazado de rayos: los objetos Postproceso que el recorrido encontro, sobre la imagen
-    // trazada (ya pegada), en el orden del arbol
-    if (!gDeferedPost.empty()) {
-        for (size_t i = 0; i < gDeferedPost.size(); i++) {
-            W3dPostUse(&gDeferedPost[i]->opt); gInPost = true;
-            RunPostProcess(glY);
-            gInPost = false; W3dPostUse(NULL);
-        }
-        gDeferedPost.clear();
+    if (view == RenderType::Rendered && g_rt.on) {
+        RTViewportStep(this);
+        RunDeferredPost(this, glY);
     }
     W3dPostDataForget(); gCpuProfReady = gCpuVecReady = false;
     // la imagen trazada tapa lo que el pase de escena dibujo como overlay (la piramide de las CAMARAS, la linea de las
@@ -3532,20 +3591,20 @@ void Viewport3D::DatumView(bool depth, bool ownZ) {
 }
 void Viewport3D::MotionView(bool data, float far) {
     namespace gfx = w3dEngine;
-    extern int CurrentFrame; extern void ApplyAnimationObjects();
+    extern int CurrentFrame;
     float P[16], V[16], VP[16], Vant[16], VPant[16];
     gfx::GetMatrix(gfx::Projection, P);
     gfx::GetMatrix(gfx::ModelView, V);
     MatMul16(P, V, VP);
     const bool byCamera = ViewFromCameraActive && CameraActive;
     const int f = CurrentFrame;
-    CurrentFrame = f - 1; ApplyAnimationObjects();
+    CurrentFrame = f - 1; ApplyObjectAnimationPose();
     if (byCamera) { gfx::MatrixMode(gfx::ModelView); gfx::LoadIdentity(); UpdateViewOrbit(); gfx::GetMatrix(gfx::ModelView, Vant); }
     else memcpy(Vant, V, sizeof(Vant));
     MatMul16(P, Vant, VPant);
     W3dVecUseSlot(1);
     W3dVecRemember(SceneCollection, VPant);
-    CurrentFrame = f; ApplyAnimationObjects();
+    CurrentFrame = f; ApplyObjectAnimationPose();
     if (byCamera) { gfx::MatrixMode(gfx::ModelView); gfx::LoadIdentity(); UpdateViewOrbit(); }
     gfx::Invalidate();
     if (data) W3dVecDrawData(SceneCollection, VP, width, height, far);
@@ -4546,7 +4605,9 @@ void Viewport3D::RenderUI() {
                               (InteractionMode == TexturePaint) ? T("Texture Paint") : T("Object Mode");
                 bMode->icon = (InteractionMode == ObjectMode) ? (int)IconType::object :
                               isArm                            ? (int)IconType::armature :
-                              isCurve                          ? (int)IconType::curve : (int)IconType::mesh;
+                              isCurve                          ? (int)IconType::curve :
+                              (InteractionMode == WeightPaint)  ? (int)IconType::armature :   // (los pesos: el esqueleto)
+                              (InteractionMode == TexturePaint) ? (int)IconType::texture : (int)IconType::mesh;
             }
             bool inEdit = (isMesh && InteractionMode == EditMode);
             { // VERTICE / ARISTA / CARA (SOLO en edit): el del modo de ahora, en verde (como el iman prendido)
@@ -5084,6 +5145,10 @@ void Viewport3D::event_mouse_motion(int mx, int my){
         #endif   // (en Symbian LShiftPressed ES el shift del teclado BT: apagarlo cortaba el paneo al primer movimiento)
 
         }
+        else if (ViewFromCameraActive && CameraActive && !middleMouseDown && g_lastDownTouch) {
+            // En la vista de cámara, el arrastre con un dedo panea, igual que el gesto con dos dedos.
+            if (dx != 0.0f || dy != 0.0f) Pan();
+        }
         else {
             RotateOrbit();
         }
@@ -5108,6 +5173,8 @@ void Viewport3D::event_mouse_motion(int mx, int my){
         // Edit Mode: el transform actua sobre los VERTICES seleccionados (no el
         // objeto). Mismo eje/orientacion/pivot, otro target (modulo en LayoutInput).
         const bool edit = (InteractionMode == EditMode && EditXformActive());
+        const bool cameraTransform = TransformingViewedCamera();
+        if (cameraTransform) PublishAxesView();
         switch (state) {
             case translation:
                 // GIZMO: el punto agarrado sigue al puntero (absoluto, por rayo), no el arrastre por velocidad
@@ -5120,7 +5187,7 @@ void Viewport3D::event_mouse_motion(int mx, int my){
             case rotation:
                 // GIZMO de rotar: el semicirculo de un eje gira por el angulo alrededor del centro (absoluto)
                 if (GizmoDragging() && GizmoMotion(this, mx, my)) break;
-                if (axisSelect == ViewAxis) {
+                if (axisSelect == ViewAxis && !cameraTransform) {
                     RotateFromView(mx, my); // trackball (ramifica a edit adentro)
                 } else if (axisSelect == OrbitalAxis) {
                     gTrackballCap = false;   // orbital: izq/der=camUp, arr/ab=camRight
@@ -5194,6 +5261,13 @@ bool Viewport3D::ArrowCommon(int fx, int fy){
         return true;
     }
     if (state != translation && state != rotation && state != EditScale) return false;
+    if (TransformingViewedCamera()) {
+        PublishAxesView();
+        if (state == translation) SetTranslationObjects(fx * 5, fy * 5, DragVelocityWorld());
+        else SetRotation(fx * 10, fy * 10);
+        g_redraw = true;
+        return true;
+    }
     if (SnapByArrows()){ SnapStepArrow(fx, fy); return true; }
     if (InteractionMode == EditMode && EditXformActive()){
         const bool positive = (fx > 0 || fy < 0);   // derecha / arriba
@@ -5648,8 +5722,10 @@ void Viewport3D::event_key_down(int keyCode, bool repeat){
                 // J sola en Edit Mode: Connect Vertex Path (corta las caras entre los 2 vertices).
                 if (LCtrlPressed && state == editNavigation && InteractionMode == ObjectMode)
                     JoinObjects();
-                else if (!LCtrlPressed && state == editNavigation && InteractionMode == EditMode && g_editMesh)
-                    LayoutConnectVerticesEdit();
+                else if (!LCtrlPressed && state == editNavigation && InteractionMode == EditMode && g_editMesh) {
+                    if (LAltPressed && !LShiftPressed) LayoutTrianglesToQuads();
+                    else if (!LAltPressed) LayoutConnectVerticesEdit();
+                }
                 break;
             case W3dK_H: {
                 // EDIT MODE: H oculta lo elegido, Shift+H lo NO elegido, Alt+H muestra todo (la malla, no el objeto)

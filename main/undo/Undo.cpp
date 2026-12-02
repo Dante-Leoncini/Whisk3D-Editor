@@ -5,6 +5,8 @@
 extern bool g_redraw;   // el frame se redibuja cuando un undo/redo/borrado cambia algo visible
 #include "variables.h"           // InteractionMode, ActiveObj, ObjSelects
 #include "objects/Objects.h"     // Object (pos/rot/scale)
+#include "objects/Curve.h"
+#include "render/RayTracer.h"
 #include "objects/Mesh.h"        // Mesh (edit move: vertex/normals/ComputeBorders)
 #include "objects/EditMesh.h"    // EditMesh (seleccion de sub-elementos: vertSel/edgeSel/faceSel)
 #include "objects/ObjectMode.h" // W3dFreeNameFor: re-chequear el espacio al restaurar un nombre
@@ -624,11 +626,13 @@ private:
     // posiciones es restaurar tambien EN QUE ESPACIO estan (modelo o pose de un cuadro).
     W3dPosVerts vpos;
     std::vector<GLbyte>  normals;
+    std::vector<GLfloat> uvs;   // (vacio salvo que el move cambie el UV: el deslizar con Correct UVs, UndoEditMoveCaptureUV)
 public:
     EditMoveUndo(Mesh* M) : m(M) {
         if (m) vpos.Capture(m);
         if (m && m->normals && m->vertexSize > 0) normals.assign(m->normals, m->normals + m->vertexSize * 3);
     }
+    void CaptureUV() { if (m && m->uv && m->vertexSize > 0 && uvs.empty()) uvs.assign(m->uv, m->uv + m->vertexSize * 2); }
     bool IsEmpty() const { return vpos.pos.empty(); }
     void Apply() {
         if (!m) return;
@@ -642,6 +646,11 @@ public:
             vpos.SwapWith(m);   // <- posiciones Y estado de pose, en el mismo swap
             m->UninstantiateData(W3DMD_NOR);   // COW: las normales se intercambian en el lugar
             if (m->normals && (int)normals.size() == m->vertexSize * 3) for (size_t i = 0; i < normals.size(); i++) { GLbyte  c = m->normals[i]; m->normals[i] = normals[i]; normals[i] = c; }
+            if (m->uv && (int)uvs.size() == m->vertexSize * 2) {   // (el UV del deslizar con Correct UVs)
+                m->UninstantiateData(W3DMD_UV);
+                for (size_t i = 0; i < uvs.size(); i++) { GLfloat c = m->uv[i]; m->uv[i] = uvs[i]; uvs[i] = c; }
+                m->skinGeomVersion++;
+            }
         }
         // move PURO = NO cambia la topologia -> ComputeBorders(false) CONSERVA la edit mesh (no la rebuildea)
         // asi NO se pierde la SELECCION; SyncPos re-lee las posiciones restauradas al display del edit.
@@ -771,6 +780,8 @@ private:
     // no viajara con la geo, deshacer una op de topologia dejaba un rest de otro layout.
     std::vector<GLfloat>     uv2dRest;
     std::vector< std::vector<GLfloat> > uvExtra; // el render de las capas UV extra (parejo a uv[])
+    std::vector<GLbyte>      cornerNormal;
+    std::vector<unsigned char> uvSelVert;
     std::vector<int>         vertCtrlPoint; int skinNCtrl; // SKINNING: mapeo render-vert -> control-point (sino el undo de una malla skinneada deja el mapeo viejo -> skin roto)
     std::set<std::string>    sharpEdges, seamEdges; // bordes sharp/seam (por POSICION). meshSmooth = shading
     std::vector<int>         posRep;     // agrupamiento por posicion de la JAULA: dos verts coincidentes que estaban separados (pre-merge) siguen separados al deshacer
@@ -827,6 +838,8 @@ private:
         uvMaps.clear(); colorLayers.clear(); vertexGroups.clear(); uvGroups.clear();
         uv2dRest = s->uv2dRest;
         uvExtra = s->uvExtra;
+        cornerNormal = s->cornerNormal;
+        uvSelVert = s->uvSelVert;
         vpos.Capture(s);   // posiciones Y estado de pose (la unica puerta; ver Mesh.h)
         if (s->normals)     normals.assign(s->normals, s->normals + vertexSize * 3);
         if (s->uv)          uv.assign(s->uv, s->uv + vertexSize * 2);
@@ -865,6 +878,8 @@ private:
         s->uvActiveMap = uvActiveMap; s->activeColor = activeColor; s->activeGroup = activeGroup;
         s->uvActiveGroup = uvActiveGroup; s->uv2dRest = uv2dRest;
         s->uvExtra = uvExtra;   // (FreeLayers de arriba lo vacio)
+        s->cornerNormal = cornerNormal;
+        s->uvSelVert = uvSelVert;
         s->vertCtrlPoint = vertCtrlPoint; s->skinNCtrl = skinNCtrl; // restaurar el mapeo render->control-point (skinning)
         RestoreVanims(s); // los frames de las vertex anims vuelven JUNTO con su geometria (mismo layout), CADA UNO A SU ANIM
         s->lastSkinFrame = -999999; // forzar re-skin con la geo/mapeo restaurados (ComputeBorders ya bumpea skinGeomVersion)
@@ -899,6 +914,12 @@ public:
                            uvActiveGroup(-1), skinNCtrl(0), selCaptured(false), activeSel(-1) {
         if (m) { CaptureFrom(m); CaptureSel(m); }
     }
+    void Restore() {
+        if (!m) return;
+        ApplyTo(m);
+        if (selCaptured && InteractionMode == EditMode) RestoreSel(m);
+    }
+    bool IsFor(const Mesh* mesh) const { return m == mesh; }
     void Apply() {
         if (!m) return;
         MeshGeoUndo cur(m);   // snapshotea la geo VIVA (la nueva)
@@ -911,6 +932,7 @@ public:
         materialsGroup.swap(cur.materialsGroup);
         uvMaps.swap(cur.uvMaps); colorLayers.swap(cur.colorLayers); vertexGroups.swap(cur.vertexGroups);
         uvGroups.swap(cur.uvGroups); uv2dRest.swap(cur.uv2dRest);
+        uvExtra.swap(cur.uvExtra); cornerNormal.swap(cur.cornerNormal); uvSelVert.swap(cur.uvSelVert);
         vertCtrlPoint.swap(cur.vertCtrlPoint); skinNCtrl = cur.skinNCtrl; // (faltaban: el redo escribia el mapeo VIEJO -> skin roto)
         uvActiveMap = cur.uvActiveMap; activeColor = cur.activeColor; activeGroup = cur.activeGroup;
         uvActiveGroup = cur.uvActiveGroup;
@@ -954,6 +976,42 @@ static bool MaterialLive(const Material* m) {
     for (size_t i = 0; i < Materials.size(); i++) if (Materials[i] == m) return true;
     return false;
 }
+class CurveSettingsUndo : public UndoCmd {
+    Curve* curve;
+    float resolution, renderResolution, bevelDepth, bevelResolution, extrude;
+    bool overrideSplineResolution, useRenderResolution, fillCaps;
+    Material* material;
+public:
+    explicit CurveSettingsUndo(Curve* c)
+        : curve(c), resolution(c->resolution), renderResolution(c->renderResolution), bevelDepth(c->bevelDepth),
+          bevelResolution(c->bevelResolution), extrude(c->extrude),
+          overrideSplineResolution(c->overrideSplineResolution), useRenderResolution(c->useRenderResolution),
+          fillCaps(c->fillCaps), material(c->material) {}
+    void Apply() {
+        if (!curve) return;
+        const bool retessellate = curve->HasSplines() &&
+            (curve->resolution != resolution || curve->overrideSplineResolution != overrideSplineResolution);
+        std::swap(curve->resolution, resolution);
+        std::swap(curve->overrideSplineResolution, overrideSplineResolution);
+        std::swap(curve->renderResolution, renderResolution);
+        std::swap(curve->useRenderResolution, useRenderResolution);
+        std::swap(curve->bevelDepth, bevelDepth);
+        std::swap(curve->bevelResolution, bevelResolution);
+        std::swap(curve->extrude, extrude);
+        std::swap(curve->fillCaps, fillCaps);
+        if (material && !MaterialLive(material)) material = NULL;
+        std::swap(curve->material, material);
+        if (retessellate) curve->Tessellate(true);
+        else curve->UpdateGeometry();
+        extern void PropsLayoutDirty();
+        PropsLayoutDirty();
+        RTInvalidate();
+        g_redraw = true;
+    }
+    W3D_UNDO_NO_INDICES
+    void UnlinkDetached(Object* deleted) { if (curve == deleted) curve = NULL; }
+};
+
 class ColorUndo : public UndoCmd {
     GLfloat* t; GLfloat val[4];
 public:
@@ -1910,6 +1968,10 @@ public:
         if (k > (int)destination->Childrens.size()) k = (int)destination->Childrens.size();
         destination->Childrens.insert(destination->Childrens.begin() + k, obj);
         obj->Parent = parent;
+        if (current != destination) {
+            extern bool g_meshesEdited;
+            g_meshesEdited = true;
+        }
         obj->pos = pos; obj->scale = scale;
         obj->SetRotSnapshot(rot, rotEuler);   // tal cual se capturo (igual que TransformUndo)
         parent = parentLive; idx = idxLive; pos = pl; rot = rl; rotEuler = el; scale = sl;
@@ -2997,7 +3059,7 @@ private:
     //     devolvia NINGUNA curva.
     // Ahora cada entrada LLEVA SU INDICE y se remapea (RemapList). Sin conteos: cada clip
     // recupera lo suyo, el borrado pierde su entrada (idx = -1) y un clip nuevo no recibe nada.
-    struct ClipTracks { int idx; std::vector<BoneTrack> tracks; ClipTracks() : idx(-1) {} };
+    struct ClipTracks { int idx, endFrame; std::vector<BoneTrack> tracks; ClipTracks() : idx(-1), endFrame(0) {} };
     std::vector<ClipTracks> tracks;
     void Capture(){
         bones = a->bones; activeBone = a->activeBone;
@@ -3005,7 +3067,10 @@ private:
         tracks.resize(a->animations.size());
         for (size_t i = 0; i < a->animations.size(); i++){
             tracks[i].idx = (int)i;
-            if (a->animations[i]) tracks[i].tracks = a->animations[i]->tracks;
+            if (a->animations[i]) {
+                tracks[i].tracks = a->animations[i]->tracks;
+                tracks[i].endFrame = a->animations[i]->endFrame;
+            }
         }
     }
 public:
@@ -3034,7 +3099,9 @@ public:
             const int k = tracks[i].idx;
             if (k < 0 || k >= (int)a->animations.size() || !a->animations[k]) continue;
             a->animations[k]->tracks.swap(tracks[i].tracks);
+            std::swap(a->animations[k]->endFrame, tracks[i].endFrame);
         }
+        if (ActiveAnimKind == 1 && ActiveAnimArm == a) AnimLoadActiveRange();
         // el rest de un rig AUTORADO sale de head/tail -> recomputar matrices de skin con lo restaurado
         if (a->skinAuthored) PrepareAuthoredSkin(a);
         a->poseDirty = false; a->lastPoseFrame = -999999; a->poseSerial++;
@@ -3055,9 +3122,9 @@ public:
 static BonesUndo* g_pendingBones = NULL;
 void UndoBonesCapture(Armature* a){ if (a) Push(new BonesUndo(a)); }
 void UndoBonesStart(Armature* a){ delete g_pendingBones; g_pendingBones = a ? new BonesUndo(a) : NULL; }
-void UndoBonesConfirm(){
+void UndoBonesConfirm(bool force){
     if (!g_pendingBones) return;
-    if (!g_pendingBones->Change()){ delete g_pendingBones; g_pendingBones = NULL; return; }
+    if (!force && !g_pendingBones->Change()){ delete g_pendingBones; g_pendingBones = NULL; return; }
     Push(g_pendingBones); g_pendingBones = NULL;
 }
 void UndoBonesCancel(){ delete g_pendingBones; g_pendingBones = NULL; }
@@ -3154,18 +3221,14 @@ void UndoWeightsConfirm(){
 // ============================================================================
 //  TRANSFORM DE UVs (G/R/S del editor UV / tarjeta "Transform UV" del panel).
 //  DECISION liviano vs completo (pedido del dueno, documentada):
-//   - LIVIANO (UVMapUndo): mover/rotar/escalar UVs de verts o bordes (y de caras SIN split)
-//     solo cambia VALORES dentro de mesh->uv -> alcanza con snapshotear la capa uv completa
-//     (patron EditMoveUndo: swap con guard de tamano). Viaja tambien uv2dRest (el rest del
-//     skinning 2D acompana a la capa: editar UVs a mano lo invalida y se recaptura lazy).
+//   - LIVIANO (UVMapUndo): el transform sin split guarda la capa por esquina, su buffer
+//     de render y el rest del skinning 2D.
 //   - COMPLETO (MeshGeoUndo): el transform de CARA puede hacer SPLIT de esquinas
 //     (UVSeparateFacesSel duplica render-verts -> cambia vertexSize, faces3d, posRep,
 //     vertCtrlPoint, vertex anims...). El snapshot liviano no puede deshacer eso, asi que
 //     el caller pide IniciarCompleto ANTES del split y se reusa MeshGeoUndo tal cual.
 //  Pendiente hasta confirmar: cancelar (o confirmar sin cambio real) descarta y no ensucia
-//  el stack. 'cambio' lo decide el caller comparando los uv vivos contra la base del
-//  transform: un split SIN mover no pushea (los duplicados identicos se re-mergean solos
-//  en el proximo GenerateRender, ver UVSeparateFacesSel).
+//  el stack. El editor restaura también el split si ya se hizo.
 // ============================================================================
 class UVMapUndo : public UndoCmd {
     // (un objeto que se LIBERA de verdad -el streaming descarga lo generado, una regeneracion- deja de ser de este
@@ -3174,24 +3237,61 @@ public:
     void UnlinkDetached(Object* deleted) { if ((Object*)m == deleted) m = NULL; }
 private:
     Mesh* m;
+    int layer;
     std::vector<GLfloat> uv;      // capa mesh->uv completa (2 floats por render-vert)
     std::vector<GLfloat> rest2d;  // uv2dRest (rest del skinning 2D): acompana a la capa
+    std::vector<GLfloat> corners;
 public:
-    UVMapUndo(Mesh* M) : m(M) {
+    UVMapUndo(Mesh* M) : m(M), layer(-1) {
         if (m && m->uv && m->vertexSize > 0) uv.assign(m->uv, m->uv + m->vertexSize * 2);
-        if (m) rest2d = m->uv2dRest;
+        if (m) {
+            rest2d = m->uv2dRest;
+            const int active = m->uvActiveMap;
+            if (active >= 0 && active < (int)m->uvMaps.size() && m->uvMaps[active]) {
+                layer = active;
+                corners = m->uvMaps[active]->uv;
+            }
+        }
     }
     bool IsEmpty() const { return uv.empty(); }
     void Apply() {
         if (!m || !m->uv) return;
         if ((int)uv.size() != m->vertexSize * 2) return; // la topologia cambio: no tocar (robusto)
+        if (layer == -2) return; // se borro la capa editada
+        if (layer >= 0) {
+            if (layer >= (int)m->uvMaps.size() || !m->uvMaps[layer]) return;
+            m->uvMaps[layer]->uv.swap(corners);
+            if (layer != m->uvActiveMap) {
+                // La capa editada ahora es una UV extra. Actualizar solo ese buffer.
+                m->uvExtra.resize(m->uvMaps.size());
+                std::vector<GLfloat>& extra = m->uvExtra[layer];
+                extra.assign((size_t)m->vertexSize * 2, 0.0f);
+                const std::vector<GLfloat>& src = m->uvMaps[layer]->uv;
+                size_t corner = 0;
+                for (size_t f = 0; f < m->faces3d.size(); f++) {
+                    const std::vector<int>& indices = m->faces3d[f].idx;
+                    for (size_t c = 0; c < indices.size(); c++, corner++) {
+                        int v = indices[c];
+                        if (v < 0 || v >= m->vertexSize || corner*2+1 >= src.size()) continue;
+                        extra[v*2] = src[corner*2];
+                        extra[v*2+1] = src[corner*2+1];
+                    }
+                }
+                m->vboGeomVer = 0xFFFFFFFFu;
+                W3dMeshMarkEdited(m);
+                return;
+            }
+        }
         m->UninstantiateData(W3DMD_UV);   // COW: se intercambia en el lugar (recurso compartido)
         for (size_t i = 0; i < uv.size(); i++) { GLfloat c = m->uv[i]; m->uv[i] = uv[i]; uv[i] = c; }
         rest2d.swap(m->uv2dRest);  // puede quedar vacio: se recaptura lazy al posar
         m->skinGeomVersion++;      // re-subir el VBO de uv (sino el viewport muestra el mapeo viejo)
         W3dMeshMarkEdited(m);
     }
-    W3D_UNDO_NO_INDICES // uv/rest2d: (b) snapshot completo de los arrays (con guard de tamano); m: (a)
+    void RemapList(const W3dRenameDest& list, int a, int b) {
+        if (layer >= 0 && W3dSameList(W3dDestLayerMesh(m, W3dRenameDest::UVMap, -1), list) &&
+            !RemapIndexSaved(layer, a, b)) layer = -2;
+    }
 };
 static UVMapUndo*   g_pendingUV    = NULL; // transform de UV liviano en curso
 static MeshGeoUndo* g_pendingUVGeo = NULL; // transform de cara CON split en curso (snapshot total)
@@ -3251,6 +3351,11 @@ void UndoUVStartComplete(Mesh* m) { // llamar ANTES de UVSeparateFacesSel (snaps
     delete g_pendingUV;    g_pendingUV = NULL;
     delete g_pendingUVGeo; g_pendingUVGeo = NULL;
     if (m) g_pendingUVGeo = new MeshGeoUndo(m);
+}
+bool UndoUVRestoreSplit() {
+    if (!g_pendingUVGeo) return false;
+    g_pendingUVGeo->Restore();
+    return true;
 }
 void UndoUVCancel() {
     delete g_pendingUV;    g_pendingUV = NULL;
@@ -3600,6 +3705,17 @@ void UndoModEmpty(Mesh* m) {
     m->modifiers.clear(); m->activeModifier = -1;
     ModPushSync(c);
 }
+void UndoModRemoveBaked(Mesh* m, const std::vector<Modifier*>& baked) {
+    if (!m || baked.empty()) return;
+    ModStackUndo* c = new ModStackUndo(m);
+    size_t write = 0;
+    for (size_t i = 0; i < m->modifiers.size(); i++)
+        if (std::find(baked.begin(), baked.end(), m->modifiers[i]) == baked.end())
+            m->modifiers[write++] = m->modifiers[i];
+    m->modifiers.resize(write);
+    m->activeModifier = std::min(m->activeModifier, (int)write-1);
+    ModPushSync(c);
+}
 void UndoModMove(Mesh* m, int dir) {
     if (!m) return;
     const int i = m->activeModifier, j = i + dir;
@@ -3927,6 +4043,23 @@ void UndoCaptureSelectionEdit(Mesh* m)       { if (m) Push(new SelectEditUndo(m)
 void UndoCaptureMaterial(Mesh* m, int idx)   { if (m) Push(new MaterialUndo(m, idx)); }
 void UndoCaptureMeshGeo(Mesh* m)            { if (m) Push(new MeshGeoUndo(m)); } // snapshot ANTES del op
 
+MeshGeoUndo* UndoCaptureAdjustableMeshGeo(Mesh* m) {
+    if (!m) return NULL;
+    MeshGeoUndo* step = new MeshGeoUndo(m);
+    Push(step);
+    return step;
+}
+bool UndoRestoreAdjustableMeshGeo(Mesh* m, MeshGeoUndo* step) {
+    if (!m || !step || UndoLast() != step || !step->IsFor(m)) return false;
+    step->Restore();
+    return true;
+}
+void UndoDiscardAdjustableMeshGeo(MeshGeoUndo* step) {
+    if (!step || UndoLast() != step) return;
+    g_undo.pop_back();
+    delete step;
+}
+
 // BORRAR objetos: DETACHA los seleccionados (sin liberar) y guarda el comando. Reemplaza al delete real.
 // Devuelve true si detacho algo (el caller no tiene que borrar nada mas).
 bool UndoCaptureDeleted(bool incCol) {
@@ -4030,11 +4163,15 @@ void UndoEditMoveConfirm() {
     if (!g_pendingEM->IsEmpty()) Push(g_pendingEM); else delete g_pendingEM;
     g_pendingEM = NULL;
 }
+void UndoEditMoveCaptureUV() { if (g_pendingEM) g_pendingEM->CaptureUV(); }
 void UndoEditMoveCancel() {
     if (g_pendingEM) { delete g_pendingEM; g_pendingEM = NULL; }
 }
 
 // COLOR (lo llama el ColorPicker al cerrar): pushea solo si el color cambio (cancelar restaura -> no pushea)
+void UndoCaptureCurveSettings(Curve* curve) {
+    if (curve) Push(new CurveSettingsUndo(curve));
+}
 void UndoCaptureColor(GLfloat* target, const GLfloat* old) {
     if (!target || !old) return;
     bool change = false; for (int i=0;i<4;i++) if (target[i] != old[i]) change = true;

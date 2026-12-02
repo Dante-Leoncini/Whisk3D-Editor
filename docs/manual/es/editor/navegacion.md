@@ -166,8 +166,12 @@ Para mirar por la cámara activa:
 
 El rectángulo es el encuadre: lo que queda adentro es lo que sale. Abajo al centro hay un **candado**:
 
-- **Abierto** (como arranca): el zoom y el desplazamiento solo te acercan para revisar el encuadre, sin tocar la cámara. Orbitar te saca de la vista de cámara y seguís navegando desde donde estaba.
+- **Abierto** (como arranca): el zoom y el desplazamiento te permiten revisar el encuadre. Orbitar con el mouse te saca de la vista de cámara y seguís navegando desde donde estaba.
 - **Cerrado:** orbitar, desplazar y hacer zoom mueven la **cámara**. Así se acomoda la toma.
+
+El candado sigue visible con las superposiciones apagadas. Si el encuadre ocupa toda la vista, el candado pasa a la barra de herramientas inferior. Si seleccionás la cámara activa mientras mirás por ella, **G** ajusta el encuadre con un paneo y **R** orienta la cámara desde su origen. Confirmá con clic izquierdo o Enter. Cancelá con clic derecho o Esc.
+
+En una pantalla táctil, arrastrá con uno o dos dedos para desplazar y pellizcá para hacer zoom. Los gestos mantienen la vista de cámara. Con el candado cerrado, el desplazamiento y el zoom ajustan la toma.
 
 ### Bloquear la cámara a la vista
 

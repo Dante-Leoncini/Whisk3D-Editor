@@ -234,6 +234,11 @@ void Viewport3D::ToolbarSync(){
             btn->visible = !transforming;
             bool has = (role == TBR_Undo) ? UndoHasSomething() : UndoHasRedo();
             btn->tint = NULL; btn->textColor = has ? white : grayUI;
+        } else if (role == TBR_CameraLock) {
+            int rx, ry, side;
+            btn->visible = !transforming && LockCameraVisible() && !LockCameraRect(rx, ry, side);
+            btn->icon = CameraToView ? (int)IconType::lock : (int)IconType::lockOpen;
+            btn->textColor = CameraToView ? accent : TbRed();
         } else if (role == TBR_Accept){
             btn->visible = transforming || knife; // tilde SIEMPRE durante el transform (antes solo tactil) y el cuchillo
             btn->tint = TbGreenBg(); btn->textColor = accent;
@@ -312,7 +317,11 @@ void Viewport3D::ToolbarSync(){
                 btn->tint      = (md == WPSubtract) ? TbRedBg() : (md == WPEqualize) ? TbGreenBg() : NULL;
                 btn->textColor = (md == WPSubtract) ? TbRed()   : (md == WPEqualize) ? accent      : NULL;
             }
-            else btn->text = lGroup;
+            else {
+                btn->text = lGroup;
+                // el GRUPO de pesos con el esqueleto; la CAPA de color (vertex paint) sin icono
+                if (role == TBR_Group) btn->icon = color ? -1 : (int)IconType::armature;
+            }
         } else if (role == TBR_ColorBrush){
             btn->visible = (color || texture) && !transforming;
             btn->tint = BrushGet().color;   // el boton ES la muestra de color (se tinta en vivo)
@@ -343,6 +352,13 @@ void Viewport3D::ToolbarSync(){
             bool on = WeightPaintOnlySel();
             btn->tint = on ? TbGreenBg() : NULL;
             btn->textColor = on ? accent : white;
+        } else if (role == TBR_ShowHidden){
+            // EL OJO: cerrado (por defecto) = lo oculto en Edit Mode no se ve ni se pinta; abierto = se ve
+            btn->visible = brush && !transforming;
+            const bool on = g_w3dPaintShowHidden;
+            btn->icon = on ? (int)IconType::visible : (int)IconType::hidden;
+            btn->tint = on ? TbGreenBg() : NULL;
+            btn->textColor = on ? accent : white;
         } else { // historial de acciones (solo FUERA de un transform y fuera del modo pincel)
             int hi = role - TBR_Hist;
             btn->visible = !transforming && !brush && hi >= 0 && hi < (int)h.size();
@@ -357,7 +373,7 @@ void Viewport3D::ToolbarSync(){
         // tilde/cruz/ejes) y EXCEPTO los controles del pincel en Weight Paint (sin ellos no se
         // puede ajustar el pincel: no hay atajos de teclado todavia). El IMAN tambien queda (en el telefono es la unica
         // forma de prenderlo sin abrir el menu).
-        if (!cfg.newUser && !transforming && role != TBR_Undo && role != TBR_Redo && role != TBR_Snap &&
+        if (!cfg.newUser && !transforming && role != TBR_Undo && role != TBR_Redo && role != TBR_Snap && role != TBR_CameraLock &&
             !(brush && role >= TBR_BrushSize && role <= TBR_ColorBrush)) btn->visible = false;
     }
     // la BARRA DE PINTURA (pincel / texel / colores: PaintBar.h), despues del recorrido (el no la conoce y la ocultaba)
@@ -393,6 +409,7 @@ void Viewport3D::ToolbarActionRole(int role){
     }
     if (role == TBR_Undo){ UndoUndo(); RebindMaterialMeshPart(); }       // flecha izquierda: deshacer
     else if (role == TBR_Redo){ UndoRedo(); RebindMaterialMeshPart(); }  // flecha derecha: rehacer
+    else if (role == TBR_CameraLock && state == editNavigation) { CameraToView = !CameraToView; g_redraw = true; }
     else if (role == TBR_Accept) Accept();               // tilde verde: confirma el transform
     else if (role == TBR_Repeat){                        // "Repeat": acepta el extrude y vuelve a extruir
         Accept();               // confirma el extrude actual (deja la tapa seleccionada)
@@ -424,6 +441,9 @@ void Viewport3D::ToolbarActionRole(int role){
     }
     else if (role == TBR_OnlySel){ // "editar solo lo seleccionado": toggle global (compartido con el UV)
         WeightPaintOnlySel() = !WeightPaintOnlySel(); g_redraw = true;
+    }
+    else if (role == TBR_ShowHidden){ // el ojo: lo oculto con H a la vista (y pintable) o no
+        g_w3dPaintShowHidden = !g_w3dPaintShowHidden; g_redraw = true;
     }
     else if (role == TBR_Marks){ // cuadraditos por punto pintable (y el pincel pasa a trabajar sobre ellos)
         // en PESOS el punto pintable es el VERTICE (el skinning lee un peso por vertice)

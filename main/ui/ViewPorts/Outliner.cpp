@@ -11,6 +11,10 @@
 #include "objects/Instance.h"   // ObjectIcon: array/mirror/instance segun el modo
 #include "io/PrefabsEditor.h"   // lo generado por una instancia de prefab: en gris, sin arrastre ni mudanza
 #include "objects/Mesh.h"       // Mesh::armatures2d (una fila VIRTUAL azul por rig 2D bajo la malla)
+#include "objects/Armature.h"
+#include "base/W3dInteractionState.h"
+#include "edit/BoneEdit.h"
+#include "ViewPorts/PoseTransform.h"
 #include "objects/Routine.h"    // la Rutina mal armada va en rojo, con su motivo
 #include "W3dLang.h"
 #include "config/W3dProfile.h"   // W3dNowMs: el auto-scroll del arrastre va por tiempo
@@ -68,7 +72,7 @@ size_t ObjectIcon(Object* o) {
         case ObjectType::prefab:     // instancia de prefab (sus hijos: generados); la de una ESCENA, el icono de escena
             return W3dPrefabIsScene(((InstancePrefab*)o)->prefab) ? (size_t)IconType::camera : (size_t)IconType::prefab;
         case ObjectType::proxy:      return (size_t)IconType::lib;    // proxy W3D: lo que genera es de una libreria
-        case ObjectType::particles: return (size_t)IconType::circle;  // Particulas: emisor (puntitos redondos)
+        case ObjectType::particles: return (size_t)IconType::particles;
         case ObjectType::routine:     return (size_t)W3dRoutineIcon((Routine*)o);   // Rutina: lista de pasos (la de UN paso, el de su grupo)
         case ObjectType::ui:         return (size_t)IconType::texture;   // interfaz 2D
         case ObjectType::image2d:   return (size_t)IconType::photo;      // elemento imagen 2D
@@ -104,16 +108,62 @@ static Mesh* Arm2DOf(Object* o){
 }
 // CUANTAS filas virtuales suma este objeto (= cuantos armatures 2D tiene la malla; 0 = ninguna)
 static int Arm2DCount(Object* o){ Mesh* m = Arm2DOf(o); return m ? (int)m->armatures2d.size() : 0; }
-// 'o' tiene algo que desplegar? (hijos objeto O filas virtuales de armature 2D)
-static bool OutHasChildren(Object* o){ return (o->Childrens.size() >= 1) || (Arm2DCount(o) > 0); }
+static Armature* OutBoneArm(Object* o) {
+    if (!o || o != ActiveObj || (InteractionMode != EditMode && InteractionMode != PoseMode) ||
+        o->getType() != ObjectType::armature) return NULL;
+    return (Armature*)o;
+}
 
-// resultado de ubicar una fila del arbol: un objeto REAL, o la fila VIRTUAL del armature 2D
+static int OutBoneCount(Object* o) {
+    Armature* arm = OutBoneArm(o);
+    return arm ? (int)arm->bones.size() : 0;
+}
+
+static int OutVirtualCount(Object* o) { return Arm2DCount(o) + OutBoneCount(o); }
+static bool OutHasChildren(Object* o) { return !o->Childrens.empty() || OutVirtualCount(o) > 0; }
+
+struct OutBoneRow {
+    int index, depth;
+    OutBoneRow(int i, int d) : index(i), depth(d) {}
+};
+
+// Preorden por padre, conservando el orden de los hermanos del esqueleto.
+static void OutBoneRows(const Armature& arm, std::vector<OutBoneRow>& rows) {
+    const int n = (int)arm.bones.size();
+    std::vector<int> first(n + 1, -1), next(n, -1);
+    for (int i = n - 1; i >= 0; --i) {
+        const int parent = arm.bones[i].parent;
+        const int slot = parent >= 0 && parent < n && parent != i ? parent : n;
+        next[i] = first[slot];
+        first[slot] = i;
+    }
+    std::vector<unsigned char> seen(n, 0);
+    std::vector<OutBoneRow> pending;
+    // -1 recorre las raíces. El resto permite mostrar incluso huesos en ciclos de archivos dañados.
+    for (int root = -1; root < n; ++root) {
+        if (root >= 0 && seen[root]) continue;
+        pending.push_back(OutBoneRow(root < 0 ? first[n] : root, 0));
+        while (!pending.empty()) {
+            const OutBoneRow row = pending.back();
+            pending.pop_back();
+            if (row.index < 0 || seen[row.index]) continue;
+            seen[row.index] = 1;
+            rows.push_back(row);
+            if (next[row.index] >= 0) pending.push_back(OutBoneRow(next[row.index], row.depth));
+            if (first[row.index] >= 0) pending.push_back(OutBoneRow(first[row.index], row.depth + 1));
+        }
+    }
+}
+
+// Una fila de objeto, armature 2D o hueso del esqueleto activo.
 struct OutRow {
     Object* obj;    // objeto real (NULL si la fila es virtual)
     Mesh*   arm2d;  // != NULL -> fila virtual "Armature 2D" de esta malla
     int     arm2dIdx; // indice del armature 2D de esa fila (solo si arm2d != NULL)
+    Armature* rig;
+    int     bone;
     int     prof;   // nivel de sangria
-    OutRow() : obj(NULL), arm2d(NULL), arm2dIdx(-1), prof(0) {}
+    OutRow() : obj(NULL), arm2d(NULL), arm2dIdx(-1), rig(NULL), bone(-1), prof(0) {}
 };
 
 static bool IsConstructor(Object* o) {
@@ -186,7 +236,7 @@ static int OutRowsOf(Object* o) {   // las filas visibles de 'o' y lo que tiene 
     if (OutHidden(o)) return 0;
     int n = 1;
     if (OutHasChildren(o) && o->expanded) {
-        n += Arm2DCount(o);
+        n += OutVirtualCount(o);
         for (size_t i = 0; i < o->Childrens.size(); i++) n += OutRowsOf(o->Childrens[i]);
     }
     return n;
@@ -207,7 +257,7 @@ static void OutCutsSiblings(const std::vector<Object*>& hs, int& row, bool roots
         if (i > last) return;
         if (roots && OutIsRoot(o)) {   // una ESCENA (varias abiertas): su fila y, desplegada, su constructor adentro
             row++;
-            if (OutHasChildren(o) && o->expanded) { row += Arm2DCount(o); OutCutsSiblings(o->Childrens, row, false); }
+            if (OutHasChildren(o) && o->expanded) { row += OutVirtualCount(o); OutCutsSiblings(o->Childrens, row, false); }
         } else row += OutRowsOf(o);
     }
 }
@@ -363,7 +413,7 @@ Outliner::Outliner() : ViewportBase() {
 }
 
 //para hacer el calculo si o si hay que hacerlo de forma recursiva
-void Outliner::ComputeRow(Object* obj, int* MaxPosXtemp, int* MaxPosYtemp){
+void Outliner::ComputeRow(Object* obj, int* MaxPosXtemp, int* MaxPosYtemp, int prof){
     if (OutHidden(obj)) return;   // filtrado por el menu del ojo: no ocupa fila
     int rowWidth = marginGS + IconSizeGS + gapGS + IconSizeGS + gapGS + IconSizeGS + marginGS;
     *MaxPosYtemp -= RowHeightGS;
@@ -375,11 +425,20 @@ void Outliner::ComputeRow(Object* obj, int* MaxPosXtemp, int* MaxPosYtemp){
 
     //si no tiene hijos. o no esta desplegado se ahorra todos los bucles siguentes
     if (!OutHasChildren(obj) || !obj->expanded) return;
-    *MaxPosYtemp -= RowHeightGS * Arm2DCount(obj); // una fila virtual por armature 2D
+    *MaxPosYtemp -= RowHeightGS * OutVirtualCount(obj);
+    if (Armature* arm = OutBoneArm(obj)) {
+        std::vector<OutBoneRow> bones;
+        OutBoneRows(*arm, bones);
+        for (size_t i = 0; i < bones.size(); ++i) {
+            const int width = 2 * marginGS + (prof + bones[i].depth + 4) * (IconSizeGS + gapGS)
+                + (int)arm->bones[bones[i].index].name.size() * LetterWidthGS;
+            if (width > *MaxPosXtemp) *MaxPosXtemp = width;
+        }
+    }
 
     //std::cout << "textWidth: " << textWidth << " rowWidth: " << rowWidth << std::endl;
     for (size_t o = 0; o < obj->Childrens.size(); o++) {
-        ComputeRow(obj->Childrens[o], MaxPosXtemp, MaxPosYtemp);
+        ComputeRow(obj->Childrens[o], MaxPosXtemp, MaxPosYtemp, prof + 1);
         /*int rowWidthObj = marginGS + IconSizeGS + gapGS + IconSizeGS + gapGS + IconSizeGS + gapGS + IconSizeGS + marginGS;
         *MaxPosYtemp -= RowHeightGS;
 
@@ -456,15 +515,9 @@ void Outliner::Render(){
         }
     }
     else if (SceneCollection){
-        struct C { static int rec(Object* o){ if (OutHidden(o)) return 0; int n = 1;
-            if (OutHasChildren(o) && o->expanded){
-                n += Arm2DCount(o);                        // una fila virtual por armature 2D
-                for (size_t i = 0; i < o->Childrens.size(); i++) n += rec(o->Childrens[i]);
-            }
-            return n; } };
         int rows = 0;
         const std::vector<Object*>& limit = OutLimit();
-        for (size_t c = 0; c < limit.size(); c++) rows += C::rec(limit[c]);
+        for (size_t c = 0; c < limit.size(); c++) rows += OutRowsOf(limit[c]);
         OutCutsBuild();
         if (rows != lastContentRows || (int)gOutCuts.size() != lastCuts) {
             lastContentRows = rows; lastCuts = (int)gOutCuts.size(); Resize(width, height);
@@ -767,6 +820,7 @@ void Outliner::DrawRow(Object* obj, bool hidden, int prof){
     Mesh* virt = Arm2DOf(obj); // NULL = la malla no tiene armatures 2D (no suma filas)
     for (int k = 0, n = Arm2DCount(obj); k < n; k++)   // los ARMATURES 2D van primero (son DATO de la malla)
         DrawArm2D(virt, k, hidden, prof + 1);
+    if (Armature* arm = OutBoneArm(obj)) DrawBones(*arm, hidden, prof + 1);
     for (size_t o = 0; o < obj->Childrens.size(); o++)
         DrawRow(obj->Childrens[o], hidden ? true : !obj->Childrens[o]->visible, prof + 1);
 }
@@ -797,6 +851,34 @@ void Outliner::DrawArm2D(Mesh* m, int idx, bool hidden, int prof){
     w3dEngine::PopMatrix();
 }
 
+void Outliner::DrawBones(const Armature& arm, bool hidden, int prof) {
+    std::vector<OutBoneRow> bones;
+    OutBoneRows(arm, bones);
+    const float opacity = hidden ? 0.5f : 1.0f;
+    for (size_t i = 0; i < bones.size(); ++i) {
+        const unsigned row = rowDFS++;
+        if (!RowInView(row)) continue;
+        const OutBoneRow& entry = bones[i];
+        const W3dBone& bone = arm.bones[entry.index];
+        w3dEngine::PushMatrix();
+        w3dEngine::Translatef(0, (GLfloat)OutYOfRow((int)row), 0);
+        SetColorID(ColorID::grayUI, opacity);
+        for (int d = 0; d < prof + entry.depth; ++d) {
+            W3dDrawStrip4(IconLineMesh, IconsUV[(size_t)IconType::line]->uvs);
+            w3dEngine::Translatef(IconSizeGS + gapGS, 0, 0);
+        }
+        const bool selected = bone.select ||
+            (InteractionMode == EditMode && (bone.selHead || bone.selTail));
+        if (selected)
+            SetColorID(arm.activeBone == entry.index ? ColorID::accent : ColorID::accentDark, opacity);
+        w3dEngine::Translatef(IconSizeGS + gapGS, 0, 0);
+        W3dDrawStrip4(IconMesh, IconsUV[(size_t)IconType::armature]->uvs);
+        w3dEngine::Translatef(IconSizeGS + gapGS, 0, 0);
+        RenderBitmapText(bone.name);
+        w3dEngine::PopMatrix();
+    }
+}
+
 void Outliner::DrawEyes(Object* obj, bool hidden, bool noRender){
     if (OutHidden(obj)) return;
     // CULLING: mismo criterio que DrawRow (solo las filas que se ven, ubicadas por su numero)
@@ -821,9 +903,22 @@ void Outliner::DrawEyes(Object* obj, bool hidden, bool noRender){
     //si no tiene hijos. o no esta desplegado se ahorra todos los bucles siguentes
     if (!OutHasChildren(obj) || !obj->expanded) return;
 
-    // las filas VIRTUALES de armature 2D no tienen ojo ni camara (no son objetos), pero SI ocupan fila
-    rowDFS += (unsigned)Arm2DCount(obj);
+    // las filas VIRTUALES de armature 2D: su OJO (pedido del duenio, 2026-11-29: ocultar un rig 2D que molesta en el
+    // editor UV). Sin camara: no se renderiza, es de la edicion
+    { Mesh* am = Arm2DOf(obj);
+      for (int k = 0, n = Arm2DCount(obj); k < n; k++) {
+          const unsigned row = rowDFS++;
+          if (!RowInView(row) || !g_outShowEyes || !am) continue;
+          const Armature2D* arm = am->armatures2d[(size_t)k];
+          w3dEngine::PushMatrix();
+          w3dEngine::Translatef(0, (GLfloat)OutYOfRow((int)row), 0);
+          if (!g_outShowRender) w3dEngine::Translatef((GLfloat)(IconSizeGS + gapGS), 0, 0);
+          SetColorID(ColorID::grayUI, hidden ? 0.5f : 1.0f);
+          W3dDrawStrip4(IconMesh, IconsUV[static_cast<size_t>((arm && arm->visible) ? IconType::visible : IconType::hidden)]->uvs);
+          w3dEngine::PopMatrix();
+      } }
 
+    rowDFS += OutBoneCount(obj);
     for (size_t o = 0; o < obj->Childrens.size(); o++){
         DrawEyes(obj->Childrens[o],
                     hidden   ? true : !obj->Childrens[o]->visible,
@@ -1058,6 +1153,16 @@ static bool W3dRowVisibleRec(Object* obj, int& row, int prof, OutRow& out) {
             if (row == 0) { out.obj = NULL; out.arm2d = am; out.arm2dIdx = k; out.prof = prof + 1; return true; }
             row--;
         }
+        const int count = OutBoneCount(obj);
+        if (row < count) {
+            out.rig = OutBoneArm(obj);
+            std::vector<OutBoneRow> bones;
+            OutBoneRows(*out.rig, bones);
+            out.bone = bones[row].index;
+            out.prof = prof + 1 + bones[row].depth;
+            return true;
+        }
+        row -= count;
         for (size_t o = 0; o < obj->Childrens.size(); o++)
             if (W3dRowVisibleRec(obj->Childrens[o], row, prof + 1, out)) return true;
     }
@@ -1067,7 +1172,7 @@ static bool W3dRowVisibleRec(Object* obj, int& row, int prof, OutRow& out) {
 // fila N del arbol completo: objeto real o fila virtual. false = la fila esta en el VACIO
 // (debajo del ultimo renglon) -> ahi el drop desemparenta a la raiz, como siempre.
 static bool W3dRowInTree(int row, OutRow& out) {
-    if (!SceneCollection) return false;
+    if (!SceneCollection || row < 0) return false;
     const std::vector<Object*>& limit = OutLimit();
     for (size_t c = 0; c < limit.size(); c++)
         if (W3dRowVisibleRec(limit[c], row, 0, out)) return true;
@@ -1089,7 +1194,7 @@ static bool W3dFindRow(Object* obj, Object* target, int* row) {
     if (obj == target) return true;
     (*row)++;
     if (obj->expanded) {
-        (*row) += Arm2DCount(obj);    // las filas virtuales de armature 2D corren la numeracion
+        (*row) += OutVirtualCount(obj);
         for (size_t o = 0; o < obj->Childrens.size(); o++) {
             if (W3dFindRow(obj->Childrens[o], target, row)) return true;
         }
@@ -1182,7 +1287,7 @@ void Outliner::UpdateDrop(int mx, int my) {
     bool has = W3dRowInTree(f, hitF);
     // fila VIRTUAL del armature 2D: NO es destino de drop (no es un objeto; el
     // armature 2D no se puede re-emparentar desde el outliner)
-    if (has && hitF.arm2d) { dropZone = -2; return; }
+    if (has && !hitF.obj) { dropZone = -2; return; }
     Object* destination = has ? hitF.obj : NULL;
     dropProf = has ? hitF.prof : 0; // profundidad del destino: la linea se indenta ahi
     // VARIAS ESCENAS: una escena arrastrada va antes o despues de otra (solo sobre las filas de las escenas); un objeto no
@@ -1261,7 +1366,7 @@ void Outliner::ReleaseDrag(int mx, int my) {
     int f = row;
     OutRow hitF;
     bool has = W3dRowInTree(f, hitF);
-    if (has && hitF.arm2d) return;   // fila VIRTUAL (armature 2D): no acepta drops
+    if (has && !hitF.obj) return;   // las filas virtuales no son destinos
     Object* destination = has ? hitF.obj : NULL;
     // una ESCENA: cambia su lugar en la lista de las abiertas (la prioridad del Play)
     if (OutIsRoot(obj)) {
@@ -1449,8 +1554,9 @@ void Outliner::ClickSelect(int mx, int my) {
     int rel = my - y - borderGS - PosY - BarTopOffset();
     if (rel < 0) return;   // franja del borde: la division de un negativo chico daba fila 0
     OutCutsBuild();
-    int row = OutRowOfY(rel);
-    int rowClick = row; // (el walk de abajo consume "fila")
+    const int rowClick = OutRowOfY(rel);
+    OutRow hv;
+    if (!W3dRowInTree(rowClick, hv)) return;
     // columnas de la derecha: CAMARA (renderizar) y OJO (a su izquierda), corridas
     // por la barra de scroll vertical si esta presente
     int reserveBar = scrollY ? (GlobalScale * 9 + gapGS) : 0;
@@ -1462,83 +1568,92 @@ void Outliner::ClickSelect(int mx, int my) {
     // lugar (pegado a la derecha)
     if (!g_outShowRender) { inEye = inCamera; inCamera = false; }
     if (!g_outShowEyes) inEye = false;
-    // ---- fila VIRTUAL del armature 2D: INERTE. No se selecciona, no se arrastra, no se empareja,
-    // no tiene ojo/camara y no se despliega (los huesos se listan y se editan en la pestania
-    // "Armature 2D" del panel Properties). El click se COME aca para que no caiga en la malla.
-    {
-        int fv = row; OutRow hv;
-        if (W3dRowInTree(fv, hv) && hv.arm2d) return;
-    }
-    const std::vector<Object*>& limit = OutLimit();
-    for (size_t c = 0; c < limit.size(); c++) {
-        int prof = 0;
-        OutRow hf;
-        Object* hit = W3dRowVisibleRec(limit[c], row, 0, hf) ? hf.obj : NULL;
-        prof = hf.prof;
-        if (hit) {
-            // la FLECHA de desplegar (primer icono, segun la profundidad)
-            int xArrow = x + marginGS + PosX + prof * (IconSizeGS + gapGS);
-            if (!inEye && !inCamera && mx >= xArrow && mx < xArrow + IconSizeGS &&
-                OutHasChildren(hit)) {   // (la misma regla que la flecha: tambien los huesos 2D)
-                hit->expanded = !hit->expanded;
-                Resize(width, height); // recalcular el scroll
-                return;
-            }
-            // la fila de una ESCENA (varias abiertas): su ojo la muestra u oculta entera; su nombre la ACTIVA (y se puede
-            // arrastrar para cambiar el orden). No se selecciona: no es un objeto de la escena
-            if (OutIsRoot(hit)) {
-                if (inEye) W3dRootSetOpenVisible(W3dObjectRoot(hit), !hit->visible);
-                else if (!inCamera && W3dActivateRootOf(hit)) { dragObject = hit; dragging = false; dragY0 = my; }
-                g_redraw = true;
-                return;
-            }
-            // un objeto de OTRA escena abierta: su escena pasa a ser la activa antes de elegirlo (el ojo y la camara no)
-            if (!inEye && !inCamera && !OutlinerActivateSceneOf(hit)) return;
-            if (!inEye && !inCamera) {
-                // el click puede convertirse en ARRASTRE (reordenar /
-                // emparentar): se confirma al moverse con el boton
-                dragObject = W3dIsGenerated(hit) ? NULL : hit;   // (lo generado no se arrastra)
-                dragging = false;
-                dragY0 = my;
-            }
-            if (inCamera) {
-                UndoCaptureVisibilityOf(hit);   // Ctrl+Z: la camarita tambien se deshace
-                hit->renderable = !hit->renderable;
-            } else if (inEye) {
-                UndoCaptureVisibilityOf(hit);   // Ctrl+Z: el ojo tambien (antes solo la H)
-                hit->visible = !hit->visible;
-            } else if (LShiftPressed) {
-                // shift+click: RANGO desde el activo hasta la fila
-                // clickeada (1 y 4 -> 1,2,3,4), sumando a la seleccion
-                int from = W3dRowOf(ActiveObj);
-                if (from < 0) {
-                    hit->Select();
-                } else {
-                    int a = from < rowClick ? from : rowClick;
-                    int b = from < rowClick ? rowClick : from;
-                    for (int f = a; f <= b; f++) {
-                        Object* o = W3dObjectInRow(f);
-                        // el rango tiene que quedar en ObjSelects, no solo con select=true:
-                        // operaciones como Join arman su lista desde ObjSelects pero borran por el
-                        // flag select -> un rango select=true fuera de ObjSelects se borra SIN unirse
-                        // (las mallas intermedias "desaparecen"). Mantener ambos consistentes.
-                        if (o && !o->select && !OutIsRoot(o) && OutRootOf(o) == SceneCollection) {   // (de su escena)
-                            o->select = true; ObjSelects.push_back(o);
-                        }
-                    }
-                    hit->Select(); // el clickeado queda activo
-                }
-            } else if (LCtrlPressed) {
-                // ctrl+click: agregar/sacar UNO de la seleccion (Deseleccionar lo saca de ObjSelects,
-                // no solo select=false -> sino quedaba en ObjSelects y ops como Join lo procesaban igual)
-                if (hit->select) { hit->Deselect(); if (ActiveObj == hit) ActiveObj = NULL; }
-                else { hit->Select(); }
-            } else if (!inEye && !inCamera) {
-                DeselectAll();
-                hit->Select();
-            }
-            return;
+    // Las filas virtuales tienen su propia selección y quedan fuera del arrastre de objetos.
+    if (hv.rig) {
+        dragObject = NULL;
+        dragging = false;
+        const bool extend = LShiftPressed || LCtrlPressed;
+        if (InteractionMode == PoseMode) PoseSelectBone(hv.rig, hv.bone, extend);
+        else {
+            if (!extend) BoneSelClear(hv.rig);
+            const bool selected = !(extend && hv.rig->bones[hv.bone].select);
+            BoneSelBone(hv.rig, hv.bone, selected);
+            hv.rig->activeBone = selected ? hv.bone : -1;
+            g_redraw = true;
         }
+        return;
+    }
+    if (hv.arm2d) {
+        // Su ojo muestra u oculta el armature en el editor UV.
+        if (inEye && hv.arm2dIdx >= 0 && hv.arm2dIdx < (int)hv.arm2d->armatures2d.size() && hv.arm2d->armatures2d[(size_t)hv.arm2dIdx]) {
+            Armature2D* a = hv.arm2d->armatures2d[(size_t)hv.arm2dIdx];
+            a->visible = !a->visible;
+            g_redraw = true;
+        }
+        return;
+    }
+    Object* hit = hv.obj;
+    if (!hit) return;
+    // la FLECHA de desplegar (primer icono, segun la profundidad)
+    int xArrow = x + marginGS + PosX + hv.prof * (IconSizeGS + gapGS);
+    if (!inEye && !inCamera && mx >= xArrow && mx < xArrow + IconSizeGS &&
+        OutHasChildren(hit)) {
+        hit->expanded = !hit->expanded;
+        Resize(width, height); // recalcular el scroll
+        return;
+    }
+    // la fila de una ESCENA (varias abiertas): su ojo la muestra u oculta entera; su nombre la ACTIVA (y se puede
+    // arrastrar para cambiar el orden). No se selecciona: no es un objeto de la escena
+    if (OutIsRoot(hit)) {
+        if (inEye) W3dRootSetOpenVisible(W3dObjectRoot(hit), !hit->visible);
+        else if (!inCamera && W3dActivateRootOf(hit)) { dragObject = hit; dragging = false; dragY0 = my; }
+        g_redraw = true;
+        return;
+    }
+    // un objeto de OTRA escena abierta: su escena pasa a ser la activa antes de elegirlo (el ojo y la camara no)
+    if (!inEye && !inCamera && !OutlinerActivateSceneOf(hit)) return;
+    if (!inEye && !inCamera) {
+        // el click puede convertirse en ARRASTRE (reordenar /
+        // emparentar): se confirma al moverse con el boton
+        dragObject = W3dIsGenerated(hit) ? NULL : hit;   // (lo generado no se arrastra)
+        dragging = false;
+        dragY0 = my;
+    }
+    if (inCamera) {
+        UndoCaptureVisibilityOf(hit);   // Ctrl+Z: la camarita tambien se deshace
+        hit->renderable = !hit->renderable;
+    } else if (inEye) {
+        UndoCaptureVisibilityOf(hit);   // Ctrl+Z: el ojo tambien (antes solo la H)
+        hit->visible = !hit->visible;
+    } else if (LShiftPressed) {
+        // shift+click: RANGO desde el activo hasta la fila
+        // clickeada (1 y 4 -> 1,2,3,4), sumando a la seleccion
+        int from = W3dRowOf(ActiveObj);
+        if (from < 0) {
+            hit->Select();
+        } else {
+            int a = from < rowClick ? from : rowClick;
+            int b = from < rowClick ? rowClick : from;
+            for (int f = a; f <= b; f++) {
+                Object* o = W3dObjectInRow(f);
+                // el rango tiene que quedar en ObjSelects, no solo con select=true:
+                // operaciones como Join arman su lista desde ObjSelects pero borran por el
+                // flag select -> un rango select=true fuera de ObjSelects se borra SIN unirse
+                // (las mallas intermedias "desaparecen"). Mantener ambos consistentes.
+                if (o && !o->select && !OutIsRoot(o) && OutRootOf(o) == SceneCollection) {   // (de su escena)
+                    o->select = true; ObjSelects.push_back(o);
+                }
+            }
+            hit->Select(); // el clickeado queda activo
+        }
+    } else if (LCtrlPressed) {
+        // ctrl+click: agregar/sacar UNO de la seleccion (Deseleccionar lo saca de ObjSelects,
+        // no solo select=false -> sino quedaba en ObjSelects y ops como Join lo procesaban igual)
+        if (hit->select) { hit->Deselect(); if (ActiveObj == hit) ActiveObj = NULL; }
+        else { hit->Select(); }
+    } else if (!inEye && !inCamera) {
+        DeselectAll();
+        hit->Select();
     }
 }
 

@@ -55,6 +55,11 @@ Arriba están los **tipos de viewport**: elegir uno convierte el viewport en ese
 | Maximizar | Lo agranda a toda la ventana. Mientras está maximizado, el menú tiene solo **Minimizar**, que lo devuelve a su lugar. |
 | Rotar | Si está en una fila con otro viewport (uno al lado del otro), la fila pasa a ser una columna (uno arriba del otro), y al revés. Los dos viewports y su tamaño quedan. |
 | Layout | Los repartos de viewports guardados: ver [Layouts](#layouts). |
+| Modo pestañas | Le pone **pestañas** arriba al viewport: ver [Pestañas](#pestanas). |
+
+### Pestañas
+
+Con **Modo pestañas** tildado, el lugar del viewport tiene pestañas arriba (del color de la barra, pegadas al contenido como las de Propiedades): cada una con el icono de su tipo, su nombre si entra y una cruz para cerrarla. El **+** abre otra pestaña: se elige el tipo de viewport. Arrastrar una pestaña la cambia de lugar. La pestaña de la vista tiene el borde del contenido (verde si es el viewport activo) y queda pegada a él, como una carpeta. Cambiar de pestaña no pierde nada: cada una queda **como estaba** (su vista, lo que se estaba haciendo), así se pasa rápido de Propiedades al Editor UV o a la Línea de tiempo sin reconfigurar todo. Una pestaña puede tener adentro un reparto entero (dividirla en filas o columnas) y un viewport de ese reparto, sus propias pestañas. Destildar el modo deja la pestaña de ahora; si había otras, pregunta antes de cerrarlas. En el teléfono, la zona de abajo arranca con Línea de tiempo, Propiedades y Outliner, con Propiedades a la vista.
 
 ### Cambiar el tipo
 

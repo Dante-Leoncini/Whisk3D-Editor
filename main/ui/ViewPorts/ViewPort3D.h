@@ -95,6 +95,7 @@ enum ToolbarRole3D {
     TBR_InsetIndividual = 124, TBR_InsetBoundary, TBR_InsetOutset, TBR_InsetDepth,   // I / B / O / el dedo = profundidad
     TBR_BevelSegLess, TBR_BevelSegMore, TBR_BevelVertices,                           // segmentos - / + y V
     TBR_KnifeNext = 135, // el CUCHILLO con el dedo: fija el punto candidato y prepara el siguiente
+    TBR_CameraLock = 136,
     TBR_Hist = 110 // .. TBR_Hist+7
 };
 // (BarRoleBtn / BarRoleIdx se declaran en ViewPorts.h: los usan todas las barras, no solo la del 3D)
@@ -362,7 +363,7 @@ class Viewport3D : public ViewportBase, public WithBorder {
         bool ClickBarTransform(int mx, int my); // tap TACTIL en la barra de estado del transform -> abre el teclado numerico
         // el CANDADO de la vista de camara (ver CameraToView): si se ve, su rect (local) y el click (pantalla)
         bool LockCameraVisible() const;
-        void LockCameraRect(int& rx, int& ry, int& side) const;
+        bool LockCameraRect(int& rx, int& ry, int& side) const; // false: el marco no deja espacio, se usa la barra
         bool LockCameraClick(int mx, int my);
         void RenderLockCamera();
         // la ORIENTACION de lo que se ve: la de la camara activa mirando por ella, la de la orbita si no. Es la que

@@ -203,6 +203,12 @@ void LayoutRipEdit();       // V en edit: separa la malla a lo largo de la selec
 void LayoutConnectVerticesEdit(); // J en edit: Connect Vertex Path (corta las caras entre 2 vertices)
 // VERTEX SLIDE: desliza cada vertice seleccionado por una de sus aristas, de 0% (donde esta) a 100%
 // (encima del vecino). Shift+V lo arranca; la segunda G lo prende/apaga sobre un move en curso.
+// las opciones del DESLIZAR VERTICES (G G / Shift+V) y su panel "Vertex Slide" (despues de confirmar, como Blender):
+// el factor (0 = donde estaba, 1 = encima del vecino), Even (la misma distancia para todos), Flipped (con Even, medido
+// desde la otra punta), Clamp (no pasar de las puntas) y Correct UVs (el UV acompania: lo pintado no se deforma)
+struct VertexSlideOptions { float factor; bool even, flipped, clamp, correctUV; };
+VertexSlideOptions& VertexSlideCurrentOptions();
+void  VertexSlideRedoApply();   // rehace el ultimo deslizar con las opciones de ahora
 void  LayoutSlideVerticesEdit();
 void  EditSlideToggle();
 void  EditSlideMouse(int dx, int dy);
@@ -215,6 +221,10 @@ void LayoutShade(bool smooth); // Face > Shade Smooth/Flat (redondea/aplana)
 void LayoutRecalcNormals();    // Recalculate Normals (re-orienta hacia afuera + panel Inside)
 void LayoutFlipNormals();      // Flip: invierte las normales de la seleccion (o todas)
 void LayoutTriangulate();      // Face > Triangulate Faces (Ctrl T): parte las caras sel de >3 lados en tris
+void LayoutTrianglesToQuads();
+struct TrianglesToQuadsOptions;
+TrianglesToQuadsOptions& LayoutTrianglesToQuadsOptions();
+void LayoutTrianglesToQuadsAdjust();
 void LayoutMarkSharp(bool sharp);     // Edge > Mark/Clear Sharp (borde afilado en malla smooth)
 void LayoutMenuSharp(int mx, int my); // tecla W: menu Mark/Clear Sharp en el cursor
 void LayoutMenuUV(int mx, int my);    // tecla U: menu UV (Mark Seam + proyecciones) en el cursor
@@ -311,6 +321,9 @@ void LayoutTickFPS(unsigned long wallMs);
 
 // Tab: alterna Object<->Edit Mode si el activo es una malla (true si alterno)
 bool LayoutToggleEditMode();
+class Curve;
+bool LayoutConvertCurveToMesh();
+void LayoutCurveCapturePointEdit(Curve* curve);
 // La accion del menu Add del viewport3d (los mismos ids que arma ViewPort3D::MenuAdd). Publica: es POR DONDE se
 // crea todo objeto nuevo, asi que el que quiera crear uno (menu, atajo, test) entra por el mismo lado.
 // El menu Add es declarativo (ver la tabla ADD[] en LayoutInput.cpp). Estas son las acciones de sus items, por si

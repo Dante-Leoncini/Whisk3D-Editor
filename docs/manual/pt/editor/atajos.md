@@ -163,8 +163,8 @@ Nomes de teclas: letras e números tal como são, `Enter`, `Esc`, `Tab`, `Space`
 | Enquadrar Seleção | <kbd>Num.</kbd> | <kbd>0</kbd> | `tl.focus` |
 | Quadro anterior | <kbd>Left</kbd> | — | `tl.prevFrame` |
 | Próximo quadro | <kbd>Right</kbd> | — | `tl.nextFrame` |
-| Keyframe anterior | <kbd>Down</kbd> | — | `tl.prevKey` |
-| Próximo keyframe | <kbd>Up</kbd> | — | `tl.nextKey` |
+| Keyframe anterior | <kbd>Up</kbd> | — | `tl.prevKey` |
+| Próximo keyframe | <kbd>Down</kbd> | — | `tl.nextKey` |
 | Ir para o início | <kbd>Home</kbd> | — | `tl.start` |
 | Ir para o fim | <kbd>End</kbd> | — | `tl.end` |
 

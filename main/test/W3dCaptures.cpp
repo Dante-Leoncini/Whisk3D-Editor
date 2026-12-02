@@ -40,7 +40,15 @@ Button* PropsHelpIn(Properties* p, int mx, int my);   // el cartelito de ayuda d
 #include "objects/ObjectMode.h"     // BeginTranslate / BeginRotate / SetScale / CycleAxisTransform (n95 transformar)
 #include "ViewPorts/Gizmo.h"         // GizmoHandleInScreen (capinfo: las manijas)
 #include "edit/Stencil.h"            // fingerstencil: el stencil de la pintura con el dedo
+#include "ViewPorts/ViewportTabs.h"   // tabs: el modo pestanias de un viewport
+#include "ViewPorts/UVEditor.h"   // uvopt / uvui: el editor UV (sus opciones, sus botones)
+#include "ViewPorts/PopUp/RedoMeshPanel.h"   // slideuv: el panel Vertex Slide
+#include "test/W3dScript.h"   // slideuv: W3dRunCommand
+#include "WhiskUI/widgets/Tab.h"
 #include "ViewPorts/Properties.h"    // PropsActive y los tildes de los pases (renderpases / propsolvidar)
+#include "WhiskUI/Propieties/PropButton.h"
+#include "WhiskUI/Propieties/PropButtonRow.h"
+#include "WhiskUI/Propieties/PropBool.h"
 #include "stb/stb_image.h"            // leer un PNG del render (pngpx; la implementacion esta en constructor.cpp)
 #include "importers/import_obj.h"   // LoadAllPendingTextures (texturas)
 #include "undo/Undo.h"               // UndoConstraintAdd / UndoModAdd (agregar)
@@ -242,8 +250,15 @@ namespace {
         }
         // el candado de la vista de camara (si se ve): para apuntarle con el mouse o el dedo
         if (n->ViewportKind() == 1 && ((Viewport3D*)n)->LockCameraVisible()) {
-            int rx = 0, ry = 0, side = 0; ((Viewport3D*)n)->LockCameraRect(rx, ry, side);
-            printf("@cap candado x=%d y=%d lado=%d\n", n->x + rx, n->y + ry, side);
+            int rx, ry, side;
+            if (((Viewport3D*)n)->LockCameraRect(rx, ry, side))
+                printf("@cap candado x=%d y=%d lado=%d\n", n->x + rx, n->y + ry, side);
+            else if (n->ToolbarVisible()) {
+                n->ToolbarUpdate();
+                Button* lock = BarRoleBtn(n->ToolButtons, TBR_CameraLock);
+                if (lock && lock->visible)
+                    printf("@cap candado x=%d y=%d lado=%d\n", lock->sx, lock->sy, lock->width);
+            }
         }
         for (size_t i = 0; i < n->BarButtons.size(); i++) {
             Button* b = n->BarButtons[i];
@@ -1588,6 +1603,80 @@ bool W3dCapturesCmd(const std::string& cmd, std::istringstream& ss, std::string&
         if (want >= 0 && n != want) { err = "facecam: no son esas"; return false; }
         return true;
     }
+    if (cmd == "decimateui") {
+        std::string action; ss >> action;
+        Properties* panel = (Properties*)TypeLeaf(rootViewport, 3);
+        Mesh* mesh = ActiveObj && ActiveObj->getType() == ObjectType::mesh ? (Mesh*)ActiveObj : NULL;
+        if (!panel || !mesh) { err = "decimateui: hacen falta Propiedades y una malla activa"; return false; }
+        PropsActive = panel;
+        panel->activeTab = 4;
+        panel->UpdateTabs();
+        Frame();
+        if (action == "add") { panel->propRowMod->actions[0](); return true; }
+        if (action == "stack") {
+            size_t count; if (!(ss >> count) || mesh->modifiers.size() != count) {
+                err = "decimateui: cantidad de modificadores distinta"; return false;
+            }
+            return true;
+        }
+        if (action == "select") {
+            size_t index; if (!(ss >> index) || index >= mesh->modifiers.size()) {
+                err = "decimateui: índice de modificador inválido"; return false;
+            }
+            mesh->activeModifier = (int)index;
+            return true;
+        }
+        const int index = mesh->activeModifier;
+        Modifier* mod = index >= 0 && index < (int)mesh->modifiers.size() ? mesh->modifiers[index] : NULL;
+        if (!mod || mod->type != ModifierType::Decimate) { err = "decimateui: Reducir malla no está activo"; return false; }
+        if (action == "mode") { panel->propDecMode->EditPropertie(); return true; }
+        if (action == "apply") { panel->propBtnApplyMod->EditPropertie(); return true; }
+        if (action == "faces") {
+            int want; if (!(ss >> want) || mod->decimateFaces != want) {
+                err = "decimateui: caras evaluadas = " + std::to_string(mod->decimateFaces); return false;
+            }
+            return true;
+        }
+        PropFloat* field = action == "ratio" ? panel->propDecRatio :
+            action == "iterations" ? panel->propDecIterations : action == "angle" ? panel->propDecAngle : NULL;
+        if (field && field->value) {
+            float value; if (!(ss >> value)) { err = "decimateui: falta el valor"; return false; }
+            field->Set(value);
+            return true;
+        }
+        PropBool* flag = action == "symmetry" ? panel->propDecSymmetry :
+            action == "triangulate" ? panel->propDecTriangulate :
+            action == "boundaries" ? panel->propDecPlanar[5] : NULL;
+        if (flag && flag->value) { flag->EditPropertie(); return true; }
+        err = "decimateui: el control no está visible"; return false;
+    }
+    if (cmd == "meshmenu") {
+        Frame();
+        ViewportBase* vp = TypeLeaf(rootViewport, 1);
+        if (!vp) { err = "meshmenu: falta una Vista 3D"; return false; }
+        vp->UpdateBar();
+        Button* b = BarRoleBtn(vp->BarButtons, BR_Mesh);
+        extern bool LayoutOpenBarMenu(ViewportBase* vp, int mx, int my);
+        if (!b || !b->visible || !LayoutOpenBarMenu(vp, b->sx + b->width/2, b->sy + b->height/2)) {
+            err = "meshmenu: el menú Malla no abre"; return false;
+        }
+        return true;
+    }
+    if (cmd == "quadpanelrow") {
+        int row = -1; ss >> row;
+        Frame();
+        PopUpBase* panel = PopUpActive;
+        if (!panel || panel->name != "Triangles to Quads" || row < 0 || row >= 9) {
+            err = "quadpanelrow: falta el panel abierto o la fila 0 a 8";
+            return false;
+        }
+        const int x = panel->x + panel->popUpWindow->width * 4/5;
+        const int y = panel->y + borderGS + (row+1)*(RowHeightGS + gapGS) + RowHeightGS/2;
+        Moved(0, 0, x, y, gMouseX, gMouseY); gMouseX = x; gMouseY = y;
+        SendButton(0, SDL_BUTTON_LEFT, true, x, y);
+        SendButton(0, SDL_BUTTON_LEFT, false, x, y);
+        return true;
+    }
     // 'selmodebar <vertex|edge|face>': el boton alargado VERTICE / ARISTA / CARA de la barra del 3D (Edit Mode de una
     // malla): clickea el segmento por el camino REAL del click de la barra y verifica el modo, que el verde este SOLO en
     // ese y que el boton de contexto (Vertex/Edge/Face, repetido adentro de "Mesh") no este en la barra
@@ -1807,6 +1896,42 @@ bool W3dCapturesCmd(const std::string& cmd, std::istringstream& ss, std::string&
         Moved(0, gMouseButtons, x, y, gMouseX, gMouseY); gMouseX = x; gMouseY = y;
         return true;
     }
+    if (cmd == "camlooktarget") {
+        std::string name; ss >> name;
+        if (!CameraActive || name.empty()) { err = "camlooktarget: falta la cámara activa o el objetivo"; return false; }
+        CameraActive->SetTarget(name);
+        CameraActive->Reload();
+        return true;
+    }
+    // 'checkcameraworld <x y z> <fx fy fz>': pose usada al dibujar desde la cámara activa.
+    if (cmd == "checkcameraworld") {
+        Vector3 position, direction;
+        if (!(ss >> position.x >> position.y >> position.z >> direction.x >> direction.y >> direction.z)) {
+            err = "checkcameraworld: falta la posición o la dirección esperada";
+            return false;
+        }
+        Viewport3D* vp = (Viewport3D*)TypeLeaf(rootViewport, 1);
+        if (!vp || !vp->ViewFromCameraActive || !CameraActive) {
+            err = "checkcameraworld: la vista no está mirando por la cámara activa";
+            return false;
+        }
+        vp->Render();
+        const Vector3 forward = direction.Normalized();
+        Matrix4 world;
+        CameraActive->GetWorldMatrix(world);
+        const Vector3 gizmoPosition(world.m[12], world.m[13], world.m[14]);
+        const Vector3 gizmoForward = Vector3(-world.m[8], -world.m[9], -world.m[10]).Normalized();
+        printf("      [checkcameraworld] posición=(%.4f, %.4f, %.4f), dirección=(%.4f, %.4f, %.4f)\n",
+               g_renderCamPos.x, g_renderCamPos.y, g_renderCamPos.z,
+               g_renderCamForward.x, g_renderCamForward.y, g_renderCamForward.z);
+        if ((g_renderCamPos - position).Length() > 1e-3f || (g_renderCamForward - forward).Length() > 1e-3f ||
+            (g_renderCamPos - gizmoPosition).Length() > 1e-3f ||
+            (g_renderCamForward - gizmoForward).Length() > 1e-3f) {
+            err = "checkcameraworld: la vista, el gizmo y la pose esperada no coinciden";
+            return false;
+        }
+        return true;
+    }
     // 'menuitem <texto en ingles>': el menu abierto tiene esa opcion (traducida al idioma del editor)
     if (cmd == "menuitem") {
         const std::string t = T(Rest(ss).c_str());
@@ -1926,6 +2051,14 @@ bool W3dCapturesCmd(const std::string& cmd, std::istringstream& ss, std::string&
             std::string esp; ss >> esp;
             struct F { static std::string Of(ViewportBase* v) {
                 if (!v) return "?";
+                // un grupo de PESTANIAS: T(la1,la2,...:activa)
+                if (!v->isLeaf() && v->ContainerKind() == 2 && ((ViewportColumn*)v)->IsTabs()) {
+                    ViewportTabs* t = (ViewportTabs*)v;
+                    std::string r = "T(";
+                    for (int i = 0; i < t->Count(); i++) { if (i) r += ","; r += Of(t->Content(i)); }
+                    char b[16]; snprintf(b, sizeof b, ":%d)", t->active); r += b;
+                    return r;
+                }
                 if (!v->isLeaf()) {
                     ViewportBase* a = (v->ContainerKind() == 1) ? ((ViewportRow*)v)->childA : ((ViewportColumn*)v)->childA;
                     ViewportBase* b = (v->ContainerKind() == 1) ? ((ViewportRow*)v)->childB : ((ViewportColumn*)v)->childB;
@@ -2443,6 +2576,15 @@ bool W3dCapturesCmd(const std::string& cmd, std::istringstream& ss, std::string&
         else if (q == "accept") tl->DopeMoveConfirm();
         else if (q == "cancel") tl->DopeMoveCancel();
         else if (q == "frame") { int f = 0; ss >> f; CurrentFrame = f; }
+        else if (q == "expectframe") {
+            int f = 0; ss >> f;
+            if (CurrentFrame != f) {
+                char message[96];
+                snprintf(message, sizeof(message), "tl: fotograma %d, se esperaba %d", CurrentFrame, f);
+                err = message;
+                return false;
+            }
+        }
         else if (q == "curves") tl->ChangeMode(true);    // el EDITOR DE CURVAS (View > Curvas)
         else if (q == "dope") tl->ChangeMode(false);
         else if (q == "end") { int f = 0; ss >> f; tl->fEnd = (float)f; tl->ApplyEnd(); }   // el Fin del reloj
@@ -2794,6 +2936,369 @@ bool W3dCapturesCmd(const std::string& cmd, std::istringstream& ss, std::string&
         if (!cameraStill) { err = "fingergizmo: la camara orbito mientras el dedo arrastraba el gizmo"; return false; }
         if (!change) { err = "fingergizmo: el objeto no cambio"; return false; }
         return true;
+    }
+    // 'gridmenu <sub>': EL MENU EN CUADRICULA abierto (los pinceles, el stencil), por las mismas puertas que el mouse. <celda>
+    // = su numero o su texto (sin mayusculas: "classic")
+    //    gridmenu hover <celda>        el mouse pasa por esa celda
+    //    gridmenu click <celda>        un click en esa celda
+    //    gridmenu sub <titulo|none>    ASSERT: el submenu abierto (su titulo) o ninguno
+    //    gridmenu thumbs <n|more>      ASSERT: cuantas celdas del submenu abierto tienen su vista previa (unos cuadros despues)
+    if (cmd == "gridmenu") {
+        extern PopupMenu* OpenMenu;
+        std::string sub, arg; ss >> sub >> arg;
+        PopupMenu* m = OpenMenu;
+        if (!m || !m->open || m->gridCell <= 0) { err = "gridmenu: no hay un menu en cuadricula abierto"; return false; }
+        struct G {
+            static std::string Low(std::string t) { for (size_t i = 0; i < t.size(); i++) if (t[i] >= 'A' && t[i] <= 'Z') t[i] = (char)(t[i] - 'A' + 'a'); return t; }
+            static int Index(PopupMenu* mm, const std::string& a) {
+                if (!a.empty() && a[0] >= '0' && a[0] <= '9') return atoi(a.c_str());
+                for (size_t i = 0; i < mm->items.size(); i++) if (Low(mm->items[i]->text) == Low(a)) return (int)i;
+                return -1; }
+            static bool Point(PopupMenu* mm, int i, int& px, int& py) {   // un punto ADENTRO de la celda i
+                for (int yy = mm->y; yy < mm->y + mm->height; yy += 2) for (int xx = mm->x; xx < mm->x + mm->width; xx += 2)
+                    if (mm->GridItemAt(xx, yy) == i) { px = xx + 6; py = yy + 6; return true; }
+                return false; } };
+        if (sub == "hover" || sub == "click") {
+            const int i = G::Index(m, arg); int px = 0, py = 0;
+            if (i < 0 || !G::Point(m, i, px, py)) { err = "gridmenu: no hay esa celda a la vista"; return false; }
+            if (sub == "hover") m->MouseMove(px, py);
+            else { const int id = m->Click(px, py); if (id >= 0) m->Run(id); }
+            Frame(); return true;
+        }
+        if (sub == "sub") {
+            const std::string has = (m->openSubmenu && m->openSubmenu->open) ? m->openSubmenu->title : std::string("none");
+            printf("      [gridmenu] submenu abierto: %s (esperaba %s)\n", has.c_str(), arg.c_str());
+            if (G::Low(has) != G::Low(arg)) { err = "gridmenu sub: el submenu abierto es " + has; return false; }
+            return true;
+        }
+        if (sub == "thumbs") {
+            PopupMenu* sm = (m->openSubmenu && m->openSubmenu->open) ? m->openSubmenu : NULL;
+            if (!sm) { err = "gridmenu thumbs: no hay submenu abierto"; return false; }
+            int n = 0;
+            for (int f = 0; f < 30; f++) {   // (se cargan de a poco, unas por cuadro)
+                g_redraw = true; Frame();
+                n = 0; for (size_t i = 0; i < sm->items.size(); i++) if (sm->items[i]->thumb) n++;
+                if (n == (int)sm->items.size()) break;
+            }
+            printf("      [gridmenu] %d de %d celdas con su vista previa\n", n, (int)sm->items.size());
+            if (arg == "all" ? n != (int)sm->items.size() : arg == "more" ? n == 0 : n != atoi(arg.c_str())) { err = "gridmenu thumbs: no son esas"; return false; }
+            return true;
+        }
+        err = "gridmenu: hover | click | sub | thumbs"; return false;
+    }
+    // 'painteye 0|1': EL OJO de la pintura (lo oculto con H en Edit Mode a la vista o no; Mesh.h g_w3dPaintShowHidden)
+    if (cmd == "painteye") { int v = 0; ss >> v; g_w3dPaintShowHidden = (v != 0); Frame(); return true; }
+    // 'uvopt <campo> 0|1' | 'uvopt is <campo> 0|1' | 'uvopt mode object|edit|weights' | 'uvopt modeis object|edit':
+    // EL EDITOR UV (el primero que se ve): lo que se ve (su menu View: showUV, showArm2D, showCursor2D, showGizmo,
+    // syncSelection, repeatTexture) y su selector de MODO (por la accion del menu)
+    if (cmd == "uvopt") {
+        std::string a; ss >> a;
+        Frame();
+        UVEditor* uv = (UVEditor*)TypeLeaf(rootViewport, 4);
+        if (!uv) { err = "uvopt: no se ve un editor UV"; return false; }
+        struct F { static bool* Of(UVEditor* u, const std::string& n) {
+            if (n == "showGizmo") return &u->showGizmo;
+            if (n == "showUV") return &u->showUV;
+            if (n == "showArm2D") return &u->showArm2D;
+            if (n == "showCursor2D") return &u->showCursor2D;
+            if (n == "syncSelection") return &u->syncSelection;
+            if (n == "repeatTexture") return &u->repeatTexture;
+            if (n == "onlySelected") return &u->uvOnlySel;
+            if (n == "showHidden") return &u->uvShowHidden;
+            return NULL; } };
+        // 'uvopt press onlysel|showhidden': el boton de la barra de abajo (el cuadrado punteado / el ojo)
+        if (a == "press") {
+            std::string w; ss >> w;
+            uv->ToolbarSync();
+            const int role = (w == "onlysel") ? TBR_UVOnlySel : (w == "showhidden") ? TBR_UVShowHidden : -1;
+            Button* b = (role < 0) ? NULL : BarRoleBtn(uv->ToolButtons, role);
+            if (!b || !b->visible) { err = "uvopt press: el boton '" + w + "' no se ve"; return false; }
+            uv->ToolbarActionRole(role); Frame(); return true;
+        }
+        // 'uvopt bar <mode|add|uv|vert|edge|face|select>': un click en ese boton de la barra de arriba (la puerta del click)
+        if (a == "bar") {
+            std::string w; ss >> w;
+            uv->SyncBar(); uv->UpdateBar();
+            const int role = (w == "mode") ? BRUV_Mode : (w == "add") ? BRUV_Add : (w == "uv") ? BRUV_Snap : (w == "vert") ? BRUV_SelMode :
+                             (w == "edge") ? BRUV_SelEdge : (w == "face") ? BRUV_SelFace : (w == "select") ? BRUV_Select : -1;
+            Button* b = (role < 0) ? NULL : BarRoleBtn(uv->BarButtons, role);
+            if (!b || !b->visible) { err = "uvopt bar: el boton '" + w + "' no se ve"; return false; }
+            extern bool LayoutClickBarUV(UVEditor* uv, int mx, int my);
+            LayoutClickBarUV(uv, b->sx + b->width / 2, b->sy + b->height / 2);
+            Frame(); return true;
+        }
+        // 'uvopt selis vert|edge|face': el modo de seleccion del editor UV
+        if (a == "selis") {
+            std::string w; ss >> w;
+            const int want = (w == "edge") ? SelEdge : (w == "face") ? SelFace : SelVertex;
+            printf("      [uvopt] seleccion del UV: %d (esperaba %d)\n", uv->UVMode(), want);
+            if (uv->UVMode() != want) { err = "uvopt selis: no coincide"; return false; }
+            return true;
+        }
+        // 'uvopt objarm 0|1': lo elegido en el Modo Objeto del UV (1 = un esqueleto 2D, 0 = la geometria)
+        if (a == "objarm") {
+            int v = 0; ss >> v;
+            printf("      [uvopt] objeto del UV: %s (esperaba %s)\n", uv->uvObjArm ? "esqueleto 2D" : "geometria", v ? "esqueleto 2D" : "geometria");
+            if ((uv->uvObjArm ? 1 : 0) != v) { err = "uvopt objarm: no coincide"; return false; }
+            return true;
+        }
+        // 'uvopt tab': la tecla Tab sobre el editor UV (si el editor se la queda)
+        if (a == "tab") {
+            extern bool UVEditorTakeTab(ViewportBase* vp);
+            if (!UVEditorTakeTab(uv)) { err = "uvopt tab: el editor UV no se queda con el Tab"; return false; }
+            uv->TabToggleBones(); Frame(); return true;
+        }
+        // 'uvopt click <u> <v> [left|right|shiftright]': un click de verdad (los eventos del mouse) en ese punto del mapa
+        if (a == "click") {
+            float u = 0, v = 0; std::string w; ss >> u >> v >> w;
+            extern void UVEditorUVToScreen(UVEditor* uv, float u, float v, int& sx, int& sy);
+            int sx = 0, sy = 0; UVEditorUVToScreen(uv, u, v, sx, sy);
+            const int b = (w == "right" || w == "shiftright") ? SDL_BUTTON_RIGHT : SDL_BUTTON_LEFT;
+            const bool shiftPrev = LShiftPressed;
+            if (w == "shiftright") LShiftPressed = true;
+            Moved(0, gMouseButtons, sx, sy, gMouseX, gMouseY); gMouseX = sx; gMouseY = sy;
+            gMouseButtons |= SDL_BUTTON(b); SendButton(0, b, true, sx, sy);
+            gMouseButtons &= ~SDL_BUTTON(b); SendButton(0, b, false, sx, sy);
+            LShiftPressed = shiftPrev;
+            Frame(); return true;
+        }
+        // 'uvopt shown <n>': cuantas caras muestra (y deja tocar) el editor UV
+        if (a == "shown") {
+            int n = 0; ss >> n;
+            Mesh* m = (ActiveObj && ActiveObj->getType() == ObjectType::mesh) ? (Mesh*)ActiveObj : NULL;
+            extern int UVFacesShownCount(UVEditor* uv, Mesh* m);
+            const int got = UVFacesShownCount(uv, m);
+            printf("      [uv] se ven %d cara(s) (esperaba %d)\n", got, n);
+            if (got != n) { err = "uvopt shown: no coincide"; return false; }
+            return true;
+        }
+        if (a == "mode") {
+            std::string m; ss >> m;
+            const int id = (m == "edit") ? UVModeEdit : (m == "weights") ? UVModeWeights : (m == "texture") ? UVModeTexture : UVModeObject;
+            extern void LayoutUVModePick(UVEditor* uv, int id);
+            LayoutUVModePick(uv, id); Frame(); return true;
+        }
+        if (a == "uvmodeis") {   // el modo PROPIO del editor UV
+            std::string m; ss >> m;
+            const int want = (m == "edit") ? UVModeEdit : (m == "weights") ? UVModeWeights : (m == "texture") ? UVModeTexture :
+                             (m == "bones") ? UVModeBones : (m == "pose") ? UVModePose : UVModeObject;
+            printf("      [uvopt] el modo del editor UV: %d (esperaba %d)\n", uv->uvMode, want);
+            if (uv->uvMode != want) { err = "uvopt uvmodeis: el editor UV no esta en ese modo"; return false; }
+            return true;
+        }
+        if (a == "modeis") {
+            std::string m; ss >> m;
+            const int want = (m == "edit") ? EditMode : ObjectMode;
+            printf("      [uvopt] el modo de la Vista 3D: %d (esperaba %d)\n", InteractionMode, want);
+            if (InteractionMode != want) { err = "uvopt modeis: la malla no esta en ese modo"; return false; }
+            return true;
+        }
+        if (a == "is") {
+            std::string n; int v = 0; ss >> n >> v;
+            bool* p = F::Of(uv, n);
+            if (!p) { err = "uvopt: no existe '" + n + "'"; return false; }
+            printf("      [uvopt] %s = %d (esperaba %d)\n", n.c_str(), *p ? 1 : 0, v);
+            if ((*p ? 1 : 0) != (v ? 1 : 0)) { err = "uvopt is: " + n + " no tiene ese valor"; return false; }
+            return true;
+        }
+        int v = 0; ss >> v;
+        bool* p = F::Of(uv, a);
+        if (!p) { err = "uvopt: no existe '" + a + "'"; return false; }
+        *p = (v != 0); Frame(); return true;
+    }
+    // 'uvui bar <mode|uvmap|mipmap|texture> 0|1' | 'uvui tool <uvmapsel|group> 0|1': ASSERT de si ese boton del editor UV
+    // se ve (la barra de arriba / la de herramientas de abajo)
+    if (cmd == "uvui") {
+        std::string where, what; int v = 0; ss >> where >> what >> v;
+        Frame();
+        UVEditor* uv = (UVEditor*)TypeLeaf(rootViewport, 4);
+        if (!uv) { err = "uvui: no se ve un editor UV"; return false; }
+        uv->SyncBar(); uv->ToolbarSync();
+        int role = -1;
+        if (where == "bar") role = (what == "mode") ? BRUV_Mode : (what == "uvmap") ? BRUV_UVMap : (what == "mipmap") ? BRUV_Mipmap : (what == "texture") ? BRUV_Texture : (what == "edit") ? BRUV_Edit : (what == "add") ? BRUV_Add : -1;
+        else role = (what == "uvmapsel") ? TBR_UVMapSel : (what == "group") ? TBR_Group :
+                    (what == "onlysel") ? TBR_UVOnlySel : (what == "showhidden") ? TBR_UVShowHidden : -1;
+        Button* b = (role < 0) ? NULL : BarRoleBtn(where == "bar" ? uv->BarButtons : uv->ToolButtons, role);
+        if (!b) { err = "uvui: no existe ese boton"; return false; }
+        printf("      [uvui] %s %s: %s (esperaba %s)\n", where.c_str(), what.c_str(), b->visible ? "se ve" : "oculto", v ? "se ve" : "oculto");
+        if (b->visible != (v != 0)) { err = "uvui: " + what + (b->visible ? " se ve" : " no se ve"); return false; }
+        return true;
+    }
+    // 'loopcutmodal <arista> | loopcutmodal cancel': el LOOP CUT modal desde la arista activa (sin clickear: queda en
+    // curso) y cancelarlo
+    if (cmd == "loopcutmodal") {
+        std::string a; ss >> a;
+        extern void LayoutLoopCutFromActive(); extern void LoopCutCancel(); extern bool LoopCutActive();
+        if (a == "cancel") { LoopCutCancel(); Frame(); return true; }
+        Mesh* m = (ActiveObj && ActiveObj->getType() == ObjectType::mesh) ? (Mesh*)ActiveObj : NULL;
+        if (!m || InteractionMode != EditMode) { err = "loopcutmodal: hace falta una malla en Edit Mode"; return false; }
+        m->EnsureEdit(); EditMesh* e = m->edit;
+        const int eg = atoi(a.c_str());
+        if (!e || eg < 0 || eg >= e->NumEdges()) { err = "loopcutmodal: arista fuera de rango"; return false; }
+        EditSelectMode = SelEdge; e->edgeSel.assign((size_t)e->NumEdges(), 0); e->edgeSel[(size_t)eg] = 1; e->activeIdx = eg; e->Recolor();
+        LayoutLoopCutFromActive();
+        if (!LoopCutActive()) { err = "loopcutmodal: no arranco"; return false; }
+        Frame(); return true;
+    }
+    // 'slideuv': DESLIZAR VERTICES con su panel "Vertex Slide" y CORRECT UVs, de punta a punta, en un cubo nuevo: un vertice
+    // de la tapa hacia su vecino; las esquinas de las caras que tienen esa arista llevan su UV hacia la del vecino en la
+    // misma fraccion; el panel rehace con otro factor; sin Correct UVs el UV queda como estaba; Ctrl+Z vuelve todo
+    if (cmd == "slideuv") {
+        bool ok = true; std::string e2;
+        extern Viewport3D* Viewport3DActive;
+        Frame();
+        if (!Viewport3DActive) { err = "slideuv: no hay vista 3D"; return false; }
+        viewPortActive = Viewport3DActive;
+        Viewport3D* vp = Viewport3DActive; vp->BindView();
+        Object* o = NewMesh(MeshType(MeshType::cube), NULL, false);
+        if (!o) { err = "slideuv: NewMesh fallo"; return false; }
+        Mesh* m = (Mesh*)o; DeselectAll(); o->Select(); ActiveObj = m; m->GenerateRender();
+        if (!W3dRunCommand("mode edit", e2)) { err = "slideuv: " + e2; return false; }
+        W3dRunCommand("selmode vert", e2);
+        m->EnsureEdit(); EditMesh* e = m->edit;
+        if (!e || !m->uv) { err = "slideuv: sin edit o sin uv"; return false; }
+        struct SL { static int Near(EditMesh* ed, float x, float y, float z) { int best = -1; float md = 1e30f;
+            for (int k = 0; k < ed->NumVerts(); k++) { float dx = ed->pos[(size_t)k*3]-x, dy = ed->pos[(size_t)k*3+1]-y, dz = ed->pos[(size_t)k*3+2]-z;
+                float d = dx*dx+dy*dy+dz*dz; if (d < md) { md = d; best = k; } } return best; } };
+        const int a = SL::Near(e, -1, 1, -1), b = SL::Near(e, 1, 1, -1);
+        const Vector3 la(e->pos[(size_t)a*3], e->pos[(size_t)a*3+1], e->pos[(size_t)a*3+2]);
+        const Vector3 lb(e->pos[(size_t)b*3], e->pos[(size_t)b*3+1], e->pos[(size_t)b*3+2]);
+        const std::vector<GLfloat> uv0(m->uv, m->uv + m->vertexSize * 2);
+        // los pares (esquina del vertice, esquina del vecino) en las caras que tienen la arista a-b
+        const bool hasRep = ((int)m->posRep.size() == m->vertexSize);
+        const int repA = hasRep ? m->posRep[(size_t)e->editVerts[(size_t)a]] : e->editVerts[(size_t)a];
+        const int repB = hasRep ? m->posRep[(size_t)e->editVerts[(size_t)b]] : e->editVerts[(size_t)b];
+        std::vector<std::pair<int,int> > pairs;
+        for (size_t f = 0; f < m->faces3d.size(); f++) {
+            const std::vector<int>& id = m->faces3d[f].idx; const int n = (int)id.size();
+            for (int j = 0; j < n; j++) {
+                const int r = id[(size_t)j]; if ((hasRep ? m->posRep[(size_t)r] : r) != repA) continue;
+                for (int sd = -1; sd <= 1; sd += 2) { const int rn = id[(size_t)((j + sd + n) % n)];
+                    if ((hasRep ? m->posRep[(size_t)rn] : rn) == repB) pairs.push_back(std::make_pair(r, rn)); }
+            }
+        }
+        if (pairs.empty()) { err = "slideuv: el cubo no tiene caras con esa arista"; return false; }
+        VertexSlideOptions& op = VertexSlideCurrentOptions();
+        op.even = false; op.flipped = false; op.clamp = true; op.correctUV = true;
+        e->SelectAll(false); e->ToggleVert(a, true);
+        Matrix4 Wm; m->GetWorldMatrix(Wm);
+        float ax, ay, bx, by;
+        if (!vp->ProjectPoint(Wm * la, ax, ay) || !vp->ProjectPoint(Wm * lb, bx, by)) { err = "slideuv: no proyectan"; return false; }
+        LayoutSlideVerticesEdit();
+        EditSlideMouse((int)((bx - ax) * 0.5f), (int)((by - ay) * 0.5f));
+        EditXformConfirm();
+        struct CK { static float T(EditMesh* ed, int k, const Vector3& p0, const Vector3& p1) {
+            const Vector3 p(ed->pos[(size_t)k*3], ed->pos[(size_t)k*3+1], ed->pos[(size_t)k*3+2]);
+            const Vector3 d = p1 - p0; const float L2 = d.Dot(d); return L2 > 1e-9f ? (p - p0).Dot(d) / L2 : 0.0f; }
+            static float UVErr(const Mesh* mm, const std::vector<GLfloat>& u0, const std::vector<std::pair<int,int> >& pr, float t) {
+            float worst = 0.0f;
+            for (size_t q = 0; q < pr.size(); q++) { const int r = pr[q].first, rn = pr[q].second;
+                const float eu = u0[(size_t)r*2] + t * (u0[(size_t)rn*2] - u0[(size_t)r*2]), ev = u0[(size_t)r*2+1] + t * (u0[(size_t)rn*2+1] - u0[(size_t)r*2+1]);
+                const float d = fabsf(mm->uv[r*2] - eu) + fabsf(mm->uv[r*2+1] - ev); if (d > worst) worst = d; }
+            return worst; } };
+        e = m->edit;
+        const bool panel = RedoMeshPanelActive();
+        float t = CK::T(e, a, la, lb);
+        float du = CK::UVErr(m, uv0, pairs, t);
+        printf("      [slideuv] deslizo t=%.3f, panel=%s, %d esquinas, error UV %.5f (Correct UVs)\n", t, panel ? "si" : "no", (int)pairs.size(), du);
+        if (!panel) { e2 = "no aparecio el panel Vertex Slide"; ok = false; }
+        if (t < 0.2f || t > 0.8f) { e2 = "el vertice no deslizo hasta la mitad"; ok = false; }
+        if (du > 1e-3f) { e2 = "el UV no acompanio al vertice"; ok = false; }
+        // el PANEL: otro factor
+        op.factor = 0.25f; VertexSlideRedoApply(); e = m->edit;
+        t = CK::T(e, a, la, lb); du = CK::UVErr(m, uv0, pairs, 0.25f);
+        printf("      [slideuv] panel factor 0.25 -> t=%.3f, error UV %.5f\n", t, du);
+        if (fabsf(t - 0.25f) > 1e-3f || du > 1e-3f) { e2 = "el panel no rehizo con el factor nuevo"; ok = false; }
+        // sin Correct UVs: el UV como estaba
+        op.correctUV = false; VertexSlideRedoApply(); e = m->edit;
+        du = CK::UVErr(m, uv0, pairs, 0.0f);
+        printf("      [slideuv] sin Correct UVs -> el UV como estaba: error %.5f\n", du);
+        if (du > 1e-6f) { e2 = "sin Correct UVs el UV cambio"; ok = false; }
+        op.correctUV = true; VertexSlideRedoApply();
+        // CTRL+Z: la posicion y el UV vuelven
+        { extern void UndoUndo(); UndoUndo(); }
+        m->EnsureEdit(); e = m->edit;
+        const Vector3 pz(e->pos[(size_t)a*3], e->pos[(size_t)a*3+1], e->pos[(size_t)a*3+2]);
+        du = CK::UVErr(m, uv0, pairs, 0.0f);
+        printf("      [slideuv] Ctrl+Z -> el vertice a %.4f de donde estaba, error UV %.5f\n", (pz - la).Length(), du);
+        if ((pz - la).Length() > 1e-4f || du > 1e-5f) { e2 = "Ctrl+Z no devolvio la posicion y el UV"; ok = false; }
+        { std::string e3; W3dRunCommand("mode object", e3); }
+        if (!ok) { err = "slideuv: " + e2; return false; }
+        return true;
+    }
+    // 'tabs <sub>': EL MODO PESTANIAS (ViewportTabs.h), por las mismas puertas que la interfaz. <tipo> = el tipo de un
+    // viewport (1 = 3D, 3 = Propiedades, 5 = timeline...): el primero de ese tipo que se VE
+    //    tabs toggle <tipo>                 el tilde "Modo pestanias" de su menu de la esquina
+    //    tabs add <tipo> <id>               el "+" de su grupo: una pestania nueva (id = el del menu: 0 3D, 2 Props, 3 UV...)
+    //    tabs click <tipo> <i> [close]      un click en la pestania i de la tira (o en su cruz), por LayoutClickUI
+    //    tabs plus <tipo>                   un click en el "+" (abre el menu de los tipos)
+    //    tabs count <tipo> <n> [activa]     ASSERT: su grupo tiene n pestanias (y esa activa)
+    if (cmd == "tabs") {
+        std::string sub; int kind = 0; ss >> sub >> kind;
+        Frame();
+        ViewportBase* v = TypeLeaf(rootViewport, kind);
+        if (!v) { err = "tabs: no se ve un viewport de ese tipo"; return false; }
+        ViewportTabs* t = LayoutTabsOf(v);
+        if (sub == "toggle") { LayoutTabsToggle(v); Frame(); return true; }
+        if (!t) { err = "tabs: ese viewport no esta en un grupo de pestanias"; return false; }
+        if (sub == "add") {
+            int id = 0; ss >> id;
+            extern bool LayoutTabsAddKind(ViewportTabs* t, int id);
+            if (!LayoutTabsAddKind(t, id)) { err = "tabs add: no se pudo"; return false; }
+            Frame(); return true;
+        }
+        if (sub == "click" || sub == "plus") {
+            ViewportTabStrip* s = t->Strip();
+            s->Layout();
+            int mx = 0, my = s->y + s->height / 2;
+            if (sub == "plus") mx = s->plus->sx + s->plus->width / 2;
+            else {
+                int i = 0; std::string w; ss >> i >> w;
+                if (i < 0 || i >= (int)s->tabs.size()) { err = "tabs click: no hay esa pestania"; return false; }
+                const Tab* tb = s->tabs[(size_t)i];
+                mx = (w == "close") ? tb->sx + tb->width - gapGS - s->CloseSize() / 2 : tb->sx + gapGS * 2;
+            }
+            extern bool LayoutClickUI(int mx, int my);
+            leftMouseDown = true; ViewPortClickDown = true;
+            LayoutClickUI(mx, my);
+            // (y se suelta, como un click de verdad: apretar una pestania la deja agarrada para arrastrarla)
+            leftMouseDown = false;
+            if (viewPortActive && viewPortActive->ViewportKind() == 10) viewPortActive->mouse_button_up(1);
+            ViewPortClickDown = false;
+            Frame(); return true;
+        }
+        // 'tabs drag <kind> <de> <a>': agarrar la pestania <de> (un click de verdad), moverla con el boton apretado hasta
+        // el lugar de <a> y soltar (como el mouse: el movimiento y el soltar van a la tira, que se quedo con el foco)
+        if (sub == "drag") {
+            int from = 0, to = 0; ss >> from >> to;
+            ViewportTabStrip* s = t->Strip();
+            s->Layout();
+            if (from < 0 || from >= (int)s->tabs.size() || to < 0 || to >= (int)s->tabs.size()) { err = "tabs drag: no hay esa pestania"; return false; }
+            const int my = s->y + s->height / 2;
+            int mx = s->tabs[(size_t)from]->sx + gapGS * 2;
+            const Tab* dst = s->tabs[(size_t)to];
+            const int goal = (to > from) ? dst->sx + dst->width - gapGS * 2 : dst->sx + gapGS;
+            extern bool LayoutClickUI(int mx, int my);
+            leftMouseDown = true; ViewPortClickDown = true;
+            LayoutClickUI(mx, my);
+            if (viewPortActive != s) { leftMouseDown = false; ViewPortClickDown = false; err = "tabs drag: apretar la pestania no la agarro"; return false; }
+            const int step = (goal > mx) ? 4 * GlobalScale : -4 * GlobalScale;
+            for (int k = 0; k < 400 && ((step > 0) ? mx < goal : mx > goal); k++) {
+                mx += step; if ((step > 0) ? mx > goal : mx < goal) mx = goal;
+                if (ViewPortClickDown && viewPortActive) viewPortActive->event_mouse_motion(mx, my);
+            }
+            leftMouseDown = false;
+            if (viewPortActive) viewPortActive->mouse_button_up(1);
+            ViewPortClickDown = false;
+            Frame(); return true;
+        }
+        if (sub == "count") {
+            int n = 0, act = -1; ss >> n; if (!(ss >> act)) act = -1;
+            printf("      [pestanias] %d pestania(s), activa la %d\n", t->Count(), t->active);
+            if (t->Count() != n || (act >= 0 && t->active != act)) { err = "tabs count: no coincide"; return false; }
+            return true;
+        }
+        err = "tabs: subcomando desconocido"; return false;
     }
     // 'fingerstencil <free|0..N> <dx> <dy> [pasos]': EL DEDO mueve el STENCIL de la pintura (con el tilde de mover): 'free'
     // arrastra desde su centro, un numero agarra esa manija del gizmo 2D. El stencil tiene que cambiar y la camara NO

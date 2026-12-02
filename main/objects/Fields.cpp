@@ -4,6 +4,7 @@
 #include "objects/Empty.h"
 #include "objects/ClipRegion.h"   // ClearZ
 #include "objects/Particles.h"
+#include "animation/Animation.h"
 #include "objects/Collection.h"
 #include <string.h>
 
@@ -31,25 +32,25 @@ const W3dField kFields[] = {
     // LIMPIAR PROFUNDIDAD (objects/ClipRegion.h)
     { "clearz.active",  FieldBool,  ObjectType::clearz, &At<ClearZ, bool, &ClearZ::active> },
     // PARTICULAS (objects/Particles.h): movimiento, tamanio y rotacion
-    { "particles.vel",          FieldFloat, ObjectType::particles, &At<Particles, float, &Particles::vel> },
-    { "particles.dispersion",   FieldFloat, ObjectType::particles, &At<Particles, float, &Particles::dispersion> },
-    { "particles.velLocal",     FieldVec3,  ObjectType::particles, &At<Particles, float[3], &Particles::velLocal> },
-    { "particles.randomVel",    FieldVec3,  ObjectType::particles, &At<Particles, float[3], &Particles::velRandom> },
-    { "particles.gravity",      FieldFloat, ObjectType::particles, &At<Particles, float, &Particles::gravity> },
-    { "particles.acceleration", FieldVec3,  ObjectType::particles, &At<Particles, float[3], &Particles::acceleration> },
-    { "particles.drag",         FieldFloat, ObjectType::particles, &At<Particles, float, &Particles::drag> },
-    { "particles.turbulence",   FieldFloat, ObjectType::particles, &At<Particles, float, &Particles::turbulence> },
-    { "particles.randomPos",    FieldVec3,  ObjectType::particles, &At<Particles, float[3], &Particles::posRandom> },
-    { "particles.size",           FieldFloat, ObjectType::particles, &At<Particles, float, &Particles::size> },
-    { "particles.variation",      FieldFloat, ObjectType::particles, &At<Particles, float, &Particles::variation> },
-    { "particles.growth",         FieldFloat, ObjectType::particles, &At<Particles, float, &Particles::growth> },
-    { "particles.growthBrake",    FieldFloat, ObjectType::particles, &At<Particles, float, &Particles::brakeGrowth> },
-    { "particles.rotation",       FieldBool,  ObjectType::particles, &At<Particles, bool, &Particles::rotation> },
-    { "particles.initialRot",     FieldFloat, ObjectType::particles, &At<Particles, float, &Particles::initialRot> },
-    { "particles.randomRot",      FieldFloat, ObjectType::particles, &At<Particles, float, &Particles::rotRandom> },
-    { "particles.rotationSpeed",  FieldFloat, ObjectType::particles, &At<Particles, float, &Particles::velRotation> },
-    { "particles.randomRotVel",   FieldFloat, ObjectType::particles, &At<Particles, float, &Particles::velRotRandom> },
-    { "particles.randomSpinSign", FieldBool,  ObjectType::particles, &At<Particles, bool, &Particles::turnSignRandom> },
+    { "particles.vel",          FieldFloat, ObjectType::particles, &At<Particles, float, &Particles::vel>, NULL, AnimParticle + 1, PartSpeed },
+    { "particles.dispersion",   FieldFloat, ObjectType::particles, &At<Particles, float, &Particles::dispersion>, NULL, AnimParticle + 1, PartDispersion },
+    { "particles.velLocal",     FieldVec3,  ObjectType::particles, &At<Particles, float[3], &Particles::velLocal>, NULL, AnimParticle + 1, PartLocalVelX },
+    { "particles.randomVel",    FieldVec3,  ObjectType::particles, &At<Particles, float[3], &Particles::velRandom>, NULL, AnimParticle + 1, PartRandomVelX },
+    { "particles.gravity",      FieldFloat, ObjectType::particles, &At<Particles, float, &Particles::gravity>, NULL, AnimParticle + 1, PartGravity },
+    { "particles.acceleration", FieldVec3,  ObjectType::particles, &At<Particles, float[3], &Particles::acceleration>, NULL, AnimParticle + 1, PartAccelerationX },
+    { "particles.drag",         FieldFloat, ObjectType::particles, &At<Particles, float, &Particles::drag>, NULL, AnimParticle + 1, PartDrag },
+    { "particles.turbulence",   FieldFloat, ObjectType::particles, &At<Particles, float, &Particles::turbulence>, NULL, AnimParticle + 1, PartTurbulence },
+    { "particles.randomPos",    FieldVec3,  ObjectType::particles, &At<Particles, float[3], &Particles::posRandom>, NULL, AnimParticle + 1, PartRandomPosX },
+    { "particles.size",           FieldFloat, ObjectType::particles, &At<Particles, float, &Particles::size>, NULL, AnimParticle + 1, PartSize },
+    { "particles.variation",      FieldFloat, ObjectType::particles, &At<Particles, float, &Particles::variation>, NULL, AnimParticle + 1, PartVariation },
+    { "particles.growth",         FieldFloat, ObjectType::particles, &At<Particles, float, &Particles::growth>, NULL, AnimParticle + 1, PartGrowth },
+    { "particles.growthBrake",    FieldFloat, ObjectType::particles, &At<Particles, float, &Particles::brakeGrowth>, NULL, AnimParticle + 1, PartGrowthBrake },
+    { "particles.rotation",       FieldBool,  ObjectType::particles, &At<Particles, bool, &Particles::rotation>, NULL, AnimParticle + 1, PartRotation },
+    { "particles.initialRot",     FieldFloat, ObjectType::particles, &At<Particles, float, &Particles::initialRot>, NULL, AnimParticle + 1, PartInitialRot },
+    { "particles.randomRot",      FieldFloat, ObjectType::particles, &At<Particles, float, &Particles::rotRandom>, NULL, AnimParticle + 1, PartRandomRot },
+    { "particles.rotationSpeed",  FieldFloat, ObjectType::particles, &At<Particles, float, &Particles::velRotation>, NULL, AnimParticle + 1, PartRotSpeed },
+    { "particles.randomRotVel",   FieldFloat, ObjectType::particles, &At<Particles, float, &Particles::velRotRandom>, NULL, AnimParticle + 1, PartRandomRotSpeed },
+    { "particles.randomSpinSign", FieldBool,  ObjectType::particles, &At<Particles, bool, &Particles::turnSignRandom>, NULL, AnimParticle + 1, PartRandomSign },
     // COLECCION (objects/Collection.h): el orden de dibujo de sus hijos
     { "collection.sortByCamera", FieldBool, ObjectType::collection, &At<Collection, bool, &Collection::sortByCamera>, &RealCollection },
     { "collection.sortOnce",     FieldBool, ObjectType::collection, &At<Collection, bool, &Collection::sortOnce>, &RealCollection },

@@ -1,0 +1,42 @@
+# ===========================================================================
+#  EL EDITOR UV: el modo siempre a la vista, el mapa UV abajo, y lo que se ve (menu View) guardado en el proyecto
+#  (pedido del duenio, 2026-11-29)
+#   1) con una malla en Modo Objeto: el selector de modo arriba; el del mapa UV abajo (no arriba); el mipmap no esta arriba
+#   2) View: ocultar la malla (UV), los esqueletos 2D, el cursor 2D y el gizmo; guardar y abrir: vuelve igual
+#   3) elegir Modo Edicion en el selector del UV pone la malla en Modo Edicion
+#   4) la edicion de textura es un modo del selector (no hay boton "Editar")
+#  Correr DESDE ESTA CARPETA:
+#    ../../platform/linux/build/whisk3d --script prueba_uv_vista.w3s
+# ===========================================================================
+selobj Cubo
+vpkind 5 3
+# --- 1)
+uvui bar mode 1
+uvui bar uvmap 0
+uvui bar mipmap 0
+uvui bar edit 0
+uvui tool uvmapsel 1
+# --- 2)
+uvopt showGizmo 0
+uvopt showUV 0
+uvopt showArm2D 0
+uvopt showCursor2D 0
+savew3d /tmp/w3d_prueba_uv_vista.w3d
+openw3d /tmp/w3d_prueba_uv_vista.w3d
+uvopt is showGizmo 0
+uvopt is showUV 0
+uvopt is showArm2D 0
+uvopt is showCursor2D 0
+# --- 3)
+selobj Cubo
+uvopt mode edit
+uvopt modeis edit
+# --- 4) la EDICION DE TEXTURA es un modo del selector (el boton "Editar" ya no esta)
+mode object
+newtex lienzo 64 64 blank
+texassign
+uvopt mode texture
+uvopt uvmodeis texture
+uvui bar edit 0
+uvopt mode object
+uvopt uvmodeis object

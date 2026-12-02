@@ -1,0 +1,62 @@
+window 1000 720
+layoutdefault
+add plane
+selobj Plano
+mode edit
+selmode face
+select all
+uvreset
+triangulate
+expect tris3d 2
+
+# El atajo ejecuta la misma operación con ambos triángulos seleccionados.
+select all
+keyreal 3d Alt+J
+expect quads 1
+undo
+expect tris3d 2
+
+# Una sola cara seleccionada no puede llevarse la cara vecina.
+select face 0
+meshmenu
+menupick Triangles to Quads
+expect tris3d 2
+
+# Marcas en la diagonal que se quitaría.
+selmode edge
+seledgepos -1 0 1 1 0 -1
+seam mark
+sharp mark
+selmode face
+select all
+meshmenu
+menuitem Triangles to Quads
+menushortcut @3d.trianglesToQuads Alt J
+menupick Triangles to Quads
+expect quads 1
+expect verts 4
+expect edges 4
+expect sel 1
+uvcheck area 1 0.001
+
+# Respetar costura y sharp. Cambiar opciones vuelve a usar los dos triángulos.
+quadpanelrow 5
+expect tris3d 2
+expect seams 1
+quadpanelrow 6
+quadpanelrow 5
+expect tris3d 2
+quadpanelrow 6
+expect quads 1
+
+# Deseleccionar caras unidas y deshacer toda la operación de una vez.
+quadpanelrow 8
+expect sel 0
+undo
+expect tris3d 2
+expect edges 5
+expect sel 2
+expect seams 1
+redo
+expect quads 1
+expect sel 0

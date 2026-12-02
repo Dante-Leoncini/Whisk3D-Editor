@@ -61,6 +61,8 @@ class Gizmo2DClient {
         virtual bool Gizmo2DPivot(float& lx, float& ly) = 0;
         virtual int  Gizmo2DModes() const { return Gizmo2DCanMove | Gizmo2DCanRotate | Gizmo2DCanScale; }
         virtual bool Gizmo2DWithAxisY() const { return true; }   // el dope sheet solo tiene el eje del tiempo
+        // se ve (y se agarra)? Default: el Overlays > Gizmo de siempre. El editor UV tiene el suyo (su menu View)
+        virtual bool Gizmo2DVisible() const { return g_gizmoOn; }
         // la zona donde vive el contenido (el gizmo no se agarra sobre las barras ni sobre el panel de canales)
         virtual bool Gizmo2DInZone(float lx, float ly) const { (void)lx; (void)ly; return true; }
         // arranca el transform de siempre. modo: 0 mover, 1 rotar, 2 escalar; eje: 0 libre, 1 solo X, 2 solo Y

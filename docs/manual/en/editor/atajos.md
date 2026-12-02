@@ -111,6 +111,7 @@ Key names: letters and numbers as they are, `Enter`, `Esc`, `Tab`, `Space`, `Bac
 | Merge | <kbd>M</kbd> | — | `3d.merge` |
 | Context menu | <kbd>W</kbd> | — | `3d.contextMenu` |
 | Triangulate | <kbd>Ctrl+T</kbd> | — | `3d.triangulate` |
+| Triangles to Quads | <kbd>Alt+J</kbd> | — | `3d.trianglesToQuads` |
 | UV menu | <kbd>U</kbd> | — | `3d.menuUV` |
 
 ### During a transform (move / rotate / scale)
@@ -164,8 +165,8 @@ Key names: letters and numbers as they are, `Enter`, `Esc`, `Tab`, `Space`, `Bac
 | Frame Selected | <kbd>Num.</kbd> | <kbd>0</kbd> | `tl.focus` |
 | Previous frame | <kbd>Left</kbd> | — | `tl.prevFrame` |
 | Next frame | <kbd>Right</kbd> | — | `tl.nextFrame` |
-| Previous keyframe | <kbd>Down</kbd> | — | `tl.prevKey` |
-| Next keyframe | <kbd>Up</kbd> | — | `tl.nextKey` |
+| Previous keyframe | <kbd>Up</kbd> | — | `tl.prevKey` |
+| Next keyframe | <kbd>Down</kbd> | — | `tl.nextKey` |
 | Go to start | <kbd>Home</kbd> | — | `tl.start` |
 | Go to end | <kbd>End</kbd> | — | `tl.end` |
 

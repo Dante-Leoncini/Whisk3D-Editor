@@ -1,3 +1,4 @@
+#include "objects/Particles.h"
 #include "WhiskUI/text/font.h"   // UTF8_Largo
 #include "ViewPorts/Timeline.h"
 #include "ViewPorts/TransformUI.h"     // TbGreenBg: el verde de un boton ACTIVO (como el proportional editing)
@@ -25,7 +26,7 @@
 #include "Undo.h"                       // Ctrl+Z al editar keyframes (borrar/mover/curvar)
 #include "render/RenderOptions.h"     // g_redraw
 #include "PopUp/PopUpBase.h"          // PopUpActive
-#include "WhiskUI/widgets/card.h"              // Card (boton verde redondeado del frame actual)
+#include "WhiskUI/widgets/card.h"              // Card (boton del fotograma actual)
 #include "WhiskUI/widgets/PopupMenu.h"         // dropdown de seleccion de animacion
 #include "WhiskUI/draw/icons.h"             // dope sheet: iconos/flechas de las filas (igual que el Outliner)
 #include "variables.h"                 // InteractionMode / PoseMode (el armature solo se lista en Pose Mode)
@@ -107,8 +108,8 @@ static PopupMenu* g_tlMenuKey = NULL;    // menu Key (Transform > Move/Rotate/Sc
 static PopupMenu* g_tlMenuCtx = NULL;
 static PopupMenu* g_tlMenuEase = NULL;
 static bool g_tlPlayheadHover = false;     // el mouse sobre la linea del frame actual: se pinta BLANCA
-static bool g_tlButtonGreen = false;   // se apreto el boton verde del frame: click (editar) o arrastre (scrub)
-static int  g_tlGreenButtonX0 = 0;
+static bool g_tlFrameButtonPressed = false;   // click para editar o arrastre para recorrer los fotogramas
+static int  g_tlFrameButtonX0 = 0;
 static Timeline* g_tlBox = NULL;         // el timeline que armo la caja de seleccion (si no, es la del 3D)   // Ctrl+E / Key > Easing Type: Set Keyframe Easing Type    // click derecho en el strip: Cortar / Copiar / Pegar / Duplicar / Borrar
 static PopupMenu* g_tlMenuKeyXf = NULL;  // submenu Transform del menu Key
 static PopupMenu* g_tlMenuKeyIn = NULL;  // submenu Interpolation Mode del menu Key ('t')
@@ -117,9 +118,9 @@ static PopupMenu* g_tlMenuHandle = NULL; // menu Handle Type ('v')
 // ROJO del AUTO KEY prendido: esta GRABANDO todo lo que toques, tiene que cantar. Mismo criterio que el verde
 // del play (tinte de fondo del boton), pero en rojo.
 static float TL_RED_BTN[4]   = { 0.62f, 0.13f, 0.13f, 1.0f };
-// verdes: fondo de botones de play activos / boton del frame actual, y la linea del playhead
+// Colores de los botones de reproducción y del agarre de recorte de audio.
 static float TL_GREEN_BTN[4]  = { 0.12f, 0.45f, 0.18f, 1.0f };
-static float TL_GREEN_LINE[4]= { 0.20f, 0.80f, 0.32f, 1.0f };
+static const float TL_TRIM_DRAG[4] = { 0.20f, 0.80f, 0.32f, 1.0f };
 
 // ------------------------------------------------------------------ helpers de dibujo (coords LOCALES, Y abajo)
 static void FillRect(int px, int py, int w, int h){
@@ -198,6 +199,7 @@ static void DrawGlyph(int gx, int gy, int gw, int gh, int type, bool pause){
 // keyframes (frames) de la ANIMACION ACTIVA (la que estamos viendo), NO del objeto seleccionado
 static void CollectKeyframes(std::vector<int>& out){
     out.clear();
+    if (ActiveAnimKind == 2) return;
     if (ActiveAnimKind == 1 && ActiveAnimArm &&
         ActiveAnimArm->activeAnim >= 0 && ActiveAnimArm->activeAnim < (int)ActiveAnimArm->animations.size()){
         // clip de armature ACTIVO: sus keyframes (de todos los huesos)
@@ -218,6 +220,14 @@ static void CollectKeyframes(std::vector<int>& out){
             for (size_t k=0;k<an->frames.size();k++)
                 out.push_back(an->frames[k]->frame);
         }
+    } else if (ActiveAnimKind == 4 && ActiveAnimMesh) {
+        const Armature2DAnimation* clip = Arm2DActiveClip(ActiveAnimMesh);
+        if (clip)
+            for (size_t t = 0; t < clip->tracks.size(); t++)
+                for (size_t p = 0; p < clip->tracks[t].Properties.size(); p++) {
+                    const AnimProperty& prop = clip->tracks[t].Properties[p];
+                    for (size_t k = 0; k < prop.keyframes.size(); k++) out.push_back(prop.keyframes.Frame(k));
+                }
     } else {
         // animacion de ESCENA activa: keyframes de TODOS los objetos de la escena (AnimationObjects = escena activa)
         for (size_t i=0;i<AnimationObjects.size();i++)
@@ -921,6 +931,20 @@ static void DopeChannels(const std::vector<AnimProperty>& props, std::vector<Tim
         char cb[24]; snprintf(cb,sizeof cb,"|p%d|c%d", AnimSound, AnimX + c);
         r.keyRow = ownerKey + cb;
         out.push_back(r);
+    }
+    if (obj && obj->getType() == ObjectType::particles) {
+        for (int c = 0; c < PartChannelCount; ++c) {
+            std::vector<int> keys;
+            DopeCurveKeys(props, AnimParticle, c, keys);
+            if (keys.empty()) continue;
+            Timeline::DopeRow row;
+            row.type = 3; row.level = level; row.name = T(W3dParticleChannelName(c)); row.icon = -1;
+            row.keys.swap(keys);
+            row.ownerKey = ownerKey; row.propId = AnimParticle; row.compId = c;
+            char key[32]; snprintf(key, sizeof(key), "|p%d|c%d", AnimParticle, c);
+            row.keyRow = ownerKey + key;
+            out.push_back(row);
+        }
     }
     // los PASOS de una rutina (AnimStep): una fila por campo animado, con el nombre del paso ("Color · R", "Textura · on")
     std::vector<int> comps;
@@ -1752,7 +1776,7 @@ void Timeline::Render(){
         float fx = FrameToX((float)f);
         if (fx < panelW || fx > width) continue;
         bool dark = ((f / step) & 1) == 0;
-        if (dark) gfx::Color4f(0.03f, 0.03f, 0.03f, 1.0f);          // linea oscura (mas oscuro que la tarjeta)
+        if (dark) SetCol(ColorID::background, 1.0f);
         else        SetCol(ColorID::grayLine, 1.0f);                // linea clara (gris medio 0x494949)
         FillRect((int)fx, stripY, GlobalScale, height - stripY);
     }
@@ -1767,7 +1791,7 @@ void Timeline::Render(){
             if (ry0 + rowH < stripY || ry0 > height) continue;      // fuera de vista
             float ry = (float)ry0 + rowH*0.5f;
             // fondo de la fila del SUMMARY (mas oscuro) para separarlo
-            if (dopeRows[r].type == 0){ gfx::Color4f(0.10f,0.10f,0.10f,1.0f); FillRect(panelW, ry0, width-panelW, rowH); }
+            if (dopeRows[r].type == 0){ SetCol(ColorID::background, 1.0f); FillRect(panelW, ry0, width-panelW, rowH); }
             // fila SELECCIONADA: el renglon se extiende por TODO el timeline (asi se ve que keyframes abarca)
             if (g_dopeRowSel.count(dopeRows[r].keyRow)){
                 SetCol(ColorID::accentDark, 1.0f);
@@ -1802,19 +1826,18 @@ void Timeline::Render(){
     // ---------------- BANDA DE NUMEROS: fondo OPACO, ENCIMA de los keyframes ----------------
     // Las filas empiezan DEBAJO (stripY), asi que ningun keyframe deberia caer aca; pero al SCROLLEAR una fila
     // puede asomar por arriba. Este fondo opaco la tapa: el renglon de los numeros SIEMPRE queda legible.
-    gfx::Color4f(0.06f, 0.06f, 0.06f, 1.0f);
+    SetCol(ColorID::timelineRuler, 1.0f);
     FillRect(0, numY, width, barH2);
 
-    // ---------------- PLAYHEAD (linea verde): del piso hasta ARRIBA de la barra de numeros (toca el boton verde) ----------------
+    // La línea y el indicador usan la misma pareja de colores que una casilla marcada.
     float px = FrameToX((float)CurrentFrame);
     if (px >= (float)panelW - GlobalScale && px <= width+GlobalScale){
-        // la linea se AGARRA: blanca con el mouse encima (se entiende que se puede arrastrar), verde arrastrandola
-        if (g_tlPlayheadHover && !scrubbing) SetCol(ColorID::white, 1.0f); else gfx::Color4fv(TL_GREEN_LINE);
+        SetCol(g_tlPlayheadHover && !scrubbing ? ColorID::white : ColorID::checkboxOn);
         const float areaWidth = (g_tlPlayheadHover || scrubbing) ? 2.5f : 1.5f;
         FillRect((int)(px - GlobalScale*areaWidth*0.4f), numY, (int)(GlobalScale*areaWidth), height - numY);
     }
 
-    // ---------------- rect del boton VERDE del frame actual ----------------
+    // ---------------- rect del boton del fotograma actual ----------------
     // Va DENTRO de la banda de los numeros: NO puede pisar el menu del viewport (antes arrancaba en
     // numY-GlobalScale*2 y se dibujaba al final, encima de la barra).
     std::string curTxt; { bool ec=(g_propFloatEditing==pfCur);
@@ -1832,20 +1855,20 @@ void Timeline::Render(){
         if (((f / step) & 1) != 0) continue;         // clara -> sin numero
         float fx = FrameToX((float)f);
         if (fx < (float)panelW || fx > width+GlobalScale*8) continue; // no invadir el panel del dope sheet
-        if (fx > curBtnX - GlobalScale && fx < curBtnX + curBtnW + GlobalScale) continue; // bajo el boton verde: lo tapa
+        if (fx > curBtnX - GlobalScale && fx < curBtnX + curBtnW + GlobalScale) continue; // lo tapa el indicador
         char b[16]; snprintf(b,sizeof b,"%d",f);
         CenteredText(fx, numTop, b);
     }
 
-    // ---------------- boton VERDE del frame actual: ANTES del panel, asi el "Summary" le queda ENCIMA ----------------
-    // (la linea verde del playhead y su recuadro van DETRAS del dope sheet; sino tapaban el Summary)
+    // El indicador se dibuja antes del panel para que la fila Summary quede encima.
     { static Card* cbtn = NULL; if (!cbtn) cbtn = new Card(NULL, 10, 10);
       cbtn->Resize(curBtnW, curBtnH);
       gfx::PushMatrix(); gfx::Translatef((float)curBtnX, (float)curBtnY, 0);
-      gfx::Color4fv(TL_GREEN_LINE); cbtn->RenderObject(false); // relleno verde
-      gfx::Color4fv(TL_GREEN_LINE); cbtn->RenderBorder(false); // borde verde redondeado (mismo color -> sin anillo negro)
+      SetCol(ColorID::checkboxOn);
+      cbtn->RenderObject(false);
+      cbtn->RenderBorder(false);
       gfx::PopMatrix(); }
-    SetCol(ColorID::white, 1.0f);
+    SetCol(ColorID::checkboxMark);
     CenteredText(px, numY + (barH2 - LetterHeightGS)/2, curTxt);
 
     // ---------------- PANEL del dope sheet: TAPA el playhead/recuadro (van detras) ----------------
@@ -2142,7 +2165,7 @@ void Timeline::RenderCurves(){
           if (ly < stripY || ly > height) continue;
           bool zero = (v > -step*0.001f && v < step*0.001f);
           if (zero) SetCol(ColorID::grayLine, 1.0f);      // el CERO va marcado (es el centro)
-          else      gfx::Color4f(0.16f,0.16f,0.16f,1.0f);
+          else      SetCol(ColorID::headerColor, 1.0f);
           FillRect(x0, (int)ly, x1-x0, zero ? GlobalScale : (GlobalScale>1?GlobalScale/2:1));
       } }
 
@@ -2281,7 +2304,7 @@ void Timeline::RenderDopePanel(){
       if (DopeRectFloating(rx, ry, rw, rh)){   // panel OCULTO: solo el "Summary" flotante
         // RECTANGULO de fondo: sin el, el texto flotante se MEZCLA con los numeros de frame.
         gfx::Disable(gfx::Texture2D); gfx::DisableArray(gfx::TexCoordArray); gfx::Disable(gfx::Blend);
-        gfx::Color4f(0.10f,0.10f,0.10f,1.0f); FillRect(rx, ry, rw, rh);
+        SetCol(ColorID::background, 1.0f); FillRect(rx, ry, rw, rh);
         SetCol(ColorID::grayLine, 1.0f); FillRect(rx+rw, ry, GlobalScale, rh); // borde derecho (lo separa del strip)
         gfx::Enable(gfx::Texture2D); gfx::Enable(gfx::Blend); gfx::BlendAlpha(); gfx::EnableArray(gfx::TexCoordArray);
         if (!Textures.empty() && Textures[0]) gfx::BindTexture(Textures[0]->iID);
@@ -2296,14 +2319,14 @@ void Timeline::RenderDopePanel(){
     // fondo del panel (mas oscuro que la tarjeta) + separador vertical. Arranca en numY: 2 COLUMNAS que empiezan
     // a la misma altura (la 1ra fila, Summary, queda en la banda de los numeros).
     gfx::Disable(gfx::Texture2D); gfx::DisableArray(gfx::TexCoordArray); gfx::Disable(gfx::Blend);
-    gfx::Color4f(0.13f,0.13f,0.13f,1.0f); FillRect(0, numY, panelW, height - numY);
+    SetCol(ColorID::gray, 1.0f); FillRect(0, numY, panelW, height - numY);
     // separador: BLANCO con el mouse encima, VERDE mientras se arrastra (asi se sabe que se puede agarrar)
     if (panelResize)          { SetCol(ColorID::accent, 1.0f); FillRect(panelW - GlobalScale*2, numY, GlobalScale*2, height - numY); }
     else if (panelBorderHover) { SetCol(ColorID::white, 1.0f); FillRect(panelW - GlobalScale*2, numY, GlobalScale*2, height - numY); }
     else { SetCol(ColorID::grayLine, 1.0f); FillRect(panelW - GlobalScale, numY, GlobalScale, height - numY); }
     // fondo de la fila del SUMMARY dentro del panel (que quede continuo con el strip)
     { int ry0 = stripY + PosY; if (ry0 + rowH > stripY && ry0 < height){
-        gfx::Color4f(0.10f,0.10f,0.10f,1.0f); FillRect(0, ry0<numY?numY:ry0, panelW - GlobalScale, rowH); } }
+        SetCol(ColorID::background, 1.0f); FillRect(0, ry0<numY?numY:ry0, panelW - GlobalScale, rowH); } }
 
     // fondo de fila: SELECCIONADA (accent) / HOVER (mas clara). Fase sin textura.
     // (la parte del STRIP de la fila seleccionada la pinta el bloque de keyframes -> el renglon cruza TODO)
@@ -2312,7 +2335,7 @@ void Timeline::RenderDopePanel(){
         if (ry + rowH < stripY || ry > height) continue;
         bool sel = g_dopeRowSel.count(dopeRows[r].keyRow) > 0;
         if (!sel && (int)r != hoverRow) continue;
-        if (sel) SetCol(ColorID::accentDark, 1.0f); else gfx::Color4f(0.22f,0.22f,0.22f,1.0f); // hover
+        if (sel) SetCol(ColorID::accentDark, 1.0f); else SetCol(ColorID::headerColor, 1.0f);
         int ry0 = ry < numY ? numY : ry, ry1 = ry + rowH; if (ry1 > height) ry1 = height;
         if (ry1 > ry0) FillRect(0, ry0, panelW - GlobalScale, ry1 - ry0);
     }
@@ -2386,7 +2409,7 @@ void Timeline::RenderDopePanel(){
     { int bx, by, bw, bh, tx, tw;
       if (PanelBarH(bx, by, bw, bh, tx, tw)){
         gfx::Disable(gfx::Texture2D); gfx::DisableArray(gfx::TexCoordArray); gfx::Disable(gfx::Blend);
-        gfx::Color4f(0.08f,0.08f,0.08f,1.0f); FillRect(bx, by, bw, bh);
+        SetCol(ColorID::background, 1.0f); FillRect(bx, by, bw, bh);
         if (panelBarH) SetCol(ColorID::accent, 1.0f); else SetCol(ColorID::grayUI, 1.0f);
         FillRect(tx, by + GlobalScale, tw, bh - GlobalScale*2);
         gfx::Enable(gfx::Texture2D); gfx::Enable(gfx::Blend); gfx::BlendAlpha(); gfx::EnableArray(gfx::TexCoordArray);
@@ -4741,11 +4764,10 @@ void Timeline::button_left(){
     if (mode == TL_MODE_CURVES){ if (CurveClickStrip(lastMx, lastMy)) return; }
     else if (DopeClickStrip(lastMx, lastMy)) return;
     else if (StripClick(lastMx, lastMy)) return;     // (los rombos tienen prioridad: se puede clickear uno sobre la tira)
-    // boton VERDE del frame actual (sobresale por arriba de los numeros) -> editar por texto (teclado / pad numerico)
-    // el boton VERDE del frame actual: apretarlo y ARRASTRAR = scrub (como agarrar la linea del frame actual); soltarlo
+    // El botón del fotograma actual permite editar el número o arrastrar como al agarrar la línea. Soltarlo
     // sin arrastrar = editar el numero por texto. Antes el apretar ya abria la edicion y arrastrar desde ahi no hacia nada
     if (ly >= numY - GlobalScale*2 && ly < stripY && lx >= curBtnX && lx <= curBtnX + curBtnW){
-        scrubbing = true; g_tlButtonGreen = true; g_tlGreenButtonX0 = lastMx; g_redraw = true; return; }
+        scrubbing = true; g_tlFrameButtonPressed = true; g_tlFrameButtonX0 = lastMx; g_redraw = true; return; }
     // EL FRAME ACTUAL se cambia SOLO en la banda de los NUMEROS (click = ir ahi, arrastre = scrub) o agarrando la
     // LINEA del frame actual. Antes cualquier click en el cuerpo movia el frame: se perdia el frame al querer
     // elegir o deseleccionar keyframes.
@@ -4951,8 +4973,8 @@ void Timeline::event_mouse_motion(int mx, int my){
     DopeHover(mx, my); // mouse-over de las filas del panel
     if (!leftMouseDown) StripHover(mx, my);   // la punta de una tira bajo el mouse (blanca)
     // (el boton verde: hasta no correrse unos pixeles sigue siendo un click, que al soltar edita el numero)
-    if (scrubbing && leftMouseDown && g_tlButtonGreen && abs(mx - g_tlGreenButtonX0) > 4 * GlobalScale) g_tlButtonGreen = false;
-    if (scrubbing && leftMouseDown && !g_tlButtonGreen)  SetFrameFromX(mx - x);                            // izquierdo: scrub (arrastra el frame actual)
+    if (scrubbing && leftMouseDown && g_tlFrameButtonPressed && abs(mx - g_tlFrameButtonX0) > 4 * GlobalScale) g_tlFrameButtonPressed = false;
+    if (scrubbing && leftMouseDown && !g_tlFrameButtonPressed) SetFrameFromX(mx - x);
     else if (middleMouseDown){       // MEDIO: PANEA. Horizontal = frames; vertical = filas del dope sheet.
         // Se usan las GLOBALES dx/dy, NO (mx-lastMx): al llegar al borde el cursor SE ENVUELVE al otro lado
         // (CheckWarpMouseInViewport) y ahi mx/my pegan un salto del ancho/alto del viewport -> el delta salia
@@ -5113,8 +5135,8 @@ void Timeline::event_mouse_wheel(float dy, int mx, int my){
 void Timeline::mouse_button_up(int button){
     (void)button;
     if (Gizmo2DRelease(this)){ scrubbing=false; ViewPortClickDown=false; g_redraw=true; return; }   // (confirma / modo siguiente)
-    if (g_tlButtonGreen){   // el boton verde, soltado sin arrastrar: editar el frame por texto
-        g_tlButtonGreen = false; scrubbing = false; ViewPortClickDown = false; EditField(2); g_redraw = true; return; }
+    if (g_tlFrameButtonPressed){   // soltar sin arrastrar abre la edición por texto
+        g_tlFrameButtonPressed = false; scrubbing = false; ViewPortClickDown = false; EditField(2); g_redraw = true; return; }
     // el frame YA se fijo en el DOWN + el arrastre (scrub); al soltar solo se limpia el estado.
     if (g_hOn) HandleRelease();   // soltar el handle CIERRA su undo (curvar el tramo = 1 comando de Ctrl+Z)
     // ARRASTRE DIRECTO: soltar CONFIRMA (arrastrar y soltar es un gesto completo). Si nunca se movio, el
@@ -5198,8 +5220,8 @@ void Timeline::event_key_down(int keyCode, bool repeat){
     }
     if (k==W3dK_LEFT)  { StepFrame(-1); return; }
     if (k==W3dK_RIGHT) { StepFrame(+1); return; }
-    if (k==W3dK_UP)    { StepKeyframe(+1); return; }
-    if (k==W3dK_DOWN)  { StepKeyframe(-1); return; }
+    if (k==W3dK_UP)    { if (!repeat) StepKeyframe(-1); return; }
+    if (k==W3dK_DOWN)  { if (!repeat) StepKeyframe(+1); return; }
     if (k==W3dK_HOME)  { GotoStart(); return; }
     if (k==W3dK_END)   { GotoEnd(); return; }
 }
@@ -5330,7 +5352,7 @@ void Timeline::DrawStrip(const DopeRow& d, int ry0) {
                 const bool hover = !drag && ((g_stripMode == STRIP_NOTHING && g_stripHoverS == s && g_stripHoverB == side) ||
                                                  (g_stripSelS == s && g_stripSelPart == side));   // (o la elegida con el lapiz)
                 const int an = GlobalScale * ((drag || hover) ? 3 : 2);
-                if (drag)   gfx::Color4f(TL_GREEN_LINE[0], TL_GREEN_LINE[1], TL_GREEN_LINE[2], 1.0f);
+                if (drag)   gfx::Color4fv(TL_TRIM_DRAG);
                 else if (hover) gfx::Color4f(1.0f, 1.0f, 1.0f, 1.0f);
                 else            gfx::Color4f(0.85f, 0.95f, 1.0f, sel ? 0.9f : 0.5f);
                 if (side == STRIP_TRIMSTART) { if (xa >= panelW) FillRect((int)xa, y0, an, h); }

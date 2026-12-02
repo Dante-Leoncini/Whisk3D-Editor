@@ -111,6 +111,7 @@ void CWhisk3D::AppInit( void ){
 			w3dLog("skin.ini NO se pudo abrir (paleta default)");
 		}
 	}
+	{ extern void W3dConfigLoadTheme(); W3dConfigLoadTheme(); }
 
 	// ---- MODO JUEGO ----------------------------------------------------------
 	// Si el .sisx trae un proyecto bundleado en <privado>\game\game.w3d, se AUTO-ABRE

@@ -12,9 +12,6 @@ namespace gfx = w3dEngine;
 
 bool SkinAtlasBuild(const std::string& skinDir, unsigned* outTex,
                     int* outW, int* outH, IconRect rects[ICON_TOTAL]) {
-    // el modo atlas es OPT-IN por skin: existe la carpeta de iconos individuales?
-    if (!w3dFileSystem::FileExists(skinDir + "atlas/icons/" +
-                                   IconName(0) + std::string(".png"))) return false;
 
     unsigned char* source = NULL; int fw = 0, fh = 0;
     if (!gfx::DecodeImage((skinDir + "font.png").c_str(), &source, &fw, &fh)) return false;
@@ -26,14 +23,20 @@ bool SkinAtlasBuild(const std::string& skinDir, unsigned* outTex,
     W3dAtlasItem base; base.rgba = source; base.w = fw; base.h = fh;
     base.fixed = true; base.x = 0; base.y = 0;
     items.push_back(base); fromThatIcon.push_back(-1);
+    unsigned char particlePixels[10 * 10 * 4];
     for (size_t i = 0; i < ICON_TOTAL; i++) {
         rects[i].x = -1;   // -1 = sin png propio: usa el arte legacy dentro de font.png
         std::string path = skinDir + "atlas/icons/" + IconName((int)i) + ".png";
-        if (!w3dFileSystem::FileExists(path)) continue;
         W3dAtlasItem it; it.rgba = NULL; it.w = 0; it.h = 0; it.fixed = false; it.x = it.y = 0;
         unsigned char* px = NULL;
-        if (gfx::DecodeImage(path.c_str(), &px, &it.w, &it.h) && px) {
+        if (w3dFileSystem::FileExists(path) && gfx::DecodeImage(path.c_str(), &px, &it.w, &it.h) && px) {
             it.rgba = px;
+        } else if (i == (size_t)IconType::particles) {
+            ParticleIconPixels(particlePixels);
+            it.rgba = particlePixels;
+            it.w = it.h = 10;
+        }
+        if (it.rgba) {
             items.push_back(it); fromThatIcon.push_back((int)i);
         }
     }
@@ -55,6 +58,6 @@ bool SkinAtlasBuild(const std::string& skinDir, unsigned* outTex,
     }
 
     for (size_t k = 0; k < items.size(); k++)
-        if (items[k].rgba) gfx::FreeImage((unsigned char*)items[k].rgba);
+        if (items[k].rgba && items[k].rgba != particlePixels) gfx::FreeImage((unsigned char*)items[k].rgba);
     return ok && *outTex != 0;
 }

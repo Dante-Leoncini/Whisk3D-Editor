@@ -430,6 +430,15 @@ void BrushDrawFacesLocked(Mesh* m, WPProjector proj, void* ctx,
     gfx::Disable(gfx::Blend);
 }
 
+// LAS CARAS QUE SE PUEDEN PINTAR (por faces3d): las elegidas si esta "solo lo seleccionado", menos las OCULTAS con H
+// (con el ojo de la pintura cerrado: W3dMeshHidesHidden). false = no hay nada que enmascarar (se pinta todo)
+static bool WPPaintableFaces(Mesh* m, const std::vector<char>* onlyFaces, std::vector<char>& out) {
+    std::vector<char> hid; W3dMeshHiddenFaces(m, hid);
+    if (!g_wpOnlySel && hid.empty()) return false;
+    if (g_wpOnlySel) WPFacesSel(m, onlyFaces, out); else out.assign(m->faces3d.size(), 1);
+    for (size_t f = 0; f < hid.size() && f < out.size(); f++) if (hid[f]) out[f] = 0;
+    return true;
+}
 static void WPMaskCPs(Mesh* m, const std::vector<char>* fsel, int maxCP, std::vector<char>& cpOk) {
     cpOk.assign((size_t)maxCP + 1, 0);
     std::vector<char> own;
@@ -514,7 +523,7 @@ bool BrushApply(Mesh* m, int group, float centerX, float centerY, float radiusPx
     // MASCARA "solo lo seleccionado" (toggle ON): control-points de caras seleccionadas.
     // Con la mascara vacia (ninguna cara seleccionada) el pincel no pinta nada.
     std::vector<char> cpOk;
-    if (g_wpOnlySel) WPMaskCPs(m, onlyFaces, maxCP, cpOk);
+    { std::vector<char> pf; if (WPPaintableFaces(m, onlyFaces, pf)) WPMaskCPs(m, &pf, maxCP, cpOk); }   // (+ lo oculto)
 
     // 1) falloff MAXIMO por control-point: los splits de un mismo CP no acumulan doble
     const W3dFalloff& fo = FalloffODefault(falloff);
@@ -593,7 +602,7 @@ bool BrushApplyColor(Mesh* m, int layer, float centerX, float centerY, float rad
 
     const W3dFalloff& fo = FalloffODefault(falloff);
     std::vector<char> rvOk;
-    if (g_wpOnlySel) WPMaskRVs(m, onlyFaces, rvOk);   // "solo lo seleccionado": por render-vert
+    { std::vector<char> pf; if (WPPaintableFaces(m, onlyFaces, pf)) WPMaskRVs(m, &pf, rvOk); }   // "solo lo seleccionado" (+ lo oculto): por render-vert
 
     // 1) cuanto le toca a cada CORNER (en el orden de faces3d, que es como indexa la capa).
     //    LA POSICION DEL CORNER ES LA DEL CUADRADITO, no la del vertice: los 2-3 corners que
@@ -790,7 +799,7 @@ bool BrushApplyUV(Mesh* m, int uvGroup, float centerX, float centerY, float radi
 
     std::vector<char> rvOk;
     const W3dFalloff& fo = FalloffODefault(falloff);
-    if (g_wpOnlySel) WPMaskRVs(m, onlyFaces, rvOk);
+    { std::vector<char> pf; if (WPPaintableFaces(m, onlyFaces, pf)) WPMaskRVs(m, &pf, rvOk); }   // (+ lo oculto)
     // falloff por render-vert (cada uno se proyecta a SU posicion en pantalla; no hay
     // "maximo entre splits" que valga: los splits son justamente lo que se separa)
     std::vector<float> fall((size_t)m->vertexSize, 0.0f);

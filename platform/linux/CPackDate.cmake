@@ -8,5 +8,5 @@
 # tambien o el .deb sale con el nombre viejo aunque la version de adentro sea la de hoy.
 # Es la misma linea que ya tenia el de Windows; aca faltaba.
 string(TIMESTAMP _w3d_date "%y.%m.%d")
-set(CPACK_PACKAGE_VERSION "${_w3d_date}")
-set(CPACK_PACKAGE_FILE_NAME "whisk3d-${_w3d_date}-Linux")
+set(CPACK_PACKAGE_VERSION "${_w3d_date}${CPACK_W3D_VERSION_SUFFIX}")
+set(CPACK_PACKAGE_FILE_NAME "whisk3d-${CPACK_PACKAGE_VERSION}-Linux")

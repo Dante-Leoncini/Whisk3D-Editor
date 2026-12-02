@@ -50,6 +50,7 @@
 #include "WhiskUI/Propieties/PropButtonRow.h"
 
 void DrawTitle(Object* obj, int maxPixels);
+void AnimSelPoseClip(class Armature* arm, bool fromScene = true);
 
 // "Load Texture": cada plataforma lo cablea (PC = browser compartido). Carga
 // una imagen y la asigna al material 'mat' (async: puede abrir un modal).
@@ -491,6 +492,8 @@ struct PropertiesRows {
     PropButton* propPartTexture;    // dropdown de texturas cargadas + "Load Texture" (file browser), como el material
     PropFloat*  propPartCount;   // particulas/seg (0 = solo rafagas emitir())
     PropFloat*  propPartLife;       // segundos
+    PropFloat*  propPartStart;
+    PropFloat*  propPartSeed;
     PropButton* propPartMix;     // dropdown del modo de mezcla (Normal/Aditiva/Substractiva/... del motor)
     PropColor*  propPartColor;      // tinte + alpha: swatch -> ColorPicker de Whisk3D (bindea a Particles::color[4])
     PropBool*   propPartFade; // alpha -> 0 con la vida
@@ -634,7 +637,6 @@ struct PropertiesRows {
     GroupPropertie* propModifiers;     // pestania "Modifiers" (mesh): selector del stack + Add/Remove/Move
     PropListMeshParts* propListModifiers; // selector del stack de modificadores (modo 3)
     PropButtonRow* propRowMod;         // fila Add | Remove (Remove oculto si no hay modificadores)
-    PropButtonRow* propRowModMove;     // fila Move Up | Move Down (oculta si hay < 2)
     GroupPropertie* propModifierProps; // tarjeta con las props del modificador SELECCIONADO
     // --- props del modificador MIRROR (se bindean al Modifier activo en UpdateTabs) ---
     PropBool*  propModShowViewport; PropBool* propModShowEdit; // display en viewport / en edit mode (todos los mods)
@@ -655,6 +657,11 @@ struct PropertiesRows {
     PropBool*  propMirMerge; PropFloat* propMirDist; PropBool* propMirClip; // merge + distancia + clipping
     // Subdivision Surface: modo (Catmull-Clark/Simple) + niveles viewport/render
     PropBool*  propSubSimple; PropFloat* propSubLevel; PropFloat* propSubRender;
+    PropButton* propDecMode; PropButton* propDecAxis; PropButton* propDecGroup;
+    PropFloat* propDecRatio; PropFloat* propDecIterations; PropFloat* propDecAngle; PropFloat* propDecFactor;
+    PropBool* propDecSymmetry; PropBool* propDecTriangulate; PropBool* propDecInvert;
+    PropBool* propDecPlanar[6];
+    PropLabel* propDecFaces;
     // Screw: angle, screw(height), steps viewport/render, eje (dropdown X/Y/Z), stretch U/V
     PropFloat* propScrewAngle; PropFloat* propScrewHeight; PropFloat* propScrewSteps; PropFloat* propScrewRender;
     PropButton* propScrewAxis; PropBool* propScrewStretchU; PropBool* propScrewStretchV;
@@ -699,8 +706,7 @@ struct PropertiesRows {
     // coleccion). Por eso la lista va por PropListMeshParts::obj (modo 11) y NUNCA por 'mesh'.
     GroupPropertie* propConstraints;       // tarjeta 1: la lista + Add/Remove + Move Up/Down
     PropListMeshParts* propListConstraints;// selector del stack (modo 11: Object::constraints)
-    PropButtonRow* propRowConstraint;             // fila Add | Remove (Remove oculto si no hay ninguno)
-    PropButtonRow* propRowConstraintMove;         // fila Move Up | Move Down (oculta si hay < 2)
+    PropButtonRow* propRowConstraint;             // Añadir restricción
     GroupPropertie* propConstraintProps;   // tarjeta 2: props del constraint SELECCIONADO
     PropBool*   propConstraintActive;
     PropBool*   propConstraintShowEdit;           // "Show in Edit Mode" del constraint (default OFF)      // "Enabled" (el ojito de la lista)
@@ -971,7 +977,8 @@ class Properties : public ViewportBase, public WithBorder, public Scrollable, pu
         PropButton* propSettingsLanguage;   // dropdown de idioma
         PropBool*   propSettingsAntialias;
         PropButton* propSettingsBackend;  // dropdown del backend grafico
-        PropButton* propSettingsSkin;     // dropdown del skin
+        PropButton* propSettingsTheme;    // paleta activa, incluida la vista previa
+        PropButton* propSettingsSkin;     // recursos de un skin instalado
         PropButton* propSettingsLogs;      // nivel de los logs del editor (todo / avisos / errores / nada)
         PropText*   propSettingsRepo;     // raiz del repo para Compilar (editor instalado)
         PropText*   propSettingsDevice; // el nombre de este dispositivo en la red (el que ven al buscar partidas)

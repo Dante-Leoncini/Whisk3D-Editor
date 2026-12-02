@@ -15,8 +15,9 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 # salia con la fecha vieja. Por eso la version se genera en un header, en CADA build (el script solo reescribe
 # el archivo si la fecha cambio, asi no fuerza un recompile por build).
 set(W3D_VER_HDR "${CMAKE_BINARY_DIR}/w3dVersionGen.h")
+set(W3D_VERSION_SUFFIX "" CACHE STRING "Optional suffix for the build version and Linux package")
 add_custom_target(w3dversion ALL
-    COMMAND ${CMAKE_COMMAND} "-DOUT=${W3D_VER_HDR}" -P "${CMAKE_SOURCE_DIR}/cmake/W3dGenVersion.cmake"
+    COMMAND ${CMAKE_COMMAND} "-DOUT=${W3D_VER_HDR}" "-DSUFFIX=${W3D_VERSION_SUFFIX}" -P "${CMAKE_SOURCE_DIR}/cmake/W3dGenVersion.cmake"
     BYPRODUCTS "${W3D_VER_HDR}"
     COMMENT "Actualizando la version (fecha del build)")
 # el .cpp lo incluye si esta este define; Android y Symbian siguen pasando W3D_VERSION a mano
@@ -451,6 +452,7 @@ if(UNIX AND NOT APPLE AND NOT ANDROID)
     # (CPACK_PROJECT_CONFIG_FILE, abajo) lo RECALCULA en cada corrida de cpack -> el .deb siempre
     # queda con la fecha del dia en que se genera, sin reconfigurar.
     string(TIMESTAMP CPACK_PACKAGE_VERSION "%y.%m.%d")
+    set(CPACK_W3D_VERSION_SUFFIX "${W3D_VERSION_SUFFIX}")
     set(CPACK_PROJECT_CONFIG_FILE "${CMAKE_SOURCE_DIR}/platform/linux/CPackDate.cmake")
     set(CPACK_PACKAGE_CONTACT "Dante Leoncini <dante_leoncini@outlook.com.ar>")
     set(CPACK_DEBIAN_PACKAGE_MAINTAINER "Dante Leoncini <dante_leoncini@outlook.com.ar>")

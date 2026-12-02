@@ -1,0 +1,84 @@
+# Arriba/abajo avanzan por los keyframes, izquierda/derecha por fotogramas.
+window 1200 960
+scale 1
+layoutdefault
+add cube
+keyobj 5 0
+keyobj 17 1
+keyobj 41 2
+frame 19
+keyreal timeline Up
+tl expectframe 17
+keyreal timeline Up
+tl expectframe 5
+keyreal timeline Up
+tl expectframe 5
+keyreal timeline Down
+tl expectframe 17
+keyreal timeline Down
+tl expectframe 41
+keyreal timeline Left
+tl expectframe 40
+keyreal timeline Right
+tl expectframe 41
+tl curves
+frame 19
+keyreal timeline Down
+tl expectframe 41
+
+# El candado sigue disponible en una vista de cámara limpia.
+vpcamera on
+view3d overlays 0
+rendersize 1280 720
+vpstate lock si outside
+vpstate lock no outside
+rendersize 720 1280
+vpstate lock si outside
+vpstate lock no outside
+vpstate inspeccion 12 0 0
+vpstate lock si toolbar
+vpstate lock no toolbar
+vpstate inspeccion 1 0 0
+rendersize 1280 720
+
+# G desplaza la cámara y R cambia su dirección desde el mismo punto.
+add camera
+objname Toma
+camactive set Toma
+objpos 0 1 6
+objrot 0 0 0
+vpcamera on
+vpstate camera save
+mouse move 280 200
+keyreal 3d G
+mouse move 300 200
+mouse move 375 200
+mouse move 430 215
+vpstate camera panned 0.15
+keyreal 3d Enter
+vpstate camera panned 0.15
+keyreal 3d Ctrl+Z
+vpstate camera equal
+
+pivot 0
+cursor3d 3 1 0
+mouse move 295 205
+keyreal 3d R
+mouse move 320 205
+mouse move 380 222
+mouse move 452 235
+vpstate camera turned 0.12
+vpstate view si
+keyreal 3d Esc
+vpstate camera equal
+keyreal 3d R
+mouse move 475 235
+mouse move 539 257
+mouse move 607 275
+vpstate camera turned 0.12
+keyreal 3d Enter
+vpstate camera turned 0.12
+keyreal 3d Ctrl+Z
+vpstate camera equal
+keyreal 3d Ctrl+Y
+vpstate camera turned 0.12

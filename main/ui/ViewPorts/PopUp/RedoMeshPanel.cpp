@@ -95,8 +95,76 @@ static void BevelPanelOnChange() {
 }
 
 RedoMeshPanel::RedoMeshPanel(Mesh* m, int mode)
-    : PopUpBase("Add"), group(NULL), dragField(NULL), dragMoved(false), lastDragMx(0) {
+    : PopUpBase(mode == TrianglesToQuads ? "Triangles to Quads" : "Add"),
+      group(NULL), dragField(NULL), dragMoved(false), lastDragMx(0),
+      panelWidth(mode == TrianglesToQuads ? 280 : 200) {
     gRedoMesh = m;
+
+    if (mode == TrianglesToQuads) {
+        TrianglesToQuadsOptions& o = LayoutTrianglesToQuadsOptions();
+        group = new GroupPropertie(T("Triangles to Quads"));
+        group->valueWidth = 0.32f;
+        struct Number { const char* label; float* value; bool angle; };
+        const Number numbers[] = {
+            { "Max Face Angle", &o.faceAngle, true },
+            { "Max Shape Angle", &o.shapeAngle, true },
+            { "Topology Influence", &o.topologyInfluence, false }
+        };
+        for (size_t i = 0; i < sizeof(numbers)/sizeof(numbers[0]); i++) {
+            const Number& n = numbers[i];
+            PropFloat* p = new PropFloat(T(n.label), n.angle ? "\xC2\xB0" : "");
+            p->value = n.value;
+            p->fineStep = n.angle ? 1.0f : 0.01f;
+            p->thickStep = n.angle ? 5.0f : 0.1f;
+            p->dragStep = n.angle ? 0.25f : 0.005f;
+            p->SetRange(0.0f, n.angle ? 180.0f : 2.0f);
+            p->centered = true;
+            p->onChange = LayoutTrianglesToQuadsAdjust;
+            group->properties.push_back(p);
+        }
+        struct Check { const char* label; bool* value; };
+        const Check checks[] = {
+            { "Compare UVs", &o.compareUVs },
+            { "Compare Color Attributes", &o.compareColors },
+            { "Compare Seam", &o.compareSeam },
+            { "Compare Sharp", &o.compareSharp },
+            { "Compare Materials", &o.compareMaterials },
+            { "Deselect Joined", &o.deselectJoined }
+        };
+        for (size_t i = 0; i < sizeof(checks)/sizeof(checks[0]); i++) {
+            PropBool* p = new PropBool(T(checks[i].label));
+            p->value = checks[i].value;
+            p->onChange = LayoutTrianglesToQuadsAdjust;
+            group->properties.push_back(p);
+        }
+        group->selectIndex = 0;
+        group->arrow = true;
+        vpCreator = Viewport3DActive; g_redoVpCreator = vpCreator;
+        ResizeGroup();
+        Relocate();
+        return;
+    }
+
+    if (mode == 5) { // VERTEX SLIDE (G G / Shift+V), como el de Blender: cada cambio rehace el deslizar desde como estaba
+        VertexSlideOptions& o = VertexSlideCurrentOptions();
+        group = new GroupPropertie(T("Vertex Slide"));
+        group->valueWidth = 0.5f;
+        PropFloat* fac = new PropFloat(T("Factor"));
+        fac->value = &o.factor; fac->fineStep = 0.05f; fac->thickStep = 0.1f; fac->dragStep = 0.005f;
+        fac->SetRange(-1.0f, 2.0f); fac->onChange = VertexSlideRedoApply; fac->centered = true;
+        group->properties.push_back(fac);
+        struct Check { const char* name; bool* value; };
+        const Check checks[4] = { { "Even", &o.even }, { "Flipped", &o.flipped }, { "Clamp", &o.clamp }, { "Correct UVs", &o.correctUV } };
+        for (int i = 0; i < 4; i++) {
+            PropBool* b = new PropBool(T(checks[i].name)); b->value = checks[i].value; b->onChange = VertexSlideRedoApply;
+            group->properties.push_back(b);
+        }
+        group->selectIndex = 0;
+        vpCreator = Viewport3DActive; g_redoVpCreator = vpCreator;
+        ResizeGroup();
+        Relocate();
+        return;
+    }
 
     if (mode == 4) { // Bevel: lo mismo que el panel de Blender. Cada cambio re-bisela desde la malla de antes
         BevelOptions& o = BevelCurrentOptions();
@@ -396,7 +464,7 @@ RedoMeshPanel::~RedoMeshPanel(){
 }
 
 void RedoMeshPanel::ResizeGroup(){
-    int w = 200 * GlobalScale;
+    int w = panelWidth * GlobalScale;
     int maxW = MenuScreenW - gapGS * 4; // que quepa en pantalla (en vertical el ancho es chico)
     if (w > maxW) w = maxW;             // al achicarse, la tarjeta trunca los labels sola (RenderBitmapText)
     group->Resize(w, 0);
@@ -542,6 +610,13 @@ void RedoMeshPanelClose(){
 }
 bool RedoMeshPanelActive(){ return gRedoPanel != NULL || gRedoMesh != NULL; }
 
+void OpenRedoTrianglesToQuadsPanel(Mesh* m){
+    if (!m) return;
+    RedoMeshPanelClose();
+    gRedoPanel = new RedoMeshPanel(m, RedoMeshPanel::TrianglesToQuads);
+    PopUpActive = gRedoPanel;
+}
+
 void OpenRedoMeshPanel(Mesh* m){
     if (!m) return;
     if (gRedoPanel){ delete gRedoPanel; gRedoPanel = NULL; } // reemplaza el anterior
@@ -574,6 +649,13 @@ void OpenRedoInsetPanel(Mesh* m){
     PopUpActive = gRedoPanel;
 }
 
+void OpenRedoVertexSlidePanel(Mesh* m){
+    if (!m) return;
+    if (gRedoPanel){ delete gRedoPanel; gRedoPanel = NULL; }
+    gRedoPanel = new RedoMeshPanel(m, 5); // modo 5 = Vertex Slide
+    RedoCollapse(gRedoPanel);
+    PopUpActive = gRedoPanel;
+}
 void OpenRedoLoopCutPanel(Mesh* m){
     if (!m) return;
     if (gRedoPanel){ delete gRedoPanel; gRedoPanel = NULL; }

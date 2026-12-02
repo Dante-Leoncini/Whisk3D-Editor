@@ -1,0 +1,110 @@
+# Ejecutar desde un directorio temporal, donde se guarda el .w3d de la prueba.
+# El inicio negativo llena el sistema con el cabezal detenido.
+window 1400 900
+scale 2
+layoutdefault
+add particles
+objname Vapor
+propstab 2
+frame 1
+tick
+partinfo Vapor 0 0
+propclick Emission start
+text 1
+key Return
+frame 30
+partinfo Vapor 0 0
+frame 46
+partinfo Vapor 4 6
+frame 1
+propclick Emission start
+text -2
+key Return
+tick
+propvalue -2 Emission start
+partinfo Vapor 9 11
+
+# Los cuatro controles crean pistas de escena desde su menú contextual.
+propclick Seed
+text 12345
+key Return
+tick
+propvalue 12345 Seed
+proprightclick Seed
+menupick Insert Keyframe
+proprightclick Rate
+menupick Insert Keyframe
+proprightclick Lifetime
+menupick Insert Keyframe
+proprightclick Active
+menupick Insert Keyframe
+proprightclick Base velocity X
+menupick Insert Keyframe
+frame 31
+propclick Seed
+text 678
+key Return
+tick
+proprightclick Seed
+menupick Insert Keyframe
+propclick Rate
+text 20
+key Return
+tick
+proprightclick Rate
+menupick Insert Keyframe
+propclick Lifetime
+text 2
+key Return
+tick
+proprightclick Lifetime
+menupick Insert Keyframe
+propclick Base velocity X
+text 4
+key Return
+tick
+proprightclick Base velocity X
+menupick Insert Keyframe
+propclick Active
+proprightclick Active
+menupick Insert Keyframe
+frame 16
+tick
+propvalue 12345 Seed
+propvalue 1 Active
+propvalue 15 Rate
+propvalue 1.5 Lifetime
+propvalue 2 Base velocity X
+partinfo Vapor 10 50
+frame 31
+tick
+propvalue 678 Seed
+propvalue 0 Active
+propvalue 20 Rate
+propvalue 2 Lifetime
+partinfo Vapor 13 16
+frame 121
+partinfo Vapor 0 0
+savew3d particulas_animadas_v4.w3d
+# Guardar desde el último cuadro no cambia los campos que muestra el editor.
+tick
+propvalue 678 Seed
+propvalue 0 Active
+openw3d particulas_animadas_v4.w3d
+selobj Vapor
+propstab 2
+frame 1
+tick
+propvalue -2 Emission start
+propvalue 12345 Seed
+propvalue 1 Active
+propvalue 10 Rate
+propvalue 1 Lifetime
+propvalue 0 Base velocity X
+partinfo Vapor 9 11
+frame 31
+tick
+propvalue 678 Seed
+propvalue 0 Active
+partinfo Vapor 13 16
+tl curves

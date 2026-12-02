@@ -504,6 +504,11 @@ static unsigned int PaintPreviewBrush(int i, int* w, int* h) {
                 w3dEngine::FreeImage(rgba);
             }
         }
+        if (!p.tex) {   // (un pincel sin su imagen -o que no se pudo leer-: un punto suave, no un cuadro negro)
+            std::vector<unsigned char> px; const int S = 64;
+            BuiltinPreview(BrushKindBasic, px, S);
+            p.tex = w3dEngine::UploadRGBA(&px[0], S, S, true, false); p.w = p.h = S;
+        }
         it = gBrushPrev.insert(std::make_pair(ps[(size_t)i].id, p)).first;   // (sin vista previa tambien: no se reintenta)
     }
     if (w) *w = it->second.w;
@@ -515,11 +520,33 @@ static void PreviewsRelease() {
         if (it->second.tex) w3dEngine::DeleteTexture(it->second.tex);
     gBrushPrev.clear();
 }
+// SE SUELTAN SOLO CON POCA MEMORIA (pedido del duenio, 2026-11-29: "si el sistema tiene mas de 256 MB de RAM deja las
+// vistas previas en memoria"): son unas decenas de miniaturas de 64x64. Con poca, se sueltan un rato despues de que la
+// barra deja de verse, NUNCA con un menu de pinceles abierto, y los menus olvidan las que se soltaron (antes se quedaban
+// apuntando a texturas borradas: al pasar el mouse se veian NEGRAS)
+static bool PreviewsKeep() {
+    extern long W3dTotalMemoryKB();
+    const long kb = W3dTotalMemoryKB();
+    return kb > 256L * 1024L;
+}
+static bool BrushMenuOpen() {
+    if (gMenuBrush && gMenuBrush->open) return true;
+    for (size_t g = 0; g < gMenuGroups.size(); g++) if (gMenuGroups[g] && gMenuGroups[g]->open) return true;
+    return false;
+}
+static void PreviewsForgetInMenus() {
+    std::vector<PopupMenu*> ms(gMenuGroups); ms.push_back(gMenuBrush);
+    for (size_t k = 0; k < ms.size(); k++) {
+        if (!ms[k]) continue;
+        for (size_t i = 0; i < ms[k]->items.size(); i++) { MenuItem* it = ms[k]->items[i]; if (it->id >= ID_Brush && it->id < ID_Pixel) it->thumb = 0; }
+        for (size_t i = 0; i < ms[k]->items.size(); i++) { MenuItem* it = ms[k]->items[i]; if (it->id < 0 && it->submenu) it->thumb = 0; }
+    }
+}
 static void PreviewsTick(bool visible) {
     const unsigned int now = PrevNowMs();
-    if (visible) { gPrevSeenMs = now; return; }
+    if (visible || BrushMenuOpen()) { gPrevSeenMs = now; return; }
     if (now - gPrevSeenMs < 3000u) return;   // (la barra se vio hace poco: en otro viewport, o se esta por volver)
-    if (!gBrushPrev.empty()) PreviewsRelease();
+    if (!gBrushPrev.empty() && !PreviewsKeep()) { PreviewsRelease(); PreviewsForgetInMenus(); }
     StencilRelease();
 }
 

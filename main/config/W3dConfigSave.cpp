@@ -10,6 +10,10 @@
 #include "w3dFilesystem.h"
 #include <stdio.h>
 #include <string>
+#ifdef W3D_SYMBIAN
+#include "ui/W3dColors.h"
+#include <sstream>
+#endif
 
 // Donde escribirlo: la carpeta ESCRIBIBLE del usuario (SDL_GetPrefPath; main.cpp lo lee de ahi si existe). res/ puede
 // ser de solo lectura: el AppImage monta la imagen, el .deb instala en /usr/share, Android lo tiene adentro del APK.
@@ -36,6 +40,20 @@ static std::string W3dConfigPath(){
     return w3dFileSystem::GetUserDataDir() + "/config.ini";
 }
 
+#ifdef W3D_SYMBIAN
+void W3dConfigLoadTheme() {
+    std::istringstream config(w3dFileSystem::ReadTextFile(W3dConfigPath()));
+    std::string line;
+    while (std::getline(config, line)) {
+        std::istringstream entry(line);
+        std::string key, separator, value;
+        if (entry >> key >> separator >> value && key == "theme" && separator == "=")
+            cfg.themeKey = W3dThemeKey(W3dThemeFromKey(value));
+    }
+    W3dThemeApply(W3dThemeFromKey(cfg.themeKey));
+}
+#endif
+
 // true = se escribio. false = no se pudo (disco lleno, carpeta de solo lectura, Android sin permiso...).
 // NO se toca cfg: el que llama ya la dejo como quiere; aca solo se vuelca.
 bool W3dConfigSave(){
@@ -55,6 +73,7 @@ bool W3dConfigSave(){
     // boton del timeline para que quede prendido de una sesion a la otra.
     fprintf(f, "autoKey = %s\n",            cfg.autoKey ? "true" : "false");
     fprintf(f, "SkinName = %s\n",           cfg.SkinName.c_str());
+    fprintf(f, "theme = %s\n",              cfg.themeKey.c_str());
     fprintf(f, "graphicsAPI = %s\n",        cfg.graphicsAPI.c_str());
     // raiz del repo para Compilar (la fija el usuario en Ajustes cuando el editor corre instalado). Solo se
     // escribe si hay una: sin valor no se escribe la clave, asi un editor "desde el arbol" no la clava vacia.

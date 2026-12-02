@@ -1,0 +1,36 @@
+# ===========================================================================
+#  EL MENU DE LOS PINCELES EN CUADRICULA CON EL MOUSE (pedido del duenio, 2026-11-29)
+#   1) pasar el mouse por un grupo NO abre su submenu (antes se abria al lado, a la derecha del menu, y para llegar habia
+#      que pasar por encima de las otras celdas: cada una abria el suyo); un click si
+#   2) cruzar otras celdas camino al submenu no lo cierra ni abre otro
+#   3) sus vistas previas se cargan TODAS y quedan (antes, al pasar el mouse, se volvian negras: se soltaban con el menu
+#      abierto y las celdas seguian apuntando a texturas borradas). Con mas de 256 MB de RAM no se sueltan
+#  Correr DESDE ESTA CARPETA:
+#    ../../platform/linux/build/whisk3d --script prueba_pinceles_cuadricula.w3s
+# ===========================================================================
+add cube
+selobj Cubo.001
+newtex lienzo 64 64 blank
+texassign
+mode texture
+paintbar menu brush 3d
+# --- 1)
+gridmenu hover classic
+gridmenu sub none
+gridmenu click classic
+gridmenu sub classic
+# --- 2)
+gridmenu hover deevad
+gridmenu hover ramon
+gridmenu sub classic
+# --- 3)
+gridmenu thumbs all
+uishot /tmp/w3d_prueba_pinceles_cuadricula.png
+gridmenu hover tanda
+gridmenu thumbs all
+# otro grupo con un click: se cambia el submenu
+gridmenu click deevad
+gridmenu sub deevad
+gridmenu thumbs all
+key Escape
+mode object

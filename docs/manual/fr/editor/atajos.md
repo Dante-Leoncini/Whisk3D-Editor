@@ -163,8 +163,8 @@ Noms des touches : lettres et chiffres tels quels, `Enter`, `Esc`, `Tab`, `Spac
 | Cadrer la sélection | <kbd>Num.</kbd> | <kbd>0</kbd> | `tl.focus` |
 | Image précédente | <kbd>Left</kbd> | — | `tl.prevFrame` |
 | Image suivante | <kbd>Right</kbd> | — | `tl.nextFrame` |
-| Image clé précédente | <kbd>Down</kbd> | — | `tl.prevKey` |
-| Image clé suivante | <kbd>Up</kbd> | — | `tl.nextKey` |
+| Image clé précédente | <kbd>Up</kbd> | — | `tl.prevKey` |
+| Image clé suivante | <kbd>Down</kbd> | — | `tl.nextKey` |
 | Aller au début | <kbd>Home</kbd> | — | `tl.start` |
 | Aller à la fin | <kbd>End</kbd> | — | `tl.end` |
 

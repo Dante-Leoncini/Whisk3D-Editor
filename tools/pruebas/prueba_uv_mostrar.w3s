@@ -1,0 +1,55 @@
+# ===========================================================================
+#  EL EDITOR UV EDITANDO: TODO el mapa a la vista; abajo el CUADRADO PUNTEADO (solo lo seleccionado en el 3D) y el OJO
+#  (lo oculto con H; abierto de fabrica). Su Modo Objeto no saca de Edit Mode (pedido del duenio, 2026-11-29)
+#   1) el Modo Objeto del UV: desde Edit Mode sigue en Edit Mode, con el "+" (agregar el armature 2D); con el 3D en Modo
+#      Objeto anda igual, sin tocar el modo de la malla (ver prueba_uv_objeto)
+#   2) editando, con UNA cara elegida en el 3D: se ven las 6; con el cuadrado punteado, solo esa; apagado, las 6
+#   3) una cara oculta con H: con el ojo abierto se ve; cerrado, no
+#   4) los dos botones viajan con el proyecto
+#  Correr DESDE ESTA CARPETA:
+#    ../../platform/linux/build/whisk3d --script prueba_uv_mostrar.w3s
+# ===========================================================================
+selobj Cubo
+vpkind 5 3
+# --- 1)
+uvopt mode edit
+uvopt modeis edit
+uvopt mode object
+uvopt modeis edit
+uvopt uvmodeis object
+uvui bar add 1
+mode object
+uvopt mode object
+uvopt modeis object
+uvui bar add 1
+# --- 2)
+uvopt mode edit
+selmode face
+select none
+select face 0
+uvopt shown 6
+uvui tool onlysel 1
+uvui tool showhidden 1
+uvopt press onlysel
+uvopt shown 1
+uishot /tmp/w3d_prueba_uv_mostrar_sel.png
+uvopt press onlysel
+uvopt shown 6
+uishot /tmp/w3d_prueba_uv_mostrar_todo.png
+# --- 3)
+select face 1
+edithide hide
+uvopt shown 6
+uvopt press showhidden
+uvopt shown 5
+uvopt press showhidden
+uvopt shown 6
+# --- 4)
+uvopt press onlysel
+uvopt press showhidden
+uvopt is onlySelected 1
+uvopt is showHidden 0
+savew3d /tmp/w3d_prueba_uv_mostrar.w3d
+openw3d /tmp/w3d_prueba_uv_mostrar.w3d
+uvopt is onlySelected 1
+uvopt is showHidden 0

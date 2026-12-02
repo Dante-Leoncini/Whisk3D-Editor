@@ -119,6 +119,7 @@
 #include "io/W3dContainer.h"
 #include "io/W3dZip.h"
 #include "objects/Objects.h"
+#include "objects/Armature.h"
 #include "objects/Mesh.h"
 #include "objects/Materials.h"
 #include "objects/Textures.h"
@@ -1431,6 +1432,64 @@ static bool CmdTexAsleep(std::istringstream& ss, std::string& err) {
 extern int OutlinerObjectRow(Object* o);   // Outliner.cpp: la fila visible de un objeto en la escena (-1)
 extern int OutlinerYOfRow(int row);        // Outliner.cpp: su Y desde arriba del arbol (con los cortes del constructor)
 extern void PropsDestinationsResource(Properties* p, int type, std::vector<int>& rects);   // Properties.cpp
+
+static bool CmdOutBones(std::string& err) {
+    Armature* arm = new Armature(SceneCollection);
+    Armature* child = new Armature(arm);
+    const char* names[] = { "Leaf", "Root", "Branch", "OtherRoot" };
+    const int parents[] = { 2, -1, 1, -1 };
+    for (int i = 0; i < 4; ++i) {
+        W3dBone bone;
+        bone.name = names[i];
+        bone.parent = parents[i];
+        arm->bones.push_back(bone);
+    }
+    DeselectAll();
+    arm->Select();
+    LayoutModePick(ObjectMode);
+    const int rigRow = OutlinerObjectRow(arm);
+    if (rigRow < 0 || OutlinerObjectRow(child) != rigRow + 1) {
+        err = "outbones: las filas del rig en Modo Objeto son incorrectas";
+        return false;
+    }
+    Outliner out;
+    out.Resize(400, (rigRow + 12) * RowHeightGS);
+    const int mx = out.x + out.width / 2;
+    const int top = out.y + borderGS + out.BarTopOffset() + RowHeightGS / 2;
+    const int modes[] = { EditMode, PoseMode };
+    for (size_t mode = 0; mode < 2; ++mode) {
+        LayoutModePick(modes[mode]);
+        if (OutlinerObjectRow(child) != rigRow + 5) {
+            err = "outbones: los huesos no quedaron entre el rig y sus objetos hijos";
+            return false;
+        }
+        out.Resize(out.width, out.height);
+        out.ClickSelect(mx, top + OutlinerYOfRow(rigRow + 3));
+        if (ActiveObj != arm || arm->activeBone != 0 || !arm->bones[0].select || out.dragObject ||
+            (mode == 0 && !(arm->bones[0].selHead && arm->bones[0].selTail))) {
+            err = "outbones: la fila nieta no seleccionó el hueso esperado";
+            return false;
+        }
+        const bool oldShift = LShiftPressed;
+        LShiftPressed = true;
+        out.ClickSelect(mx, top + OutlinerYOfRow(rigRow + 1));
+        const bool both = arm->bones[0].select && arm->bones[1].select && arm->activeBone == 1;
+        out.ClickSelect(mx, top + OutlinerYOfRow(rigRow + 3));
+        LShiftPressed = oldShift;
+        if (!both || arm->bones[0].select || !arm->bones[1].select) {
+            err = "outbones: Shift no sumó o quitó el hueso de la selección";
+            return false;
+        }
+    }
+    arm->expanded = false;
+    if (OutlinerObjectRow(child) >= 0) { err = "outbones: el rig plegado muestra hijos"; return false; }
+    arm->expanded = true;
+    LayoutModePick(ObjectMode);
+    if (OutlinerObjectRow(child) != rigRow + 1) { err = "outbones: quedaron huesos en Modo Objeto"; return false; }
+    printf("      [outbones] jerarquía y selección múltiple en Edición y Pose\n");
+    return true;
+}
+
 // el punto del NOMBRE de una fila de cualquiera de las dos vistas: por nombre (la escena: el del objeto)
 static bool PointByName(Outliner* o, const std::string& n, int& mx, int& my, std::string& err, const char* cmd) {
     if (o->view == OUT_VIEW_SCENE) {
@@ -2517,6 +2576,7 @@ bool W3dTestsOutlinerCmd(const std::string& cmd, std::istringstream& ss, std::st
     // FASE 4b: la biblioteca
     if (cmd == "outdoubleclick")   return CmdOutDoubleClick(ss, err);
     if (cmd == "outtap")          return CmdOutTap(ss, err);
+    if (cmd == "outbones")        return CmdOutBones(err);
     if (cmd == "outkeep")     return CmdOutKeep(ss, err);
     if (cmd == "outfilter")       return CmdOutFilter(ss, err);
     if (cmd == "outgrid")   return CmdOutGrid(ss, err);

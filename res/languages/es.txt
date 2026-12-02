@@ -168,6 +168,26 @@ Apply	Aplicar
 Apply All Transforms	Aplicar todas las transformaciones
 Apply Location	Aplicar posición
 Apply Modifier	Aplicar Modificador
+Color A	Alfa
+Color B	Color B
+Color G	Color G
+Color R	Color R
+Color at death A	Alfa final
+Color at death B	Color final B
+Color at death G	Color final G
+Color at death R	Color final R
+Decimate	Reducir malla
+Emission start	Inicio de emisión
+Un-Subdivide	Desubdividir
+Planar	Planar
+Ratio	Proporción
+Symmetry	Simetría
+Angle Limit	Límite angular
+Delimit Normals	Respetar normales invertidas
+All Boundaries	Todos los contornos
+Vertex Group	Grupo de vértices
+Invert Vertex Group	Invertir grupo de vértices
+Face Count: %d	Caras: %d
 Apply Modifiers	Aplicar Modificadores
 Apply Rotation	Aplicar rotación
 Apply Scale	Aplicar escala
@@ -395,6 +415,8 @@ Clone: copying from here	Clonar: se copia desde aca
 Close	Cerrar
 Close Viewport	Cerrar viewport
 Close Whisk3D?	¿Cerrar Whisk3D?
+Close all the minimized tabs?	¿Cerrar todas las pestañas minimizadas?
+Close them	Cerrarlas
 Close without saving	Cerrar sin guardar
 Closest	Más Cercano
 Codec	Códec
@@ -502,6 +524,7 @@ Curve segment	Tramo de curva
 Curves	Curvas
 Custom	Personalizado
 Custom Normal	Normal Personalizada
+Custom Render Resolution	Render independiente
 Custom shader	Shader personalizado
 Custom: edit the curve	Personalizado: editá la curva
 Cut	Cortar
@@ -580,6 +603,7 @@ Disconnect Bone	Desconectar hueso
 Disk	Disco
 Display in Edit Mode	Mostrar en Modo Edición
 Display in Viewport	Mostrar en Viewport
+Dissolve Vertices	Disolver vértices
 Distance	Distancia
 Distance X	Distancia X
 Distances	Distancias
@@ -606,6 +630,7 @@ Drop it on a mesh	Soltalo sobre una malla
 Drop the library, not a clip	Soltá la biblioteca, no un clip
 Duplicate	Duplicar
 Duplicate Linked	Duplicar Vinculado
+Duplicate Material	Duplicar material
 Duplicate Objects	Duplicar Objetos
 Duplicate Resource	Duplicar recurso
 Duplicated	Duplicado
@@ -659,6 +684,7 @@ Error: could not save the render	Error: no se pudo guardar el render
 Errors only	Solo errores
 Esc closes the game	Esc cierra el juego
 Esto modificara el vertex group y lo simplificara a 1 hueso por vertice (skinning mas rapido). Puede haber perdida de datos.	Esto modificará el grupo de vértices y lo simplificará a 1 hueso por vértice (skinning más rápido). Puede haber pérdida de datos.
+Even	Parejo
 Exclude X (plane)	Excluir X (plano)
 Exclude Y (plane)	Excluir Y (plano)
 Exclude Z (plane)	Excluir Z (plano)
@@ -752,6 +778,7 @@ Flip Normals	Invertir Normales
 Flipbook	Flipbook
 Flipbook frames	Cuadros del flipbook
 Flipbooks	Flipbooks
+Flipped	Invertido
 Float	Decimal
 Floor	Piso
 Floor Axis	Eje del piso
@@ -1251,6 +1278,7 @@ New paint texture	Nueva textura para pintar
 New project	Nuevo proyecto
 New shader	Shader nuevo
 New sound object here	Objeto sonido nuevo acá
+New tab	Pestaña nueva
 Next	Siguiente
 Next Frame	Frame siguiente
 Next Keyframe	Key siguiente
@@ -1272,7 +1300,6 @@ No UVs to export	No hay UV para exportar
 No active 3D viewport	No hay vista 3D activa
 No active object	No hay objeto activo
 No axes: this constraint does nothing.	Sin ejes: esta restricción no hace nada.
-No bone constraints to bake	No hay constraints de hueso para hornear
 No file	Sin archivo
 No library	Sin librería
 No mipmaps (off or NPOT texture)	Sin mipmaps (apagados o textura NPOT)
@@ -1281,6 +1308,7 @@ No original file to forget	No hay archivo original que olvidar
 No other scenes	No hay otras escenas
 No prefabs yet	Todavía no hay prefabs
 No results	Sin resultados
+No selected vertices can be dissolved	No se pueden disolver los vértices seleccionados
 No source: this constraint does nothing.	Sin fuente: esta restricción no hace nada.
 No stencil	Sin stencil
 No sun light in the scene: shadows come from the first sun light	No hay luz solar en la escena: las sombras las da la primera luz solar
@@ -1586,11 +1614,11 @@ Refresh:	Refrescar:
 Relationship Lines	Líneas de Relación
 Relative Offset	Desplazamiento relativo
 Reload Texture	Actualizar textura
+Refresh Preview	Actualizar vista previa
 Reload the project to generate mipmaps	Recargá el proyecto para generar los mipmaps
 Reload the project to upload the textures again	Recargá el proyecto para volver a subir las texturas
 Remaining: ~	Falta: ~
 Remove	Quitar
-Remove Constraints After Bake	Quitar los constraints al hornear
 Remove Repeat	Quitar repetición
 Remove physics	Quitar física
 Remove script	Quitar script
@@ -1600,6 +1628,7 @@ Rename Material	Renombrar Material
 Render	Render
 Render Animation	Renderizar Animación
 Render Audio	Renderizar audio
+Render Curve Resolution	Resolución en render
 Render FPS	FPS del render
 Render Image	Renderizar Imagen
 Render Preview	Vista Render
@@ -1721,6 +1750,7 @@ Scatter	Dispersar
 Scatter: %d copies are now objects	Dispersar: %d copias ahora son objetos
 Scatter: the copies of an external .w3d can't become objects (apply it as Merged)	Dispersar: las copias de un .w3d externo no pueden ser objetos (aplicalo como Unida)
 Scatter: there are no copies to apply	Dispersar: no hay copias para aplicar
+The source collection contains the emitter	La colección de origen contiene al emisor
 Scene	Escena
 Scene Animation	Animación de Escena
 Scene Instance	Instancia de escena
@@ -1806,14 +1836,20 @@ Shininess	Dureza
 Shortest Path (Fill Region)	Camino Más Corto (Rellenar Región)
 Shortest path selected	Camino más corto seleccionado
 Shortest path: region filled	Camino más corto: región rellenada
+Show 2D Cursor	Mostrar el cursor 2D
+Show Armatures 2D	Mostrar los esqueletos 2D
 Show Chrome UV	Mostrar Chrome UV
 Show Emitter	Mostrar emisor
+Show Gizmo	Mostrar el gizmo
 Show Handles	Mostrar manijas
+Show Mesh UV	Mostrar la malla (UV)
 Show Overlays	Mostrar Superposiciones
 Show Panel	Mostrar panel
 Show active	Mostrar el activo
 Show in Edit Mode	Ver en modo edicion
+Show only the selected faces	Mostrar solo las caras seleccionadas
 Show selection	Ver selección
+Show the geometry hidden in Edit Mode	Mostrar lo oculto en Modo Edición
 Show/Hide	Mostrar/Ocultar
 Shrink/Fatten	Encoger/Engrosar
 Shrink/Fatten / Clear Scale	Engordar / Limpiar escala
@@ -1831,6 +1867,13 @@ Size Y	Tamaño Y
 Size Z	Tamaño Z
 Sizes	Tamaños
 Skin	Tema
+Skin resources	Recursos de interfaz
+Theme	Tema
+Original	Original
+Light theme	Claro
+Dark pink theme	Oscuro rosa
+Dark blue theme	Oscuro azul
+Dark red accent theme	Oscuro rojo
 Skinned	Con skinning
 Skip if hidden	Saltar si está oculto
 Skip if no flag	Saltar si ninguna bandera
@@ -1932,6 +1975,7 @@ Switch to 0-255	Cambiar a 0-255
 Symbian .sisx: this target is not wired to this button yet.	Symbian .sisx: este destino todavía no está conectado a este botón.
 Symbian project ready: %s (build it on Windows with build_symbian.bat)	Proyecto de Symbian listo: %s (se compila en Windows con build_symbian.bat)
 Sync Selection	Sincronizar Selección
+Tab Mode	Modo pestañas
 Tag	Etiqueta
 Target	Objetivo
 Target Space	Espacio del target
@@ -1946,6 +1990,7 @@ Text Color	Color de texto
 Texture	Textura
 Texture %d	Textura %d
 Texture B	Segunda textura
+Texture Edit	Edición de textura
 Texture Layers	Capas de textura
 Texture Paint	Pintura de Textura
 Texture Paint: the active part has no texture	Pintura de Textura: la parte activa no tiene textura
@@ -2002,7 +2047,9 @@ The mesh has no faces	La malla no tiene caras
 The objects of the 3D meshes will be deleted too (Undo brings them back).	Los objetos de las mallas 3D también se borran (Deshacer los devuelve).
 The original file of the texture is not known	No se sabe de qué archivo salió la textura
 The phone could not encode the sound to AAC: the video has no sound	El teléfono no pudo pasar el sonido a AAC: el video queda sin sonido
+The remaining constraints or curves prevent baking this pose	Las restricciones o curvas que quedan impiden hornear esta pose
 The scene has no sounds	La escena no tiene sonidos
+The selected bone constraint has no effect to bake	La restricción de hueso elegida no tiene efecto para hornear
 The selected folders are deleted too if they end up empty.	Las carpetas elegidas también se borran si quedan vacías.
 The shader does not compile	El shader no compila
 The sound couldn't be decoded	No se pudo decodificar el sonido
@@ -2038,7 +2085,7 @@ This resource can't be dropped in the 3D view	Este recurso no se puede soltar en
 This resource can't be renamed	Este recurso no se puede renombrar
 This resource type can't be deleted	Este tipo de recurso no se puede borrar
 This resource type can't be duplicated	Este tipo de recurso no se puede duplicar
-This rig can not be baked (no rest pose, or a rebuilt biped)	Este rig no se puede hornear (sin pose de reposo, o un biped reconstruido)
+This rig does not support baking to keys	Este esqueleto no admite el horneado a keyframes
 This script doesn't define	Este script no define
 This step has nothing to animate	Este paso no tiene nada para animar
 This texture already has the baked light of	Esta textura ya tiene la luz horneada de
@@ -2083,6 +2130,18 @@ Triangles	Triángulos
 Triangles (PVS)	Triángulos (PVS)
 Triangulate	Triangular
 Triangulate Faces	Triangular Caras
+Triangles to Quads	Triángulos a cuadriláteros
+Max Face Angle	Ángulo máximo entre caras
+Max Shape Angle	Desviación angular máxima
+Topology Influence	Influencia topológica
+Compare UVs	Comparar UV
+Compare Color Attributes	Comparar atributos de color
+Compare Seam	Respetar costuras UV
+Compare Sharp	Respetar aristas marcadas
+Compare Materials	Comparar materiales
+Deselect Joined	Deseleccionar caras unidas
+Select at least two triangles	Seleccioná al menos dos triángulos
+No triangle pairs match the current settings	Ningún par de triángulos cumple con los ajustes actuales
 Trim end	Recorte del final
 Trim start	Recorte del principio
 Turbulence	Turbulencia
@@ -2179,6 +2238,7 @@ View in 3D	Ver en 3D
 View options	Opciones de vista
 Viewpoint	Punto de Vista
 Viewport	Vista
+Viewport Resolution	Resolución en vista
 Visibility icons	Íconos de visibilidad
 Visibility test	Test de visibilidad
 Visible	Visible
@@ -2397,3 +2457,15 @@ with mipmaps	con mipmaps
 with transparency	con transparencias
 without mipmaps	sin mipmaps
 you want to select (Esc to cancel)	a seleccionar (Esc para cancelar)
+Base velocity X	Velocidad base X
+Base velocity Y	Velocidad base Y
+Base velocity Z	Velocidad base Z
+Random velocity X	Velocidad al azar X
+Random velocity Y	Velocidad al azar Y
+Random velocity Z	Velocidad al azar Z
+Acceleration X	Aceleración X
+Acceleration Y	Aceleración Y
+Acceleration Z	Aceleración Z
+Random spawn position X	Posición inicial al azar X
+Random spawn position Y	Posición inicial al azar Y
+Random spawn position Z	Posición inicial al azar Z

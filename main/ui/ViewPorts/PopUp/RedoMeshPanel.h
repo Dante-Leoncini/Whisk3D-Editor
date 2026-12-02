@@ -15,6 +15,7 @@ class Viewport3D;
 // cosa (click afuera).
 class RedoMeshPanel : public PopUpBase {
     public:
+        enum { TrianglesToQuads = 6 };
         RedoMeshPanel(Mesh* m, int mode = 0); // 0 = primitiva (Add); 1 = Recalculate Normals
         ~RedoMeshPanel();
 
@@ -32,6 +33,7 @@ class RedoMeshPanel : public PopUpBase {
         bool dragMoved;       // el dedo/mouse se movio (arrastre) -> no abrir el teclado al soltar
         int lastDragMx;       // X del ultimo evento (el popup no warpea el mouse)
         Viewport3D* vpCreator;  // el viewport3D que creo la forma (se lee su rect ACTUAL)
+        int panelWidth;
         void ResizeGroup();
         void Relocate(); // x/y en la esquina inf-izq del viewport
 };
@@ -44,11 +46,13 @@ void OpenRedoNormalsPanel(Mesh* m);
 
 // abre/reemplaza el panel "Loop Cut and Slide" (Number of Cuts + Factor)
 void OpenRedoLoopCutPanel(Mesh* m);
+void OpenRedoVertexSlidePanel(Mesh* m);   // el panel "Vertex Slide" (despues de G G / Shift+V)
 
 // abre/reemplaza el panel "Inset Faces" (Thickness, Depth y las tildes de Blender)
 void OpenRedoInsetPanel(Mesh* m);
 // abre/reemplaza el panel "Bevel" (Affect, Width Type, Width, Segments, Profile... como el de Blender)
 void OpenRedoBevelPanel(Mesh* m);
+void OpenRedoTrianglesToQuadsPanel(Mesh* m);
 
 // el panel (o su malla) sigue vivo? Lo usa el test 'uipunteros': si borran la malla que edita,
 // el panel tiene que cerrarse, porque sus campos apuntan a MIEMBROS de ella y los ESCRIBEN.

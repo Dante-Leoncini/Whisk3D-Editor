@@ -623,6 +623,7 @@ Config loadConfig(const std::string& filename) {
             else if (key == "newUser") cfg.newUser = (value == "true" || value == "1"); // barra de herramientas
             else if (key == "autoKey") cfg.autoKey = (value == "true" || value == "1");      // boton AUTO KEY del timeline
             else if (key == "SkinName") cfg.SkinName = value;
+            else if (key == "theme") cfg.themeKey = W3dThemeKey(W3dThemeFromKey(value));
             else if (key == "graphicsAPI") cfg.graphicsAPI = value;
             else if (key == "repoPath") cfg.repoPath = value;   // raiz del repo para Compilar (editor instalado)
             else if (key == "logs") cfg.logs = std::stoi(value);   // nivel de los logs del editor (Ajustes > Logs)
@@ -648,7 +649,14 @@ bool loadColors(const std::string& filename) {
         {"headerColor", ColorID::headerColor},
         {"blackTransparent", ColorID::blackTransparent},
         {"grayUI", ColorID::grayUI},
-        {"grayLine", ColorID::grayLine}
+        {"grayLine", ColorID::grayLine},
+        {"timelineRuler", ColorID::timelineRuler},
+        {"checkboxOff", ColorID::checkboxOff},
+        {"checkboxOn", ColorID::checkboxOn},
+        {"checkboxMark", ColorID::checkboxMark},
+        {"inputBackground", ColorID::inputBackground},
+        {"dropdownBackground", ColorID::dropdownBackground},
+        {"controlFocus", ColorID::controlFocus}
     };
 
     std::string skinPath = filename;
@@ -698,6 +706,7 @@ bool loadColors(const std::string& filename) {
     #endif
 
     std::string line;
+    bool loaded[ColorID::Count] = {};
     while (std::getline(fileStream, line)) {
         std::istringstream iss(line);
         std::string name;
@@ -710,6 +719,7 @@ bool loadColors(const std::string& filename) {
         auto it = colorMap.find(name);
         if (it != colorMap.end()) {
             int idx = static_cast<int>(it->second);
+            loaded[idx] = true;
             ColorList[idx][0] = r;
             ColorList[idx][1] = g;
             ColorList[idx][2] = b;
@@ -744,6 +754,7 @@ bool loadColors(const std::string& filename) {
         }
     }
 
+    SetMissingControlColors(loaded);
     // Fase D: copiar la paleta de la UI a la de RENDER del core. Ahora COMPARTIDO
     // (colors.cpp), asi Symbian -que carga por loadColorsW3d- tambien lo hace.
     SyncRenderColors();
@@ -1055,13 +1066,6 @@ static void MainLoopFrame() {
         // OCLUSION POR NODOS DE RIEL (.w3dnodos): en PLAY el nodo sigue a la camara activa.
         { extern bool W3dOcclusionTick(); if (W3dOcclusionTick()) g_redraw = true; }
     }
-    // PARTICULAS: la SIMULACION de lo vivo (avanzar + MATAR por vida) corre SIEMPRE que el mundo respira, TAMBIEN
-    // con una vertex anim activa en el timeline (kind 3) -> sino, seleccionar/editar una vertex-anim CONGELABA las
-    // particulas ya emitidas y no morian. La EMISION la controla el flag 'visible' por objeto (W3dParticlesTick).
-    if (!(AnimIsGame && !PlayAnimation)) {
-        extern void W3dParticlesTick(float); W3dParticlesTick(dtFrame);
-    }
-
     // CLIP DEL ARMATURE 2D en el timeline (kind 4): el rig 2D de la malla sigue al PLAYHEAD. Se evalua
     // DESPUES de UpdateAnimations a proposito: es la REGLA DE PRECEDENCIA del uv. Si la misma malla
     // tiene ademas una vertex anim con capa uv horneada (proyectos viejos), las dos escriben mesh->uv y
@@ -1107,14 +1111,9 @@ static void MainLoopFrame() {
     // REPOSO: si no hay animacion NI nada pendiente para redibujar, BLOQUEAR esperando el 1er evento
     // Esto reemplaza el busy-spin (que corria todo esto en loop cerrado). En emscripten NO se bloquea (el
     // requestAnimationFrame del browser no se puede frenar). El paceo cuando SI animamos lo hace el while de abajo.
-    { extern bool W3dParticlesAnimating();
-      // las particulas solo mantienen vivo el loop si su tick CORRE (mismas reglas de
-      // pausa que el bloque de UpdateAnimatedMaterials: congeladas no redibujan nada)
-      bool _partAnim = !(AnimIsGame && !PlayAnimation) && ActiveAnimKind != 3 &&
-                       W3dParticlesAnimating();
+    {
       extern bool W3dInertiaActive();   // un panel que sigue deslizando solo despues de soltarlo (controls.cpp)
-      bool _animPre = HasAnimationActive() || !VertexAnimationActives.empty() || PlayAnimation || W3dInertiaActive() ||
-                      _partAnim;
+      bool _animPre = HasAnimationActive() || !VertexAnimationActives.empty() || PlayAnimation || W3dInertiaActive();
       if (!_animPre && !_needRender && !g_redraw && !W3dProfLogOn() && SDL_WaitEventTimeout(&e, 200)) ProcessEvent(e); }
 #endif
 #ifdef W3D_DREAMCAST
@@ -1264,6 +1263,9 @@ static void MainLoopFrame() {
     // ANIMACION DE OBJETOS (transform pos/rot/escala): aplica los keyframes al frame actual (play o scrub del timeline).
     // Guard interno: solo trabaja al CAMBIAR de frame -> editar/keyframear un objeto en un frame fijo no lo resnapea.
     { extern void ApplyAnimationObjects(); ApplyAnimationObjects(); }
+    if (PlayAnimation && ActiveAnimKind == 2) {
+        extern void W3dParticlesTick(float); W3dParticlesTick(dtFrame);
+    }
 
     // notificaciones (toasts): corre el timer (las de exito se cierran solas) y
     // mantiene vivo el render mientras haya alguna de exito activa
@@ -1294,10 +1296,7 @@ static void MainLoopFrame() {
     // Render EVENT-DRIVEN: solo si algo cambio (g_redraw) o hay una animacion EN
     // PLAY (vertex-anim o materiales animados activos). Sino no se dibuja nada ->
     // CPU casi 0 en reposo (como Blender), en vez de renderizar 60 veces/seg al pedo.
-    extern bool W3dParticlesAnimating();
-    // un emisor vivo mantiene el redibujado, pero SOLO si su tick corre (ver _partAnim arriba)
-    bool animating = HasAnimationActive() || !VertexAnimationActives.empty() || PlayAnimation ||
-                    (!(AnimIsGame && !PlayAnimation) && ActiveAnimKind != 3 && W3dParticlesAnimating());
+    bool animating = HasAnimationActive() || !VertexAnimationActives.empty() || PlayAnimation;
     double _renderNowMs = W3dNowMs(); // reloj de alta resolucion (para el profiler)
 #ifdef __EMSCRIPTEN__
     // WebGL: renderizar SIEMPRE (no event-driven). Motivos: 1) el canvas WebGL usa
@@ -1782,13 +1781,15 @@ int main(int argc, char* argv[]) {
     W3dVsync(1);
     initGL(winW, winH);
 
-    // Cargar skin
+    // Cargar el skin base y luego la paleta elegida (también al recrear la Activity).
+    W3dThemeApply(W3dThemeOriginal);
     #ifdef __ANDROID__
         std::string skinPath = "res/Skins/" + cfg.SkinName + "/skin.ini";
     #else
         std::string skinPath = w3dFileSystem::GetResDir() + "/Skins/" + cfg.SkinName + "/skin.ini";
     #endif
     loadColors(skinPath);
+    W3dThemeApply(W3dThemeFromKey(cfg.themeKey));
 
     // Constructor de Whisk3D universal (Android, PC)
     // LAS PRUEBAS arrancan con la escena de siempre (el cubo en el origen, sin piso): ver W3dCreateDefaultScene

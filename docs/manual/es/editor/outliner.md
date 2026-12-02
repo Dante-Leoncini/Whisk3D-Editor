@@ -45,7 +45,7 @@ Cuando un objeto tiene otros adentro, su flecha los muestra o los esconde. Plega
 - El **ojo** muestra u oculta el objeto en la Vista 3D. Un objeto oculto tampoco sale en el render. Si tiene otros adentro, se ocultan con él y sus filas se ven tenues.
 - La **cámara** decide si sale en el **render**. Apagada, el objeto se sigue viendo mientras trabajás, pero no aparece en las imágenes ni en los videos que renderizás.
 
-Tocarlos no cambia lo elegido.
+Tocarlos no cambia lo elegido. Los **esqueletos 2D** de una malla (sus filas azules) también tienen su ojo: ocultan ese esqueleto en el Editor UV, si molesta.
 
 | | El ojo | La cámara |
 |---|---|---|

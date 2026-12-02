@@ -61,7 +61,7 @@ struct SimEnt {
     bool  es2d, isText, isLight;
     float dif[4];          // solo si isLight: el color difuso (lo tocan setColor/setEnergy)
     float amb[4], spe[4];  // ...y el ambient/specular (los animan las animaciones de escena y los clips de objeto)
-    bool  isPart, partActive;  // emisor de particulas: setEmitting() lo apaga en juego
+    std::vector<float> particleValues;
     bool  isFog; float fog[6];  // setFog(): densidad, color, inicio, fin
     // FISICA: la velocidad tambien es estado del juego. Sin guardarla, restaurar una foto reponia las
     // posiciones pero la pelota seguia con la velocidad de AHORA. Solo se guarda si el objeto tiene
@@ -225,8 +225,12 @@ static void Traverse(Object* o, SimSnap* snap, std::vector<Object*>* scripted) {
         if (e.isLight) for (int k = 0; k < 4; k++) { e.dif[k] = ((Light*)o)->diffuse[k];
                                                     e.amb[k] = ((Light*)o)->ambient[k]; e.spe[k] = ((Light*)o)->specular[k]; }
         else         for (int k = 0; k < 4; k++) e.dif[k] = e.amb[k] = e.spe[k] = 0.0f;
-        e.isPart = (o->getType() == ObjectType::particles);
-        e.partActive = e.isPart ? ((Particles*)o)->active : true;
+        if (o->getType() == ObjectType::particles) {
+            const Particles& emitter = *static_cast<Particles*>(o);
+            e.particleValues.resize(PartChannelCount);
+            for (int c = 0; c < PartChannelCount; ++c)
+                e.particleValues[c] = W3dParticleChannelGet(emitter, c);
+        }
         e.isFog = W3dFogHook && W3dFogHook(o, false, e.fog, 6);
         e.isCam = (o->getType() == ObjectType::camera);
         e.rail = NULL; e.offRail = 0; e.railNode = -1.0f; e.lookRail = false;
@@ -349,7 +353,11 @@ static void Apply(const SimSnap& s) {
         o->visible = e.vis; o->renderable = e.renderiz;
         if (e.isLight) for (int k = 0; k < 4; k++) { ((Light*)o)->diffuse[k] = e.dif[k];
                                                     ((Light*)o)->ambient[k] = e.amb[k]; ((Light*)o)->specular[k] = e.spe[k]; }
-        if (e.isPart) ((Particles*)o)->active = e.partActive;
+        if (o->getType() == ObjectType::particles) {
+            Particles& emitter = *static_cast<Particles*>(o);
+            for (size_t c = 0; c < e.particleValues.size(); ++c)
+                W3dParticleChannelSet(emitter, (int)c, e.particleValues[c]);
+        }
         if (e.isFog) { float v[6]; for (int k = 0; k < 6; k++) v[k] = e.fog[k]; W3dFogHook(o, true, v, 6); }
         if (e.isCam) {
             // el par (Riel, RailName) se repone junto: RailName es lo que guarda el .w3d
@@ -477,6 +485,9 @@ static void EditorInitScene(UI* u, bool restart) { EditorInitSubtree((Object*)u,
 // ARRANCA la partida en la raiz ACTIVA: cuerpos rigidos, escenas UI y los start() de sus scripts.
 // Lo usan el Play y el cambio a otra escena 3D (changeScene). gScripted ya tiene sus objetos.
 static void StartCurrentRoot() {
+    const std::vector<Particles*>& emitters = W3dSceneEmitters();
+    for (size_t i = 0; i < emitters.size(); ++i)
+        if (!W3dSceneInLayer(emitters[i])) emitters[i]->ResetSimulation();
     // CUERPOS RIGIDOS: crear los de la escena ANTES de start() (lo que los
     // scripts importen en runtime lo agrega W3dImportW3DAppendix por su cuenta)
     W3dRigidClear();
@@ -1426,7 +1437,7 @@ static bool SnapshotsEqual(const SimSnap& a, const SimSnap& b) {
         if (x.rot.x != y.rot.x || x.rot.y != y.rot.y || x.rot.z != y.rot.z || x.rot.w != y.rot.w) return false;
         if (x.scale.x != y.scale.x || x.scale.y != y.scale.y || x.scale.z != y.scale.z) return false;
         if (x.isLight) for (int k = 0; k < 4; k++) if (x.dif[k] != y.dif[k] || x.amb[k] != y.amb[k] || x.spe[k] != y.spe[k]) return false;
-        if (x.isPart && x.partActive != y.partActive) return false;
+        if (x.particleValues != y.particleValues) return false;
         if (x.isFog) for (int k = 0; k < 6; k++) if (x.fog[k] != y.fog[k]) return false;
         if (x.isCam && (x.rail != y.rail || x.offRail != y.offRail || x.railNode != y.railNode || x.lookRail != y.lookRail)) return false;
         if (x.hasVel && (x.vx != y.vx || x.vy != y.vy || x.vz != y.vz)) return false;

@@ -1,12 +1,14 @@
 # Colores y escala
 
+En **Ajustes → Tema** podés elegir **Original**, **Claro**, **Oscuro rosa**, **Oscuro azul** u **Oscuro rojo**. Los cambios se ven al instante y usan las mismas texturas de interfaz. El asterisco indica que estás probando una paleta. Usá **Guardar cambios** para que vuelva a aparecer al iniciar Whisk3D.
+
 ## La paleta
 
 Los colores de la UI son roles, no colores fijos: el enum `ColorID` (`theme/colors.h`).
 
 | Rol | Para qué se usa |
 |---|---|
-| `background` | El fondo. La caja de una casilla apagada y el borde de un botón en reposo |
+| `background` | El fondo y el borde de un botón en reposo |
 | `white` | El texto y el borde de lo que está bajo el mouse o elegido |
 | `accent` | El foco: el borde de los menús, lo que se está editando, la opción activa, el relleno de un deslizador |
 | `accentDark` | El fondo del texto seleccionado y la barra de un botón numérico |
@@ -14,8 +16,15 @@ Los colores de la UI son roles, no colores fijos: el enum `ColorID` (`theme/colo
 | `gray` | El cuerpo de las tarjetas, los botones y los menús |
 | `headerColor` | La fila resaltada de un menú y la pista de un deslizador |
 | `blackTransparent` | Negro al 25 %. La UI no lo usa |
-| `grayUI` | El texto normal y la caja de una casilla prendida |
+| `grayUI` | El texto normal |
 | `grayLine` | Las líneas que separan grupos en los menús |
+| `timelineRuler` | La franja con los números de fotograma |
+| `checkboxOff` | El fondo de la casilla desmarcada |
+| `checkboxOn` | El fondo de la casilla marcada |
+| `checkboxMark` | El tilde de la casilla marcada |
+| `inputBackground` | El fondo de los campos de texto y números |
+| `dropdownBackground` | El fondo de los selectores y sus menús |
+| `controlFocus` | El borde de los campos en edición y de los menús abiertos |
 
 `ColorList` los tiene en `float` y `ColorListUbyte` en bytes. `SetColorID` pone uno como color de dibujo, con un alfa opcional:
 

@@ -13,6 +13,10 @@
 | Falloff | How the brush edge is softened; you can draw your own curve. | Falloff button |
 | View (touch) | On: your finger navigates. Off: your finger paints. | Monitor-shaped button |
 
+## What was hidden in Edit Mode
+
+Whatever you hid in Edit Mode (<kbd>H</kbd>) stays hidden while painting: it isn't shown nor painted, so you can work comfortably on the rest. The **eye** of the bottom bar (closed by default) shows it: open, the hidden geometry is visible and can be painted.
+
 ## Weight Paint
 
 Paints how much a bone influences each vertex (blue = none, red = full). It's what makes the mesh deform properly with the armature.

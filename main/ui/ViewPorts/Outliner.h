@@ -21,6 +21,7 @@
 #include "io/ProjectResources.h"         // W3D_VIEWS: las vistas por recursos
 
 class Mesh; // fila VIRTUAL "Armature 2D" (los huesos 2D viven dentro del mesh, no son objetos)
+class Armature;
 class Button;
 
 // LAS VISTAS del outliner (su selector de la barra, el del OJO): la ESCENA (el arbol de la raiz
@@ -107,7 +108,7 @@ class Outliner : public ViewportBase, public WithBorder, public Scrollable {
         Outliner();
         ~Outliner() W3D_OVERRIDE;
 
-        void ComputeRow(Object* obj, int* MaxPosXtemp, int* MaxPosYtemp);
+        void ComputeRow(Object* obj, int* MaxPosXtemp, int* MaxPosYtemp, int prof = 0);
         void Resize(int newW, int newH) W3D_OVERRIDE;
         void Render() W3D_OVERRIDE;
         void DrawRow(Object* obj, bool hidden, int prof);   // prof: la profundidad (las lineas del arbol)
@@ -116,6 +117,7 @@ class Outliner : public ViewportBase, public WithBorder, public Scrollable {
         // se arrastra, no acepta drops, no se desempareja y NO se despliega (los huesos se listan
         // en la pestania "Armature 2D" del panel Properties).
         void DrawArm2D(Mesh* m, int idx, bool hidden, int prof);
+        void DrawBones(const Armature& arm, bool hidden, int prof);
         void DrawEyes(Object* obj, bool hidden, bool noRender);
 
         void button_left() W3D_OVERRIDE;

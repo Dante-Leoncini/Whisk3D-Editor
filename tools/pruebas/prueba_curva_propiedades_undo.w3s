@@ -1,0 +1,75 @@
+# Deshacer los cambios en la geometría de una curva y convertirla desde el menú Curva.
+
+window 1500 1000
+scale 2
+layoutdefault
+bezadd bezier
+objname Tubo
+propstab 2
+tick
+propvalue 12 Viewport Resolution
+propvalue 0 Bevel Depth
+propclick Bevel Depth
+text 0.25
+key Return
+tick
+propvalue 0.25 Bevel Depth
+keyreal props Ctrl+Z
+propvalue 0 Bevel Depth
+keyreal props Ctrl+Y
+propvalue 0.25 Bevel Depth
+propclick Viewport Resolution
+text 20
+key Return
+tick
+propvalue 20 Viewport Resolution
+keyreal props Ctrl+Z
+propvalue 12 Viewport Resolution
+keyreal props Ctrl+Y
+propvalue 20 Viewport Resolution
+propclick Bevel Resolution
+text 6
+key Return
+tick
+propvalue 6 Bevel Resolution
+keyreal props Ctrl+Z
+propvalue 4 Bevel Resolution
+keyreal props Ctrl+Y
+propvalue 6 Bevel Resolution
+propclick Fill Caps
+propvalue 1 Fill Caps
+keyreal props Ctrl+Z
+propvalue 0 Fill Caps
+# Cada arrastre completo debe retroceder con un solo Ctrl+Z.
+mouse move 1375 579
+mouse down 1375 579
+mouse move 1390 579
+mouse move 1410 579
+mouse up 1410 579
+tick
+fail propvalue 0.25 Bevel Depth
+keyreal props Ctrl+Z
+propvalue 0.25 Bevel Depth
+propfingerdrag 60 Bevel Depth
+tick
+fail propvalue 0.25 Bevel Depth
+keyreal props Ctrl+Z
+propvalue 0.25 Bevel Depth
+# Una curva activa se convierte desde Curva en modo Edición.
+keyreal 3d Tab
+bezexpect points 0 2
+keyreal 3d W
+menuitem Convert to Mesh
+menupick Convert to Mesh
+checkactive Tubo
+fail bezinfo
+keyreal 3d Ctrl+Z
+checkactive Tubo
+bezexpect points 0 2
+propstab 2
+tick
+propvalue 0.25 Bevel Depth
+propvalue 20 Viewport Resolution
+keyreal 3d Ctrl+Y
+checkactive Tubo
+fail bezinfo

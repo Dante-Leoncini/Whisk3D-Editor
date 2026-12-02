@@ -9,6 +9,7 @@
 #include "io/ProjectResources.h"
 #include "io/ProjectChanges.h"         // la version de lo editado (una escena se rehace si se toco)
 #include "io/ProjectMeshes.h"          // W3dMeshesPublishPendingOf: la edicion diferida antes de mirar el recurso
+#include "io/EditedTexture.h"
 #include "W3dRoots.h"
 #include "objects/MeshResource.h"
 #include "objects/Mesh.h"
@@ -21,6 +22,7 @@
 #include "importers/import_obj.h"       // PendingTextureOf: la textura de un material que espera en la cola
 #include "math/Matrix4.h"
 #include "graphics/w3dTexture.h"
+#include "graphics/w3dGraphics.h"
 #include "render/RenderOptions.h"      // g_redraw
 #include "w3dlog.h"
 #include <map>
@@ -322,6 +324,27 @@ static std::string TexturePathOf(const Material* m) {
     if (!m || !m->textureOn) return std::string();
     return m->texture ? m->texture->path : PendingTextureOf(m);
 }
+static Material* ThumbnailMaterial(const std::string& id) {
+    return id.empty() ? MaterialDefault : FindMaterialByName(id);
+}
+static std::string MapPath(const Material* m, int map) {
+    return m->mapWithTexture[map] && m->mapTex[map] ? m->mapTex[map]->path : std::string();
+}
+
+void W3dRefreshMaterialThumbnail(const std::string& id) {
+    const Material* m = ThumbnailMaterial(id);
+    if (!m) return;
+    gSmallTex.erase(TexturePathOf(m));
+    gSmallTex.erase(MapPath(m, W3D_MAP_ROUGHNESS));
+    gSmallTex.erase(MapPath(m, W3D_MAP_METALLIC));
+    const std::map<std::string, Mini>::iterator it = gCache.find(W3dBibKey(W3D_VIEW_MATERIALS, id));
+    if (it != gCache.end()) {
+        if (it->second.own && it->second.tex) w3dEngine::DeleteTexture(it->second.tex);
+        gCache.erase(it);
+    }
+    g_redraw = true;
+}
+
 static const SmallTex* SmallTexture(const std::string& path) {
 #ifdef W3D_SYMBIAN
     (void)path;
@@ -332,7 +355,7 @@ static const SmallTex* SmallTexture(const std::string& path) {
     if (it == gSmallTex.end()) {
         SmallTex& t = gSmallTex[path];
         unsigned char* p = NULL; int w = 0, h = 0;
-        if (w3dEngine::DecodeThumbnail(path.c_str(), 32, &p, &w, &h) && p) {
+        if (w3dEngine::DecodeThumbnail(path.c_str(), W3D_THUMBNAIL_SIDE, &p, &w, &h) && p) {
             t.px.assign(p, p + (size_t)w * h * 4);
             t.w = w; t.h = h;
             w3dEngine::FreeImage(p);
@@ -342,13 +365,42 @@ static const SmallTex* SmallTexture(const std::string& path) {
     return it->second.px.empty() ? NULL : &it->second;
 #endif
 }
-// una ESFERA con el material (su color difuso -por su TEXTURA, si tiene-, un brillo especular y su emision)
+struct PreviewTexture {
+    const unsigned char* px;
+    int w, h;
+    explicit PreviewTexture(const std::string& path) : px(NULL), w(0), h(0) {
+        if (path.empty()) return;
+        const TextureEditable* edit = TexEditFind(TextureFind(path));
+        if (edit && edit->w > 0 && edit->h > 0 && edit->rgba.size() >= (size_t)edit->w * edit->h * 4) {
+            px = &edit->rgba[0]; w = edit->w; h = edit->h;
+        } else if (const SmallTex* small = SmallTexture(path)) {
+            px = &small->px[0]; w = small->w; h = small->h;
+        }
+    }
+    float At(int x, int y, int channel) const {
+        x = std::max(0, std::min(w - 1, x));
+        y = std::max(0, std::min(h - 1, y));
+        return px[((size_t)y * w + x) * 4 + channel] / 255.0f;
+    }
+    float Sample(float u, float v, int channel, bool filtered) const {
+        if (!filtered) return At((int)(u * w), (int)(v * h), channel);
+        const float x = u * w - 0.5f, y = v * h - 0.5f;
+        const int x0 = (int)floor(x), y0 = (int)floor(y);
+        const float fx = x - x0, fy = y - y0;
+        const float top = At(x0, y0, channel) * (1.0f - fx) + At(x0 + 1, y0, channel) * fx;
+        const float bottom = At(x0, y0 + 1, channel) * (1.0f - fx) + At(x0 + 1, y0 + 1, channel) * fx;
+        return top * (1.0f - fy) + bottom * fy;
+    }
+};
+
+// Una esfera con iluminacion fija, color base, rugosidad, metalico y emision.
 static bool PixelsMaterial(const std::string& id, Canvas& L) {
-    Material* m = W3dMaterialById(id);
+    const Material* m = ThumbnailMaterial(id);
     if (!m) return false;
     // la textura se pega en la esfera con un mapeo esferico (u = longitud, v = latitud): dos materiales blancos
     // con texturas distintas (el caso comun) ya no dan la misma esfera lisa
-    const SmallTex* tex = SmallTexture(TexturePathOf(m));
+    const PreviewTexture tex(TexturePathOf(m)), rough(MapPath(m, W3D_MAP_ROUGHNESS)), metal(MapPath(m, W3D_MAP_METALLIC));
+    const bool filtered = m->filtered && !w3dEngine::PixelatedGlobal();
     static const Vector3 kLight = Vector3(-0.4f, 0.6f, 0.7f).Normalized();
     const Vector3 eye(0, 0, 1);
     const Vector3 middle = (kLight + eye).Normalized();
@@ -360,21 +412,24 @@ static bool PixelsMaterial(const std::string& id, Canvas& L) {
             if (r2 > 1.0f) continue;
             const Vector3 n(dx, dy, sqrtf(1.0f - r2));
             float l = n.Dot(kLight); if (l < 0) l = 0;
-            float s = n.Dot(middle); s = (s > 0) ? powf(s, m->shininess > 1.0f ? m->shininess : 1.0f) : 0.0f;
             float base[3] = { m->diffuse[0], m->diffuse[1], m->diffuse[2] };
-            if (tex) {
+            float roughness = m->rtRoughness, metallic = m->rtMetallic;
+            if (tex.px || rough.px || metal.px) {
                 // (las de double: el N95 no tiene todas las de float de C99)
                 const float u = 0.5f + (float)atan2((double)n.x, (double)n.z) / (2.0f * 3.14159265f);
                 const float v = 0.5f - (float)asin((double)(n.y > 1.0f ? 1.0f : n.y)) / 3.14159265f;
-                int tx = (int)(u * (float)tex->w), ty = (int)(v * (float)tex->h);
-                tx = std::max(0, std::min(tex->w - 1, tx)); ty = std::max(0, std::min(tex->h - 1, ty));
-                const unsigned char* t = &tex->px[((size_t)ty * (size_t)tex->w + (size_t)tx) * 4];
-                for (int k = 0; k < 3; k++) base[k] *= (float)t[k] / 255.0f;
+                if (tex.px) for (int k = 0; k < 3; k++) base[k] *= tex.Sample(u, v, k, filtered);
+                if (rough.px) roughness = rough.Sample(u, v, 0, filtered);
+                if (metal.px) metallic = metal.Sample(u, v, 0, filtered);
             }
+            metallic = std::max(0.0f, std::min(1.0f, metallic));
+            const float smooth = 1.0f - std::max(0.0f, std::min(1.0f, roughness));
+            const float s = powf(std::max(0.0f, n.Dot(middle)), 2.0f + smooth * smooth * 126.0f);
             const size_t i = ((size_t)y * (size_t)L.n + (size_t)x) * 4;
             for (int k = 0; k < 3; k++) {
-                float v = base[k] * (0.25f + 0.75f * l) + m->specular[k] * s * 0.6f + m->emission[k] * m->emissionStrength;   // (emision x su fuerza)
-                if (v > 1.0f) v = 1.0f;
+                const float diffuse = base[k] * (0.25f + 0.75f * l * (1.0f - metallic));
+                const float specular = (m->specular[k] * (1.0f - metallic) + base[k] * metallic) * s;
+                const float v = std::max(0.0f, std::min(1.0f, diffuse + specular + m->emission[k] * m->emissionStrength));
                 L.px[i + k] = (unsigned char)(v * 255.0f);
             }
             L.px[i + 3] = 255;
@@ -403,10 +458,15 @@ static std::string Signature(int type, const std::string& id) {
             return f;
         }
         case W3D_VIEW_MATERIALS: {
-            Material* m = W3dMaterialById(id);
+            const Material* m = ThumbnailMaterial(id);
             if (!m) return std::string();
-            snprintf(b, sizeof(b), "%.3f,%.3f,%.3f,%.2f,%.3f;", m->diffuse[0], m->diffuse[1], m->diffuse[2], m->shininess, (m->emission[0] + m->emission[1] + m->emission[2]) * m->emissionStrength);
-            return std::string(b) + TexturePathOf(m);   // (otra textura = otra esfera)
+            snprintf(b, sizeof(b), "%.3f,%.3f,%d;", m->rtRoughness, m->rtMetallic, m->filtered && !w3dEngine::PixelatedGlobal());
+            std::string f = b;
+            for (int k = 0; k < 3; ++k) {
+                snprintf(b, sizeof(b), "%.3f,%.3f,%.3f;", m->diffuse[k], m->specular[k], m->emission[k] * m->emissionStrength);
+                f += b;
+            }
+            return f + TexturePathOf(m) + '\n' + MapPath(m, W3D_MAP_ROUGHNESS) + '\n' + MapPath(m, W3D_MAP_METALLIC);
         }
         case W3D_VIEW_SCENES: case W3D_VIEW_PREFABS: {
             // cualquier edicion (pasa por el undo), la camara por la que mira (elegir otra camara activa no

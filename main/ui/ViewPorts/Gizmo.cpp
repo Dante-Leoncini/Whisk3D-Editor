@@ -767,9 +767,9 @@ static Gizmo2DMeasures Measures2D() {
 }
 // el gizmo de ese viewport: cliente + pivote (LOCAL). false = no hay gizmo
 static bool Base2D(ViewportBase* vp, Gizmo2DClient*& cli, float& px, float& py) {
-    if (!g_gizmoOn || !vp || PopUpActive) return false;
+    if (!vp || PopUpActive) return false;
     cli = Gizmo2DClientOf(vp);
-    if (!cli || Xform2DKeyboard(vp)) return false;
+    if (!cli || !cli->Gizmo2DVisible() || Xform2DKeyboard(vp)) return false;
     if (g2Drag && g2Vp == vp && g2Moved && Mode2DIn(cli) != GizmoModeMove) { px = g2Px; py = g2Py; return true; }
     return cli->Gizmo2DPivot(px, py);
 }

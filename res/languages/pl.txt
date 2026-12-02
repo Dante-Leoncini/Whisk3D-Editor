@@ -382,6 +382,8 @@ Clone: copying from here	Klonuj: kopiowanie stąd
 Close	Zamknij
 Close Viewport	Zamknij widok
 Close Whisk3D?	Zamknąć Whisk3D?
+Close all the minimized tabs?	Zamknąć wszystkie zminimalizowane karty?
+Close them	Zamknij
 Close without saving	Zamknij bez zapisu
 Closest	Najbliższy
 Codec	Kodek
@@ -644,6 +646,7 @@ Error: could not save the render	Błąd: nie udało się zapisać renderu
 Errors only	Tylko błędy
 Esc closes the game	Esc zamyka grę
 Esto modificara el vertex group y lo simplificara a 1 hueso por vertice (skinning mas rapido). Puede haber perdida de datos.	To zmieni grupę wierzchołków i uprości ją do 1 kości na wierzchołek (szybszy skinning). Możliwa utrata danych.
+Even	Równo
 Exclude X (plane)	Wyklucz X (płaszczyzna)
 Exclude Y (plane)	Wyklucz Y (płaszczyzna)
 Exclude Z (plane)	Wyklucz Z (płaszczyzna)
@@ -734,6 +737,7 @@ Flip Normals	Odwróć normalne
 Flipbook	Flipbook
 Flipbook frames	Klatki flipbooka
 Flipbooks	Flipbooki
+Flipped	Odwrócone
 Float	Dziesiętna
 Floor	Podłoga
 Focus distance	Odległość ostrości
@@ -1199,6 +1203,7 @@ New paint texture	Nowa tekstura do malowania
 New project	Nowy projekt
 New shader	Nowy shader
 New sound object here	Nowy obiekt dźwięku tutaj
+New tab	Nowa karta
 Next	Dalej
 Next Frame	Następna klatka
 Next Keyframe	Następna klatka kluczowa
@@ -1728,14 +1733,20 @@ Shininess	Połysk
 Shortest Path (Fill Region)	Najkrótsza ścieżka (wypełnij obszar)
 Shortest path selected	Zaznaczono najkrótszą ścieżkę
 Shortest path: region filled	Najkrótsza ścieżka: wypełniono obszar
+Show 2D Cursor	Pokaż kursor 2D
+Show Armatures 2D	Pokaż szkielety 2D
 Show Chrome UV	Pokaż Chrome UV
 Show Emitter	Pokaż emiter
+Show Gizmo	Pokaż gizmo
 Show Handles	Pokaż uchwyty
+Show Mesh UV	Pokaż siatkę (UV)
 Show Overlays	Pokaż nakładki
 Show Panel	Pokaż panel
 Show active	Pokaż aktywny
 Show in Edit Mode	Pokaż w Trybie edycji
+Show only the selected faces	Pokaż tylko zaznaczone ściany
 Show selection	Pokaż zaznaczenie
+Show the geometry hidden in Edit Mode	Pokaż ukryte w trybie edycji
 Show/Hide	Pokaż/Ukryj
 Shrink/Fatten	Zmniejsz/Pogrub
 Shrink/Fatten / Clear Scale	Zmniejsz/Pogrub / Wyczyść skalę
@@ -1849,6 +1860,7 @@ Switch to 0-255	Przełącz na 0-255
 Symbian .sisx: this target is not wired to this button yet.	Symbian .sisx: ten cel nie jest jeszcze podpięty pod ten przycisk.
 Symbian project ready: %s (build it on Windows with build_symbian.bat)	Projekt Symbian gotowy: %s (zbuduj go w systemie Windows za pomocą build_symbian.bat)
 Sync Selection	Synchronizuj zaznaczenie
+Tab Mode	Tryb kart
 Tag	Znacznik
 Target	Cel
 Test	Test
@@ -1861,6 +1873,7 @@ Text Color	Kolor tekstu
 Texture	Tekstura
 Texture %d	Tekstura %d
 Texture B	Druga tekstura
+Texture Edit	Edycja tekstury
 Texture Layers	Warstwy tekstur
 Texture Paint	Malowanie tekstury
 Texture Paint: the active part has no texture	Malowanie tekstury: aktywna część nie ma tekstury

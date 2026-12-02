@@ -5939,9 +5939,32 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
         }
         // 'candado [si|no]': un click en el CANDADO de la vista de camara; con si/no, ERROR si no quedo asi
         if (sub == "lock") {
-            std::string esp; ss >> esp;
-            int rx, ry, side; vp->LockCameraRect(rx, ry, side);
-            if (!vp->LockCameraClick(vp->x + rx + side / 2, vp->y + ry + side / 2)) { err = "vpstate candado: no se ve"; return false; }
+            std::string esp, placement; ss >> esp >> placement;
+            if (!vp->LockCameraVisible()) { err = "vpstate candado: no se ve"; return false; }
+            int rx, ry, side;
+            const bool outside = vp->LockCameraRect(rx, ry, side);
+            if ((!outside && placement == "outside") || (outside && placement == "toolbar")) {
+                err = "vpstate candado: ubicación distinta de la esperada";
+                return false;
+            }
+            int mx, my;
+            if (outside) {
+                mx = vp->x + rx + side / 2; my = vp->y + ry + side / 2;
+                const float cx = (0.5f + vp->camViewPanX * 0.5f) * vp->width;
+                const float cy = (0.5f - vp->camViewPanY * 0.5f) * vp->height;
+                const float hw = vp->camFrameNX * vp->camViewZoom * vp->width * 0.5f;
+                const float hh = vp->camFrameNY * vp->camViewZoom * vp->height * 0.5f;
+                if (rx < cx + hw && rx + side > cx - hw && ry < cy + hh && ry + side > cy - hh) {
+                    err = "vpstate candado: el botón invade el encuadre";
+                    return false;
+                }
+            } else {
+                vp->ToolbarUpdate();
+                Button* lock = BarRoleBtn(vp->ToolButtons, TBR_CameraLock);
+                if (!lock || !lock->visible || !vp->ToolbarVisible()) { err = "vpstate candado: no se ve en la barra"; return false; }
+                mx = lock->sx + lock->width / 2; my = lock->sy + lock->height / 2;
+            }
+            if (!LayoutClickUI(mx, my)) { err = "vpstate candado: no recibió el clic"; return false; }
             printf("      [vpestado] candado %s\n", vp->CameraToView ? "closed" : "open");
             if ((esp == "si" && !vp->CameraToView) || (esp == "no" && vp->CameraToView)) { err = "vpstate candado: quedo al reves"; return false; }
             return true;
@@ -5954,6 +5977,22 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
             const Vector3 cp = CameraActive->pos; const Quaternion cr = CameraActive->Rot();
             printf("      [vpestado] camara pos=(%.3f, %.3f, %.3f) rot=(%.4f, %.4f, %.4f, %.4f)\n", cp.x, cp.y, cp.z, cr.w, cr.x, cr.y, cr.z);
             if (q == "save") { gp = cp; gr = cr; return true; }
+            if (q == "panned" || q == "turned") {
+                float threshold = 0.05f; ss >> threshold;
+                const float distance = (cp - gp).Length();
+                const Vector3 forward(0, 0, -1);
+                const float aim = (cr * forward - gr * forward).Length();
+                const float rotation = fabsf(cr.w - gr.w) + fabsf(cr.x - gr.x) + fabsf(cr.y - gr.y) + fabsf(cr.z - gr.z);
+                if (q == "panned" && (distance < threshold || rotation > 1e-4f)) {
+                    err = "vpstate camara: el paneo no desplazó la cámara sin girarla";
+                    return false;
+                }
+                if (q == "turned" && (aim < threshold || distance > 1e-4f)) {
+                    err = "vpstate camara: la cámara no cambió su dirección desde su origen";
+                    return false;
+                }
+                return true;
+            }
             const float d = fabsf(cp.x - gp.x) + fabsf(cp.y - gp.y) + fabsf(cp.z - gp.z) +
                             fabsf(cr.w - gr.w) + fabsf(cr.x - gr.x) + fabsf(cr.y - gr.y) + fabsf(cr.z - gr.z);
             if (q == "equal" && d > 1e-4f) { err = "vpstate camara: se movio"; return false; }
@@ -6229,6 +6268,31 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
             printf("      [partinfo] '%s' vivas dentro de lo esperado OK\n", picked->name.c_str());
         }
         if (!picked) printf("      [partinfo] %d emisor(es)\n", np);
+        return true;
+    }
+    // ---- partpos <emisor> <índice> [x y z [tolerancia]] : posición de mundo de una partícula viva.
+    if (cmd == "partpos") {
+        std::string name;
+        int index = -1;
+        ss >> name >> index;
+        Object* object = SceneCollection ? FindObjectByName(SceneCollection, name) : NULL;
+        if (!object || object->getType() != ObjectType::particles) {
+            err = "partpos: no se encontró el emisor '" + name + "'";
+            return false;
+        }
+        const std::vector<w3dEngine::Particle>& parts = static_cast<Particles*>(object)->sys.parts;
+        if (index < 0 || (size_t)index >= parts.size()) { err = "partpos: falta la partícula"; return false; }
+        const w3dEngine::Particle& p = parts[index];
+        printf("      [partpos] '%s' %d = (%.6f, %.6f, %.6f)\n", name.c_str(), index, p.x, p.y, p.z);
+        Vector3 expected;
+        if (ss >> expected.x >> expected.y >> expected.z) {
+            float tolerance = 0.001f;
+            if (!(ss >> tolerance)) tolerance = 0.001f;
+            if ((Vector3(p.x, p.y, p.z) - expected).Length() > tolerance) {
+                err = "partpos: la posición de mundo es distinta de la esperada";
+                return false;
+            }
+        }
         return true;
     }
     // ---- vporbit <x> <y> <z> [dist] : apunta la ORBITA del viewport 3D a ese punto
@@ -8137,6 +8201,16 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
             char b[160];
             if (what == "selcount") { int n = 0; ss >> n; good = BZ::NSel() == n; snprintf(b, sizeof(b), "%d", BZ::NSel()); got = b; }
             else if (what == "splines") { int n = 0; ss >> n; good = (int)cv->splines.size() == n; snprintf(b, sizeof(b), "%d", (int)cv->splines.size()); got = b; }
+            else if (what == "geometry") {
+                int expectedSamples = 0, expectedTriangles = 0;
+                ss >> expectedSamples >> expectedTriangles;
+                const Mesh* geometry = cv->Geometry(false);
+                const int samples = cv->vertexSize;
+                const int triangles = geometry ? geometry->facesSize / 3 : 0;
+                good = samples == expectedSamples && triangles == expectedTriangles;
+                snprintf(b, sizeof(b), "%d muestras, %d triángulos", samples, triangles);
+                got = b;
+            }
             else if (what == "points" || what == "cyclic" || what == "type" || what == "aligned" || what == "pos") {
                 int s = 0; ss >> s;
                 if (s < 0 || s >= (int)cv->splines.size()) { err = "bezexpect: no hay spline " + what; return false; }
@@ -20170,6 +20244,30 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
         }
         // el constraint que la 2da tarjeta tiene bindeado en un PropBool (NULL = ninguno)
         static bool BoundA(PropBool* p, const bool* field) { return p && p->value == field; }
+        static int ListTop(Properties* pr) {
+            pr->propConstraints->open = true;
+            pr->Resize(pr->width, pr->height);
+            for (int y = pr->y + pr->BarTopOffset(); y < pr->y + pr->height; ++y) {
+                int top = 0, h = 0; GroupPropertie* group = NULL;
+                if (pr->ListIn(y, &top, &h, &group) == pr->propListConstraints) return top;
+            }
+            return -1;
+        }
+        static bool DeleteFromMenu() {
+            extern PopupMenu* OpenMenu;
+            PopupMenu* menu = OpenMenu;
+            if (!menu) return false;
+            for (size_t i = 0; i < menu->items.size(); ++i) {
+                MenuItem* item = menu->items[i];
+                if (item->text != T("Delete") || (item->gray && !*item->gray)) continue;
+                const int id = item->id;
+                menu->Close();
+                menu->action(id);
+                return true;
+            }
+            menu->Close();
+            return false;
+        }
     };
 
     // ============================================================================
@@ -20264,24 +20362,20 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
             const bool one = (cube->ConstraintsCount() == 1 && cube->activeConstraint == 0 &&
                               pr->propListConstraints->ListCount() == 1 &&
                               pr->propListConstraints->ListName(0) == "Copy Location");
-            // Remove aparece con 1; Move Up/Down todavia no (el orden solo importa con 2)
-            const bool rows1 = pr->propRowConstraint->buttons[1]->visible &&
-                                !pr->propRowConstraintMove->buttons[0]->visible &&
-                                !pr->propRowConstraintMove->buttons[1]->visible;
-            printf("      [constab] D add: %d entrada(s), '%s' | Remove visible %s, Move oculto %s\n",
-                   cube->ConstraintsCount(), pr->propListConstraints->ListName(0).c_str(),
-                   pr->propRowConstraint->buttons[1]->visible?"OK":"MAL", rows1?"OK":"MAL");
+            PropListMeshParts* list = pr->propListConstraints;
+            const bool rows1 = pr->propRowConstraint->buttons.size() == 1 && list->sideButtonsLeft &&
+                list->SideEnabled(2) && !list->SideEnabled(0) && !list->SideEnabled(1);
             if (!one || !rows1) ok = false;
 
             UndoConstraintAdd(cube, W3dConstraintType::Billboard);
             pr->UpdateTabs();
             const unsigned int beBB = cube->constraints[1]->serial.v;
-            const bool rows2 = pr->propRowConstraintMove->buttons[0]->visible && pr->propRowConstraintMove->buttons[1]->visible;
-            printf("      [constab] D con 2 entradas aparece Move Up/Down: %s\n", rows2?"OK":"MAL");
+            const bool rows2 = list->SideEnabled(0) && !list->SideEnabled(1);
             if (!rows2) ok = false;
 
-            // Move Up POR EL BOTON de la fila (accion real, no la funcion de abajo)
-            pr->propRowConstraintMove->actions[0]();
+            const int top = W3dConstraintPanel::ListTop(pr);
+            const int baseX = pr->x + pr->PosX + 2 * borderGS;
+            pr->ClickIn(baseX + RowHeightGS / 2, top + RowHeightGS / 2);
             const bool uploaded = (cube->constraints[0]->serial.v == beBB && cube->activeConstraint == 0);
             printf("      [constab] D Move Up: el billboard queda primero y SIGUE elegido %s\n", uploaded?"OK":"MAL");
             if (!uploaded) ok = false;
@@ -20295,16 +20389,37 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
                    returned?"OK":"MAL");
             if (!returned) ok = false;
 
-            // Remove POR EL BOTON + Ctrl+Z: el constraint quitado NO se libera (lo adopta el paso)
-            pr->propRowConstraint->actions[1]();
-            const bool removed = (cube->ConstraintsCount() == 1);
+            pr->UpdateTabs();
+            const int rowX = baseX + list->RowsXOffset() + IconSizeGS;
+            const int rowY = top + borderGS + RowHeightGS / 2;
+            const bool removed = pr->MenuContext(rowX, rowY) && W3dConstraintPanel::DeleteFromMenu() &&
+                cube->ConstraintsCount() == 1 && cube->constraints[0]->serial.v == beBB;
             UndoUndo();
             const bool gaveBack = (cube->ConstraintsCount() == 2 &&
                                    cube->constraints[1]->serial.v == beBB &&
-                                   cube->activeConstraint == 1);
+                                   cube->activeConstraint == 0);
             printf("      [constab] D Remove -> %d, Ctrl+Z -> %d con el MISMO serial y elegido %s\n",
                    removed?1:cube->ConstraintsCount(), cube->ConstraintsCount(), gaveBack?"OK":"MAL");
             if (!removed || !gaveBack) ok = false;
+            pr->UpdateTabs();
+            if (!pr->ListGrab(rowX, rowY)) ok = false;
+            else {
+                pr->ListGrabRelease(rowX, rowY, rowX, rowY);
+                if (!W3dConstraintPanel::DeleteFromMenu() || cube->ConstraintsCount() != 1) ok = false;
+                else UndoUndo();
+            }
+            pr->UpdateTabs();
+            pr->focusInTabs = false;
+            for (size_t i = 0; i < pr->GroupProperties.size(); ++i)
+                if (pr->GroupProperties[i] == pr->propConstraints) pr->selectIndex = (int)i;
+            pr->propConstraints->selectIndex = 0;
+            if (!pr->MenuContextKeyboard() || !W3dConstraintPanel::DeleteFromMenu() || cube->ConstraintsCount() != 1) ok = false;
+            else UndoUndo();
+            pr->UpdateTabs();
+            const int bh = list->sideBtn[2]->height;
+            pr->ClickIn(baseX + RowHeightGS / 2, top - GlobalScale + 2 * (bh + gapGS) + bh / 2);
+            if (!W3dConstraintPanel::DeleteFromMenu() || cube->ConstraintsCount() != 1) ok = false;
+            else UndoUndo();
         }
 
         // --- E: el bindeo NO puede colgar de RefreshTargetProperties ---
@@ -22159,20 +22274,53 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
           SetKeyCurve(tr.PropertyOf(AnimPosition, AnimZ), 1, 0.3f);  SetKeyCurve(tr.PropertyOf(AnimPosition, AnimZ), 10, 0.6f); }
         W3dConstraint* ik = W3dBCT::Add(a, shin, W3dConstraintType::IK);
         W3dBCT::Tgt(ik, a, "ik"); W3dBCT::Pole(ik, a, "pole"); ik->chainLength = 2;
+        const unsigned ikSerial = ik->serial.v;
+        W3dConstraint* scale = W3dBCT::Add(a, shin, W3dConstraintType::LimitScale);
+        scale->useMax[0] = true;
+        scale->vmax.x = 2.0f;
+        const unsigned scaleSerial = scale->serial.v;
+        W3dConstraint* limit = W3dBCT::Add(a, tgt, W3dConstraintType::LimitLocation);
+        limit->useMax[1] = true;
+        limit->vmax.y = 0.7f;
+        const unsigned limitSerial = limit->serial.v;
         extern int ActiveAnimKind; extern Armature* ActiveAnimArm;
         ActiveAnimKind = 1; ActiveAnimArm = a;
         const int fr[3] = { 1, 5, 10 };
         Vector3 tipC[3], kneeC[3];
         for (int k = 0; k < 3; k++) { CurrentFrame = fr[k]; W3dBCT::Eval(a); tipC[k] = a->bones[shin].poseTail; kneeC[k] = a->bones[shin].poseHead; }
-        const int n = W3dBakeBoneConstraints(a, 1, 10, true);
-        W3dBCT::Check(ok, n == 2 && a->bones[shin].constraints.empty(), "consbonebake", "hornea los 2 huesos de la cadena y quita el IK");
+        LayoutModePick(PoseMode);
+        Properties* pr = W3dConstraintPanel::Open();
+        W3dConstraintPanel::Stop(pr, a, 7);
+        a->activeBone = shin;
+        a->bones[shin].select = true;
+        a->SetActiveBoneConstraint(0);
+        pr->UpdateTabs();
+        PropButton* bake = NULL;
+        for (size_t i = 0; i < pr->GroupProperties.size(); ++i) {
+            GroupPropertie* g = pr->GroupProperties[i];
+            if (g->visible && g->name == T("Keyframes") && g->properties.size() == 1 &&
+                g->properties[0]->GetType() == PropertyType::Button) bake = (PropButton*)g->properties[0];
+        }
+        if (bake) bake->action();
+        W3dBCT::Check(ok, bake && a->bones[shin].constraints.size() == 1 &&
+            a->bones[shin].constraints.list[0]->serial.v == scaleSerial &&
+            a->bones[tgt].constraints.list[0]->serial.v == limitSerial,
+            "consbonebake", "Keyframes hornea solo el IK y conserva los otros constraints");
+        UndoUndo();
+        W3dBCT::Check(ok, a->bones[shin].constraints.size() == 2 &&
+            a->bones[shin].constraints.list[0]->serial.v == ikSerial && clip->tracks.size() == 1,
+            "consbonebake", "Undo restaura el IK y sus curvas en un paso");
+        UndoRedo();
+        W3dBCT::Check(ok, a->bones[shin].constraints.size() == 1 && clip->tracks.size() > 1,
+            "consbonebake", "Redo vuelve a quitar el IK y restaura las curvas nuevas");
+        W3dConstraintPanel::Close(pr);
         float worst = 0.0f;
         for (int k = 0; k < 3; k++) {
             CurrentFrame = fr[k]; W3dBCT::Eval(a);
             const float d = W3dBCT::D(a->bones[shin].poseTail, tipC[k]) + W3dBCT::D(a->bones[shin].poseHead, kneeC[k]);
             if (d > worst) worst = d;
         }
-        char m[120]; snprintf(m, sizeof m, "sin constraints, las curvas horneadas dan la MISMA pose (peor %.6f)", worst);
+        char m[120]; snprintf(m, sizeof m, "con las otras restricciones activas, preserva la pose (peor %.6f)", worst);
         W3dBCT::Check(ok, worst < 1e-3f, "consbonebake", m);
         // renombrar el hueso target: el subtarget del constraint lo sigue (el de otro hueso y el de un OBJETO)
         W3dConstraint* ct = W3dBCT::Add(a, hip, W3dConstraintType::CopyLocation); W3dBCT::Tgt(ct, a, "pole");
@@ -22180,6 +22328,30 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
         W3dConstraint* co = new W3dConstraint(W3dConstraintType::ChildOf); e->constraints.push_back(co); W3dBCT::Tgt(co, a, "pole");
         BoneRename(a, pole, "rodilla");
         W3dBCT::Check(ok, ct->bone == "rodilla" && co->bone == "rodilla", "consbonebake", "renombrar el hueso arrastra el subtarget de los constraints");
+
+        Armature* stacked = W3dBCT::Arm("Stacked");
+        const int root = W3dBCT::Bone(stacked, "root", -1, Vector3(0, 0, 0), Vector3(0, 1, 0));
+        PrepareAuthoredSkin(stacked);
+        CreateAnimation(stacked);
+        W3dConstraint* first = W3dBCT::Add(stacked, root, W3dConstraintType::CopyLocation);
+        W3dConstraint* last = W3dBCT::Add(stacked, root, W3dConstraintType::CopyLocation);
+        W3dBCT::Tgt(first, W3dBCT::Emp("FirstTarget", Vector3(1, 0, 0)), NULL);
+        W3dBCT::Tgt(last, W3dBCT::Emp("LastTarget", Vector3(2, 0, 0)), NULL);
+        last->influence = 50.0f;
+        ActiveAnimArm = stacked;
+        CurrentFrame = 1;
+        const int rejected = W3dBakeBoneConstraint(stacked, root, 1);
+        W3dBCT::Check(ok, rejected == -2 && stacked->bones[root].constraints.size() == 2 &&
+            stacked->animations[0]->tracks.empty(), "consbonebake", "un override incompatible conserva restricciones y curvas");
+        first->influence = 50.0f;
+        W3dBCT::Eval(stacked);
+        const Vector3 expected = stacked->bones[root].poseHead;
+        const int baked = W3dBakeBoneConstraint(stacked, root, 1);
+        W3dBCT::Eval(stacked);
+        W3dBCT::Check(ok, baked == 1 && stacked->bones[root].constraints.size() == 1 &&
+            stacked->bones[root].constraints.list[0] == first &&
+            W3dBCT::D(expected, stacked->bones[root].poseHead) < 1e-3f,
+            "consbonebake", "dos influencias en el mismo eje permiten hornear la segunda y mantener la primera");
         UndoClear();
         RestartScene();
         if (!ok) { err = "consbonebake: el horneado o el rename no cumplen"; return false; }
@@ -24274,10 +24446,27 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
                 AnimProperty& ap = a->animations[0]->TrackOf(i).PropertyOf(AnimPosition, AnimX);
                 SetKeyCurve(ap, 1, 10.0f + (float)i);          // hueso i -> valor 10+i
             }
-            ActiveAnimKind = 1; ActiveAnimArm = a; a->activeAnim = 0;
-            InteractionMode = PoseMode;                        // el dope solo lista huesos posando
+            a->animations[0]->endFrame = 60;
+            InitSceneAnimations();
+            SceneAnimation::SkeletonTrack strip;
+            strip.armature = a->name;
+            strip.clip = a->animations[0]->name;
+            strip.frame = 10;
+            strip.scale = 2.0f;
+            SceneAnimations[ActiveSceneAnim]->skeletons.push_back(strip);
+            CurrentFrame = 12;
+            DeselectAll(); a->Select(); ActiveObj = a;
+            a->bones[2].select = false;
+            LayoutModePick(PoseMode);
+            if (ActiveAnimKind != 1 || ActiveAnimArm != a || CurrentFrame != 2){
+                err = "dopebone: Modo Pose no abrio el clip de la tira en su cuadro local"; return false;
+            }
             Timeline* tl = new Timeline(); tl->Resize(900, 300);
             tl->BuildDopeRows();
+            int channels = 0;
+            for (size_t i = 0; i < tl->dopeRows.size(); ++i)
+                if (tl->dopeRows[i].propId == AnimPosition && tl->dopeRows[i].compId == AnimX) ++channels;
+            if (channels != 2){ delete tl; err = "dopebone: no aparecen los canales de los dos huesos seleccionados"; return false; }
 
             // el usuario clickea el keyframe del hueso 1 (la tarjeta Keyframe queda apuntando ahi)
             // la clave lleva el CLIP adentro desde la ronda 7 ("arm:<rig>/k<CLIP>/b<IDX>")
@@ -27025,9 +27214,11 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
         Button* bAnim = BarRoleBtn(uv->BarButtons, BRUV_Animation);
         Button* bMode = BarRoleBtn(uv->BarButtons, BRUV_Mode);
         if (!bAnim || !bMode){ err="uvbar: faltan los botones Animation/Modo en la barra"; delete uv; return false; }
-        printf("      [uvbar] barra UV por rol: Animation(rol=%d) Modo(rol=%d) | en Object Mode visibles=%d/%d (esperado 0/0)\n",
+        // (el MODO si se ve con una malla elegida, aunque no este en Edit Mode: pedido del duenio, 2026-11-29 -desaparecia
+        //  y no habia como volver-)
+        printf("      [uvbar] barra UV por rol: Animation(rol=%d) Modo(rol=%d) | en Object Mode visibles=%d/%d (esperado 0/1)\n",
                bAnim->role, bMode->role, bAnim->visible?1:0, bMode->visible?1:0);
-        if (bAnim->visible || bMode->visible) ok = false;
+        if (bAnim->visible || !bMode->visible) ok = false;
 
         // 2) en Edit Mode aparecen; el click REAL en el boton Animation abre SU menu (3 items)
         InteractionMode = EditMode; UpdateActiveEditMesh();
@@ -27133,11 +27324,12 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
         int visHue = 0; for (size_t i=0;i<uv->ToolButtons.size();i++) if (uv->ToolButtons[i]->visible) visHue++;
         bool rolesBone = BarRoleBtn(uv->ToolButtons, TBR_BoneExtrude) && BarRoleBtn(uv->ToolButtons, TBR_BoneDup) &&
                           BarRoleBtn(uv->ToolButtons, TBR_BoneDel) && BarRoleBtn(uv->ToolButtons, TBR_BoneDesc);
-        printf("      [uvbar] toolbar UV: edicion=%d botones (%s) | pintura=%d (%s) | huesos=%d (esperado 5 / 7 / 9) undo/redo=%s pincel=%s hueso=%s\n",
+        printf("      [uvbar] toolbar UV: edicion=%d botones (%s) | pintura=%d (%s) | huesos=%d (esperado 6 / 8 / 10) undo/redo=%s pincel=%s hueso=%s\n",
                visEd, labels.c_str(), visPin, labelsPin.c_str(), visHue,
                rolesUndo?"OK":"FALTAN", rolesBrush?"OK":"FALTAN", rolesBone?"OK":"FALTAN");
-        // edicion = undo+redo+3 hist; pintura = undo+redo+4 pincel+SoloSel; huesos = undo+redo+3 hist+4 acciones
-        if (visEd != 5 || visPin != 7 || visHue != 9 || !rolesBrush || !rolesUndo || !rolesBone) ok = false;
+        // edicion = undo+redo+3 hist; pintura = undo+redo+4 pincel+SoloSel; huesos = undo+redo+3 hist+4 acciones; y en
+        // los tres el MAPA UV (abajo, con una malla elegida)
+        if (visEd != 6 || visPin != 8 || visHue != 10 || !rolesBrush || !rolesUndo || !rolesBone) ok = false;
 
         // 4) el transform G/R/S IGNORA el input en modo pintura (y si arranca en edicion)
         uv->syncSelection = false;                       // la seleccion propia del UV manda
@@ -27243,16 +27435,18 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
         // El 3D es: Mode, SelMode, Pivot, Snap, View, Select, Add, <contexto>...
         // (ViewPort3D.cpp). Se compara la SECUENCIA de roles del UV, salteando el boton [0]
         // (el icono de getType/split, que es del framework de viewports, no de la barra).
-        const int expectedOrder[7] = { BRUV_Mode, BRUV_SelMode, BRUV_Pivot, BRUV_Snap,
-                                       BRUV_View, BRUV_Select, BRUV_Add };
-        bool orderOk = (uv->BarButtons.size() >= 8);
+        // (vertice / arista / cara: tres botones de un click como el 3D; el menu "UV" -Mover/Rotar/Escalar/Iman, antes
+        //  el boton "Cursor"- va despues de Select, como en Blender. Pedido del duenio, 2026-11-29)
+        const int expectedOrder[9] = { BRUV_Mode, BRUV_SelMode, BRUV_SelEdge, BRUV_SelFace, BRUV_Pivot,
+                                       BRUV_View, BRUV_Select, BRUV_Snap, BRUV_Add };
+        bool orderOk = (uv->BarButtons.size() >= 10);
         std::string orderReal;
-        for (int i = 0; i < 7 && orderOk; i++) {
+        for (int i = 0; i < 9 && orderOk; i++) {
             Button* bo = uv->BarButtons[i + 1];
             char tmp[16]; sprintf(tmp, "%d ", bo ? bo->role : -1); orderReal += tmp;
             if (!bo || bo->role != expectedOrder[i]) orderOk = false;
         }
-        printf("      [uvcons] orden de la barra por rol: [%s] (esperado Modo/SelMode/Pivot/Cursor/View/Select/Add) %s\n",
+        printf("      [uvcons] orden de la barra por rol: [%s] (esperado Modo/Vertice/Arista/Cara/Pivot/View/Select/UV/Add) %s\n",
                orderReal.c_str(), orderOk ? "OK" : "MAL");
         if (!orderOk) ok = false;
 
@@ -27323,7 +27517,10 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
         // transform en curso) y el pivote "3D Cursor" era decorativo. Aca se verifica el mapeo:
         // moverse dx px a la derecha corre el cursor exactamente dx/s en U (la malla no tiene
         // textura -> aspecto 1:1) y no toca V.
+        // (desde 2026-11-29 es SHIFT + derecho, como Blender: el derecho solo abre el menu de lo que se puede hacer)
         float pcx, pcy, ps; uv->ParamsUV(pcx, pcy, ps);
+        const bool shiftPrev = LShiftPressed;
+        LShiftPressed = true;
         uv->lastMx = uv->x + 300; uv->lastMy = uv->y + 300;
         uv->button_right();
         float u1 = uv->uvCursorU, v1 = uv->uvCursorV;
@@ -27333,9 +27530,10 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
         float u2 = uv->uvCursorU, v2 = uv->uvCursorV;
         float duEsp = (float)dxPx / ps, duReal = u2 - u1;
         bool cursorOk = (fabsf(duReal - duEsp) < 0.001f) && (fabsf(v2 - v1) < 0.0001f);
-        printf("      [uvcons] click derecho -> cursor 2D: u %.4f -> %.4f (delta %.4f, esperado %.4f) v estable=%s %s\n",
+        printf("      [uvcons] Shift + derecho -> cursor 2D: u %.4f -> %.4f (delta %.4f, esperado %.4f) v estable=%s %s\n",
                u1, u2, duReal, duEsp, (fabsf(v2-v1) < 0.0001f)?"si":"no", cursorOk?"OK":"MAL");
         if (!cursorOk) ok = false;
+        LShiftPressed = shiftPrev;
         // con un TRANSFORM en curso el derecho sigue CANCELANDO (paridad con el 3D): no mueve el cursor
         m->uvSelVert.assign(m->vertexSize, 1);
         uv->StartXform(m, 1);
@@ -31363,6 +31561,23 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
           extern bool leftMouseDown;
           const bool clean = TouchGetFingers() == 0 && W3dActiveFingers() == 0 && !leftMouseDown && !W3dEventTouch();
           printf("      [tactiltest] perder el foco con 2 dedos: todo levantado y sin boton trabado=%s -> %s\n", clean ? "si" : "no", clean ? "OK" : "MAL"); if (!clean) ok = false; }
+        // Un pinch puede empezar cuando el primer dedo ya está arrastrando la vista de cámara.
+        if (!W3dRunCommand("vpcamera on", e2) || !W3dRunCommand("vpstate camera save", e2)) { err = "touchtest: " + e2; return false; }
+        D::SendFinger(0, FingerDown, fx, fy, ww, hh);
+        SDL_Delay(220);
+        D::SendFinger(0, FingerMoved, fx + 60, fy, ww, hh);
+        D::SendFinger(0, FingerMoved, fx + 66, fy, ww, hh);
+        const float panAfterDrag = vp->camViewPanX;
+        const bool singlePan = vp->ViewFromCameraActive && panAfterDrag > 1e-3f && vp->camViewZoom == 1.0f;
+        D::SendFinger(1, FingerDown, fx + 106, fy, ww, hh);
+        for (int i = 1; i <= 6; i++) D::SendFinger(1, FingerMoved, fx + 106 + i * 8, fy, ww, hh);
+        D::SendFinger(1, FingerUp, fx + 154, fy, ww, hh);
+        D::SendFinger(0, FingerUp, fx + 66, fy, ww, hh);
+        const bool twoFingerPanZoom = vp->ViewFromCameraActive && vp->camViewZoom > 1.0f && vp->camViewPanX > panAfterDrag + 1e-3f;
+        if (!singlePan || !twoFingerPanZoom || ActiveObj != cube || !W3dRunCommand("vpstate camera equal", e2)) {
+            err = "touchtest: el arrastre y el pinch deben panear y acercar en la vista de cámara: " + e2;
+            return false;
+        }
         if (!ok) { err = "touchtest: ver los MAL de arriba"; return false; }
         return true;
     }
@@ -33192,11 +33407,11 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
 
         // ---- [3] flechas arriba/abajo = tecla al VIEWPORT ACTIVO (en el timeline: saltar de keyframe) ----
         CurrentFrame = 1;
-        bool okJump1 = LayoutKeyViewport(W3dK_UP, false);
+        bool okJump1 = LayoutKeyViewport(W3dK_DOWN, false);
         int fr1 = CurrentFrame;
-        LayoutKeyViewport(W3dK_UP, false);
-        int fr2 = CurrentFrame;
         LayoutKeyViewport(W3dK_DOWN, false);
+        int fr2 = CurrentFrame;
+        LayoutKeyViewport(W3dK_UP, false);
         int fr3 = CurrentFrame;
         printf("      [symbkeys] tecla arriba/abajo al viewport activo: frame 1 -> %d -> %d -> %d (keys en 5/15/25)\n",
                fr1, fr2, fr3);

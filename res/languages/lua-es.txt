@@ -169,6 +169,8 @@ soundObject	soundObject(obj) -> t	Leer / cambiar un objeto Sonido: file (la fuen
 start	start()	Una vez, al darle Play (o apenas se crea el objeto con instantiate). Sirve para buscar objetos y preparar variables.
 step	step(name, ...)	Ejecuta un paso de dibujo; solo vale dentro de una función llamada por el paso "Llamar Lua" de una rutina.
 stick	stick(["left"|"right"] [, gamepad]) -> x, y	Palanca del mando, de -1 a 1 (arriba es -1).
+stickX	stickX(["left"|"right"] [, gamepad]) -> x	Eje horizontal de la palanca, de -1 (izquierda) a 1 (derecha). Usa la palanca izquierda por defecto y permite elegir un mando del 1 al 4.
+stickY	stickY(["left"|"right"] [, gamepad]) -> y	Eje vertical de la palanca, de -1 (arriba) a 1 (abajo). Usa la palanca izquierda por defecto y permite elegir un mando del 1 al 4.
 stopScene	stopScene()	Animaciones de toda la escena.
 stopScene3D	stopScene3D()	Corta la cinemática / dice cuál se está viendo.
 stopSound	stopSound(h [, fundido])	Cortar o ajustar sonidos.

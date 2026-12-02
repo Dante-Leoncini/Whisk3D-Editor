@@ -382,6 +382,8 @@ Clone: copying from here	Clona: si copia da qui
 Close	Chiudi
 Close Viewport	Chiudi vista
 Close Whisk3D?	Chiudere Whisk3D?
+Close all the minimized tabs?	Chiudere tutte le schede ridotte?
+Close them	Chiuderle
 Close without saving	Chiudi senza salvare
 Closest	Più vicino
 Codec	Codec
@@ -644,6 +646,7 @@ Error: could not save the render	Errore: impossibile salvare il render
 Errors only	Solo errori
 Esc closes the game	Esc chiude il gioco
 Esto modificara el vertex group y lo simplificara a 1 hueso por vertice (skinning mas rapido). Puede haber perdida de datos.	Questo modificherà il gruppo di vertici e lo semplificherà a 1 osso per vertice (skinning più veloce). Potrebbe esserci perdita di dati.
+Even	Uniforme
 Exclude X (plane)	Escludi X (piano)
 Exclude Y (plane)	Escludi Y (piano)
 Exclude Z (plane)	Escludi Z (piano)
@@ -734,6 +737,7 @@ Flip Normals	Inverti normali
 Flipbook	Flipbook
 Flipbook frames	Frame del flipbook
 Flipbooks	Flipbook
+Flipped	Invertito
 Float	Decimale
 Floor	Pavimento
 Focus distance	Distanza di fuoco
@@ -1199,6 +1203,7 @@ New paint texture	Nuova texture da dipingere
 New project	Nuovo progetto
 New shader	Nuovo shader
 New sound object here	Nuovo oggetto suono qui
+New tab	Nuova scheda
 Next	Successivo
 Next Frame	Frame successivo
 Next Keyframe	Key successivo
@@ -1728,14 +1733,20 @@ Shininess	Lucentezza
 Shortest Path (Fill Region)	Percorso più breve (riempi regione)
 Shortest path selected	Percorso più breve selezionato
 Shortest path: region filled	Percorso più breve: regione riempita
+Show 2D Cursor	Mostra il cursore 2D
+Show Armatures 2D	Mostra gli scheletri 2D
 Show Chrome UV	Mostra Chrome UV
 Show Emitter	Mostra emettitore
+Show Gizmo	Mostra il gizmo
 Show Handles	Mostra maniglie
+Show Mesh UV	Mostra la mesh (UV)
 Show Overlays	Mostra sovrapposizioni
 Show Panel	Mostra pannello
 Show active	Mostra l'attivo
 Show in Edit Mode	Mostra in Modalità Modifica
+Show only the selected faces	Mostra solo le facce selezionate
 Show selection	Mostra selezione
+Show the geometry hidden in Edit Mode	Mostra ciò che è nascosto in Modalità Modifica
 Show/Hide	Mostra/Nascondi
 Shrink/Fatten	Restringi/Ingrassa
 Shrink/Fatten / Clear Scale	Ingrassa / Azzera scala
@@ -1849,6 +1860,7 @@ Switch to 0-255	Passa a 0-255
 Symbian .sisx: this target is not wired to this button yet.	Symbian .sisx: questa destinazione non è ancora collegata a questo pulsante.
 Symbian project ready: %s (build it on Windows with build_symbian.bat)	Progetto Symbian pronto: %s (si compila su Windows con build_symbian.bat)
 Sync Selection	Sincronizza selezione
+Tab Mode	Modalità schede
 Tag	Etichetta
 Target	Obiettivo
 Test	Test
@@ -1861,6 +1873,7 @@ Text Color	Colore testo
 Texture	Texture
 Texture %d	Texture %d
 Texture B	Seconda texture
+Texture Edit	Modifica texture
 Texture Layers	Livelli texture
 Texture Paint	Pittura texture
 Texture Paint: the active part has no texture	Pittura texture: la parte attiva non ha texture

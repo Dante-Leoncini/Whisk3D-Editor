@@ -1,4 +1,5 @@
 #include "w3dGraphics.h" // abstraccion de graficos (independencia de OpenGL)
+#include "ViewPorts/ViewportTabs.h"   // W3dViewCacheRender3D: la pestania activa pegada al contenido
 #include "render/RenderOptions.h"   // RenderType / g_redraw: son del editor
 #include "ViewPorts/ViewPorts.h"
 #include "ViewPorts/LayoutTree.h" // aviso de destruccion + borrar un arbol entero
@@ -279,6 +280,7 @@ bool ViewportColumn::isLeaf() const {
 // ------------------ Resize children vertical ------------------
 void ViewportColumn::SetSizeChildrens(int move) {
     if (!childA || !childB) return;  // validar antes
+    if (IsTabs()) return;            // (la tira de pestanias tiene su alto: no se arrastra)
 
     // arriba-izquierda: move > 0 = el divisor BAJA = crece childA (arriba)
     // CLAMP en vez de RECHAZAR (mismo fix que ViewportRow): con un lado por debajo
@@ -475,7 +477,7 @@ ViewportBase* FindViewportUnderMouse(ViewportBase* vp, int mx, int my) {
     // -----------------------------
     else if (vp->ContainerKind() == 2) {
         ViewportColumn* col = (ViewportColumn*)vp;
-        if (VpGrabsDivision(col->childA, col->childB, false, vp, mx, my, GRAB, GRAB_BASE))
+        if (!col->IsTabs() && VpGrabsDivision(col->childA, col->childB, false, vp, mx, my, GRAB, GRAB_BASE))
             return vp;
 
         if (VpIsInside(col->childA, mx, my))
@@ -942,7 +944,11 @@ void W3dViewCacheRender3D(ViewportBase* node) {
     if (!node->isLeaf()) {
         const int k = node->ContainerKind();
         if (k == 1) { W3dViewCacheRender3D(((ViewportRow*)node)->childA); W3dViewCacheRender3D(((ViewportRow*)node)->childB); }
-        else if (k == 2) { W3dViewCacheRender3D(((ViewportColumn*)node)->childA); W3dViewCacheRender3D(((ViewportColumn*)node)->childB); }
+        else if (k == 2) {
+            ViewportColumn* c = (ViewportColumn*)node;
+            W3dViewCacheRender3D(c->childA); W3dViewCacheRender3D(c->childB);
+            if (c->IsTabs()) ((ViewportTabs*)c)->RenderJoin();   // (la vista 3D de una pestania redibujo su borde)
+        }
         return;
     }
     if (node->ViewportKind() == 1) node->Render();   // (las vistas 3D)

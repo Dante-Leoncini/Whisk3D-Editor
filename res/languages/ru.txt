@@ -382,6 +382,8 @@ Clone: copying from here	Клонирование: копируется отсю
 Close	Закрыть
 Close Viewport	Закрыть вьюпорт
 Close Whisk3D?	Закрыть Whisk3D?
+Close all the minimized tabs?	Закрыть все свёрнутые вкладки?
+Close them	Закрыть
 Close without saving	Закрыть без сохранения
 Closest	Ближайший
 Codec	Кодек
@@ -644,6 +646,7 @@ Error: could not save the render	Ошибка: не удалось сохран�
 Errors only	Только ошибки
 Esc closes the game	Esc закрывает игру
 Esto modificara el vertex group y lo simplificara a 1 hueso por vertice (skinning mas rapido). Puede haber perdida de datos.	Это изменит группу вершин и упростит её до 1 кости на вершину (скиннинг быстрее). Возможна потеря данных.
+Even	Равномерно
 Exclude X (plane)	Исключить X (плоскость)
 Exclude Y (plane)	Исключить Y (плоскость)
 Exclude Z (plane)	Исключить Z (плоскость)
@@ -734,6 +737,7 @@ Flip Normals	Перевернуть нормали
 Flipbook	Флипбук
 Flipbook frames	Кадры флипбука
 Flipbooks	Флипбуки
+Flipped	Перевёрнуто
 Float	Дробное
 Floor	Пол
 Focus distance	Дистанция фокуса
@@ -1199,6 +1203,7 @@ New paint texture	Новая текстура для рисования
 New project	Новый проект
 New shader	Новый шейдер
 New sound object here	Новый звуковой объект здесь
+New tab	Новая вкладка
 Next	Следующее
 Next Frame	Следующий кадр
 Next Keyframe	Следующий ключ
@@ -1728,14 +1733,20 @@ Shininess	Блеск
 Shortest Path (Fill Region)	Кратчайший путь (заливка области)
 Shortest path selected	Кратчайший путь выделен
 Shortest path: region filled	Кратчайший путь: область заполнена
+Show 2D Cursor	Показать 2D-курсор
+Show Armatures 2D	Показать 2D-скелеты
 Show Chrome UV	Показать Chrome UV
 Show Emitter	Показать излучатель
+Show Gizmo	Показать гизмо
 Show Handles	Показать рукоятки
+Show Mesh UV	Показать сетку (UV)
 Show Overlays	Показать наложения
 Show Panel	Показать панель
 Show active	Показать активный
 Show in Edit Mode	Показ в Режиме редактирования
+Show only the selected faces	Показывать только выделенные грани
 Show selection	Показать выделение
+Show the geometry hidden in Edit Mode	Показать скрытое в режиме правки
 Show/Hide	Показать/Скрыть
 Shrink/Fatten	Сжать/раздуть
 Shrink/Fatten / Clear Scale	Сжать/раздуть / Сбросить масштаб
@@ -1849,6 +1860,7 @@ Switch to 0-255	Переключить на 0-255
 Symbian .sisx: this target is not wired to this button yet.	Symbian .sisx: эта цель ещё не подключена к этой кнопке.
 Symbian project ready: %s (build it on Windows with build_symbian.bat)	Проект Symbian готов: %s (соберите его в Windows с помощью build_symbian.bat)
 Sync Selection	Синхронизировать выделение
+Tab Mode	Режим вкладок
 Tag	Тег
 Target	Цель
 Test	Тест
@@ -1861,6 +1873,7 @@ Text Color	Цвет текста
 Texture	Текстура
 Texture %d	Текстура %d
 Texture B	Текстура B
+Texture Edit	Редактирование текстуры
 Texture Layers	Слои текстур
 Texture Paint	Рисование текстуры
 Texture Paint: the active part has no texture	Рисование текстуры: у активной части нет текстуры

@@ -24,6 +24,8 @@ struct W3dField {
     int objType;                 // el ObjectType que lo tiene
     void* (*at)(Object* o);      // donde esta en un objeto de ese tipo
     bool (*valid)(Object* o);    // (o NULL) ademas del tipo: la raiz de la escena dice ser una coleccion y no lo es
+    int animTag;                 // id de la propiedad animada + 1; 0 si no tiene curvas
+    int animComponent;           // primer componente; vec3 usa los tres consecutivos
 };
 
 // el campo por nombre (NULL = no hay)

@@ -148,6 +148,13 @@ PropFloat* NewFloat(const std::string& label, const Words& ws) {
     Steps(f, Option(ws, 3, "steps"));
     return f;
 }
+// Los campos registrados usan los mismos rombos que las filas de Propiedades.
+void BindAnimationChannel(const PanelRow& row) {
+    if (!row.field->animTag) return;
+    row.prop->animProp = row.field->animTag - 1;
+    row.prop->animComp = row.field->animComponent + row.comp;
+}
+
 // una fila del texto -> su control (NULL si no corresponde al campo)
 PropertieBase* NewRow(const Words& ws, PanelRow& r, int line) {
     const std::string& k = ws.w[0];
@@ -243,6 +250,7 @@ W3dPanels* W3dPanelsBuild(std::vector<GroupPropertie*>& cards) {
             for (int a = 0; a < 3; a++) {
                 r.comp = a;
                 r.prop = NewFloat((a == 0 || full) ? std::string(T(ws.w[1].c_str())) + " " + kAxis[a] : std::string(kAxis[a]), ws);
+                BindAnimationChannel(r);
                 c.group->properties.push_back(r.prop);
                 c.rows.push_back(r);
             }
@@ -250,6 +258,7 @@ W3dPanels* W3dPanelsBuild(std::vector<GroupPropertie*>& cards) {
         }
         r.prop = NewRow(ws, r, line);
         if (!r.prop) continue;
+        BindAnimationChannel(r);
         c.group->properties.push_back(r.prop);
         c.rows.push_back(r);
     }

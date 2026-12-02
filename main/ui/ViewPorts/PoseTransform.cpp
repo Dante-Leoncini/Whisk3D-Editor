@@ -291,7 +291,10 @@ void PoseXformConfirm(){
                 PoseSnap& sn = g_poseSnap[k];
                 n += AutoKeyBone(a, sn.b, sn.T, sn.R, sn.S);
             }
-            if (n) AutoKeySkeletonEnd(a);
+            if (n) {
+                AutoKeySkeletonEnd(a);
+                AnimSelPoseClip(a, false);
+            }
         }
     }
     if (akGroup) UndoKeyframesConfirm();
@@ -361,7 +364,24 @@ float PoseHeaderValue(){
     return g_poseNum ? g_poseNumV : (g_poseAccX*0.5f); // rotate: grados (el header lo toma de gAngleTransform igual)
 }
 // 'canales' = mascara KfChannelLoc/Rot/Scl del menu desplegable de Insert Keyframe (0 = los tres)
-void PoseInsertKeyframe(int channels){ Armature* a = ActivePoseArm(); if (a){ InsertKeyframeSkeleton(a, channels); PoseInvalidate(a); } }
+void PoseSelectBone(Armature* arm, int bone, bool extend) {
+    if (!extend)
+        for (size_t i = 0; i < arm->bones.size(); ++i) arm->bones[i].select = false;
+    if (bone >= 0 && bone < (int)arm->bones.size()) {
+        const bool selected = !(extend && arm->bones[bone].select);
+        arm->bones[bone].select = selected;
+        arm->activeBone = selected ? bone : -1;
+        if (selected) AnimSelPoseClip(arm);
+    } else if (!extend) arm->activeBone = -1;
+    g_redraw = true;
+}
+
+void PoseInsertKeyframe(int channels){
+    Armature* a = ActivePoseArm(); if (!a) return;
+    InsertKeyframeSkeleton(a, channels);
+    AnimSelPoseClip(a, false);
+    PoseInvalidate(a);
+}
 // Delete / Clear Keyframe del Modo Pose: los keyframes de los huesos ELEGIDOS y del ACTIVO (los mismos que keyea
 // InsertKeyframeSkeleton) en el clip activo. 'onlyFrame' = solo los del frame actual; si no, todos.
 static void PoseRemoveKeyframes(bool onlyFrame){
@@ -450,7 +470,10 @@ void Pose2DConfirm(){
                 PoseSnap& sn = g_poseSnap[k];
                 n += AutoKeyBone(a, sn.b, sn.T, sn.R, sn.S);
             }
-            if (n) AutoKeySkeletonEnd(a);
+            if (n) {
+                AutoKeySkeletonEnd(a);
+                AnimSelPoseClip(a, false);
+            }
         }
     }
     if (akGroup) UndoKeyframesConfirm();

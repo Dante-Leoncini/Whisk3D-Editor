@@ -53,12 +53,17 @@ At the top are the **viewport types**: choosing one turns the viewport into that
 | Split in Columns | Splits it in two, side by side. |
 | Split in Rows | Splits it in two, one above the other. |
 | Maximize | Enlarges it to fill the whole window. While it's maximized, the menu only has **Minimize**, which puts it back in its place. |
+| Tab Mode | Puts **tabs** on top of the viewport: see [Tabs](#tabs). |
 
 ### Change the type
 
 The 3D Viewport turned into a UV Editor:
 
 ![The corner button of the 3D Viewport is tapped, UV Editor is chosen and the viewport becomes a UV Editor](../tutoriales/img/viewports-cambiar-tipo.webp)
+
+### Tabs
+
+With **Tab Mode** ticked, the viewport's place gets tabs on top (the color of the bar, joined to the content like the Properties tabs): each one with the icon of its type, its name if it fits and a cross to close it. The **+** opens another tab: you choose the viewport type. Dragging a tab moves it. The showing tab has the content's border (green when it's the active viewport) and is joined to it, like a folder. Switching tabs loses nothing: each one stays **as it was** (its view, what you were doing), so you go from Properties to the UV Editor or the Timeline quickly without setting everything up again. A tab can hold a whole layout inside (split it in rows or columns) and a viewport of that layout, its own tabs. Unticking the mode keeps the current tab; if there were others, it asks before closing them. On the phone, the bottom area starts with Timeline, Properties and Outliner, with Properties showing.
 
 ### Split in Columns and Split in Rows
 

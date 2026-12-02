@@ -163,8 +163,8 @@ xf.cancelar = Esc, Q
 | Frame Selected | <kbd>Num.</kbd> | <kbd>0</kbd> | `tl.focus` |
 | Previous frame | <kbd>Left</kbd> | — | `tl.prevFrame` |
 | Next frame | <kbd>Right</kbd> | — | `tl.nextFrame` |
-| Previous keyframe | <kbd>Down</kbd> | — | `tl.prevKey` |
-| Next keyframe | <kbd>Up</kbd> | — | `tl.nextKey` |
+| Previous keyframe | <kbd>Up</kbd> | — | `tl.prevKey` |
+| Next keyframe | <kbd>Down</kbd> | — | `tl.nextKey` |
 | Go to start | <kbd>Home</kbd> | — | `tl.start` |
 | Go to end | <kbd>End</kbd> | — | `tl.end` |
 

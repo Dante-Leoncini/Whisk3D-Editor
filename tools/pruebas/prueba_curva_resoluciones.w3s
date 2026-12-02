@@ -1,0 +1,58 @@
+# El mínimo usa los puntos de control. La resolución del render solo cambia la malla final.
+window 1500 1000
+scale 2
+layoutdefault
+bezadd bezier
+objname Cable
+bezshape 0.25 0 0 0
+propstab 2
+tick
+bezexpect geometry 13 96
+propclick Viewport Resolution
+text 0
+key Return
+tick
+propvalue 0 Viewport Resolution
+bezexpect geometry 2 8
+fail propvalue 12 Render Curve Resolution
+
+rtrender 32 24 1
+rttris 20
+fail rttris 21
+
+propclick Custom Render Resolution
+tick
+propvalue 12 Render Curve Resolution
+propclick Render Curve Resolution
+text 6
+key Return
+tick
+propvalue 6 Render Curve Resolution
+bezexpect geometry 2 8
+rtrender 32 24 1
+rttris 60
+fail rttris 61
+
+keyreal props Ctrl+Z
+propvalue 12 Render Curve Resolution
+keyreal props Ctrl+Y
+propvalue 6 Render Curve Resolution
+savew3d curva_resoluciones_test.w3d
+openw3d curva_resoluciones_test.w3d
+selobj Cable
+propstab 2
+tick
+propvalue 0 Viewport Resolution
+propvalue 1 Custom Render Resolution
+propvalue 6 Render Curve Resolution
+bezexpect geometry 2 8
+rtrender 32 24 1
+rttris 60
+fail rttris 61
+
+propclick Custom Render Resolution
+tick
+rtrender 32 24 1
+rttris 20
+fail rttris 21
+deletefile curva_resoluciones_test.w3d

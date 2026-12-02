@@ -424,18 +424,18 @@ void DrawIcon3D(Object* obj){
 }
 
 // el PARLANTE de los objetos Sonido: el mismo punto con icono que la lampara de las luces (speaker.png del skin)
-static void DrawIconSound3D(Object* obj){
+static void DrawIconOfType3D(Object* obj, ObjectType type){
     if (!obj->visible || OutsideViewLocal(obj)) return;
     w3dEngine::PushMatrix();
     Matrix4 local; obj->GetMatrix(local);
     w3dEngine::MultMatrix(local.m);
-    if (obj->getType() == ObjectType::sound){
+    if (obj->getType() == type){
         if (ActiveObj == obj && obj->select)  w3dEngine::Color4fv(ColorList[static_cast<int>(ColorID::accent)]);
         else if (obj->select)                 w3dEngine::Color4fv(ColorList[static_cast<int>(ColorID::accentDark)]);
         else                                  w3dEngine::Color4fv(ColorList[static_cast<int>(ColorID::grayUI)]);
         w3dEngine::DrawPoints(1);
     }
-    for (size_t c = 0; c < obj->Childrens.size(); c++) DrawIconSound3D(obj->Childrens[c]);
+    for (size_t c = 0; c < obj->Childrens.size(); c++) DrawIconOfType3D(obj->Childrens[c], type);
     w3dEngine::PopMatrix();
 }
 // la SONDA DE LUZ: su icono (probe.png del skin, una esfera con su brillo). Seleccionada dibuja ademas su caja y sus
@@ -473,6 +473,22 @@ static unsigned int TexSpeaker(){
     return id;
 }
 
+static unsigned int TexParticles() {
+    static bool tested = false;
+    static unsigned int id = 0;
+    if (!tested) {
+        tested = true;
+        extern std::string g_skinDir;
+        const std::string path = g_skinDir + "atlas/icons/" + IconName((int)IconType::particles) + ".png";
+        if (!w3dEngine::LoadTexture(path.c_str(), id)) {
+            unsigned char pixels[10 * 10 * 4];
+            ParticleIconPixels(pixels);
+            id = w3dEngine::UploadRGBA(pixels, 10, 10, false);
+        }
+    }
+    return id;
+}
+
 void RenderIcons3D(){
     w3dEngine::DepthMask(false);
     w3dEngine::Enable(w3dEngine::Texture2D);
@@ -505,7 +521,7 @@ void RenderIcons3D(){
           w3dEngine::TexFilter(false);
 #endif
           w3dEngine::PointSize((float)IconSizeGS * 16.0f / 10.0f);
-          for (size_t r = 0; r < roots.size(); r++) DrawIconSound3D(roots[r]);
+          for (size_t r = 0; r < roots.size(); r++) DrawIconOfType3D(roots[r], ObjectType::sound);
       } }
     // las SONDAS DE LUZ: su icono (la caja y las esferas, solo seleccionada: LightProbe::RenderObject)
     { const unsigned int ts = TexProbe();
@@ -517,6 +533,23 @@ void RenderIcons3D(){
           w3dEngine::PointSize((float)IconSizeGS * 16.0f / 10.0f);
           for (size_t r = 0; r < roots.size(); r++) DrawIconProbe3D(roots[r]);
       } }
+
+    extern bool g_showParticles;
+    if (g_showParticles) {
+        const unsigned int texture = TexParticles();
+        if (texture) {
+            w3dEngine::BindTexture(texture);
+#ifndef W3D_SYMBIAN
+            w3dEngine::TexFilter(false);
+#endif
+            // El emisor puede estar dentro de un objeto (por ejemplo, el interior de una taza).
+            const bool depth = w3dEngine::IsEnabled(w3dEngine::DepthTest);
+            w3dEngine::Disable(w3dEngine::DepthTest);
+            w3dEngine::PointSize(16 * GlobalScale);
+            for (size_t r = 0; r < roots.size(); ++r) DrawIconOfType3D(roots[r], ObjectType::particles);
+            if (depth) w3dEngine::Enable(w3dEngine::DepthTest);
+        }
+    }
 
     w3dEngine::PointSpriteCoordReplace(false);
     w3dEngine::Disable(w3dEngine::PointSprite);

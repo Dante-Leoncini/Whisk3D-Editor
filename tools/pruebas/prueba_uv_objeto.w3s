@@ -1,0 +1,69 @@
+# ===========================================================================
+#  EL MODO OBJETO DEL EDITOR UV SIN EDIT MODE, sus botones y sus menus (pedido del duenio, 2026-11-29)
+#   1) con la malla elegida en el Modo Objeto del 3D: el editor UV en Modo Objeto tiene el "+" y la Vista 3D sigue en
+#      Modo Objeto
+#   2) el "+" crea un esqueleto 2D y se editan sus huesos (la malla pasa a Edit Mode)
+#   3) volver al Modo Objeto del UV no saca de Edit Mode; con el 3D en Modo Objeto el click elige: sobre el hueso, el
+#      esqueleto; afuera, la geometria
+#   4) el Tab con la geometria elegida: Edit Mode y la edicion de los UV
+#   5) vertice / arista / cara: un click cada uno
+#   6) el click derecho: el menu con Mover, Rotar, Escalar y el Iman; el boton "UV" de la barra, lo mismo
+#   7) la W de Edit Mode de la Vista 3D tiene el Iman
+#  Correr DESDE ESTA CARPETA:
+#    ../../platform/linux/build/whisk3d --script prueba_uv_objeto.w3s
+# ===========================================================================
+selobj Cubo
+vpkind 5 3
+vpmenutype 4
+menupick Maximize
+mode object
+# --- 1)
+uvopt uvmodeis object
+uvopt modeis object
+uvui bar add 1
+uishot /tmp/w3d_prueba_uv_objeto_sin_edicion.png
+# --- 2)
+uvopt bar add
+menupick Armature 2D
+uvopt uvmodeis bones
+uvopt modeis edit
+# --- 3)
+uvopt mode object
+uvopt modeis edit
+uvopt uvmodeis object
+mode object
+uvui bar add 1
+uvopt click 0.5 0.5
+uvopt objarm 1
+uvopt click 0.02 0.98
+uvopt objarm 0
+# --- 4)
+uvopt tab
+uvopt modeis edit
+uvopt uvmodeis edit
+# --- 5)
+uvopt bar edge
+uvopt selis edge
+uvopt bar face
+uvopt selis face
+uvopt bar vert
+uvopt selis vert
+# --- 6)
+uvopt click 0.5 0.5 right
+menuitem Move
+menuitem Rotate
+menuitem Scale
+menuitem Snap
+uishot /tmp/w3d_prueba_uv_objeto_menu.png
+key Escape
+uvopt bar uv
+menuitem Move
+menuitem Snap
+key Escape
+# --- 7)
+vpmenutype 4
+menupick Minimize
+mouseview3d
+key w
+menuitem Snap
+key Escape

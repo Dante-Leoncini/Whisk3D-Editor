@@ -906,6 +906,37 @@ void InputUserSDL3(SDL_Event &e){
     if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN && e.button.which != SDL_TOUCH_MOUSEID && fingers.empty())
         g_lastFingerTicks = 0;
 
+    // Un transform del Timeline recibe el click antes que la barra o el viewport bajo el cursor.
+    static Uint32 timelineClickButtons = 0;
+    if ((e.type == SDL_EVENT_MOUSE_BUTTON_DOWN || e.type == SDL_EVENT_MOUSE_BUTTON_UP) &&
+        e.button.which != SDL_TOUCH_MOUSEID &&
+        (e.button.button == SDL_BUTTON_LEFT || e.button.button == SDL_BUTTON_RIGHT)) {
+        const Uint32 button = SDL_BUTTON(e.button.button);
+        if (e.type == SDL_EVENT_MOUSE_BUTTON_UP && (timelineClickButtons & button)) {
+            timelineClickButtons &= ~button;
+            SaveMousePos();
+            return;
+        }
+        if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
+            timelineClickButtons &= ~button;
+            extern bool TimelineStripActive();
+            if (DopeXformActive() || TimelineStripActive()) {
+                timelineClickButtons |= button;
+                if (leftMouseDown) timelineClickButtons |= SDL_BUTTON_LMASK;
+                if (e.button.button == SDL_BUTTON_LEFT) {
+                    DopeXformAccept();
+                } else {
+                    Gizmo2DAbort();
+                    DopeXformCancel();
+                }
+                leftMouseDown = false;
+                ViewPortClickDown = false;
+                SaveMousePos();
+                return;
+            }
+        }
+    }
+
     // POPUP en TACTIL: lo maneja el path de FINGER directo (abajo), porque la sintesis touch->mouse de SDL
     // se DESINCRONIZA con toques rapidos (deja de mandar mouse-down y el explorador quedaba "atrapado").
     // Aca se DESCARTAN los mouse SINTETIZADOS del touch mientras hay un popup: el dedo ya lo maneja, y asi
@@ -1324,6 +1355,12 @@ void InputUserSDL3(SDL_Event &e){
 
     // rueda del mouse (bloqueada con un desplegable abierto)
     if (e.type == SDL_EVENT_MOUSE_WHEEL) {
+        static PopupMenu* wheelMenu = NULL;
+        static float menuRemainder = 0.0f;
+        if (!LayoutMenuOpen() || OpenMenu != wheelMenu) {
+            wheelMenu = OpenMenu;
+            menuRemainder = 0.0f;
+        }
         if (LoopCutActive()) { LoopCutWheel(e.wheel.y > 0 ? 1 : -1); return; } // mas/menos cortes
         if (CircleSelectActive()) { CircleSelectWheel((float)e.wheel.y); return; }   // el pincel de seleccion: su tamanio
         if (BevelActive()) { BevelWheel(e.wheel.y > 0 ? 1 : -1); return; }      // mas/menos segmentos
@@ -1336,7 +1373,11 @@ void InputUserSDL3(SDL_Event &e){
         if (PopUpActive && !PopUpLeavesPass()) {
             PopUpActive->Wheel(e.wheel.y); // popup modal (file browser, etc)
         } else if (LayoutMenuOpen() && OpenMenu) {
-            OpenMenu->Wheel(e.wheel.y > 0 ? 1 : -1); g_redraw = true; // menu desplegable largo (ej: 129 clips) -> scroll
+            menuRemainder += (float)e.wheel.y * 1.5f;
+            const int rows = (int)menuRemainder;
+            menuRemainder -= rows;
+            if (rows) OpenMenu->Wheel(rows);
+            g_redraw = true;
         } else if (!LayoutMenuOpen()) {
             // la rueda va al viewport BAJO EL CURSOR, no al activo: si le di play (o toque el timeline) y muevo el
             // mouse a Properties, scrollear tiene que scrollear Properties, no zoomear el timeline. Fallback al
@@ -1656,8 +1697,6 @@ void InputUserSDL3(SDL_Event &e){
                     g_barTapView = leaf3d; g_tapStartX = (int)e.button.x; g_tapStartY = (int)e.button.y; g_tapStartTicks = SDL_GetTicks();
                     if (!paintAlt) { viewPortActive->button_left(); g_view3dTapPending = true; }
                 }
-                // el CANDADO de la vista de camara (abajo al centro): abre / cierra, mouse o dedo
-                else if (es3Dnav && ((Viewport3D*)leaf3d)->LockCameraClick((int)e.button.x, (int)e.button.y)) {}
                 else if (es3Dnav && !isTouch && GizmoDown(leaf3d, (int)e.button.x, (int)e.button.y)) {
                     ViewPortClickDown = true;
                 }
@@ -1699,8 +1738,7 @@ void InputUserSDL3(SDL_Event &e){
             if (CircleSelectActive()) { CircleSelectEnd(); SaveMousePos(); return; }   // el pincel de seleccion: termina
             { extern bool StencilKeyActive(); extern void StencilKeyCancel();   // el stencil moviendose (G / R / S): cancela
               if (StencilKeyActive()) { StencilKeyCancel(); SaveMousePos(); return; } }
-            // transform de KEYFRAMES (timeline): mismo trato que el del 3D -> derecho CANCELA. No usa 'estado'
-            // (ese es el del viewport 3D), asi que necesita su propio chequeo.
+            // El mouse fisico ya resolvio el transform del Timeline antes de rutear la UI.
             if (DopeXformActive()){ DopeXformCancel(); SaveMousePos(); return; }
             // GRAB de HUESOS (Edit de armature, Fase 3): derecho CANCELA (restaura head/tail)
             { extern bool BoneGrabActive(); extern void BoneGrabCancel();

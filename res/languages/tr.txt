@@ -382,6 +382,8 @@ Clone: copying from here	Klonla: buradan kopyalanıyor
 Close	Kapat
 Close Viewport	Görünümü kapat
 Close Whisk3D?	Whisk3D kapatılsın mı?
+Close all the minimized tabs?	Küçültülmüş tüm sekmeler kapatılsın mı?
+Close them	Kapat
 Close without saving	Kaydetmeden kapat
 Closest	En Yakın
 Codec	Codec
@@ -644,6 +646,7 @@ Error: could not save the render	Hata: render kaydedilemedi
 Errors only	Yalnızca hatalar
 Esc closes the game	Esc oyunu kapatır
 Esto modificara el vertex group y lo simplificara a 1 hueso por vertice (skinning mas rapido). Puede haber perdida de datos.	Bu, köşe grubunu değiştirip köşe başına 1 kemiğe sadeleştirecek (daha hızlı skinning). Veri kaybı olabilir.
+Even	Eşit
 Exclude X (plane)	X hariç (düzlem)
 Exclude Y (plane)	Y hariç (düzlem)
 Exclude Z (plane)	Z hariç (düzlem)
@@ -734,6 +737,7 @@ Flip Normals	Normalleri Çevir
 Flipbook	Flipbook
 Flipbook frames	Flipbook kareleri
 Flipbooks	Flipbook'lar
+Flipped	Ters
 Float	Ondalık
 Floor	Zemin
 Focus distance	Odak mesafesi
@@ -1199,6 +1203,7 @@ New paint texture	Yeni boyama dokusu
 New project	Yeni proje
 New shader	Yeni shader
 New sound object here	Buraya yeni ses nesnesi
+New tab	Yeni sekme
 Next	Sonraki
 Next Frame	Sonraki Kare
 Next Keyframe	Sonraki Anahtar
@@ -1728,14 +1733,20 @@ Shininess	Parlaklık
 Shortest Path (Fill Region)	En Kısa Yol (Bölgeyi Doldur)
 Shortest path selected	En kısa yol seçildi
 Shortest path: region filled	En kısa yol: bölge dolduruldu
+Show 2D Cursor	2B imleci göster
+Show Armatures 2D	2B iskeletleri göster
 Show Chrome UV	Krom UV'yi göster
 Show Emitter	Yayıcıyı göster
+Show Gizmo	Gizmoyu göster
 Show Handles	Tutamaçları göster
+Show Mesh UV	Ağı göster (UV)
 Show Overlays	Bindirmeleri Göster
 Show Panel	Paneli göster
 Show active	Etkini göster
 Show in Edit Mode	Düzenleme Modunda göster
+Show only the selected faces	Yalnızca seçili yüzleri göster
 Show selection	Seçimi göster
+Show the geometry hidden in Edit Mode	Düzenleme modunda gizleneni göster
 Show/Hide	Göster/Gizle
 Shrink/Fatten	Daralt/Şişir
 Shrink/Fatten / Clear Scale	Daralt/Şişir / Ölçeği Temizle
@@ -1849,6 +1860,7 @@ Switch to 0-255	0-255'e geç
 Symbian .sisx: this target is not wired to this button yet.	Symbian .sisx: bu hedef henüz bu düğmeye bağlı değil.
 Symbian project ready: %s (build it on Windows with build_symbian.bat)	Symbian projesi hazır: %s (Windows'ta build_symbian.bat ile derleyin)
 Sync Selection	Seçimi Eşitle
+Tab Mode	Sekme modu
 Tag	Etiket
 Target	Hedef
 Test	Test
@@ -1861,6 +1873,7 @@ Text Color	Metin rengi
 Texture	Doku
 Texture %d	Doku %d
 Texture B	İkinci doku
+Texture Edit	Doku düzenleme
 Texture Layers	Doku katmanları
 Texture Paint	Doku Boyama
 Texture Paint: the active part has no texture	Doku Boyama: etkin parçanın dokusu yok

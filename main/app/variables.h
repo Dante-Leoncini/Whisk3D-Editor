@@ -48,6 +48,7 @@ struct Config {
     // del timeline: eso es "donde estaba trabajando EN ESTE proyecto").
     bool autoKey;
     std::string SkinName;
+    std::string themeKey;     // paleta confirmada en Ajustes, independiente del tema en vista previa
     std::string graphicsAPI;
     // Raiz del repo Whisk3D (con libs/Whisk3DCore) que Compilar necesita para el runtime. Cuando el editor
     // corre desde el arbol de codigo se encuentra sola subiendo carpetas; cuando corre INSTALADO (junto al
@@ -69,7 +70,7 @@ struct Config {
           scale(3), newUser(true),
 #endif
           autoKey(false),
-          SkinName("Whisk3D"), graphicsAPI("opengl"), repoPath(""), logs(3), keyboardSystem(false) {}
+          SkinName("Whisk3D"), themeKey("original"), graphicsAPI("opengl"), repoPath(""), logs(3), keyboardSystem(false) {}
 };
 extern Config cfg;
 

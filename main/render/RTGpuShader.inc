@@ -401,7 +401,7 @@ vec3 LuzEn(vec3 p, vec3 n, vec3 haciaCam, vec3 alb, M m, out vec3 soloBrillo) {
     float rug = max(m.rug, 0.05);
     float rugA = rug * rug;   // (rugosidad PERCEPTUAL, la de Blender/glTF: alfa = r^2; ver LightIn en RayTracer.cpp)
     float expo = min(2.0 / (rugA * rugA) - 2.0, 8192.0);
-    float pesoBrillo = (m.rug <= 0.0) ? 0.0 : (m.met + (1.0 - m.met) * m.f0);
+    float pesoBrillo = m.met + (1.0 - m.met) * m.f0;
     vec3 colBrillo = m.met * alb + vec3(1.0 - m.met);
     vec3 po = p + n * 1e-3;
     const int kPorImpacto = 4;

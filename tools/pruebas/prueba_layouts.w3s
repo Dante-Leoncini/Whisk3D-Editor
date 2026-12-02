@@ -41,15 +41,17 @@ menuitem Rotate
 menuitem Layout
 key Escape
 # TELEFONO: un layout para cada orientacion
+# (parado, abajo van las PESTANIAS Timeline / Propiedades / Outliner, con Propiedades a la vista: pedido del duenio,
+#  2026-11-29)
 layout phone 1
 layout screen 540 960
-layout structure C(3D,PROP)
+layout structure C(3D,T(TL,PROP,OUT:1))
 layout rotate 1
-layout structure F(3D,PROP)
+layout structure F(3D,T(TL,PROP,OUT:1))
 layout screen 960 540
 layout structure F(C(3D,TL),C(OUT,PROP))
 layout screen 540 960
-layout structure F(3D,PROP)
+layout structure F(3D,T(TL,PROP,OUT:1))
 layout phone 0
 # CERRAR VIEWPORT (la esquina de un viewport): el viewport se va y su hermano toma su lugar. EXPANDIR es al reves:
 # el viewport toma el lugar del hermano

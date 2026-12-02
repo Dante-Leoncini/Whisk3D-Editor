@@ -23,8 +23,10 @@
 #include "objects/Materials.h" // Material (mat->texture) para el dropdown "Texture" del UV editor
 #include "objects/Textures.h"  // Texture (path) para las etiquetas del dropdown
 #include "objects/EditMesh.h"
+#include <algorithm>                   // std::fill (lo elegido, en blanco al cortar)
 #include "objects/Light.h"
 #include "objects/Camera.h"
+#include "objects/Curve.h"
 #include "objects/Empty.h"
 #include "objects/Armature.h"
 #include "animation/SkeletalAnimation.h" // InsertKeyframeSkeleton (Pose Mode: Insert Keyframe)
@@ -58,8 +60,7 @@
 static int pickCounter = 0;
 static Object* pickFound = NULL;
 
-// tipos seleccionables por click: malla (su geometria) o un objeto con icono
-// (camara, luz, empty, instancia) -> un punto del tamaño del icono en su origen
+// Tipos seleccionables por click: mallas, guias del viewport y objetos con icono.
 static bool PickSelectable(Object* obj) {
     if (!obj->visible) return false;
     ObjectType t = obj->getType();
@@ -68,23 +69,58 @@ static bool PickSelectable(Object* obj) {
     if (t == ObjectType::light  && !g_showLights) return false;
     if (t == ObjectType::camera && !g_showCamera) return false;
     if (t == ObjectType::empty  && !g_showEmpty)  return false;
+    if (t == ObjectType::particles)
+        return Viewport3DActive && Viewport3DActive->showOverlays && Viewport3DActive->showParticles;
     { extern bool g_showSounds; if (t == ObjectType::sound && !g_showSounds) return false; }   // (overlay "Sounds")
     if (t == ObjectType::hitbox && !HitboxDraws()) return false;   // la MISMA regla que su dibujo
     if ((t == ObjectType::lightProbe || t == ObjectType::reflectionProbe) && !LightProbeDraws()) return false;
-    return t == ObjectType::mesh || t == ObjectType::camera ||
+    return t == ObjectType::mesh || t == ObjectType::curve || t == ObjectType::camera ||
            t == ObjectType::light || t == ObjectType::empty ||
            t == ObjectType::instance || t == ObjectType::armature ||
            t == ObjectType::hitbox || t == ObjectType::sound || t == ObjectType::lightProbe || t == ObjectType::reflectionProbe;
 }
-// pick en 2 pasadas: primero NO-armatures (con z-buffer), despues armatures (XRAY, sin z, encima de todo)
-// para que el esqueleto se pickee EXACTAMENTE como se ve. 'armaturePass' filtra que se pinta/cuenta en cada pasada.
-static bool PickInPass(Object* obj, bool armaturePass) {
-    if (!PickSelectable(obj)) return false;
-    return (obj->getType() == ObjectType::armature) == armaturePass;
+struct ScenePickOptions {
+    Viewport3D* view;
+    bool cameraGuides, curveWires;
+    std::vector<int> nearbyIds;
+};
+
+static bool PickBranchVisible(Object* obj, const ScenePickOptions& options) {
+    if (!obj || !obj->visible) return false;
+    const Viewport3D* vp = options.view;
+    return !vp || !vp->localViewActive || vp->localViewSet.count(obj) || vp->localViewStep.count(obj);
 }
 
-static void PickPaint(Object* obj, bool armaturePass) {
-    if (!obj) return;
+// Primera pasada con profundidad. Los huesos y los iconos de emisores van por encima.
+static bool PickInPass(Object* obj, bool overlayPass, const ScenePickOptions& options) {
+    if (!PickSelectable(obj)) return false;
+    if (options.view && options.view->localViewActive && !options.view->localViewSet.count(obj)) return false;
+    const ObjectType type = obj->getType();
+    return (type == ObjectType::armature || type == ObjectType::particles) == overlayPass;
+}
+
+static void PickPaintCurve(Curve* curve, bool showWire) {
+    curve->UpdateGeometry();
+    const Mesh* geometry = curve->geom;
+    if (geometry && geometry->vertex && geometry->faces && geometry->facesSize > 0) {
+        const bool cull = w3dEngine::IsEnabled(w3dEngine::CullFace);
+        w3dEngine::Disable(w3dEngine::CullFace);
+        w3dEngine::VertexPointer3f(0, geometry->vertex);
+        w3dEngine::DrawTriangles(geometry->facesSize, geometry->faces);
+        if (cull) w3dEngine::Enable(w3dEngine::CullFace);
+    } else if (showWire && curve->vertex && curve->vertexSize >= 2) {
+        w3dEngine::VertexPointer3f(0, curve->vertex);
+        w3dEngine::LineWidth(2.0f);
+        if (!curve->edges.empty())
+            w3dEngine::DrawLinesIndexed((int)curve->edges.size(), &curve->edges[0]);
+        else
+            w3dEngine::DrawLineStrip(curve->vertexSize);
+        w3dEngine::LineWidth(1.0f);
+    }
+}
+
+static void PickPaint(Object* obj, bool overlayPass, ScenePickOptions& options) {
+    if (!PickBranchVisible(obj, options)) return;
     // IGUAL que Object::Render: se aplica la matriz LOCAL y los hijos se pintan DENTRO de ella (acumulando el
     // transform del padre). Antes el push/pop envolvia solo a este objeto y los hijos se pintaban en el ORIGEN del
     // mundo -> un objeto EMPARENTADO se pickeaba en el lugar equivocado (no se podia clickear un hijo).
@@ -92,11 +128,14 @@ static void PickPaint(Object* obj, bool armaturePass) {
     Matrix4 M;
     obj->GetMatrix(M);
     w3dEngine::MultMatrix(M.m);
-    if (PickInPass(obj, armaturePass)) {
-        pickCounter++;
-        int id = pickCounter; // 1..N
-        w3dEngine::Color4f(((id & 0x1F)) / 31.0f, ((id >> 5) & 0x3F) / 63.0f, 0.0f, 1.0f);
-        if (obj->getType() == ObjectType::mesh) {
+    if (PickInPass(obj, overlayPass, options)) {
+        const int id = ++pickCounter;
+        const ObjectType type = obj->getType();
+        const bool cameraGuide = options.cameraGuides && type == ObjectType::camera;
+        const bool nearby = cameraGuide || type == ObjectType::curve;
+        if (nearby) options.nearbyIds.push_back(id);
+        w3dEngine::Color4f((id & 0x1F) / 31.0f, ((id >> 5) & 0x3F) / 63.0f, nearby ? 1.0f : 0.0f, 1.0f);
+        if (type == ObjectType::mesh) {
             Mesh* m = (Mesh*)obj;
             // El pick tiene que pintar EXACTAMENTE lo que dibuja Mesh::Render (solid), sino el click no coincide.
             // PRIORIDAD (igual que Render): (1) malla GENERADA por modificador (subdiv/screw) -> es lo que se VE
@@ -113,7 +152,9 @@ static void PickPaint(Object* obj, bool armaturePass) {
                 w3dEngine::VertexPointer3f(0, m->vertex);
                 w3dEngine::DrawTriangles(m->facesSize, m->faces);
             }
-        } else if (obj->getType() == ObjectType::armature) {
+        } else if (type == ObjectType::curve) {
+            PickPaintCurve(static_cast<Curve*>(obj), options.curveWires);
+        } else if (type == ObjectType::armature) {
             // XRAY: los HUESOS como lineas GRUESAS, sin z-test (se pickean como se ven, encima de todo)
             Armature* arm = (Armature*)obj;
             if (!arm->bones.empty()) {
@@ -148,28 +189,51 @@ static void PickPaint(Object* obj, bool armaturePass) {
             w3dEngine::DrawTriangles(6, idx);
             if (cull) w3dEngine::Enable(w3dEngine::CullFace);
         } else {
-            // icono (camara/luz/empty/instancia): un punto clickeable en el
-            // origen, del MISMO tamaño que el icono 3D (16 * GlobalScale)
+            // El origen sigue teniendo el tamaño del icono 3D.
+            if (obj->getType() == ObjectType::particles) w3dEngine::Disable(w3dEngine::DepthTest);
             static const GLfloat origin[3] = { 0.0f, 0.0f, 0.0f };
             w3dEngine::PointSize(16.0f * GlobalScale);
             w3dEngine::VertexPointer3f(0, origin);
             w3dEngine::DrawPoints(1);
+            if (cameraGuide) {
+                // Las mismas aristas, orientación y aspecto del gizmo visible.
+                w3dEngine::PushMatrix();
+                w3dEngine::Rotatef(90.0f, 0, 1, 0);
+                w3dEngine::VertexPointer3f(0, CameraVertices);
+                w3dEngine::LineWidth(2.0f);
+                w3dEngine::DrawLinesIndexed(CameraEdgesSize, CameraEdges);
+                w3dEngine::LineWidth(1.0f);
+                const GLboolean cull = w3dEngine::IsEnabled(w3dEngine::CullFace);
+                w3dEngine::Disable(w3dEngine::CullFace);
+                w3dEngine::DrawTriangles(3, CameraFaceActive);
+                if (cull) w3dEngine::Enable(w3dEngine::CullFace);
+                w3dEngine::PopMatrix();
+            }
         }
     }
     for (size_t i = 0; i < obj->Childrens.size(); i++) {
-        PickPaint(obj->Childrens[i], armaturePass);
+        PickPaint(obj->Childrens[i], overlayPass, options);
     }
     w3dEngine::PopMatrix();
 }
 
-static void PickResolves(Object* obj, int target, bool armaturePass) {
-    if (!obj || pickFound) return;
-    if (PickInPass(obj, armaturePass)) {
+static int PickScenePixelId(const GLubyte* pixel, const std::vector<int>& nearbyIds) {
+    const int id = ((pixel[1] >> 2) << 5) | (pixel[0] >> 3);
+    // El azul marca las guías y curvas. Un pixel mezclado por MSAA puede tener el ID de otro objeto.
+    if (pixel[2] >= 248)
+        return std::binary_search(nearbyIds.begin(), nearbyIds.end(), id) ? id : 0;
+    if (pixel[2] != 0 || std::binary_search(nearbyIds.begin(), nearbyIds.end(), id)) return 0;
+    return id;
+}
+
+static void PickResolves(Object* obj, int target, bool overlayPass, const ScenePickOptions& options) {
+    if (pickFound || !PickBranchVisible(obj, options)) return;
+    if (PickInPass(obj, overlayPass, options)) {
         pickCounter++;
         if (pickCounter == target) { pickFound = obj; return; }
     }
     for (size_t i = 0; i < obj->Childrens.size(); i++) {
-        PickResolves(obj->Childrens[i], target, armaturePass);
+        PickResolves(obj->Childrens[i], target, overlayPass, options);
     }
 }
 
@@ -223,10 +287,33 @@ static int EditPickIndex(int mode, int mx, int my, int vx, int vy, int vw, int v
     const int N = faceMode ? e->NumFaces() : edgeMode ? e->NumEdges() : e->NumVerts();
     if (N <= 0) return -1;
 
-    // misma proyeccion + camara que el viewport real
-    int glY = screenH - vy - vh;
-    w3dEngine::Viewport(vx, glY, vw, vh);
-    w3dEngine::Scissor(vx, glY, vw, vh);
+    // Área chica alrededor del clic, recortada al viewport.
+#ifdef __EMSCRIPTEN__
+    int rad = 7; // WebGL limita el ancho de línea y el tamaño de punto.
+#else
+    int rad = 3;
+#endif
+    if (edgeMode) rad = PickIsTouch() ? 16 : std::min(16, std::max(6, 4 * GlobalScale));
+    if (!faceMode && !edgeMode && PickIsTouch()) rad = 16;
+    const int glY = screenH - vy - vh;
+    const int cyw = screenH - 1 - my;
+    const int x0 = std::max(0, std::max(vx, mx - rad)), y0 = std::max(0, std::max(glY, cyw - rad));
+    const int rw = std::min(vx + vw, mx + rad + 1) - x0;
+    const int rh = std::min(glY + vh, cyw + rad + 1) - y0;
+    if (rw <= 0 || rh <= 0) return -1;
+    // ES2 no puede desactivar el MSAA del framebuffer principal. Usar una captura
+    // sin MSAA evita que los ID de las líneas finas se mezclen entre sí.
+#ifdef W3D_MULTIBACKEND
+    const bool es2 = w3dEngine::ActiveBackend() == w3dEngine::BackendGLES2;
+#elif defined(W3D_GLES2)
+    const bool es2 = true;
+#else
+    const bool es2 = false;
+#endif
+    const bool capture = edgeMode && es2 && w3dEngine::CaptureBegin(33, 33);
+    const int sampleX = capture ? 0 : x0, sampleY = capture ? 0 : y0;
+    w3dEngine::Viewport(vx + sampleX - x0, glY + sampleY - y0, vw, vh);
+    w3dEngine::Scissor(sampleX, sampleY, rw, rh);
     w3dEngine::Enable(w3dEngine::ScissorTest);
     // LA proyeccion del viewport (la misma funcion que usa su Render): mirando por la camara, la lente de la CAMARA con
     // su marco. Antes se armaba aca con la del visor: desde la camara el click caia en otro lado (una luz no se podia
@@ -249,6 +336,7 @@ static int EditPickIndex(int mode, int mx, int my, int vx, int vy, int vw, int v
     // MSAA *mezcla* los colores-ID en los bordes (4 samples promediados) -> el color
     // leido decodifica a un indice CUALQUIERA (lejano) -> el pick "agarra otra cosa de
     // la pantalla", impredecible. Apagarlo deja cada pixel cubierto con el ID solido.
+    const bool multisampled = w3dEngine::IsEnabled(w3dEngine::Multisample);
     w3dEngine::Disable(w3dEngine::Multisample);
     w3dEngine::Disable(w3dEngine::Lighting);
     w3dEngine::Disable(w3dEngine::Texture2D);
@@ -259,26 +347,7 @@ static int EditPickIndex(int mode, int mx, int my, int vx, int vy, int vw, int v
     w3dEngine::EnableArray(w3dEngine::ColorArray);
     w3dEngine::Enable(w3dEngine::DepthTest);
 
-    // leer un AREA chica (no 1 pixel) y tomar el ID mas cercano al centro: tolera
-    // que el cursor virtual del telefono caiga un par de pixeles corrido + el
-    // clamping del tamano de punto/linea del driver. Clampeado al viewport.
-#ifdef __EMSCRIPTEN__
-    // WebGL clampea glLineWidth a 1px (las aristas del pick se dibujan de 1px en vez de 9) y limita
-    // el tamano de punto -> leemos un AREA MAS GRANDE para pescar aristas/caras finas bajo el click.
-    int RAD = 7;
-#else
-    int RAD = 3;
-#endif
-    // VERTICE + TOUCH: area de lectura GRANDE -> el vertice mas cercano al dedo gana (el voto por
-    // pixeles favorece al que tiene el punto mas centrado). Aristas/caras y mouse quedan igual.
-    if (!faceMode && !edgeMode && PickIsTouch()) RAD = 16;
-    const int WD = 2 * RAD + 1;
-    int cxw = mx, cyw = screenH - 1 - my; // centro en coords de ventana (GL)
-    int x0 = cxw - RAD, y0 = cyw - RAD;
-    if (x0 < vx) x0 = vx; if (x0 + WD > vx + vw) x0 = vx + vw - WD;
-    if (y0 < glY) y0 = glY; if (y0 + WD > glY + vh) y0 = glY + vh - WD;
-    if (x0 < 0) x0 = 0; if (y0 < 0) y0 = 0;
-    w3dEngine::ReadPixelsBegin(x0, y0, WD, WD);   // (antes de dibujar: la Dreamcast dibuja la pasada por software)
+    w3dEngine::ReadPixelsBegin(sampleX, sampleY, rw, rh); // la Dreamcast dibuja la pasada por software
 
     w3dEngine::ClearColor(0, 0, 0, 1);
     w3dEngine::Clear(w3dEngine::ColorBuffer | w3dEngine::DepthBuffer);
@@ -335,19 +404,25 @@ static int EditPickIndex(int mode, int mx, int my, int vx, int vy, int vw, int v
             w3dEngine::DrawTrianglesArray((int)(tp.size() / 3));
         }
     } else if (edgeMode) {
-        // aristas como lineas GORDAS con color-ID por arista (los 2 vertices iguales)
-        const int NV = (int)(e->linePos.size() / 3); // = N*2
-        std::vector<GLubyte> idcol((size_t)NV * 4);
+        std::vector<GLfloat> visible;
+        std::vector<GLubyte> idcol;
+        idcol.reserve((size_t)N * 8);
         for (int eg = 0; eg < N; eg++) {
+            if (e->Hidden(SelEdge, eg)) continue;
             int id = eg + 1;
             GLubyte r=(GLubyte)((id&0x1F)<<3), g=(GLubyte)(((id>>5)&0x3F)<<2), b=(GLubyte)(((id>>11)&0x1F)<<3);
-            for (int s = 0; s < 2; s++) { int v = eg*2+s; idcol[v*4]=r; idcol[v*4+1]=g; idcol[v*4+2]=b; idcol[v*4+3]=255; }
+            for (int s = 0; s < 2; s++) { idcol.push_back(r); idcol.push_back(g); idcol.push_back(b); idcol.push_back(255); }
+            if (e->numHidden > 0) {
+                const GLfloat* p = &e->linePos[(size_t)eg * 6];
+                visible.insert(visible.end(), p, p + 6);
+            }
         }
-        w3dEngine::VertexPointer3f(0, &e->linePos[0]);
-        w3dEngine::ColorPointer4ub(&idcol[0]);
-        w3dEngine::LineWidth(9.0f); // gorda: facil de clickear
-        w3dEngine::DrawLines(NV);
-        w3dEngine::LineWidth(1.0f);
+        if (!idcol.empty()) {
+            w3dEngine::VertexPointer3f(0, e->numHidden > 0 ? &visible[0] : &e->linePos[0]);
+            w3dEngine::ColorPointer4ub(&idcol[0]);
+            w3dEngine::LineWidth(1.0f);
+            w3dEngine::DrawLines((int)(idcol.size() / 4));
+        }
     } else {
         std::vector<GLubyte> idcol((size_t)N * 4);
         for (int k = 0; k < N; k++) {
@@ -367,18 +442,33 @@ static int EditPickIndex(int mode, int mx, int my, int vx, int vy, int vw, int v
         w3dEngine::PointSize(1.0f);
     }
 
-    GLubyte area[33 * 33 * 4]; // dimensionado para el WD mas grande (vertice+touch: 33); otros modos usan menos
-    w3dEngine::ReadPixelsRGBA(x0, y0, WD, WD, area);
+    GLubyte area[33 * 33 * 4];
+    w3dEngine::ReadPixelsRGBA(sampleX, sampleY, rw, rh, area);
 #if defined(W3D_SYMBIAN) && defined(W3D_GLES2)
     w3dEngine::BiasMeters(0.0f);
     w3dEngine::DepthFunc(w3dEngine::DepthLess);
 #endif
     w3dEngine::Enable(w3dEngine::Dither);
-    w3dEngine::Enable(w3dEngine::Multisample); // restaurar el MSAA para el render normal
+    if (multisampled) w3dEngine::Enable(w3dEngine::Multisample);
     w3dEngine::Disable(w3dEngine::ScissorTest);
+    if (capture) w3dEngine::CaptureFinish();
     w3dEngine::EnableArray(w3dEngine::TexCoordArray); // baseline de la UI
 
-    int ccx = cxw - x0, ccy = cyw - y0; // donde cae el centro real dentro del area
+    const int ccx = mx - x0, ccy = cyw - y0;
+    if (edgeMode) {
+        int edge = -1, bestDist = rad * rad + 1;
+        for (int dy = 0; dy < rh; dy++) for (int dx = 0; dx < rw; dx++) {
+            const int ex = dx - ccx, ey = dy - ccy;
+            const int dist = ex * ex + ey * ey;
+            if (dist >= bestDist) continue;
+            const GLubyte* px = &area[(dy * rw + dx) * 4];
+            const int k = ((px[0] >> 3) | ((px[1] >> 2) << 5) | ((px[2] >> 3) << 11)) - 1;
+            if (k < 0 || k >= N || e->Hidden(SelEdge, k)) continue;
+            edge = k;
+            bestDist = dist;
+        }
+        return edge;
+    }
     // MSAA-robusto: NO tomamos el pixel valido mas cercano al centro (que puede ser BASURA de un borde que el
     // antialiasing mezclo -> decodifica a un id CUALQUIERA y selecciona un vert lejano en cualquier direccion).
     // En su lugar VOTAMOS: cada id suma 1 por pixel. Un vert real cubre un BLOQUE solido; un artefacto de MSAA es
@@ -386,8 +476,8 @@ static int EditPickIndex(int mode, int mx, int my, int vx, int vy, int vw, int v
     int id = 0;
     {
         std::map<int,int> cnt; std::map<int,long> nearest;
-        for (int dy = 0; dy < WD; dy++) for (int dx = 0; dx < WD; dx++) {
-            GLubyte* px = &area[(dy*WD + dx) * 4];
+        for (int dy = 0; dy < rh; dy++) for (int dx = 0; dx < rw; dx++) {
+            GLubyte* px = &area[(dy*rw + dx) * 4];
             int cand = (px[0] >> 3) | ((px[1] >> 2) << 5) | ((px[2] >> 3) << 11);
             if (cand <= 0 || cand > N) continue;
             if (e->Hidden(mode, cand - 1)) continue;   // (lo oculto con H no se elige)
@@ -1225,9 +1315,48 @@ static void LoopCutHint(){
     else                    NotifyHint(T("Loop Cut: scroll = number of cuts, Enter to confirm"));
 }
 
+// EL CUCHILLO Y EL LOOP CUT arrancan SIN NADA ELEGIDO (pedido del duenio, 2026-11-29: asi se ve claro lo que se corta).
+// Lo elegido se guarda: si se cancela vuelve tal cual; si se corta, queda lo que deja el corte
+struct CutSelSave {
+    bool has; Mesh* m; int active;
+    std::vector<unsigned char> v, e, f;
+    CutSelSave() : has(false), m(NULL), active(-1) {}
+};
+static CutSelSave gCutSel;
+static void CutSelClear() {
+    gCutSel.has = false;
+    Mesh* m = (g_editMesh && g_editMesh->getType() == ObjectType::mesh) ? (Mesh*)g_editMesh : NULL;
+    if (!m) return;
+    m->EnsureEdit();
+    EditMesh* e = m->edit;
+    if (!e) return;
+    gCutSel.m = m; gCutSel.active = e->activeIdx;
+    gCutSel.v = e->vertSel; gCutSel.e = e->edgeSel; gCutSel.f = e->faceSel;
+    gCutSel.has = true;
+    std::fill(e->vertSel.begin(), e->vertSel.end(), (unsigned char)0);
+    std::fill(e->edgeSel.begin(), e->edgeSel.end(), (unsigned char)0);
+    std::fill(e->faceSel.begin(), e->faceSel.end(), (unsigned char)0);
+    e->activeIdx = -1;
+    e->Recolor();
+    g_redraw = true;
+}
+static void CutSelForget() { gCutSel.has = false; gCutSel.m = NULL; gCutSel.v.clear(); gCutSel.e.clear(); gCutSel.f.clear(); }
+static void CutSelRestore() {   // (se cancelo: la malla es la misma, lo elegido vuelve)
+    if (!gCutSel.has) return;
+    Mesh* m = (g_editMesh && g_editMesh->getType() == ObjectType::mesh) ? (Mesh*)g_editMesh : NULL;
+    EditMesh* e = (m && m == gCutSel.m) ? m->edit : NULL;
+    if (e && e->vertSel.size() == gCutSel.v.size() && e->edgeSel.size() == gCutSel.e.size() && e->faceSel.size() == gCutSel.f.size()) {
+        e->vertSel = gCutSel.v; e->edgeSel = gCutSel.e; e->faceSel = gCutSel.f; e->activeIdx = gCutSel.active;
+        e->Recolor();
+        g_redraw = true;
+    }
+    CutSelForget();
+}
+
 void LoopCutStart(int mx, int my){
     if (InteractionMode!=EditMode || !g_editMesh){ Notify(T("Loop Cut: enter Edit Mode first"), true); return; }
     gLoopCutOn=true; gLoopCutSlide=false; gLoopCutOrienting=false; gLoopCutCuts=1; gLoopCutFactor=0.0f; gLCSnap.has=false;
+    CutSelClear();   // (sin nada elegido: se ve claro donde va el corte)
     LoopCutUpdatePreview(mx,my);
     g_redraw=true;
     LoopCutHint();
@@ -1236,6 +1365,7 @@ void LoopCutStart(int mx, int my){
 // setup del loop cut sobre un BORDE conocido (direccion automatica). En tactil aplica+panel;
 // en PC/Symbian sigue el flujo clasico (rueda = cortes, click aplica + slide).
 static void LoopCutStartBorder(Mesh* m, int edgeIdx){
+    CutSelClear();   // (el borde ya salio de lo elegido: ahora se ve solo el corte)
     gLoopCutOn=true; gLoopCutSlide=false; gLoopCutOrienting=false;
     gLoopCutCuts=1; gLoopCutFactor=0.0f; gLCSnap.has=false;
     gLoopCutEdge = edgeIdx;
@@ -1249,6 +1379,7 @@ static void LoopCutStartBorder(Mesh* m, int edgeIdx){
 // setup del loop cut sobre un QUAD conocido: fase ORIENTACION (2 cortes en 0.5 + 4 puntos para
 // elegir direccion con un click/toque; en PC/Symbian tambien flechas + Enter).
 static void LoopCutStartQuad(Mesh* m, EditMesh* e, int faceIdx){
+    CutSelClear();   // (la cara ya salio de lo elegido: ahora se ve solo el corte)
     gLoopCutOn=true; gLoopCutSlide=false; gLoopCutOrienting=true;
     gLoopCutCuts=1; gLoopCutFactor=0.0f; gLCSnap.has=false;
     gLoopCutOrient=0;
@@ -1323,6 +1454,7 @@ void LayoutLoopCutFromActive(){
 }
 
 static void LoopCutConfirm(){
+    CutSelForget();   // (se corto: queda lo que deja el corte)
     gLoopCutOn=false; gLoopCutSlide=false; gLoopCutSegs.clear(); gLoopCutSegs2.clear(); gLoopCutOrientNPts=0;
     NotifyHintClear();
     OpenRedoLoopCutPanel((Mesh*)g_editMesh); // panel redo (cortes + factor); usa el snapshot
@@ -1473,6 +1605,7 @@ void LoopCutClickRight(){
 void LoopCutCancel(){
     if (!gLoopCutOn) return;
     if (gLoopCutSlide && gLCSnap.has){ LCRestore((Mesh*)g_editMesh); gLCSnap.has=false; }
+    CutSelRestore();   // (vuelve lo que estaba elegido)
     // mismo reset COMPLETO que LoopCutConfirm: sin apagar la fase de orientacion,
     // el toque de 1 dedo y el Enter seguian desviandose a un loop cut ya cancelado
     gLoopCutOn=false; gLoopCutSlide=false; gLoopCutOrienting=false;
@@ -1549,7 +1682,7 @@ void LoopCutRenderPreview(){
 }
 
 bool ScenePick3D(int mx, int my, int vx, int vy, int vw, int vh, int screenH) {
-    if (!SceneCollection) return false;
+    if (!SceneCollection || mx < vx || mx >= vx + vw || my < vy || my >= vy + vh) return false;
     // WEIGHT PAINT: el click sobre el 3D PINTA (Viewport3D::button_left arranca el trazo); NO
     // re-pickea objetos (cambiar de malla mientras pintas seria un accidente) ni ensucia el undo.
     // Para cambiar de objeto en este modo esta el Outliner.
@@ -1565,13 +1698,7 @@ bool ScenePick3D(int mx, int my, int vx, int vy, int vw, int vh, int screenH) {
     if (InteractionMode == PoseMode && ActiveObj && ActiveObj->getType() == ObjectType::armature && Viewport3DActive) {
         Armature* arm = (Armature*)ActiveObj;
         int b = Viewport3DActive->PickBone(arm, (float)(mx - vx), (float)(my - vy));
-        if (!LShiftPressed) for (size_t i = 0; i < arm->bones.size(); i++) arm->bones[i].select = false;
-        if (b >= 0) {
-            bool newValue = !(LShiftPressed && arm->bones[b].select); // shift sobre uno ya seleccionado -> lo saca
-            arm->bones[b].select = newValue;
-            arm->activeBone = newValue ? b : -1;
-        } else if (!LShiftPressed) arm->activeBone = -1;
-        g_redraw = true;
+        PoseSelectBone(arm, b, LShiftPressed);
         return true;
     }
     // en Edit Mode el click selecciona sub-elementos (no objetos)
@@ -1581,7 +1708,7 @@ bool ScenePick3D(int mx, int my, int vx, int vy, int vw, int vh, int screenH) {
         if (PickPathClick(mx, my, vx, vy, vw, vh, screenH)) return true;
         if (GuidedUnClickClick(mx, my, vx, vy, vw, vh, screenH)) return true; // Select Linked / Loop Select guiados (1 click)
         // Loop Select por Alt+Click (el borde de referencia es el que esta bajo el cursor):
-        //   Shift+Alt+Click -> en CUALQUIER modo (CARA=Face Loop, BORDE/VERTICE=Edge Loop). El Shift ademas AGREGA.
+        //   Shift+Alt+Click -> suma el loop; en modo borde, el estado del borde tocado decide si se suma o se saca.
         //   Ctrl+Alt+Click (modo BORDE) -> Edge Loop tambien (compat con el atajo viejo; sin shift = reemplaza).
         // (antes Shift+Alt solo andaba en modo cara; en borde/vertice no seleccionaba el loop.)
         if (LAltPressed && (LShiftPressed || (LCtrlPressed && EditSelectMode == SelEdge))) {
@@ -1589,7 +1716,7 @@ bool ScenePick3D(int mx, int my, int vx, int vy, int vw, int vh, int screenH) {
             if (m->edit) {
                 int eg = EditPickIndex(SelEdge, mx, my, vx, vy, vw, vh, screenH); // siempre pickea un BORDE de referencia
                 if (eg >= 0) {
-                    bool onlyThis = !LShiftPressed; // Shift = agrega a la seleccion; sino reemplaza
+                    bool onlyThis = !LShiftPressed;
                     if (EditSelectMode == SelFace)      m->edit->SelectLoopFace(eg, onlyThis);
                     else if (EditSelectMode == SelEdge) m->edit->SelectLoopEdge(eg, onlyThis);
                     // VERTICE: igual que en borde, Shift AGREGA el loop a los verts que ya estaban (varios loops seguidos,
@@ -1627,6 +1754,8 @@ bool ScenePick3D(int mx, int my, int vx, int vy, int vw, int vh, int screenH) {
         if (Viewport3DActive) Viewport3DActive->UpdateViewOrbit();
     }
     w3dEngine::Disable(w3dEngine::Dither);
+    const bool multisampled = w3dEngine::IsEnabled(w3dEngine::Multisample);
+    w3dEngine::Disable(w3dEngine::Multisample);
     w3dEngine::Disable(w3dEngine::Lighting);
     w3dEngine::Disable(w3dEngine::Texture2D);
     w3dEngine::Disable(w3dEngine::Blend);
@@ -1634,7 +1763,19 @@ bool ScenePick3D(int mx, int my, int vx, int vy, int vw, int vh, int screenH) {
     w3dEngine::DisableArray(w3dEngine::NormalArray);
     w3dEngine::DisableArray(w3dEngine::TexCoordArray);
     w3dEngine::Enable(w3dEngine::DepthTest);
-    w3dEngine::ReadPixelsBegin(mx, screenH - 1 - my, 1, 1);   // (antes de dibujar: ver EditPickIndex)
+    ScenePickOptions options;
+    options.view = Viewport3DActive;
+    options.cameraGuides = g_showCamera && options.view && options.view->showOverlays && !options.view->ViewFromCameraActive;
+    options.curveWires = options.view && options.view->showOverlays && options.view->showCurves;
+#ifndef W3D_SYMBIAN
+    if (options.view && options.view->ViewFromCameraActive) options.curveWires = false;
+#endif
+    const bool nearPick = options.cameraGuides || !W3dLiveOfType((int)ObjectType::curve).empty();
+    const int radius = nearPick ? std::min(16, (PickIsTouch() ? 6 : 3) * GlobalScale) : 0;
+    const int x0 = std::max(vx, mx - radius), x1 = std::min(vx + vw - 1, mx + radius);
+    const int y0 = std::max(vy, my - radius), y1 = std::min(vy + vh - 1, my + radius);
+    const int pickW = x1 - x0 + 1, pickH = y1 - y0 + 1;
+    w3dEngine::ReadPixelsBegin(x0, screenH - 1 - y1, pickW, pickH);
     w3dEngine::ClearColor(0, 0, 0, 1);
     w3dEngine::Clear(w3dEngine::ColorBuffer | w3dEngine::DepthBuffer);
 
@@ -1648,24 +1789,41 @@ bool ScenePick3D(int mx, int my, int vx, int vy, int vw, int vh, int screenH) {
         roots.insert(roots.end(), other.begin(), other.end());
     }
     pickCounter = 0;
-    for (size_t r = 0; r < roots.size(); r++) PickPaint(roots[r], false); // 1ra pasada: NO-armatures (con z-buffer)
-    for (size_t r = 0; r < roots.size(); r++) PickPaint(roots[r], true);  // 2da: armatures XRAY (sin z, encima)
+    for (size_t r = 0; r < roots.size(); r++) PickPaint(roots[r], false, options);
+    for (size_t r = 0; r < roots.size(); r++) PickPaint(roots[r], true, options);
     w3dEngine::Enable(w3dEngine::DepthTest); // restaurar (la pasada xray lo dejo off)
 
-    GLubyte pix[4] = {0, 0, 0, 0};
-    w3dEngine::ReadPixelsRGBA(mx, screenH - 1 - my, 1, 1, pix);
+    std::vector<GLubyte> pixels((size_t)pickW * pickH * 4, 0);
+    w3dEngine::ReadPixelsRGBA(x0, screenH - 1 - y1, pickW, pickH, &pixels[0]);
     w3dEngine::Enable(w3dEngine::Dither);
+    if (multisampled) w3dEngine::Enable(w3dEngine::Multisample);
     w3dEngine::Disable(w3dEngine::ScissorTest);
 
     w3dEngine::EnableArray(w3dEngine::TexCoordArray); // baseline de la UI
 
-    int id = ((pix[1] >> 2) << 5) | (pix[0] >> 3);
+    const GLubyte* center = &pixels[((size_t)(y1 - my) * pickW + mx - x0) * 4];
+    int id = PickScenePixelId(center, options.nearbyIds);
+    // Si el centro está vacío, se puede elegir una guía o curva cercana. La lectura conserva el z-buffer
+    // y la tolerancia funciona aun cuando el backend solo dibuja líneas de un píxel.
+    if (!id && !options.nearbyIds.empty()) {
+        int closest = radius * radius + 1;
+        for (int py = y0; py <= y1; ++py) for (int px = x0; px <= x1; ++px) {
+            const int dx = px - mx, dy = py - my, d2 = dx * dx + dy * dy;
+            if (d2 >= closest) continue;
+            const GLubyte* p = &pixels[((size_t)(y1 - py) * pickW + px - x0) * 4];
+            const int candidate = p[2] >= 248 ? PickScenePixelId(p, options.nearbyIds) : 0;
+            if (candidate) {
+                closest = d2;
+                id = candidate;
+            }
+        }
+    }
 
     pickFound = NULL;
     if (id > 0) {
         pickCounter = 0;
-        for (size_t r = 0; r < roots.size() && !pickFound; r++) PickResolves(roots[r], id, false);   // 1ra pasada
-        for (size_t r = 0; r < roots.size() && !pickFound; r++) PickResolves(roots[r], id, true);    // 2da (sigue la cuenta)
+        for (size_t r = 0; r < roots.size() && !pickFound; r++) PickResolves(roots[r], id, false, options);   // 1ra pasada
+        for (size_t r = 0; r < roots.size() && !pickFound; r++) PickResolves(roots[r], id, true, options);    // 2da (sigue la cuenta)
     }
     // un objeto de OTRA escena abierta: su escena pasa a ser la activa y el click elige ahi
     if (pickFound) {
@@ -2233,12 +2391,14 @@ static void KnifeRefreshHover(int mx, int my) {
 }
 void KnifeCancel() {
     if (!gKnifeOn) return;
+    CutSelRestore();   // (vuelve lo que estaba elegido)
     gKnifeOn = false; gKnifePts.clear(); gKnifeHoverOk = false; gKnifeCrossFixed.clear(); gKnifeCrossHover.clear();
     NotifyHintClear(); g_redraw = true;
 }
 void KnifeStart(int mx, int my) {
     if (InteractionMode != EditMode || !g_editMesh) { Notify(T("Knife: enter Edit Mode first"), true); return; }
     gKnifeOn = true; gKnifeThrough = false; gKnifePts.clear(); gKnifeCrossFixed.clear();   // (cada K arranca viendo solo lo de adelante)
+    CutSelClear();   // (sin nada elegido: se ve claro lo que se corta)
     KnifeRefreshHover(mx, my);
     KnifeHint(); g_redraw = true;
 }
@@ -2295,6 +2455,7 @@ void KnifeConfirm() {
         if (KnifeView(m, eye, fwd, ortho, W, Wi)) cut = m->KnifeCutEdit(gKnifePts, eye, fwd, ortho, gKnifeThrough);
     }
     const bool hadPoints = gKnifePts.size() >= 2;
+    if (cut) CutSelForget();   // (corto: queda lo que deja el corte; si no corto, KnifeCancel devuelve lo elegido)
     KnifeCancel();
     if (hadPoints && !cut) Notify(T("Knife: the cut does not cross any face"), true);
 }

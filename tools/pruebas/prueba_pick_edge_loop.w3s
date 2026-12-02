@@ -1,0 +1,33 @@
+window 1000 720
+layoutdefault
+selobj Cubo
+objpos 20 20 20
+add plane
+selobj Plano
+mode edit
+selmode edge
+select none
+vporbit 0 0 0 6 -90 0
+tick
+# El clic cerca de una esquina debe elegir el borde más cercano.
+mouse down 234 194
+mouse up 234 194
+editactive -1 0 0
+mouse down 237 191
+mouse up 237 191
+editactive 0 0 -1
+select none
+loopcut 0 1 0
+select none
+tick
+mod shift alt
+mouse down 295 190
+mouse up 295 190
+selcount 2
+mouse down 425 445
+mouse up 425 445
+selcount 4
+mouse down 425 190
+mouse up 425 190
+selcount 2
+mod

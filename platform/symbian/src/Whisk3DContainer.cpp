@@ -1860,8 +1860,12 @@ int CWhisk3DContainer::DrawCallBack( TAny* aInstance )
         } else {
             TUint animTicks = (AnimFPS > 0) ? (TUint)(tickHz / AnimFPS) : (tickHz / 30);
             if (nowA - gLastAnimTick >= animTicks) {
+                const float elapsed = (float)(nowA - gLastAnimTick) / (float)tickHz;
                 gLastAnimTick = nowA;
-                if (PlayAnimation) { AnimTick(); g_redraw = true; } // avanza CurrentFrame (loop Start..End del clip)
+                if (PlayAnimation) {
+                    AnimTick();
+                    g_redraw = true;
+                }
             }
         }
     }

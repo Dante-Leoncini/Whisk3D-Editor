@@ -594,7 +594,7 @@ static float g_rtSunLight[3] = { 0, 0, 0 };
 // LA SOMBRA DEL SOL CON SU COLOR: donde algo tapa al sol llega igual esta parte de su luz (el color de las sombras en
 // tiempo real por su intensidad). Asi la sombra horneada tiene el mismo tono que la de lo que se mueve sobre ella
 static float g_rtShadowColorSun[3] = { 0, 0, 0 };
-static void TraverseScene(RTScene& e, Object* o, std::vector<Material*>& seen) {
+static void TraverseScene(RTScene& e, Object* o, std::vector<Material*>& seen, bool finalRender) {
     if (!o) return;
     if (o != (Object*)SceneCollection && (!o->visible || !o->renderable)) return;
     if (o != (Object*)SceneCollection && W3dViewLocalHidden(o)) return;
@@ -604,16 +604,15 @@ static void TraverseScene(RTScene& e, Object* o, std::vector<Material*>& seen) {
     // mundo es la de la curva, asi que entra como cualquier malla
     if (o->getType() == ObjectType::curve && !W3dViewLocalOnlyStep(o) && !(g_rtOnlyStatic && !o->isStatic) && !(g_rtForProbe && !o->inProbes)) {
         Curve* cv = (Curve*)o;
-        cv->UpdateGeometry();
-        if (cv->geom) AddMesh(e, cv->geom, seen);
+        if (Mesh* shape = cv->Geometry(finalRender)) AddMesh(e, shape, seen);
     }
     // un LOD: SOLO el hijo que va en el render (antes entraban todos sus niveles juntos, uno encima del otro)
     if (o->getType() == ObjectType::lod) {
         const int k = ((LOD*)o)->RenderPick();
-        if (k >= 0 && k < (int)o->Childrens.size()) TraverseScene(e, o->Childrens[(size_t)k], seen);
+        if (k >= 0 && k < (int)o->Childrens.size()) TraverseScene(e, o->Childrens[(size_t)k], seen, finalRender);
         return;
     }
-    for (size_t i = 0; i < o->Childrens.size(); i++) TraverseScene(e, o->Childrens[i], seen);
+    for (size_t i = 0; i < o->Childrens.size(); i++) TraverseScene(e, o->Childrens[i], seen, finalRender);
 }
 static void AddLights(RTScene& e) {
     for (size_t i = 0; i < Lights.size(); i++) {
@@ -649,10 +648,10 @@ static void AddLights(RTScene& e) {
         e.lights.push_back(L);
     }
 }
-static void BuildRTScene(RTScene& e) {
+static void BuildRTScene(RTScene& e, bool finalRender = false) {
     e.Clear();
     std::vector<Material*> seen;
-    TraverseScene(e, SceneCollection, seen);
+    TraverseScene(e, SceneCollection, seen, finalRender);
     AddLights(e);
     e.bg[0] = g_renderBg[0]; e.bg[1] = g_renderBg[1]; e.bg[2] = g_renderBg[2];
     e.lightBackground = g_renderLightBackground < 0.0f ? 0.0f : g_renderLightBackground;
@@ -1633,15 +1632,15 @@ static void LightIn(const RTScene& e, const RTV& p, const RTV& n, const RTV& tow
     if (m.noLight) { out[0] = alb[0]; out[1] = alb[1]; out[2] = alb[2]; return; }   // "unlit": el color tal cual
     float light[3] = { 0, 0, 0 };
     float brightness[3] = { 0, 0, 0 };   // el reflejo de las LAMPARAS (no son geometria: el rayo de reflejo no las ve)
-    // exponente del brillo desde la rugosidad: mate (1) = ancho y debil; pulido (0.05) = chico e intenso. Un espejo
-    // perfecto (rugosidad 0) no tiene brillo de lampara puntual (seria un punto infinitesimal).
+    // Exponente del brillo desde la rugosidad: mate = ancho y debil, pulido = chico e intenso.
+    // El limite del exponente aproxima un reflejo que se puede muestrear incluso con rugosidad cero.
     // La rugosidad (la de Blender/glTF) es PERCEPTUAL: el alfa de la microfaceta es r^2, y el Blinn-Phong que le
     // corresponde tiene exponente 2/alfa^2 - 2 (mismo pico que el GGX de EEVEE). Antes se usaba r como alfa: con r = 0.3
     // daba 21 en vez de 245 y el brillo del sol salia ~10 veces mas debil y ancho ("faltan los puntos blancos")
     const float rug = (m.roughness < 0.05f) ? 0.05f : m.roughness;
     const float rugA = rug * rug;
     float expo = 2.0f / (rugA * rugA) - 2.0f; if (expo > 8192.0f) expo = 8192.0f;
-    const float brightnessWeight = (m.roughness <= 0.0f) ? 0.0f : (m.metallic + (1.0f - m.metallic) * m.f0);   // (f0: del IOR)
+    const float brightnessWeight = m.metallic + (1.0f - m.metallic) * m.f0;
     float colBrightness[3] = { m.metallic * alb[0] + (1.0f - m.metallic), m.metallic * alb[1] + (1.0f - m.metallic), m.metallic * alb[2] + (1.0f - m.metallic) };
     const RTV po = p + n * 1e-3f;   // origen de los rayos de sombra, apenas afuera de la superficie
     for (size_t i = 0; i < e.lights.size(); i++) {
@@ -2071,7 +2070,7 @@ struct RTRender {
         if (denoiser) { aovAlb.assign((size_t)w * h * 3, 0.0f); aovNrm.assign((size_t)w * h * 3, 0.0f); }
         else { aovAlb.clear(); aovNrm.clear(); }
         const double tp0 = W3dNowMs();
-        if (!reuseScene) BuildRTScene(esc);
+        if (!reuseScene) BuildRTScene(esc, !withPreview);
         CameraOf(vp, w, h, cam, withPreview);
         const double tp1 = W3dNowMs();
         // LA GPU: la escena sube una vez; los pases son tan rapidos que no hace falta la escalera de preview
@@ -2641,7 +2640,7 @@ static void ForgetPoses(RTScene& e) {
 }
 static void CameraToFrame() { if (CameraActive) { CameraActive->UpdatePosition(); CameraActive->UpdateLookAt(); } }
 static void MotionBuild(RTRender& r, Viewport3D* vp, int w, int h, RTMotion& mv) {
-    extern int CurrentFrame; extern void ApplyAnimationObjects();
+    extern int CurrentFrame;
     float s = g_rt.shutter; if (s < 0.01f) s = 0.01f; if (s > 1.0f) s = 1.0f;
     if (g_rt.shutterPos == 1)      { mv.t0 = 0.0f; mv.t1 = s; }
     else if (g_rt.shutterPos == 2) { mv.t0 = -s;   mv.t1 = 0.0f; }
@@ -2649,12 +2648,12 @@ static void MotionBuild(RTRender& r, Viewport3D* vp, int w, int h, RTMotion& mv)
     const int f = CurrentFrame; mv.f = f;
     const size_t nv = r.esc.live.size();
     for (int k = 0; k < 3; k++) {
-        CurrentFrame = f + k - 1; ApplyAnimationObjects(); CameraToFrame();
+        CurrentFrame = f + k - 1; ApplyObjectAnimationPose(); CameraToFrame();
         mv.W[k].resize(nv * 16);
         for (size_t i = 0; i < nv; i++) { Matrix4 M; r.esc.live[i].m->GetWorldMatrix(M); memcpy(&mv.W[k][i * 16], M.m, sizeof(M.m)); }
         CameraOf(vp, w, h, mv.cam[k], false);
     }
-    CurrentFrame = f; ApplyAnimationObjects(); CameraToFrame();
+    CurrentFrame = f; ApplyObjectAnimationPose(); CameraToFrame();
     ForgetPoses(r.esc); PosesToFrame(r.esc);
     w3dLogf("[rt] desenfoque: obturador %.2f..%.2f cuadros, %d mallas vivas", mv.t0, mv.t1, (int)nv);
 }
@@ -2738,6 +2737,10 @@ static double SignatureSequence(Viewport3D* vp, const RTScene& e) {
         f += (o->renderable ? 0.37 : 0.0) + 0.011;
         const ObjectType t = o->getType();
         if (t == ObjectType::lod) f += ((LOD*)o)->RenderPick() * 0.83 + 0.07;
+        if (t == ObjectType::curve) {
+            const Curve* curve = (const Curve*)o;
+            if (curve->useRenderResolution) f += 0.17 + curve->renderResolution * 0.0391;
+        }
         if ((t == ObjectType::mesh && !live.count((const Mesh*)o)) || t == ObjectType::curve) {
             Matrix4 W; o->GetWorldMatrix(W);
             for (int i = 0; i < 16; i++) f += W.m[i] * (0.013 + i * 0.0007);

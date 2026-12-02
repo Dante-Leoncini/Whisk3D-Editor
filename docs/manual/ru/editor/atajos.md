@@ -163,8 +163,8 @@ xf.cancelar = Esc, Q
 | Показать выделенное | <kbd>Num.</kbd> | <kbd>0</kbd> | `tl.focus` |
 | Предыдущий кадр | <kbd>Left</kbd> | — | `tl.prevFrame` |
 | Следующий кадр | <kbd>Right</kbd> | — | `tl.nextFrame` |
-| Предыдущий ключевой кадр | <kbd>Down</kbd> | — | `tl.prevKey` |
-| Следующий ключевой кадр | <kbd>Up</kbd> | — | `tl.nextKey` |
+| Предыдущий ключевой кадр | <kbd>Up</kbd> | — | `tl.prevKey` |
+| Следующий ключевой кадр | <kbd>Down</kbd> | — | `tl.nextKey` |
 | В начало | <kbd>Home</kbd> | — | `tl.start` |
 | В конец | <kbd>End</kbd> | — | `tl.end` |
 

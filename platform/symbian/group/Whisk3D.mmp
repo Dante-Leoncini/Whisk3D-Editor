@@ -170,6 +170,7 @@ SOURCE          ViewPort3D_Stats.cpp   // overlay de estadisticas arriba-derecha
 SOURCE          IDE.cpp // editor de TEXTO de scripts lua (viewport IDE); las partes SDL van #ifndef W3D_SYMBIAN
 SOURCE          Editor2D.cpp // viewport Editor 2D (UI de juegos); las partes SDL van #ifndef W3D_SYMBIAN
 SOURCE          Console.cpp // viewport Consola (log del editor); las partes SDL van #ifndef W3D_SYMBIAN
+SOURCE          ViewportTabs.cpp // el MODO PESTANIAS de un viewport (la tira, las pestanias minimizadas)
 
 // Fase A re-split core/editor: la logica de EDICION de la malla (deref EditMesh) se movio
 // de Mesh.cpp a main/edit/ para que el core (Mesh) no dependa del editor (EditMesh)
@@ -190,6 +191,7 @@ SOURCE          W3dFalloff.cpp // curvas de falloff del pincel (pesos + vertex c
 SOURCEPATH      ..\..\..\libs\Whisk3DCore\edit
 SOURCE          BooleanMod.cpp // modificador booleano (C++03, compila en Symbian)
 SOURCE          ScatterMod.cpp // modificador Scatter: copias de otros objetos sobre la malla (C++03)
+SOURCE          Decimate.cpp
 SOURCEPATH      ..\..\..\main\edit
 SOURCE          RoutineEditor.cpp // validacion de las rutinas antes de dibujarlas (solo el editor)
 

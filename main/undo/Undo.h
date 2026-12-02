@@ -195,6 +195,10 @@ void UndoCaptureSelection();                   // antes de cambiar la seleccion 
 void UndoCaptureSelectionEdit(Mesh* m);        // antes de cambiar la seleccion de SUB-ELEMENTOS (verts/edges/faces)
 void UndoCaptureMaterial(Mesh* m, int idx);    // antes de cambiar el Material de un mesh part
 void UndoCaptureMeshGeo(Mesh* m);              // ANTES de un op de geometria (extrude/delete/loop/duplicate/assign)
+class MeshGeoUndo;
+MeshGeoUndo* UndoCaptureAdjustableMeshGeo(Mesh* m);
+bool UndoRestoreAdjustableMeshGeo(Mesh* m, MeshGeoUndo* step);
+void UndoDiscardAdjustableMeshGeo(MeshGeoUndo* step);
 bool UndoCaptureDeleted(bool incCol);          // BORRA objetos: los DETACHA (sin liberar) + guarda para deshacer. true si borro algo
 // los objetos SELECCIONADOS se acaban de CREAR (Shift+D / Alt+D): Ctrl+Z los saca de la escena
 // (detachados, como un borrado) y Ctrl+Y los devuelve. true si habia algo que registrar. incCol: tambien las
@@ -221,6 +225,8 @@ void UndoJoinConfirm();                       // DESPUES: borra los seleccionado
 // APPLY (Alt+A): undo ATOMICO en 1 paso = geo + transform de TODAS las mallas seleccionadas.
 void UndoApplyStart();                        // ANTES de hornear: snapshot de transforms + geo de los seleccionados
 void UndoApplyConfirm();                      // DESPUES: empaqueta geo+transform en 1 comando
+class Curve;
+void UndoCaptureCurveSettings(Curve* curve);  // antes de editar la forma o el material
 void UndoCaptureColor(float* target, const float* old); // COLOR de material/luz (lo llama el ColorPicker al cerrar)
 void UndoMaterialModStart(Material* m);       // antes de tocar checkbox/shininess de un material (snapshot)
 void UndoMaterialModCommit();                 // al soltar el mouse: pushea el cambio de material si difiere
@@ -242,7 +248,7 @@ void UndoPoseConfirm();
 //  - Iniciar/Confirmar/Cancelar: para un DRAG de head/tail (pendiente; no pushea si no cambio nada).
 void UndoBonesCapture(Armature* a);
 void UndoBonesStart(Armature* a);
-void UndoBonesConfirm();
+void UndoBonesConfirm(bool force = false);
 void UndoBonesCancel();
 
 // PESOS (weight paint): snapshot de LOS DOS grupos de pesos (vertexGroups por control-point +
@@ -271,6 +277,7 @@ void UndoUVStart(Mesh* m);          // liviano (solo cambian valores de uv)
 void UndoUVStartComplete(Mesh* m);  // pesado: transform de cara CON split (pre-split)
 void UndoUVConfirm(bool change);    // push si el caller detecto cambio real; sino descarta
 void UndoUVCancel();                // descarta el pendiente (transform cancelado)
+bool UndoUVRestoreSplit();          // restaura las esquinas compartidas al cancelar
 
 // ARMATURE 2D del mesh (huesos del editor UV): patron BonesUndo adaptado a W3dBone2D.
 // Snapshot COMPLETO de los huesos del armature 2D ACTIVO (+ su hueso activo) y la capa uv y uv2dRest (la POSE 2D
@@ -323,6 +330,8 @@ void UndoModAdd(Mesh* m, int type);  // tipo = ModifierType::Enum
 void UndoModRemove(Mesh* m);         // quita el ACTIVO (sin liberarlo: lo adopta el undo)
 void UndoModMove(Mesh* m, int dir);  // -1 = sube, +1 = baja (el orden del stack importa)
 void UndoModEmpty(Mesh* m);          // saca TODOS (el "Apply" que hornea el stack entero)
+class Modifier;
+void UndoModRemoveBaked(Mesh* m, const std::vector<Modifier*>& baked);
 
 // ============================================================================
 //  STACK DE CONSTRAINTS (Object::constraints) - LA PUERTA UNICA DEL USUARIO
@@ -359,5 +368,6 @@ void UndoTransformCancel();  // al cancelar: descarta el pendiente
 void UndoEditMoveStart(Mesh* m);
 void UndoEditMoveConfirm();
 void UndoEditMoveCancel();
+void UndoEditMoveCaptureUV();   // el move pendiente guarda tambien el UV (el deslizar con Correct UVs lo cambia)
 
 #endif // W3D_UNDO_H

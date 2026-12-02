@@ -12,6 +12,7 @@
 class Mesh; // MoveSelectionEditLocal opera sobre una malla en Edit Mode
 
 void RestoreState(bool ClearState = true);
+bool TransformingViewedCamera();
 void Cancel();
 void RemoveAnimations(Object& obj);
 // animacion de OBJETOS (transform pos/rot/escala; menu Object > Animation)
@@ -31,6 +32,7 @@ bool MotionTrailOf(Object* o, std::vector<Vector3>& pts, std::vector<int>& keys,
 extern bool MotionTrailOn;   // el checkbox del menu Animation del viewport 3D
 void DeleteKeyframeObject();   // Delete Keyframe: saca el keyframe del frame actual
 void ClearKeyframeObject();  // Clear Keyframe: borra toda la animacion del objeto
+void ApplyObjectAnimationPose(); // Para muestrear la pose de otro fotograma sin avanzar la simulación de partículas.
 void ApplyAnimationObjects();// PLAYBACK: aplica los keyframes al transform en el frame actual (al cambiar de frame)
 // aplica las curvas de UN objeto en EL FRAME QUE SE LE PIDA (transform + visible + render + fov/clip de
 // camara + color/atenuacion/spot de luz). Es lo mismo que hace el playback, pero sin depender de donde

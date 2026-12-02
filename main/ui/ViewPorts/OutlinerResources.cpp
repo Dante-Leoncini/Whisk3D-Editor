@@ -775,7 +775,7 @@ static void BuildMenuView(Outliner* o) {
 // ---- OBJETO (Escena: el objeto activo / la seleccion; Biblioteca: el cursor / la seleccion) ----
 enum { OBJ_DELETE = 1, OBJ_RENAME, OBJ_MOVE, OBJ_HIDE, OBJ_DUPLICATE, OBJ_DUPLICATE_VINC,
        REC_DELETE, REC_RENAME, REC_DUPLICATE, REC_USERS, REC_PURGE, REC_NEW_FOLDER,
-       OBJ_CREATE_PREFAB, OBJ_UNPACK, REC_INSIDE, REC_OUTSIDE, REC_UPDATE_TEX };
+       OBJ_CREATE_PREFAB, OBJ_UNPACK, REC_INSIDE, REC_OUTSIDE, REC_UPDATE_TEX, REC_REFRESH_MATERIAL };
 // "New Folder" del CLICK DERECHO: en la carpeta de lo que estaba abajo del mouse (una carpeta: adentro; un recurso: al
 // lado; el hueco: la raiz)
 static bool gNewFolderCtx = false;
@@ -893,6 +893,14 @@ static void ActionPickedObject(int id) {
         case REC_PURGE:   o->ActionPurge(true); break;
         case REC_NEW_FOLDER: if (gNewFolderCtx) o->ActionNewFolderIn(gNewFolderParent); else o->ActionNewFolder(); break;
         case REC_UPDATE_TEX: { std::vector<std::string> ts; TexturesPicked(o, ts); W3dTexturesUpdateNotifying(ts); break; }
+        case REC_REFRESH_MATERIAL: {
+            std::vector<OutRowRec> rows;
+            o->RowsResources(rows);
+            const int row = o->CursorRow(rows);
+            if (row >= 0 && !rows[(size_t)row].folder && rows[(size_t)row].type == W3D_VIEW_MATERIALS)
+                W3dRefreshMaterialThumbnail(rows[(size_t)row].id);
+            break;
+        }
         case REC_INSIDE: { std::vector<std::pair<int, std::string> > ls; PlaceablePicked(o, 0, ls); MovePlaceable(ls, 0, std::string()); break; }
         case REC_OUTSIDE:
             PlaceablePicked(o, 1, gOutsidePending);
@@ -1004,6 +1012,8 @@ static void BuildMenuObject(Outliner* o) {
     }
     it = gMenuObject->Add(T("Duplicate Resource"), REC_DUPLICATE, IconType::object);
     Gray(it, ro || !f || f->folder || f->part);
+    if (!ro && f && !f->folder && f->type == W3D_VIEW_MATERIALS)
+        gMenuObject->Add(T("Refresh Preview"), REC_REFRESH_MATERIAL, IconType::reload);
     // (solo si alguno de sus usuarios es un OBJETO: una malla huerfana, un script o un flipbook
     // cuentan como usuarios, pero no hay nada que seleccionar)
     it = gMenuObject->Add(T("Select Users"), REC_USERS, IconType::selection);
@@ -1419,6 +1429,22 @@ static void ProcessMemoryKB(long& usedKB, long& freeKB) {
 #endif
 }
 long W3dFreeMemoryKB() { long u = 0, l = 0; ProcessMemoryKB(u, l); return l; }   // (las miniaturas: io/Thumbnails.cpp)
+// LA MEMORIA TOTAL del sistema en KB (-1 = la plataforma no lo dice). Una sola vez: no cambia
+long W3dTotalMemoryKB() {
+    static long total = -2;
+    if (total != -2) return total;
+    total = -1;
+#if defined(_WIN32) && !defined(W3D_SYMBIAN)
+    MEMORYSTATUSEX ms; ms.dwLength = sizeof(ms);
+    if (GlobalMemoryStatusEx(&ms)) total = (long)(ms.ullTotalPhys / 1024);
+#elif defined(W3D_SYMBIAN)
+    TInt ram = 0; if (HAL::Get(HALData::EMemoryRAM, ram) == KErrNone) total = (long)(ram / 1024);
+#elif defined(__linux__) || defined(__ANDROID__)
+    FILE* f = fopen("/proc/meminfo", "r");
+    if (f) { char l[128]; while (fgets(l, sizeof l, f)) { unsigned long v = 0; if (sscanf(l, "MemTotal: %lu", &v) == 1) { total = (long)v; break; } } fclose(f); }
+#endif
+    return total;
+}
 static std::string TextMemory() {
     long used = 0, free = 0; ProcessMemoryKB(used, free);
     const w3dEngine::TextureMemory mt = w3dEngine::TexturesMemory();

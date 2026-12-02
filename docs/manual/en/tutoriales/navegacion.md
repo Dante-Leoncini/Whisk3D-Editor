@@ -166,8 +166,10 @@ To look through the active camera:
 
 The rectangle is the framing: whatever is inside it is what comes out. At the bottom center there's a **padlock**:
 
-- **Open** (how it starts): zooming and panning only bring you closer to check the framing, without touching the camera. Orbiting takes you out of the camera view, and you keep navigating from where the camera was.
+- **Open** (the default): zoom and pan to inspect the framing. Orbiting with the mouse leaves the camera view and continues from the camera's position.
 - **Closed:** orbiting, panning and zooming move the **camera**. This is how you set up the shot.
+
+On a touchscreen, drag with one or two fingers to pan and pinch to zoom. Both gestures keep you in the camera view. With the padlock closed, panning and zooming adjust the shot.
 
 ### Lock the camera to the view
 

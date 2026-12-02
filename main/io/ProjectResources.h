@@ -55,6 +55,7 @@
 
 class Object;
 class Material;
+Material* W3dMaterialCopyWithUndo(const Material* source, const std::string& base);
 class Texture;
 class W3dContainerWriter;
 struct MeshResource;

@@ -1,6 +1,8 @@
 #ifndef W3D_COLORS_H
 #define W3D_COLORS_H
 
+#include <string>
+
 #ifdef _WIN32
 #ifndef W3D_SYMBIAN
     #include <windows.h>
@@ -42,5 +44,13 @@ bool loadEditorColorsW3d(const char* aPath);
 
 // Copia la paleta (UI + editor) a la paleta de RENDER del core (gRenderColors).
 void SyncRenderColors();
+
+enum { W3dThemeOriginal = 0 };
+int W3dThemeCount();
+const char* W3dThemeKey(int theme);
+const char* W3dThemeLabel(int theme);
+int W3dThemeFromKey(const std::string& key);
+int W3dThemeActive();
+void W3dThemeApply(int theme);
 
 #endif // W3D_COLORS_H

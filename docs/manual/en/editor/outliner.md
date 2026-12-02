@@ -45,7 +45,7 @@ When an object has others inside, its arrow shows or hides them. Collapsing what
 - The **eye** shows or hides the object in the 3D Viewport. A hidden object doesn't appear in the render either. If it has others inside, they're hidden along with it and their rows look faded.
 - The **camera** decides whether it appears in the **render**. When it's off, the object is still visible while you work, but it doesn't appear in the images or videos you render.
 
-Using them doesn't change the selection.
+Using them doesn't change the selection. The **2D armatures** of a mesh (their blue rows) have their eye too: it hides that armature in the UV Editor, if it gets in the way.
 
 | | The eye | The camera |
 |---|---|---|

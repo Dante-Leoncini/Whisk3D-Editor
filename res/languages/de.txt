@@ -382,6 +382,8 @@ Clone: copying from here	Klonen: von hier kopieren
 Close	Schließen
 Close Viewport	Ansicht schließen
 Close Whisk3D?	Whisk3D schließen?
+Close all the minimized tabs?	Alle minimierten Tabs schließen?
+Close them	Schließen
 Close without saving	Ohne Speichern schließen
 Closest	Nächster
 Codec	Codec
@@ -644,6 +646,7 @@ Error: could not save the render	Fehler: Render konnte nicht gespeichert werden
 Errors only	Nur Fehler
 Esc closes the game	Esc beendet das Spiel
 Esto modificara el vertex group y lo simplificara a 1 hueso por vertice (skinning mas rapido). Puede haber perdida de datos.	Dies ändert die Vertexgruppe und vereinfacht sie auf 1 Knochen pro Vertex (schnelleres Skinning). Datenverlust möglich.
+Even	Gleichmäßig
 Exclude X (plane)	X ausschließen (Ebene)
 Exclude Y (plane)	Y ausschließen (Ebene)
 Exclude Z (plane)	Z ausschließen (Ebene)
@@ -734,6 +737,7 @@ Flip Normals	Normalen umkehren
 Flipbook	Flipbook
 Flipbook frames	Flipbook-Frames
 Flipbooks	Flipbooks
+Flipped	Umgekehrt
 Float	Dezimal
 Floor	Boden
 Focus distance	Fokusabstand
@@ -1199,6 +1203,7 @@ New paint texture	Neue Textur zum Malen
 New project	Neues Projekt
 New shader	Neuer Shader
 New sound object here	Neues Sound-Objekt hier
+New tab	Neuer Tab
 Next	Weiter
 Next Frame	Nächster Frame
 Next Keyframe	Nächster Key
@@ -1728,14 +1733,20 @@ Shininess	Glanz
 Shortest Path (Fill Region)	Kürzester Pfad (Bereich füllen)
 Shortest path selected	Kürzester Pfad ausgewählt
 Shortest path: region filled	Kürzester Pfad: Bereich gefüllt
+Show 2D Cursor	2D-Cursor anzeigen
+Show Armatures 2D	2D-Skelette anzeigen
 Show Chrome UV	Chrome-UV zeigen
 Show Emitter	Emitter anzeigen
+Show Gizmo	Gizmo anzeigen
 Show Handles	Anfasser zeigen
+Show Mesh UV	Netz (UV) anzeigen
 Show Overlays	Overlays zeigen
 Show Panel	Panel zeigen
 Show active	Aktives zeigen
 Show in Edit Mode	Im Bearbeitungsmodus zeigen
+Show only the selected faces	Nur die ausgewählten Flächen anzeigen
 Show selection	Auswahl zeigen
+Show the geometry hidden in Edit Mode	Im Bearbeitungsmodus Verborgenes anzeigen
 Show/Hide	Anzeigen/Ausblenden
 Shrink/Fatten	Schrumpfen/Aufblähen
 Shrink/Fatten / Clear Scale	Aufblähen / Skalierung zurücksetzen
@@ -1849,6 +1860,7 @@ Switch to 0-255	Wechsel zu 0-255
 Symbian .sisx: this target is not wired to this button yet.	Symbian .sisx: dieses Ziel ist noch nicht mit diesem Button verbunden.
 Symbian project ready: %s (build it on Windows with build_symbian.bat)	Symbian-Projekt bereit: %s (unter Windows mit build_symbian.bat kompilieren)
 Sync Selection	Auswahl synchronisieren
+Tab Mode	Tab-Modus
 Tag	Tag
 Target	Ziel
 Test	Test
@@ -1861,6 +1873,7 @@ Text Color	Textfarbe
 Texture	Textur
 Texture %d	Textur %d
 Texture B	Textur B
+Texture Edit	Texturbearbeitung
 Texture Layers	Texturschichten
 Texture Paint	Texturmalen
 Texture Paint: the active part has no texture	Texturmalen: der aktive Teil hat keine Textur
