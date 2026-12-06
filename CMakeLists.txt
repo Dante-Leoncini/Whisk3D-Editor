@@ -201,6 +201,9 @@ endif()
 # ---------------------------------------------------
 
 add_executable(whisk3d ${SRC_FILES})
+if(WIN32)
+    set_target_properties(whisk3d PROPERTIES WIN32_EXECUTABLE TRUE)
+endif()
 add_subdirectory(libs/Whisk3DCore/ar)
 target_link_libraries(whisk3d PRIVATE whisk3d_ar)
 target_sources(whisk3d PRIVATE libs/Whisk3DCore/ar/W3dCameraTexture.cpp)
@@ -508,6 +511,19 @@ endif()
 if(WIN32)
     # el exe + los recursos van JUNTOS: GetResDir() busca ./res al lado del exe
     install(TARGETS whisk3d RUNTIME DESTINATION .)
+    if(CMAKE_SIZEOF_VOID_P EQUAL 8)
+        set(_w3d_ffmpeg_arch x64)
+    else()
+        set(_w3d_ffmpeg_arch x86)
+    endif()
+    set(_w3d_ffmpeg_dir "${CMAKE_SOURCE_DIR}/platform/windows/build_ffmpeg/bundle-${_w3d_ffmpeg_arch}")
+    install(FILES
+        "${_w3d_ffmpeg_dir}/ffmpeg.exe"
+        "${_w3d_ffmpeg_dir}/ffmpeg-8.1.4.tar.xz"
+        "${_w3d_ffmpeg_dir}/COPYING.LGPLv2.1"
+        "${_w3d_ffmpeg_dir}/build_ffmpeg.sh"
+        DESTINATION ffmpeg
+    )
     install(DIRECTORY ${CMAKE_SOURCE_DIR}/res/
         DESTINATION res
         FILES_MATCHING
@@ -517,7 +533,10 @@ if(WIN32)
         PATTERN "*.svg"
         PATTERN "*.ico"
         PATTERN "*.ini"
+        PATTERN "*.txt"
+        PATTERN "*.w3dfnt"
         PATTERN "Skins/*"
+        PATTERN "installer" EXCLUDE
     )
 
     # runtime de Visual C++ adentro del instalador (que no falte msvcp/vcruntime)

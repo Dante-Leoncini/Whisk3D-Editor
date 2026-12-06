@@ -213,6 +213,19 @@ static void UpdateLive(RTScene& e) {
 // mismas hojas de hasta 4: la GPU, el reajuste (BVHFit: el padre antes que los hijos) y el trazado no cambian.
 // Lo hondo esta topado (la pila del recorrido es de 64): pasado kSAHDepth, la mediana, que baja log2(n) como mucho
 struct BVHSAHBuild {
+    enum { kBins = 16, kSAHDepth = 34 };
+    struct Left {
+        const std::vector<float>* cen;
+        int axis, split;
+        float c0, k;
+
+        bool operator()(int t) const {
+            int b = (int)(((*cen)[(size_t)t * 3 + axis] - c0) * k);
+            if (b >= kBins) b = kBins - 1;
+            return b <= split;
+        }
+    };
+
     RTScene& e;
     std::vector<float> center, box;   // 3 y 6 por triangulo
     explicit BVHSAHBuild(RTScene& es) : e(es) {}
@@ -222,7 +235,6 @@ struct BVHSAHBuild {
         return dx * dy + dy * dz + dz * dx;
     }
     int Node(int first, int count, int depth) {
-        static const int kBins = 16, kSAHDepth = 34;
         RTNode n; n.left = n.right = -1; n.first = first; n.count = 0;
         float cmin[3], cmax[3];
         for (int a = 0; a < 3; a++) { n.bmin[a] = cmin[a] = 1e30f; n.bmax[a] = cmax[a] = -1e30f; }
@@ -276,10 +288,7 @@ struct BVHSAHBuild {
         int mid = first + count / 2;
         if (axis >= 0) {
             const float k = (float)kBins / (cmax[axis] - cmin[axis]);
-            const float c0 = cmin[axis]; const std::vector<float>& cen = center;
-            struct Left { const std::vector<float>* cen; int axis, split; float c0, k;
-                          bool operator()(int t) const { int b = (int)(((*cen)[(size_t)t * 3 + axis] - c0) * k); if (b >= kBins) b = kBins - 1; return b <= split; } };
-            Left izq; izq.cen = &cen; izq.axis = axis; izq.split = split; izq.c0 = c0; izq.k = k;
+            const Left izq = { &center, axis, split, cmin[axis], k };
             mid = (int)(std::partition(e.order.begin() + first, e.order.begin() + first + count, izq) - e.order.begin());
             if (mid <= first || mid >= first + count) mid = first + count / 2;
         } else {

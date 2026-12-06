@@ -39,10 +39,11 @@ enum { SDL_WINDOWEVENT_FOCUS_LOST = 13 };
 enum { SDL_RELEASED = 0, SDL_PRESSED = 1 };
 
 #define SDL_TOUCH_MOUSEID ((Uint32)-1)
+#define SDL_BUTTON(x)     (1u << ((x) - 1))
 #define SDL_BUTTON_LEFT   1
 #define SDL_BUTTON_MIDDLE 2
 #define SDL_BUTTON_RIGHT  3
-#define SDL_BUTTON_LMASK  (1u << (SDL_BUTTON_LEFT - 1))
+#define SDL_BUTTON_LMASK  SDL_BUTTON(SDL_BUTTON_LEFT)
 
 // ---- teclas: los imprimibles valen su ASCII; el resto, el scancode con el bit 30 (como SDL2) ----
 #define W3D_SDLK_SC(x) ((SDL_Keycode)((x) | (1 << 30)))

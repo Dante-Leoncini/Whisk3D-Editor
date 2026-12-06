@@ -1,0 +1,34 @@
+window 1000 720
+layoutdefault
+selobj Cubo
+delete
+import pick_partes_vertices.obj
+propstab 2
+mouseview3d
+vporbit 0 0 0 8 0 0
+gizmoon 0
+
+partclick 1 1 0
+meshparts active 0
+partclick -0.6 -0.6 -1
+meshparts active 1
+mode edit
+selmode face
+facepick 1 1 0 0
+meshparts active 0
+facepick -0.6 -0.6 -1 1
+meshparts active 1
+
+# Las dos esquinas de la zona central se proyectan a pocos píxeles.
+selmode vert
+xray 0
+vertexclick 0 0 0 0 0 0
+vertexclick 0.05 0.05 -1 0 0 0
+xray 1
+gizmoon 1
+vertexclick 0.05 0.05 -1 0.05 0.05 -1
+meshparts active 1
+vertexclick 0 0 0 0 0 0
+meshparts active 0
+edithide hide
+vertexclick 0 0 0 0.05 0.05 -1

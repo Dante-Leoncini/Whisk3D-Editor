@@ -16,11 +16,12 @@
 #include <string.h>
 #include <math.h>
 #include <stdlib.h>
+#include <limits.h>
 #include <algorithm>   // swap_ranges (el deshacer por baldosas)
 #include "edit/BrushEngine.h"      // los dabs del motor de pinceles
 #include "W3dPalettes.h"           // las TEXTURAS INDEXADAS: las paletas del proyecto
 #include "undo/Undo.h"             // indexar / cambiar de paleta: un paso de Ctrl+Z
-#include "stb/stb_image.h"         // stbi_zlib_decode_malloc: los indices de un PNG indexado
+#include "io/w3dCompress.h"
 
 static std::vector<TextureEditable*> g_tex;
 
@@ -386,10 +387,36 @@ void TexEditMix(TextureEditable* te, int x, int y, const unsigned char* rgba, fl
     if (te->rec) RecordTile(te, (y / kTexEditTile) * TilesAcross(te->w) + x / kTexEditTile);
     if (TexEditIsIndexed(te)) { if (a >= 0.5f) { extern void TexEditPutIndex(TextureEditable*, int, int); TexEditPutIndex(te, x, y); } return; }
     unsigned char* p = &te->rgba[((size_t)y * te->w + x) * 4];
+    const int blend = BrushActive().blend;
+    if (blend != BrushBlendNormal) {
+        BrushDab dab = { 0, 0, 1, 1, a * rgba[3]/255.0f, 1, 0, { rgba[0]/255.0f, rgba[1]/255.0f, rgba[2]/255.0f }, 1, 0 };
+        BrushBlendTexel(p, dab, 1, blend);
+        if (p[3] != 255) te->alpha = true;
+        te->modified = true;
+        return;
+    }
     for (int c = 0; c < 3; c++) p[c] = (unsigned char)(p[c] + (rgba[c] - p[c]) * a + 0.5f);
     p[3] = (unsigned char)(p[3] + (255 - p[3]) * a * (rgba[3] / 255.0f) + 0.5f);   // pintar tambien opaca
     te->modified = true;
 }
+int TexEditWrapCoordinate(int value, int size) {
+    const int index = value % size;
+    return index < 0 ? index + size : index;
+}
+
+void TexEditBrushRange(float center, float radius, int size, bool repeat, int& first, int& last) {
+    first = (int)floorf(center - radius);
+    last = (int)ceilf(center + radius);
+    if (repeat) {
+        const int tileFirst = (int)ceilf(center - size * 0.5f - 0.5f);
+        first = (std::max)(first, tileFirst);
+        last = (std::min)(last, tileFirst + size - 1);
+    } else {
+        first = (std::max)(0, first);
+        last = (std::min)(size - 1, last);
+    }
+}
+
 // ---- EL CLONADO ----
 static std::vector<unsigned char> gCloneRGBA, gCloneIdx;
 static int gCloneW = 0, gCloneH = 0;
@@ -407,8 +434,8 @@ bool TexEditCloneTexel(TextureEditable* te, int x, int y, int sx, int sy, float 
     if (x < 0 || y < 0 || x >= te->w || y >= te->h || a <= 0.0f) return false;
     if (Blocked(te, x, y)) return false;
     if (a > 1.0f) a = 1.0f;
-    sx %= te->w; if (sx < 0) sx += te->w;   // (el origen que se sale de la imagen: se repite)
-    sy %= te->h; if (sy < 0) sy += te->h;
+    sx = TexEditWrapCoordinate(sx, te->w);
+    sy = TexEditWrapCoordinate(sy, te->h);
     if (te->rec) RecordTile(te, (y / kTexEditTile) * TilesAcross(te->w) + x / kTexEditTile);
     const size_t d = (size_t)y * te->w + x, o = (size_t)sy * te->w + sx;
     if (TexEditIsIndexed(te)) {   // pixel art: el indice tal cual (nada de mezclas)
@@ -420,16 +447,21 @@ bool TexEditCloneTexel(TextureEditable* te, int x, int y, int sx, int sy, float 
     }
     unsigned char* p = &te->rgba[d * 4];
     const unsigned char* q = &gCloneRGBA[o * 4];
+    if (BrushActive().blend != BrushBlendNormal) {
+        TexEditMix(te, x, y, q, a);
+        return true;
+    }
     for (int c = 0; c < 4; c++) p[c] = (unsigned char)(p[c] + (q[c] - p[c]) * a + 0.5f);
     te->modified = true;
     return true;
 }
-bool TexEditCloneDab(TextureEditable* te, float cx, float cy, float r, float dx, float dy, float force, const W3dFalloff& fo, int* rect) {
+bool TexEditCloneDab(TextureEditable* te, float cx, float cy, float r, float dx, float dy, float force, const W3dFalloff& fo, int* rect, bool repeat) {
     if (!te || r <= 0.0f || force <= 0.0f) return false;
-    int x0 = (int)floorf(cx - r), x1 = (int)ceilf(cx + r), y0 = (int)floorf(cy - r), y1 = (int)ceilf(cy + r);
-    if (x0 < 0) x0 = 0; if (y0 < 0) y0 = 0; if (x1 > te->w - 1) x1 = te->w - 1; if (y1 > te->h - 1) y1 = te->h - 1;
+    int x0, y0, x1, y1;
+    TexEditBrushRange(cx, r, te->w, repeat, x0, x1);
+    TexEditBrushRange(cy, r, te->h, repeat, y0, y1);
     if (x1 < x0 || y1 < y0) return false;
-    RecordRect(te, x0, y0, x1, y1);
+    if (!repeat) RecordRect(te, x0, y0, x1, y1);
     const int ox = (int)floorf(dx + 0.5f), oy = (int)floorf(dy + 0.5f);
     bool any = false;
     for (int y = y0; y <= y1; y++) for (int x = x0; x <= x1; x++) {
@@ -437,24 +469,30 @@ bool TexEditCloneDab(TextureEditable* te, float cx, float cy, float r, float dx,
         if (d > r) continue;
         const float a = force * fo.Eval(d / r);
         if (a <= 0.0f) continue;
-        if (TexEditCloneTexel(te, x, y, x + ox, y + oy, a)) { if (rect) TexEditRectJoin(rect, x, y); any = true; }
+        const int tx = repeat ? TexEditWrapCoordinate(x, te->w) : x;
+        const int ty = repeat ? TexEditWrapCoordinate(y, te->h) : y;
+        if (TexEditCloneTexel(te, tx, ty, tx + ox, ty + oy, a)) { if (rect) TexEditRectJoin(rect, tx, ty); any = true; }
     }
     return any;
 }
-bool TexEditDab(TextureEditable* te, float cx, float cy, float r, const unsigned char* rgba, float force, const W3dFalloff& fo, int* rect) {
+bool TexEditDab(TextureEditable* te, float cx, float cy, float r, const unsigned char* rgba, float force, const W3dFalloff& fo, int* rect, bool repeat) {
     if (!te || r <= 0.0f || force <= 0.0f) return false;
-    int x0 = (int)floorf(cx - r), x1 = (int)ceilf(cx + r), y0 = (int)floorf(cy - r), y1 = (int)ceilf(cy + r);
-    if (x0 < 0) x0 = 0; if (y0 < 0) y0 = 0; if (x1 > te->w - 1) x1 = te->w - 1; if (y1 > te->h - 1) y1 = te->h - 1;
+    int x0, y0, x1, y1;
+    TexEditBrushRange(cx, r, te->w, repeat, x0, x1);
+    TexEditBrushRange(cy, r, te->h, repeat, y0, y1);
     if (x1 < x0 || y1 < y0) return false;
-    RecordRect(te, x0, y0, x1, y1);   // (de una, antes del recorrido: TexEditMix ya no tiene que guardar nada)
+    const BrushStamp& stamp = BrushActive().stamp;
+    if (!repeat) RecordRect(te, x0, y0, x1, y1);   // (de una, antes del recorrido: TexEditMix ya no tiene que guardar nada)
     bool any = false;
     for (int y = y0; y <= y1; y++) for (int x = x0; x <= x1; x++) {
         const float dx = x + 0.5f - cx, dy = y + 0.5f - cy, d = sqrtf(dx*dx + dy*dy);
         if (d > r) continue;
         const float a = force * fo.Eval(d / r);
         if (a <= 0.0f) continue;
-        TexEditMix(te, x, y, rgba, a);
-        if (rect) TexEditRectJoin(rect, x, y);
+        const int tx = repeat ? TexEditWrapCoordinate(x, te->w) : x;
+        const int ty = repeat ? TexEditWrapCoordinate(y, te->h) : y;
+        TexEditMix(te, tx, ty, rgba, a * stamp.Sample(dx / r, dy / r));
+        if (rect) TexEditRectJoin(rect, tx, ty);
         any = true;
     }
     return any;
@@ -538,7 +576,7 @@ void TexEditBlendDab(TextureEditable* te, int x, int y, const BrushDab& d, float
         return;
     }
     unsigned char* p = &te->rgba[((size_t)y * te->w + x) * 4];
-    BrushBlendTexel(p, d, mask);
+    BrushBlendTexel(p, d, mask, BrushActive().blend);
     if (p[3] != 255) te->alpha = true;
     te->modified = true;
 }
@@ -554,6 +592,10 @@ void TexEditSetTexel(TextureEditable* te, int x, int y, const unsigned char* rgb
     }
     unsigned char* p = &te->rgba[((size_t)y * te->w + x) * 4];
     if (erase) p[3] = (a >= 0.999f) ? 0 : (unsigned char)(p[3] * (1.0f - a) + 0.5f);
+    else if (BrushActive().blend != BrushBlendNormal) {
+        TexEditMix(te, x, y, rgba, a);
+        return;
+    }
     else if (a >= 0.999f) { p[0] = rgba[0]; p[1] = rgba[1]; p[2] = rgba[2]; p[3] = rgba[3]; }
     else {
         for (int c = 0; c < 4; c++) p[c] = (unsigned char)(p[c] + (rgba[c] - p[c]) * a + 0.5f);
@@ -734,31 +776,26 @@ bool TexEditLoadIndexedPNG(TextureEditable* te) {
         p += 12 + (size_t)len;
     }
     if (pal.empty() || w != te->w || h != te->h || idat.empty() || !W3dPaletteByName(pal)) return false;
-    int outLen = 0;
-    char* raw = stbi_zlib_decode_malloc((const char*)&idat[0], (int)idat.size(), &outLen);
-    if (!raw) return false;
-    bool ok = outLen >= (w + 1) * h;
-    std::vector<unsigned char> index;
-    if (ok) {
-        index.assign((size_t)w * h, 0);
-        std::vector<unsigned char> prev((size_t)w, 0), cur((size_t)w, 0);
-        for (int y = 0; y < h && ok; y++) {
-            const unsigned char* row = (const unsigned char*)raw + (size_t)y * (w + 1);
-            const int ft = row[0];
-            for (int x = 0; x < w; x++) {
-                const int a = x > 0 ? cur[(size_t)x - 1] : 0, b = prev[(size_t)x], c = x > 0 ? prev[(size_t)x - 1] : 0;
-                int v = row[1 + x], pred = 0;
-                if (ft == 1) pred = a; else if (ft == 2) pred = b; else if (ft == 3) pred = (a + b) / 2;
-                else if (ft == 4) { const int pp = a + b - c, pa = abs(pp - a), pb = abs(pp - b), pc = abs(pp - c); pred = (pa <= pb && pa <= pc) ? a : (pb <= pc ? b : c); }
-                else if (ft != 0) { ok = false; break; }
-                cur[(size_t)x] = (unsigned char)(v + pred);
-            }
-            memcpy(&index[(size_t)y * w], &cur[0], (size_t)w);
-            prev.swap(cur);
+    if (w <= 0 || h <= 0 || w == INT_MAX || h > INT_MAX / (w + 1) || idat.size() > INT_MAX) return false;
+    const int stride = w + 1;
+    std::vector<unsigned char> raw((size_t)stride * h);
+    if (!w3dEngine::Inflate(&idat[0], (int)idat.size(), &raw[0], (int)raw.size())) return false;
+    std::vector<unsigned char> index((size_t)w * h);
+    std::vector<unsigned char> prev((size_t)w, 0), cur((size_t)w, 0);
+    for (int y = 0; y < h; y++) {
+        const unsigned char* row = &raw[(size_t)y * stride];
+        const int ft = row[0];
+        if (ft > 4) return false;
+        for (int x = 0; x < w; x++) {
+            const int a = x > 0 ? cur[(size_t)x - 1] : 0, b = prev[(size_t)x], c = x > 0 ? prev[(size_t)x - 1] : 0;
+            int v = row[1 + x], pred = 0;
+            if (ft == 1) pred = a; else if (ft == 2) pred = b; else if (ft == 3) pred = (a + b) / 2;
+            else if (ft == 4) { const int pp = a + b - c, pa = abs(pp - a), pb = abs(pp - b), pc = abs(pp - c); pred = (pa <= pb && pa <= pc) ? a : (pb <= pc ? b : c); }
+            cur[(size_t)x] = (unsigned char)(v + pred);
         }
+        memcpy(&index[(size_t)y * w], &cur[0], (size_t)w);
+        prev.swap(cur);
     }
-    free(raw);
-    if (!ok) return false;
     te->index.swap(index);
     te->palette = pal;
     Recolor(te);
@@ -786,12 +823,12 @@ void TexEditBleed(TextureEditable* te, const std::vector<unsigned char>& cover, 
         ring.clear();
         for (int y = 0; y < rh; y++) for (int x = 0; x < rw; x++) {
             if (st[(size_t)y * rw + x] != 0) continue;
-            bool near = false;
-            for (int dy = -1; dy <= 1 && !near; dy++) for (int dx = -1; dx <= 1 && !near; dx++) {
+            bool hasNeighbor = false;
+            for (int dy = -1; dy <= 1 && !hasNeighbor; dy++) for (int dx = -1; dx <= 1 && !hasNeighbor; dx++) {
                 const int xx = x + dx, yy = y + dy;
-                if ((dx || dy) && xx >= 0 && yy >= 0 && xx < rw && yy < rh && st[(size_t)yy * rw + xx] != 0) near = true;
+                if ((dx || dy) && xx >= 0 && yy >= 0 && xx < rw && yy < rh && st[(size_t)yy * rw + xx] != 0) hasNeighbor = true;
             }
-            if (near) ring.push_back(y * rw + x);
+            if (hasNeighbor) ring.push_back(y * rw + x);
         }
         if (ring.empty()) break;
         for (size_t k = 0; k < ring.size(); k++) {

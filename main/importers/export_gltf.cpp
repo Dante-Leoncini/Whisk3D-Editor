@@ -3,7 +3,7 @@
 #include "objects/MeshResource.h" // W3dMeshReleaseEdit: vuelve a quedar pendiente al terminar
 #include "export_gltf.h"
 #include "edit/MeshEdit.h"   // W3dTriangulateFace
-#include "import_obj.h"                  // ExtractBaseName
+#include "importers/import_obj.h"        // ExtractBaseName
 #include "objects/Mesh.h"
 #include "objects/Armature.h"
 #include "objects/Materials.h"

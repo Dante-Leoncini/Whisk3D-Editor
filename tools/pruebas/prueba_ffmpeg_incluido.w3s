@@ -1,0 +1,17 @@
+# Ejecutar con el binario extraído del instalador, sin FFmpeg en PATH.
+start close
+scenedefault
+sound new prueba_sonido.wav 0 0 0
+renderrange 1 6
+rendersize 321 241
+deletefile /tmp/w3d_ffmpeg_incluido.mp4
+deletefile /tmp/w3d_ffmpeg_incluido.mkv
+renderimage /tmp w3d_ffmpeg_incluido.png
+renderformat mp4 80
+renderaudio aac 192 1
+renderanimation
+exists /tmp/w3d_ffmpeg_incluido.mp4
+renderformat mkv 80
+renderaudio aac 192 0
+renderanimation
+exists /tmp/w3d_ffmpeg_incluido.mkv

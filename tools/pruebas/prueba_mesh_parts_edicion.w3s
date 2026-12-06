@@ -1,0 +1,46 @@
+window 1600 900
+layoutdefault
+selobj Cubo
+propstab 2
+partnew
+proprightclick Mesh Parts
+menuitem Purge Empty Mesh Parts
+menuitem Merge Mesh Parts
+menupick Purge Empty Mesh Parts
+meshparts faces 6
+mode edit
+selmode face
+partnew
+partnew
+meshparts faces 6 0 0
+select face 0
+edithide hide
+select face 1
+partassign 1
+meshparts faces 5 1 0
+meshparts visible 24 6 0
+meshparts purge 1 1
+meshparts faces 5 1
+meshparts visible 24 6
+undo
+meshparts faces 5 1 0
+redo
+meshparts faces 5 1
+meshparts merge 1 0
+meshparts faces 6
+meshparts visible 30
+undo
+meshparts faces 5 1
+matnew
+meshparts merge 1 1
+meshparts faces 5 1
+
+# El preview de un modificador tambien se actualiza antes de salir de Edicion.
+edithide reveal
+modadd array
+modarray 2 1 0 0
+meshparts generated 60 12
+select face 0
+partassign 1
+meshparts faces 4 2
+meshparts generated 48 24

@@ -172,14 +172,19 @@ static MeshOverlayHookReg g_meshOverlayHookReg;
 
 // Definiciones de funciones
 
+static bool OutsideViewLocal(Object* o) {
+    return g_localViewActive && g_visibleLocalView && !g_visibleLocalView->count(o);
+}
+
 void RenderLinkLines(Object* obj){
+    if (!obj->visible || W3dViewLocalHidden(obj)) return;
     // espacio MUNDO con GetGlobalPosition (el viejo trasladaba (x,z,y)
     // sin la rotacion del padre: la linea quedaba mal al emparentar)
     static GLfloat pool[16][6]; // pool rotativo (captura tardia del driver)
     static int slot = 0;
     for (size_t c = 0; c < obj->Childrens.size(); c++) {
         Object* objChild = obj->Childrens[c];
-        if (!objChild->visible || !objChild->showRelationshipsLines ) continue;
+        if (!objChild->visible || !objChild->showRelationshipsLines || W3dViewLocalHidden(objChild)) continue;
         if (objChild->getType() == ObjectType::ui || objChild->getType() == ObjectType::text2d ||
             objChild->getType() == ObjectType::image2d ||
             objChild->getType() == ObjectType::rect2d ||
@@ -190,7 +195,8 @@ void RenderLinkLines(Object* obj){
             objChild->getType() == ObjectType::video2d) continue; // sin linea de parent para la UI 2D
         // Culling se comporta como Collection: es un contenedor ESTRUCTURAL (agrupa 100s de props para
         // cullear), no una relacion padre-hijo real -> no dibuja lineas a sus hijos (sino satura el editor).
-        if (obj->getType()!= ObjectType::collection && obj->getType() != ObjectType::baseObject &&
+        if (!OutsideViewLocal(obj) && !OutsideViewLocal(objChild) &&
+            obj->getType() != ObjectType::collection && obj->getType() != ObjectType::baseObject &&
             obj->getType() != ObjectType::culling){
             Vector3 a = obj->GetGlobalPosition();
             Vector3 b = objChild->GetGlobalPosition();
@@ -210,7 +216,7 @@ void RenderLinkLines(Object* obj){
 }
 
 void DrawOrigin(Object* obj){
-    if (!obj->visible) return;
+    if (!obj->visible || W3dViewLocalHidden(obj)) return;
     if (obj->getType() == ObjectType::ui) return;   // la UI no vive en el 3D: ni ella ni sus hijos 2D
 
     w3dEngine::PushMatrix();
@@ -219,7 +225,7 @@ void DrawOrigin(Object* obj){
     obj->GetMatrix(local);
     w3dEngine::MultMatrix(local.m);
 
-    if (obj->select || obj == ActiveObj){
+    if (!OutsideViewLocal(obj) && (obj->select || obj == ActiveObj)){
         if (obj == ActiveObj){
             w3dEngine::Color4fv(ColorList[static_cast<int>(ColorID::accent)]);
         }
@@ -260,14 +266,7 @@ void RenderOrigins(){
     w3dEngine::Disable(w3dEngine::PointSprite);
 }
 
-// visible considerando TODOS los ancestros (ocultar la coleccion
-// VISTA LOCAL ("/"): lo que no esta aislado tampoco muestra su icono ni sus lineas (Objects.cpp: g_localView*)
-#include <set>
-extern bool g_localViewActive;
-extern const std::set<Object*>* g_visibleLocalView;
-static bool OutsideViewLocal(Object* o) { return g_localViewActive && g_visibleLocalView && !g_visibleLocalView->count(o); }   // (los padres de paso tampoco)
-
-// tambien oculta la linea de la lampara al piso)
+// Visible considerando todos los ancestros, tambien para la linea de la lampara al piso.
 static bool VisibleInTree(Object* o) {
     while (o) {
         if (!o->visible) return false;
@@ -394,7 +393,7 @@ void RenderLightLines(){
 }
 
 void DrawIcon3D(Object* obj){
-    if (!obj->visible || OutsideViewLocal(obj)) return;
+    if (!obj->visible || W3dViewLocalHidden(obj)) return;
 
     w3dEngine::PushMatrix();
     Matrix4 local;                 // LOCAL, no obj->M: ver el comentario de 'M' en Objects.h
@@ -402,7 +401,7 @@ void DrawIcon3D(Object* obj){
     w3dEngine::MultMatrix(local.m);
 
     extern bool g_showLights; // toggle "Lights" del submenu "Objects": oculta tambien el icono de la luz
-    if (obj->getType() == ObjectType::light && g_showLights){
+    if (obj->getType() == ObjectType::light && g_showLights && !OutsideViewLocal(obj)){
         if (ActiveObj == obj && obj->select)
             w3dEngine::Color4fv(ColorList[static_cast<int>(ColorID::accent)]);
         else if (obj->select)
@@ -425,11 +424,11 @@ void DrawIcon3D(Object* obj){
 
 // el PARLANTE de los objetos Sonido: el mismo punto con icono que la lampara de las luces (speaker.png del skin)
 static void DrawIconOfType3D(Object* obj, ObjectType type){
-    if (!obj->visible || OutsideViewLocal(obj)) return;
+    if (!obj->visible || W3dViewLocalHidden(obj)) return;
     w3dEngine::PushMatrix();
     Matrix4 local; obj->GetMatrix(local);
     w3dEngine::MultMatrix(local.m);
-    if (obj->getType() == type){
+    if (obj->getType() == type && !OutsideViewLocal(obj)){
         if (ActiveObj == obj && obj->select)  w3dEngine::Color4fv(ColorList[static_cast<int>(ColorID::accent)]);
         else if (obj->select)                 w3dEngine::Color4fv(ColorList[static_cast<int>(ColorID::accentDark)]);
         else                                  w3dEngine::Color4fv(ColorList[static_cast<int>(ColorID::grayUI)]);
@@ -441,11 +440,12 @@ static void DrawIconOfType3D(Object* obj, ObjectType type){
 // la SONDA DE LUZ: su icono (probe.png del skin, una esfera con su brillo). Seleccionada dibuja ademas su caja y sus
 // esferas (objects/LightProbe.cpp)
 static void DrawIconProbe3D(Object* obj){
-    if (!obj->visible || OutsideViewLocal(obj)) return;
+    if (!obj->visible || W3dViewLocalHidden(obj)) return;
     w3dEngine::PushMatrix();
     Matrix4 local; obj->GetMatrix(local);
     w3dEngine::MultMatrix(local.m);
-    if (obj->getType() == ObjectType::lightProbe || obj->getType() == ObjectType::reflectionProbe){
+    if ((obj->getType() == ObjectType::lightProbe || obj->getType() == ObjectType::reflectionProbe) &&
+        !OutsideViewLocal(obj)){
         if (ActiveObj == obj && obj->select)  w3dEngine::Color4fv(ColorList[static_cast<int>(ColorID::accent)]);
         else if (obj->select)                 w3dEngine::Color4fv(ColorList[static_cast<int>(ColorID::accentDark)]);
         else                                  w3dEngine::Color4fv(ColorList[static_cast<int>(ColorID::grayUI)]);

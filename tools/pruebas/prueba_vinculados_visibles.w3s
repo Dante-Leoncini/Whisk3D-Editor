@@ -1,0 +1,49 @@
+window 1000 720
+layoutdefault
+import vinculados_puente.obj
+mode edit
+selmode face
+expect faces 4
+mouseview3d
+key Keypad_/
+vporbit 0 0 0 8 0 0
+xray 0
+view3d gizmo 0
+
+# H en la cara puente deja dos islas: dos caras a la izquierda y una a la derecha.
+select face 2
+key h
+edithidden 0 2 1
+facepick -1.4 0 0 0
+select none
+key l
+expect sel 2
+select none
+facepick 1.4 0 0 3
+select none
+key l
+expect sel 1
+
+# Shift+L quita solo la isla bajo el puntero y respeta la separación que deja H.
+select all
+mod shift
+key l
+mod
+expect sel 2
+undo
+expect sel 3
+
+# La misma operación está en el menú y usa la isla sobre la que se hace clic.
+view3d gizmo 1
+fingertouch button selection
+menuitem Deselect Linked
+menupick Deselect Linked
+finger down 494 317
+finger up 494 317
+expect sel 2
+
+# Al revelar el puente, L vuelve a seleccionar las cuatro caras.
+edithide reveal
+select none
+key l
+expect sel 4

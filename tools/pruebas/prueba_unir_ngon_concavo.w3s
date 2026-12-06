@@ -1,0 +1,27 @@
+window 1000 720
+layoutdefault
+import pick_cara_concava.obj
+mode edit
+selmode face
+mouseview3d
+key Keypad_/
+vporbit 0 0 0 8 0 0
+xray 0
+view3d gizmo 0
+
+# La cara frontal tiene un contorno en C. El hueco deja ver la cara de atrás.
+select face 0
+triangulate
+expect faces 7
+expect sel 6
+key f
+expect faces 2
+expect ngons 1
+expect sel 1
+facepick 0.25 0 -1 1
+facepick -1.5 0 0 0
+
+# Volver a triangular conserva la abertura de la C.
+triangulate
+expect faces 7
+facepick 0.25 0 -1 6

@@ -1,6 +1,6 @@
 // STL: importador (binario y ASCII) y exportador (binario). Ver stl.h.
 #include "stl.h"
-#include "import_obj.h"                     // Wavefront / Face / FaceCorner / ExtractBaseName / MeshShadingImportedIsSmooth
+#include "importers/import_obj.h"           // Wavefront / Face / FaceCorner / ExtractBaseName / MeshShadingImportedIsSmooth
 #include "W3dLang.h"                        // T(): los avisos en el idioma del editor
 #include "w3dFilesystem.h"                  // la lectura de archivos del Core (un solo camino por plataforma)
 #include "w3dlog.h"

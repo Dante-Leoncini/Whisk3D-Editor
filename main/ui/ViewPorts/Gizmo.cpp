@@ -339,23 +339,25 @@ static bool AngleInPlane(Viewport3D* vp, float lx, float ly, float& ang) {
 //  Arranque / confirmacion
 // ---------------------------------------------------------------------------
 bool GizmoDragging() { return g_gizmoDrag; }
+extern bool EditXRayVertexOverGizmo(Viewport3D* vp, int mx, int my);
 
 // toque (tactil) SIN arrastre sobre una manija: el gizmo pasa al modo siguiente (en vez de seleccionar lo de abajo)
 bool GizmoTouch(ViewportBase* vb, int mx, int my) {
     if (!g_gizmoOn || !vb || vb->ViewportKind() != 1 || PopUpActive) return false;
-    if (state != editNavigation || ViewNavigates()) return false;
+    if (state != editNavigation || ViewNavigates() || GuidedUnClickActive()) return false;
     Viewport3D* vp = (Viewport3D*)vb;
     if (!vp->showOverlays) return false;
     Vector3 c, axes[3];
     if (!GizmoBase(c, axes, vp)) return false;
     if (GizmoHitMode(vp, c, axes, (float)(mx - vp->x), (float)(my - vp->y)) == GizmoNone) return false;
+    if (EditXRayVertexOverGizmo(vp, mx, my)) return false;
     NextGizmoMode();
     return true;
 }
 
 bool GizmoDown(ViewportBase* vb, int mx, int my) {
     if (!g_gizmoOn || !vb || vb->ViewportKind() != 1 || PopUpActive) return false;
-    if (state != editNavigation) return false;
+    if (state != editNavigation || GuidedUnClickActive()) return false;
     if (ViewNavigates()) return false;      // "vista" prendida: el dedo/mouse navega, el gizmo no esta
     Viewport3D* vp = (Viewport3D*)vb;
     if (!vp->showOverlays) return false;   // sin overlays no se dibuja -> tampoco se agarra
@@ -364,6 +366,7 @@ bool GizmoDown(ViewportBase* vb, int mx, int my) {
     const float lx = (float)(mx - vp->x), ly = (float)(my - vp->y);
     const int handle = GizmoHitMode(vp, c, axes, lx, ly);
     if (handle == GizmoNone) return false;
+    if (EditXRayVertexOverGizmo(vp, mx, my)) return false;
     // la manija -> la restriccion de siempre (la misma que con el teclado)
     int axis = (g_gizmoMode == GizmoModeScale) ? XYZ : ViewAxis;
     if (handle >= GizmoAxisX && handle <= GizmoAxisZ) axis = (handle == GizmoAxisX) ? X : (handle == GizmoAxisY) ? Y : Z;

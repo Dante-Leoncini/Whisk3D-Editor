@@ -48,6 +48,21 @@ build-*/
 *.sis
 *.sisx
 
+# Material privado de firma y artefactos de Microsoft Store.
+*.key
+*.pfx
+*.p12
+*.pvk
+*.pem
+*.snk
+*.appx
+*.appxupload
+*.appxbundle
+*.msix
+*.msixbundle
+*.msixupload
+/.secrets/
+
 # log de la app (se genera al correr; no se sube)
 whisk3d.log
 *.log

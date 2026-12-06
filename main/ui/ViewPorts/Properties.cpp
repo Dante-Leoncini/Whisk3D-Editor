@@ -55,6 +55,7 @@
 #include "Undo.h" // Ctrl+Z: capturar rename
 #include "W3dNotice.h" // avisos de rename SIN desbordar (los nombres los tipea el usuario, sin cota)
 #include "edit/MeshEdit.h" // Nuevo/Borrar/MoveMeshPart (funciones libres del editor)
+#include "edit/MeshParts.h"
 #include "objects/EditMesh.h" // SelectionCenter (campos X/Y/Z de posicion en Edit Mode)
 #include "objects/ObjectMode.h" // MoveSelectionEditLocal (aplicar los campos X/Y/Z a la seleccion)
 #include "WhiskUI/draw/glesdraw.h"
@@ -71,6 +72,8 @@
 #include "objects/Camera.h"   // selector de target de la camara
 #include "objects/WrittenShader.h" // el shader escrito de un material (tarjeta Material: "Custom shader")
 #include "ViewportTabs.h"
+#include "app/W3dWindowsTitleBar.h"
+#include "io/W3dFfmpegWindows.h"
 #ifdef _WIN32
     #include <direct.h>   // _mkdir: la carpeta de trabajo de los shaders sin proyecto
 #else
@@ -147,6 +150,9 @@ extern int W3dScreenHeight; // flip de Y (glesdraw.cpp)
 #endif
 
 Properties* PropsActive = NULL;
+static std::vector<Properties*> gMeshPartPanels;
+static unsigned gPickedMeshSerial = 0;
+static int gPickedMeshPart = -1;
 
 // SALIR de la edicion del panel activo tras confirmar/cancelar la edicion numerica por texto: limpia 'editando' para
 // que la navegacion (button_up/down) vuelva a moverse por las propiedades en vez de ajustar el valor (bug del "clavado").
@@ -336,6 +342,20 @@ static void ActionAssignMeshPart(){
     m->AssignFacesToMeshPart(idx); // las caras seleccionadas (edit) pasan a este mesh part
     g_redraw = true;
 }
+static void ActionCompactMeshParts(bool merge){
+    Mesh* m = MaterialMesh();
+    int idx = ActiveMeshPartIdx(m);
+    if (idx < 0 || W3dReadOnlyMeshNotice(m, true)) return;
+    const int removed = merge ? W3dMergeMatchingMeshParts(m, idx) : W3dPurgeEmptyMeshParts(m, idx);
+    if (removed) {
+        SelInListMeshPart(idx);
+        RebindMaterialMeshPart();
+        Notify(T(merge ? "Matching mesh parts merged" : "Empty mesh parts purged"), false);
+        g_redraw = true;
+    } else Notify(T(merge ? "No mesh parts share the same material and layers" : "No empty mesh parts to purge"), false);
+}
+static void ActionPurgeMeshParts(){ ActionCompactMeshParts(false); }
+static void ActionMergeMeshParts(){ ActionCompactMeshParts(true); }
 static void ActionSelectMeshPart(){
     Mesh* m = MaterialMesh(); int idx = ActiveMeshPartIdx(m); if (idx < 0) return;
     if (InteractionMode != EditMode) LayoutToggleEditMode(); // entrar a Edit para VER la seleccion
@@ -1392,7 +1412,7 @@ static void ReadOnlyRow(PropButtonRow* f) {   // (solo oculta: la regla de cada 
 // recurso (la biblioteca): el selector dice su nombre, con un '*' si no esta guardado
 static void SyncMesh3D(Properties* p, Mesh* m) {
     if (!p || !m || !p->propBtnMeshSel || !p->propLblMeshUses || !p->propBtnMeshUnique) return;
-    W3dMeshesEnsureResources();   // (la que nacio en este cuadro ya tiene el suyo)
+    if (!m->mesh) W3dMeshesEnsureResources();   // la que nacio en este cuadro
     std::string sel = m->mesh ? m->mesh->name : m->name;
     if (m->mesh && W3dChangesResourceDirty(W3D_VIEW_MESHES, m->mesh->name)) sel += "*";
     if (p->propBtnMeshSel->button->text != sel) { p->propBtnMeshSel->button->text = sel; g_redraw = true; }
@@ -2519,6 +2539,35 @@ static void ActionMenuTheme() {
     OpenMenuUnderButton(menu, PropsActive->propSettingsTheme->button);
 }
 
+#ifdef _WIN32
+static const char* TitleBarThemeLabel(W3dTitleBarTheme theme) {
+    switch (theme) {
+        case W3dTitleBarDark: return T("Dark title bar");
+        case W3dTitleBarLight: return T("Light title bar");
+        default: return T("Use system theme");
+    }
+}
+
+static void ActionPickedTitleBar(int id) {
+    if (id < 0 || id >= W3dTitleBarThemeCount) return;
+    g_windowsTitleBarTheme = static_cast<W3dTitleBarTheme>(id);
+    W3dWindowsTitleBarApply();
+    g_redraw = true;
+}
+
+static void ActionMenuTitleBar() {
+    if (!PropsActive || !PropsActive->propSettingsTitleBar) return;
+    static PopupMenu* menu = NULL;
+    if (!menu) { menu = new PopupMenu(); menu->action = ActionPickedTitleBar; }
+    menu->Clear();
+    for (int i = 0; i < W3dTitleBarThemeCount; ++i) {
+        const W3dTitleBarTheme theme = static_cast<W3dTitleBarTheme>(i);
+        menu->Add(TitleBarThemeLabel(theme), i)->green = (theme == g_windowsTitleBarTheme);
+    }
+    OpenMenuUnderButton(menu, PropsActive->propSettingsTitleBar->button);
+}
+#endif
+
 // el tilde ya toco cfg.enableAntialiasing (PropBool escribe el bool): aca solo se avisa
 static void ActionAntialias(){
     Notify(T("Restart Whisk3D for this change to take effect"), false);
@@ -3622,9 +3671,9 @@ static void ActionGameResolution(){
 }
 // refresca los numeros mostrados desde g_projCompile (lo llama import_w3d al abrir un .w3d con el bloque guardado)
 void W3dGameVolRefUI(){ g_gameVolF = (float)g_projCompile.volume; g_gameResF = (float)g_projCompile.resolution; }
-// el editor WEB no puede compilar juegos (sin cmake/emcc/gradle ni procesos en el navegador): esconde esas filas
+// En los editores web y móviles no está disponible la compilación de juegos.
 static bool GameNoCompiler() {
-#ifdef __EMSCRIPTEN__
+#if defined(__EMSCRIPTEN__) || defined(W3D_SYMBIAN) || defined(__ANDROID__)
     return true;
 #else
     return false;
@@ -5588,19 +5637,29 @@ static void ActionBrowseExport(){
 // base del render = Path/FileName-sin-extension (seteada por ActionRenderImage); RenderFileNamePNG
 // le agrega "[_tag]_0001.png". El _0001 es CurrentFrame (para secuencias mas adelante).
 static std::string g_pendingRenderBase;
+static std::string RenderFolder() {
+    if (!g_render.folder.empty()) return g_render.folder;
+#ifdef W3D_SYMBIAN
+    return "E:/whisk3d/render/";
+#else
+    return w3dFileSystem::GetDefaultOutputDir();
+#endif
+}
 // los campos RUTA y NOMBRE de la tarjeta Render y g_render: mientras se edita un campo, el campo manda; si no, lo que
 // dice g_render (lo puede haber cambiado el formato, el explorador u otro panel)
 void RenderRowsFormat(Properties* P);
 void SyncFieldsRender(Properties* P){
     if (!P) return;
-    if (g_render.folder.empty()) g_render.folder = w3dFileSystem::GetDefaultOutputDir();   // (un proyecto sin carpeta)
     if (P->renderSeenGen != g_renderGen) { P->renderSeenGen = g_renderGen; RenderRowsFormat(P); }
     PropText* c[2] = { P->propRenderPath, P->propRenderOutput };
     std::string* v[2] = { &g_render.folder, &g_render.name };
     for (int i = 0; i < 2; i++) {
         if (!c[i]) continue;
         if (g_activeTextField == &c[i]->field) *v[i] = c[i]->field.text;
-        else if (c[i]->field.text != *v[i]) c[i]->field.SetText(*v[i]);
+        else {
+            const std::string text = (i == 0) ? RenderFolder() : *v[i];
+            if (c[i]->field.text != text) c[i]->field.SetText(text);
+        }
     }
 }
 // los VIDEOS segun la plataforma: en la PC, el ffmpeg de la maquina; en Android, el codificador del telefono; en la
@@ -5616,8 +5675,7 @@ void SyncFieldsRender(Properties* P){
 #endif
 // ===== EL FORMATO DEL RENDER A ARCHIVO (tarjeta Render) =====
 // PNG y JPG: una imagen por pase y por cuadro (base_pase_0001.png). MKV y MP4: Render Animation hace UN video por pase
-// (base_pase.mp4) con el ffmpeg instalado en la maquina (H.264 si lo trae; no se distribuye ningun codificador con
-// patentes). Render Image con un formato de video guarda la imagen en PNG.
+// (base_pase.mp4) con FFmpeg. Render Image con un formato de video guarda la imagen en PNG.
 static const char* const kRenderFormats[] = { "PNG", "JPG", "MKV", "MP4" };
 static const int kRenderFormatsN = 4;
 static bool g_renderSequenceVideo = false;   // Render Animation esta escribiendo videos (no imagenes sueltas)
@@ -5684,19 +5742,31 @@ static std::string g_renderAudioTmp;   // el audio de la escena ya renderizado (
 // telefono (W3dVideo.java); en Symbian, el del telefono por DevVideoRecord; en la web, el del navegador (WebCodecs).
 // Sin ninguno (las consolas): PNG y JPG =====
 #ifdef W3D_VIDEO_FFMPEG
-#ifdef _WIN32
-#define W3D_POPEN _popen
-#define W3D_PCLOSE _pclose
-#define W3D_POPEN_W "wb"
-#define W3D_NULL " 2>NUL"
-#else
+#ifndef _WIN32
 #include <signal.h>
-#define W3D_POPEN popen
-#define W3D_PCLOSE pclose
-#define W3D_POPEN_W "w"
-#define W3D_NULL " 2>/dev/null"
 #endif
-struct W3dVideoOutput { FILE* p; int w, h; bool ok; };
+struct FfmpegPipe {
+    FILE* file;
+#ifdef _WIN32
+    void* process;
+#endif
+    bool Open(const std::string& args, bool write = false) {
+#ifdef _WIN32
+        file = W3dFfmpegOpenWindows(args, write, process);
+#else
+        file = popen(("ffmpeg " + args + " 2>/dev/null").c_str(), write ? "w" : "r");
+#endif
+        return file != NULL;
+    }
+    int Close() {
+#ifdef _WIN32
+        return W3dFfmpegCloseWindows(file, process);
+#else
+        return pclose(file);
+#endif
+    }
+};
+struct W3dVideoOutput { FfmpegPipe pipe; int w, h; bool ok; };
 static std::string Quotes(const std::string& r);
 static std::string AudioArgsFfmpeg(int f, bool mp4);
 static int AudioFormat();
@@ -5708,28 +5778,28 @@ static int FfmpegState() {
     static int state = -1;
     if (state >= 0) return state;
     state = 0;
-    FILE* p = W3D_POPEN("ffmpeg -hide_banner -encoders" W3D_NULL, "r");
-    if (!p) return state;
+    FfmpegPipe pipe;
+    if (!pipe.Open("-hide_banner -encoders")) return state;
     char line[512];
     bool any = false;
-    while (fgets(line, sizeof(line), p)) {
+    while (fgets(line, sizeof(line), pipe.file)) {
         any = true;
         char marks[32], name[128];   // " V....D libx264   libx264 H.264 ..."
         if (sscanf(line, " %31s %127s", marks, name) == 2 && strlen(marks) == 6) g_ffmpegCod.insert(name);
     }
-    const int end = W3D_PCLOSE(p);
+    const int end = pipe.Close();
     if (any && end == 0) state = g_ffmpegCod.count("libx264") ? 2 : 1;
     return state;
 }
 static bool FfmpegHas(const char* cod) { return FfmpegState() > 0 && g_ffmpegCod.count(cod) > 0; }
 // corre ffmpeg con 'args' y espera a que termine; true si salio bien
 static bool FfmpegRun(const std::string& args) {
-    const std::string cmd = "ffmpeg -hide_banner -loglevel error -y " + args + W3D_NULL;
-    w3dLogf("[render] %s", cmd.c_str());
-    FILE* p = W3D_POPEN(cmd.c_str(), "r");
-    if (!p) return false;
-    char b[256]; while (fgets(b, sizeof(b), p)) {}
-    return W3D_PCLOSE(p) == 0;
+    const std::string cmd = "-hide_banner -loglevel error -y " + args;
+    w3dLogf("[render] ffmpeg %s", cmd.c_str());
+    FfmpegPipe pipe;
+    if (!pipe.Open(cmd)) return false;
+    char b[256]; while (fgets(b, sizeof(b), pipe.file)) {}
+    return pipe.Close() == 0;
 }
 static bool VideoFrame(const char* tag, const unsigned char* rgba, int w, int h) {
     const std::string key = tag ? tag : "";
@@ -5738,8 +5808,6 @@ static bool VideoFrame(const char* tag, const unsigned char* rgba, int w, int h)
         // el primer cuadro de este pase: arranca su ffmpeg
         extern int AnimFPS;
         const int fps = AnimFPS > 0 ? AnimFPS : 24;   // (los de la animacion activa: los de la tarjeta Render)
-        std::string path = RenderFileNamePNG(tag), safe;
-        for (size_t i = 0; i < path.size(); i++) { if (path[i] == '"') safe += '\\'; safe += path[i]; }
         // el CODEC y el BITRATE de la tarjeta (H.264 si ese ffmpeg trae libx264; si no, MPEG-4 parte 2)
         char cod[128];
         const int kb = PickedVideoKbps();
@@ -5750,14 +5818,14 @@ static bool VideoFrame(const char* tag, const unsigned char* rgba, int w, int h)
         std::string audio;
         if (!g_renderAudioTmp.empty())
             audio = " -i " + Quotes(g_renderAudioTmp) + " -map 0:v:0 -map 1:a:0 " + AudioArgsFfmpeg(AudioFormat(), mp4) + " -shortest";
-        char cmd[4096];
-        snprintf(cmd, sizeof(cmd), "ffmpeg -hide_banner -loglevel error -y -f rawvideo -pix_fmt rgba -s %dx%d -framerate %d "
-                 "-i -%s -vf \"pad=ceil(iw/2)*2:ceil(ih/2)*2\" %s -pix_fmt yuv420p%s \"%s\"", w, h, fps, audio.c_str(), cod,
-                 mp4 ? " -movflags +faststart" : "", safe.c_str());
-        w3dLogf("[render] video: %s", cmd);
+        char input[160];
+        snprintf(input, sizeof(input), "-hide_banner -loglevel error -y -f rawvideo -pix_fmt rgba -s %dx%d -framerate %d -i pipe:0", w, h, fps);
+        const std::string args = std::string(input) + audio + " -vf \"pad=ceil(iw/2)*2:ceil(ih/2)*2\" " + cod
+                               + " -pix_fmt yuv420p" + (mp4 ? " -movflags +faststart " : " ")
+                               + Quotes(RenderFileNamePNG(tag));
+        w3dLogf("[render] video: ffmpeg %s", args.c_str());
         W3dVideoOutput v; v.w = w; v.h = h; v.ok = true;
-        v.p = W3D_POPEN(cmd, W3D_POPEN_W);
-        if (!v.p) return false;
+        if (!v.pipe.Open(args, true)) return false;
         it = g_videos.insert(std::make_pair(key, v)).first;
     }
     W3dVideoOutput& v = it->second;
@@ -5766,7 +5834,7 @@ static bool VideoFrame(const char* tag, const unsigned char* rgba, int w, int h)
     void (*prev)(int) = signal(SIGPIPE, SIG_IGN);   // (si ffmpeg se cae, escribir no tiene que tirar el editor)
 #endif
     const size_t n = (size_t)w * h * 4;
-    if (fwrite(rgba, 1, n, v.p) != n) v.ok = false;
+    if (fwrite(rgba, 1, n, v.pipe.file) != n) v.ok = false;
 #ifndef _WIN32
     signal(SIGPIPE, prev);
 #endif
@@ -5778,7 +5846,7 @@ static void VideosClose(int& failed) {
     void (*prev)(int) = signal(SIGPIPE, SIG_IGN);
 #endif
     for (std::map<std::string, W3dVideoOutput>::iterator it = g_videos.begin(); it != g_videos.end(); ++it) {
-        const int r = W3D_PCLOSE(it->second.p);
+        const int r = it->second.pipe.Close();
         if (!it->second.ok || r != 0) { failed++; w3dLogfE("[render] el video '%s' fallo (ffmpeg devolvio %d)", it->first.c_str(), r); }
     }
 #ifndef _WIN32
@@ -5809,8 +5877,18 @@ static bool VideoOwnFrame(const unsigned char* rgba, int w, int h) {
     if (!g_ownVideo) {
         int f0, f1, fps; RenderRange(f0, f1, fps);
         g_ownVideo = new W3dOwnVideo();
-        if (!g_ownVideo->cod.Open(w, h, fps, PickedVideoKbps(), fps) ||
-            !g_ownVideo->mp4.Open(RenderFileNamePNG(""), W3D_MP4_H264, w & ~1, h & ~1, fps)) g_ownVideo->failed = true;
+#ifdef W3D_SYMBIAN
+        const bool streamMp4 = true;
+#else
+        const bool streamMp4 = false;
+#endif
+        if (!g_ownVideo->mp4.Open(RenderFileNamePNG(""), W3D_MP4_H264, w & ~1, h & ~1, fps, streamMp4)) {
+            w3dLogfE("[video] no se pudo empezar el MP4: %s", g_ownVideo->mp4.error.c_str());
+            g_ownVideo->failed = true;
+        } else if (!g_ownVideo->cod.Open(w, h, fps, PickedVideoKbps(), fps)) {
+            w3dLogfE("[video] no se pudo abrir el codificador H.264 propio");
+            g_ownVideo->failed = true;
+        }
         w3dLogf("[video] H.264 propio: %dx%d a %d fps, %d kbps", w, h, fps, PickedVideoKbps());
     }
     W3dOwnVideo* v = g_ownVideo;
@@ -6117,7 +6195,13 @@ static bool VideoCodecOffered(int c) {
 static bool AudioOffered(int f) {
     if (f == 0) return true;
 #if defined(W3D_VIDEO_FFMPEG)
-    return true;
+    switch (f) {
+        case 1: return FfmpegHas("flac");
+        case 2: return FfmpegHas("libmp3lame") || FfmpegHas("libshine");
+        case 3: return FfmpegHas("aac");
+        case 4: return FfmpegHas("libopus") || FfmpegHas("opus");
+        default: return false;
+    }
 #elif defined(W3D_VIDEO_ANDROID) || defined(W3D_VIDEO_SYMBIAN) || defined(W3D_VIDEO_WEB)
     return f == 3;   // (AAC: el del telefono o el propio)
 #else
@@ -6214,7 +6298,7 @@ static bool RenderAudioWav(const std::string& path, int f0, int f1, int fps) {
     if (fclose(f) != 0) ok = false;
     return ok;
 }
-static void ComputeRenderBase();
+static bool ComputeRenderBase();
 // EL RENDER POR FRANJAS DIRECTO AL ARCHIVO: el PNG se escribe a medida que se dibuja, sin la imagen entera en memoria (el
 // N95 y el N8 renderizan en 4K escribiendo en la tarjeta; en la PC, menos memoria). Va cuando el formato es PNG y lo que
 // se guarda no necesita la imagen entera: un pase, o la composicion final sin postprocesado, sin desenfoque por vectores
@@ -6240,7 +6324,7 @@ static bool PassToFile(Viewport3D* vp, int w, int h, RenderType::Enum t, const c
 }
 // "RENDERIZAR AUDIO": el audio de la escena del rango del render, en el formato elegido (base + .wav/.flac/.mp3/.m4a/.opus)
 static void ActionRenderAudio() {
-    ComputeRenderBase();
+    if (!ComputeRenderBase()) return;
     if (W3dSoundsInScene() == 0) { Notify(T("The scene has no sounds"), true); return; }
     if (w3dEngine::W3dAudioRate() <= 0) { Notify(T("There is no audio: the mixer did not start"), true); return; }
     int f0, f1, fps; RenderRange(f0, f1, fps);
@@ -6303,19 +6387,25 @@ static bool SaveImageRender(const char* tag, const unsigned char* rgba, int w, i
 }
 // arma g_pendingRenderBase (Path/FileName-sin-ext) desde la carpeta y el nombre del render (g_render: los campos Ruta y
 // Nombre de la tarjeta los editan, pero no hace falta ningun panel)
-static void ComputeRenderBase(){
-    std::string dir = g_render.folder.empty() ? w3dFileSystem::GetDefaultOutputDir() : g_render.folder;
-    std::string nm  = g_render.name;
-    std::string full = W3dOutputPathFields(dir, nm, "render.png");
+static std::string RenderOutputPath() {
+    return W3dOutputPathFields(RenderFolder(), g_render.name, "render.png");
+}
+
+static bool ComputeRenderBase(){
+    const std::string full = RenderOutputPath();
+#ifdef W3D_SYMBIAN
+    extern bool W3dSymbianEnsureDirectory(const char*);
+    const std::string dir = w3dFileSystem::ParentPath(full);
+    if (!W3dSymbianEnsureDirectory(dir.c_str())) {
+        Notify(std::string(T("Cannot open render folder")) + " " + dir, true);
+        return false;
+    }
+#endif
     // sacar la extension -> queda dir/nombre
     size_t dot = full.find_last_of('.'), sl = full.find_last_of("/\\");
-    std::string base = (dot != std::string::npos && (sl == std::string::npos || dot > sl)) ? full.substr(0, dot) : full;
-#ifdef W3D_SYMBIAN
-    // N95: carpeta FIJA E:/whisk3d/render/ (prolijo + sabes donde queda). Toma solo el nombre.
-    std::string name = OnlyName(base); if (name.empty()) name = "render";
-    base = std::string("E:/whisk3d/render/") + name;
-#endif
-    g_pendingRenderBase = base;
+    g_pendingRenderBase = (dot != std::string::npos && dot > (sl == std::string::npos ? 0 : sl + 1))
+        ? full.substr(0, dot) : full;
+    return true;
 }
 // carpeta elegida para el render -> al campo Path
 static void RenderPickedFolder(const std::string& picked){
@@ -6326,7 +6416,9 @@ static void RenderPickedFolder(const std::string& picked){
     if (PropsActive) SyncFieldsRender(PropsActive);
 }
 static void ActionBrowseRender(){
-    OpenFileBrowser(T("Render to..."), T("Use this file"), ".png", RenderPickedFolder, true);
+    const std::string dir = w3dFileSystem::ParentPath(RenderOutputPath());
+    OpenFileBrowser(T("Render to..."), T("Use this file"), ".png", RenderPickedFolder, true,
+                    w3dFileSystem::IsDir(dir) ? dir : std::string());
 }
 
 // boton "Render Image": guarda el pase beauty (siempre) + los pases tildados (zbuffer/normal)
@@ -7010,7 +7102,7 @@ void SyncAnimFps(){
     }
 }
 // harness: el boton "Render Image" sin confirmacion de sobrescritura (prueba del trazado de rayos a PNG)
-void W3dHarnessRenderImage(){ ComputeRenderBase(); DoRenderImage(); }
+void W3dHarnessRenderImage(){ if (ComputeRenderBase()) DoRenderImage(); }
 // el PRIMER archivo que va a escribir el render (la composicion final o, sin ella, el primer pase tildado): el de la
 // pregunta de "ya existe". "" = no hay nada que renderizar
 static std::string RenderFirstFile(){
@@ -7022,7 +7114,7 @@ static std::string RenderFirstFile(){
     return std::string();
 }
 static void ActionRenderImage(){
-    ComputeRenderBase(); // setea g_pendingRenderBase desde los campos Path + File name
+    if (!ComputeRenderBase()) return;
     if (RenderFirstFile().empty()) { Notify(T("Nothing to render: tick Final composite or a pass"), true); return; }
 #ifndef W3D_SYMBIAN
     std::string beauty = RenderFirstFile(); // (con un formato de video, la imagen va en PNG)
@@ -7089,7 +7181,7 @@ static void WebVideoEnd() {
         if (g_webMp4.Frames() == 0) ok = false;
         else if (!g_webMp4.Close()) { w3dLogfE("[render] el MP4 no se escribio: %s", g_webMp4.error.c_str()); ok = false; }
     }
-    g_webMp4 = W3dMp4Writer();   // (suelta los cuadros)
+    g_webMp4.Reset();
     std::vector<unsigned char>().swap(g_webYuv);
     if (!g_renderAudioTmp.empty()) { remove(g_renderAudioTmp.c_str()); g_renderAudioTmp.clear(); }
     g_renderSequenceVideo = false;
@@ -7112,7 +7204,6 @@ static void WebVideoBegin(Viewport3D* vp, int w, int h, int f0, int f1, int tota
     t.path = RenderFileNamePNG("");   // (base.mp4)
     int a0, a1, fps; RenderRange(a0, a1, fps);
     g_webVidW = (w + 1) & ~1; g_webVidH = (h + 1) & ~1; g_webVidN = 0; g_webVidFps = fps; g_webVidOk = true;
-    g_webMp4 = W3dMp4Writer();
     if (!g_webMp4.Open(t.path, W3D_MP4_H264, g_webVidW, g_webVidH, fps)) { g_webVidOk = false; return; }
     W3dWebVideoOpen(g_webVidW, g_webVidH, fps, PickedVideoKbps());
 }
@@ -7174,7 +7265,6 @@ static void DoRenderAnimation(){
     // es una fraccion del total -> 50 frames x 2 pases = 100 imagenes, cada una ~1%. (Antes iba 0..100 por frame.)
     int total = nFrames * ActivePasses() * vp->NeededTiles(w, h);
     int saved = CurrentFrame;
-    ComputeRenderBase();
     if (ActivePasses() == 0) { Notify(T("Nothing to render: tick Final composite or a pass"), true); return; }
     // MKV / MP4: un video por pase, con el ffmpeg de la maquina
     if (RenderFormat() >= 2) {
@@ -7232,7 +7322,7 @@ static void DoRenderAnimation(){
     g_redraw = true;
 }
 static void ActionRenderAnimation(){
-    ComputeRenderBase();   // (Path + File name: la secuencia usa la misma base que Render Image)
+    if (!ComputeRenderBase()) return;
     // UN VIDEO que ya existe: preguntar antes de pisarlo (Si = se reemplaza; Cancelar = nada)
     if (RenderFormat() >= 2 && !RenderIsGame()) {
         const std::string video = g_pendingRenderBase + (RenderFormat() == 2 ? ".mkv" : ".mp4");
@@ -7248,7 +7338,7 @@ static void ActionRenderAnimation(){
 // (tamanio, formato, sonido, carpeta), sin preguntar si pisa el archivo -como "blender -b x.blend -a"-. En un telefono
 // sin pantalla a mano es la forma de lanzarlo por adb (platform/android-viejo: el extra "args" del intent)
 void W3dRenderAtStart(bool animation){
-    ComputeRenderBase();
+    if (!ComputeRenderBase()) return;
     if (!animation) { if (RenderFirstFile().empty()) { Notify(T("Nothing to render: tick Final composite or a pass"), true); return; } DoRenderImage(); return; }
     if (RenderIsGame()) { Notify(T("A game has no animation to render"), true); return; }
     DoRenderAnimation();
@@ -7890,8 +7980,8 @@ void AnimSelPoseClip(Armature* arm, bool fromScene) {
     std::vector<int> ids;
     AnimSelIdsPlanes(ids);
     if (SelectArmatureTimelineClip(arm, clip)) {
-        CurrentFrame = std::max(StartFrame, frame);
-        if (EndFrame >= StartFrame) CurrentFrame = std::min(EndFrame, CurrentFrame);
+        CurrentFrame = (std::max)(StartFrame, frame);
+        if (EndFrame >= StartFrame) CurrentFrame = (std::min)(EndFrame, CurrentFrame);
         PropertiesLayoutDirty = true;
     }
 }
@@ -9953,6 +10043,11 @@ static void Bind2D(Rows2D& r, Element2D* e){
     }
     if (e && r.anchor) r.anchor->button->text = T2dAnchorName(e->anchor);
 }
+#if defined(W3D_SYMBIAN) && defined(__CC_ARM)
+// RVCT 2.2 tarda varios minutos en optimizar esta construccion de tarjetas.
+#pragma push
+#pragma O1
+#endif
 void Properties::BuildGroups(){
     propTransform = new GroupPropertie(T("Transform"));
     propTransform->reserveKeyBtn = true;   // columna del boton de keyframe a la derecha
@@ -10563,6 +10658,8 @@ void Properties::BuildGroups(){
       lp->AddExtra("Assign", ActionAssignMeshPart, (int)IconType::mesh, true);
       lp->AddExtra("Select", ActionSelectMeshPart, (int)IconType::selection, true);
       lp->AddExtra("Deselect", ActionDeselectMeshPart, (int)IconType::selection, true);
+      lp->AddExtra("Purge Empty Mesh Parts", ActionPurgeMeshParts, (int)IconType::trash, false);
+      lp->AddExtra("Merge Mesh Parts", ActionMergeMeshParts, (int)IconType::mesh, false);
       propMeshParts->properties.push_back(lp); } // [0] selector (lo lee Rebind)
     propMeshParts->icon = (int)IconType::mesh;
     PropButton* pbNewPart = new PropButton(T("New Mesh Part"), IconType::plus);
@@ -11476,11 +11573,11 @@ void Properties::BuildGroups(){
     propRender = new GroupPropertie(T("Render"));
     propRender->valueWidth = 0.62f; // columna de valor ANCHA (paths)
     // salida partida en dos campos: Path (carpeta) + File name (nombre.png).
-    // Default del path: carpeta de salida por defecto (Android = Descargas).
-    if (g_render.folder.empty()) g_render.folder = w3dFileSystem::GetDefaultOutputDir();
-    propRenderPath = new PropText(T("Path"), g_render.folder);
-    propRenderPath->onClick = ActionBrowseRender; // el campo Path ES el "Browse folder": al clickear abre el explorador
+    propRenderPath = new PropText(T("Path"), RenderFolder());
     propRender->properties.push_back(propRenderPath);
+    PropButton* browseRender = new PropButton(T("Browse render folder"));
+    browseRender->action = ActionBrowseRender;
+    propRender->properties.push_back(browseRender);
     propRenderOutput = new PropText(T("Name"), g_render.name);
     propRender->properties.push_back(propRenderOutput);
     // resolucion editable. Puede ser MAYOR que la ventana: se rinde por tiles.
@@ -12163,6 +12260,14 @@ void Properties::BuildGroups(){
     propSettingsTheme->button->dropdown = true;
     propSettingsTheme->action = ActionMenuTheme;
     propSettings->properties.push_back(propSettingsTheme);
+#ifdef _WIN32
+    propSettingsTitleBar = new PropButton(T("Title bar"));
+    propSettingsTitleBar->withLabel = true;
+    propSettingsTitleBar->button->dropdown = true;
+    propSettingsTitleBar->button->text = TitleBarThemeLabel(g_windowsTitleBarTheme);
+    propSettingsTitleBar->action = ActionMenuTitleBar;
+    propSettings->properties.push_back(propSettingsTitleBar);
+#endif
 
     propSettingsAntialias = new PropBool(T("Antialiasing"));
     propSettingsAntialias->value = &cfg.enableAntialiasing;
@@ -12211,7 +12316,7 @@ void Properties::BuildGroups(){
     // El que compila juegos pega aca la ruta a la carpeta del repo (la que tiene libs/Whisk3DCore) y con
     // "Save Changes" queda guardada en el config. Vacio = el editor la busca sola subiendo de carpetas.
     propSettingsRepo = new PropText(T("Repo"), cfg.repoPath.c_str());
-    propSettingsRepo->hidden = GameNoCompiler();   // en el navegador no se compila nada: no hay repo que buscar
+    propSettingsRepo->hidden = GameNoCompiler();
     propSettings->properties.push_back(propSettingsRepo);
 
     // el NOMBRE de este dispositivo en la red: el que ven los demas al buscar partidas (por defecto, el del equipo).
@@ -12879,6 +12984,9 @@ void Properties::BuildGroups(){
     // LAS TARJETAS DECLARADAS (ui/panels/PanelsText.cpp): la Niebla, ...
     panels = W3dPanelsBuild(GroupProperties);
 }
+#if defined(W3D_SYMBIAN) && defined(__CC_ARM)
+#pragma pop
+#endif
 
 
 // rebindea las propiedades del material al MESH PART seleccionado en la
@@ -12989,6 +13097,23 @@ void RebindMaterialMeshPart(){
                     W3dMeshResourceChangeMaterial(m->mesh, (int)k, m->materialsGroup[k].material);
     }
     if (PropsActive) PropsActive->Rebind();
+}
+
+void PropsSelectPickedMeshPart(Mesh* mesh, int part) {
+    if (!mesh || mesh != ActiveObj || part < 0 || part >= (int)mesh->materialsGroup.size()) return;
+    gPickedMeshSerial = mesh->serial;
+    gPickedMeshPart = part;
+    for (size_t i = 0; i < gMeshPartPanels.size(); ++i) {
+        Properties* panel = gMeshPartPanels[i];
+        if (!panel->propMeshParts) continue;
+        PropListMeshParts* list = static_cast<PropListMeshParts*>(panel->propMeshParts->properties[0]);
+        if (list->mesh != mesh) continue;
+        const bool changed = list->selectIndex != part;
+        list->selectIndex = part;
+        list->FitWindow();
+        if (changed) panel->Rebind();
+    }
+    g_redraw = true;
 }
 
 // ============================================================================
@@ -14187,8 +14312,11 @@ void Properties::RefreshPropMeshParts(){
     propMeshParts->visible = true;
     if (propMaterial) propMaterial->visible = true;
     Mesh* mesh = static_cast<Mesh*>(ActiveObj);
-    static_cast<PropListMeshParts*>(propMeshParts->properties[0])->mesh = mesh;
-    static_cast<PropListMeshParts*>(propMeshParts->properties[0])->selectIndex = 0;
+    PropListMeshParts* list = static_cast<PropListMeshParts*>(propMeshParts->properties[0]);
+    list->mesh = mesh;
+    list->selectIndex = (mesh->serial == gPickedMeshSerial && gPickedMeshPart >= 0 &&
+                         gPickedMeshPart < (int)mesh->materialsGroup.size()) ? gPickedMeshPart : 0;
+    list->FitWindow();
 
     if (mesh->materialsGroup.empty()) return;
 
@@ -15030,6 +15158,7 @@ void Properties::RefreshTargetProperties(){
 
 // Constructor
 Properties::Properties() : ViewportBase() {
+    gMeshPartPanels.push_back(this);
     memset(static_cast<PropertiesRows*>(this), 0, sizeof(PropertiesRows));   // (todas las filas en NULL: Properties.h)
     // (eran inicializadores de clase: C++03)
     target = NULL;
@@ -15334,7 +15463,13 @@ void Properties::UpdateTabs(){
     }
     if (propMix)       propMix->visible  = (activeTab == 9 && g_animMix);
     if (propLayer)      propLayer->visible = (activeTab == 9 && g_animMix && MixPickedLayer(NULL) != NULL);
-    if (propGame)     propGame->visible     = (activeTab == 0); // Juego: debajo de Animation
+    if (propGame) {
+#if defined(W3D_SYMBIAN) || defined(__ANDROID__)
+        propGame->visible = false;
+#else
+        propGame->visible = (activeTab == 0);
+#endif
+    }
     // tarjeta Keyframe: SOLO si hay un keyframe elegido en el editor de curvas. Los campos se refrescan desde la
     // curva viva (que la puede haber movido el propio timeline), salvo el que se este editando a mano.
     if (propCamActive){
@@ -15442,7 +15577,10 @@ void Properties::UpdateTabs(){
     if (propSettingsBackend) propSettingsBackend->button->text = TextBackend();
     if (propSettingsSkin)    propSettingsSkin->button->text    = cfg.SkinName;
     if (propSettingsTheme)   propSettingsTheme->button->text   = SettingsThemeText();
-    if (propSettingsRepo)    SyncRepoField(propSettingsRepo);
+#ifdef _WIN32
+    if (propSettingsTitleBar) propSettingsTitleBar->button->text = TitleBarThemeLabel(g_windowsTitleBarTheme);
+#endif
+    if (!GameNoCompiler() && propSettingsRepo) SyncRepoField(propSettingsRepo);
     if (propSettingsDevice) SyncDeviceField(propSettingsDevice);
     // tarjeta Animation: el dropdown muestra la animacion activa (icono camara=escena / esqueleto=clip); Delete se
     // OCULTA cuando no hay nada que borrar; Render se GRISA sin animaciones. New y Rename siempre visibles.
@@ -15499,7 +15637,7 @@ void Properties::UpdateTabs(){
         if (propBtnAnimRender && !RenderIsGame()) propBtnAnimRender->gray = (SceneAnimations.empty() && nClips == 0);
         // COMPILAR JUEGO: gris si el proyecto no tiene un juego (una raiz de tipo Juego, o una UI con scripts); el
         // "Empieza con" al dia (se renombran o se agregan escenas)
-        if (propGameCompile) propGameCompile->gray = !CompileGameHasGame();
+        if (!GameNoCompiler() && propGameCompile) propGameCompile->gray = !CompileGameHasGame();
         if (propGameStart) propGameStart->button->text = StartNameGame();
         // MODO JUEGO: el Fin desaparece (la animacion es infinita)
         if (g_animMix && AnimIsGame) AnimIsGame = false;   // Mix y Juego son excluyentes (un .w3d viejo pudo traer los dos)
@@ -15820,7 +15958,7 @@ void Properties::UpdateTabs(){
     if (propModifiers) propModifiers->visible = modsTab;
     Mesh* mm = modsTab ? (Mesh*)ActiveObj : NULL;
     const int nm = mm ? (int)mm->modifiers.size() : 0;
-    const int activeMod = nm ? std::max(0, std::min(mm->activeModifier, nm - 1)) : -1;
+    const int activeMod = nm ? (std::max)(0, (std::min)(mm->activeModifier, nm - 1)) : -1;
     if (mm) mm->activeModifier = activeMod;
     if (propListModifiers && (propListModifiers->mesh != mm || propListModifiers->selectIndex != activeMod)) {
         propListModifiers->mesh = mm;
@@ -16048,7 +16186,7 @@ void Properties::UpdateTabs(){
             propListConstraints->arm  = boneArm;
             const int count = propListConstraints->ListCount();
             const int old = boneArm ? boneArm->ActiveBoneConstraint() : consTab ? consObj->activeConstraint : -1;
-            const int selected = count ? std::max(0, std::min(old, count - 1)) : -1;
+            const int selected = count ? (std::max)(0, (std::min)(old, count - 1)) : -1;
             if (old != selected) propListConstraints->ListSelect(selected);
             else propListConstraints->selectIndex = selected;
         }
@@ -16354,7 +16492,7 @@ void PropsUpdatePickerThumbnails() {
     W3dThumbnailsFrame();
     const int cols = menu->GridColumns();
     const int first = menu->scroll * cols;
-    const int end = std::min((int)menu->items.size(), first + menu->VisibleRows() * cols);
+    const int end = (std::min)((int)menu->items.size(), first + menu->VisibleRows() * cols);
     for (int i = first; i < end; ++i) {
         MenuItem* item = menu->items[(size_t)i];
         if (materials) {
@@ -18398,6 +18536,7 @@ static void PropsForgetRow(PropertieBase* p) {
 }
 
 Properties::~Properties() {
+    gMeshPartPanels.erase(std::remove(gMeshPartPanels.begin(), gMeshPartPanels.end(), this), gMeshPartPanels.end());
     // si este panel era el ACTIVO, limpiar el puntero global: sino queda colgando
     // (dangling) y cualquier lectura de PropsActive crashea (ej. al reemplazar este
     // panel por un UV Editor, que lee la parte activa via PropsActive).

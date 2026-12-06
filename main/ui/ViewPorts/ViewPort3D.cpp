@@ -51,6 +51,10 @@
 #include "animation/SkeletalAnimation.h" // EvaluatePoseSkeleton (pose al reproducir)
 #include "animation/Animation.h"          // CurrentFrame
 #include "w3dlog.h"                      // w3dLogMemory: la memoria antes / despues de las texturas del Play
+#if defined(_WIN32) && !defined(_WIN64)
+#include <windows.h>
+#include <VersionHelpers.h>
+#endif
 #include "base/W3dNoNearFar.h"   // (Windows: windows.h define near/far como macros vacias)
 // la sim del juego (scripts lua) esta cargada? (play O pausa; false tras Stop)
 static bool GameSimActive() { extern bool SimActive(); return SimActive(); }
@@ -556,6 +560,7 @@ Viewport3D::Viewport3D(Vector3 pos){
     camFrameOn = false; camFrameNX = 1.0f; camFrameNY = 1.0f; camFrameLetterbox = false;
     letterboxBlack = false;   // editor: bandas ATENUADAS por default (auditar el culling)
     statTrisFrame = 0; statDrawsFrame = 0; statBindsFrame = 0; statStatesFrame = 0; statOtherFrame = 0;
+    statVisibleVerts = statVisibleFaces = statVisibleTris = statSceneGL = 0;
     camViewZoom = 1.0f; camViewPanX = 0.0f; camViewPanY = 0.0f;
     hudX0 = 0.0f; hudY0 = 0.0f; hudW = 0.0f; hudH = 0.0f; hudEsc = 1.0f; // aun sin HUD dibujado
     hudOverride = false;
@@ -689,6 +694,10 @@ void Viewport3D::event_mouse_wheel(float dy, int mx, int my) {
     if (ProportionalApplicable() && state != editNavigation) {
         ProportionalRadiusScale(dy > 0 ? 1.1f : 1.0f / 1.1f); ProportionalReapply(); g_redraw = true; return;
     }
+    if (W3dArActive(this)) {
+        W3dArNavigate(this, expf(dy * 0.12f), (float)(mx - x), (float)(my - y), 0, 0);
+        return;
+    }
     Zoom(dy * 2.0f); // Zoom() ya distingue: viewport normal = distancia; vista de camara = inspeccion
 }
 
@@ -721,6 +730,10 @@ void Viewport3D::FocusObject() {
     // respuesta depende de cual es la vista bindeada. Enfocar puede dispararse desde el menu o el
     // atajo sin haber dibujado ESTE viewport ultimo, asi que primero se bindea el suyo.
     BindView();
+    if (W3dArActive(this) && ObjSelects.empty()) {
+        FrameRadius(Vector3(0,0,0), 0.0f);
+        return;
+    }
     // Edit Mode: enfocar la SELECCION de sub-elementos (vertices/aristas/caras): centro + radio
     // -> centra Y ajusta el zoom. Si no hay nada seleccionado, cae al foco del objeto.
     if (InteractionMode == EditMode && g_editMesh) {
@@ -746,6 +759,12 @@ void Viewport3D::FocusObject() {
 }
 
 void Viewport3D::FrameRadius(const Vector3& center, float radius){
+    if (W3dArActive(this)) {
+        float px, py;
+        if (ProjectPoint(center, px, py))
+            W3dArNavigate(this, 1.0f, px, py, width * .5f - px, height * .5f - py);
+        return;
+    }
     // MIRANDO POR LA CAMARA ACTIVA: con el CANDADO cerrado se encuadra moviendo la CAMARA (sin girarla: se acerca o se
     // aleja a lo largo de su mirada hasta que lo elegido entra en SU encuadre); abierto, como orbitar: se sale de la
     // vista de camara (desde donde estaba la camara) y se encuadra con la orbita. Sin la UI (juego puro), nada
@@ -771,13 +790,8 @@ void Viewport3D::FrameRadius(const Vector3& center, float radius){
     if (moveCamera) CameraFromOrbit();
 }
 
-// ---- LOCAL VIEW ("/"): aisla la seleccion en este viewport (solo dibuja los seleccionados + sus hijos),
+// ---- LOCAL VIEW ("/"): aisla la seleccion en este viewport,
 // encuadra, y al re-tocar restaura vista + visibilidad. ----
-static void LV_AddSubtree(Object* o, std::set<Object*>& s){
-    if (!o) return;
-    s.insert(o);
-    for (size_t i = 0; i < o->Childrens.size(); i++) LV_AddSubtree(o->Childrens[i], s);
-}
 static void LV_AddAncestors(Object* o, std::set<Object*>& s){
     for (Object* p = o->Parent; p; p = p->Parent) s.insert(p);   // padres: para que la recursion ALCANCE al hijo
 }
@@ -786,17 +800,17 @@ static void LV_AddSpawned(Object* root, unsigned int from, std::set<Object*>& vi
     if (!root) return;
     for (size_t i = 0; i < root->Childrens.size(); i++){
         Object* o = root->Childrens[i];
-        if (o->serial >= from) { LV_AddSubtree(o, vis); LV_AddAncestors(o, step); }
-        else LV_AddSpawned(o, from, vis, step);
+        if (o->serial >= from) { vis.insert(o); LV_AddAncestors(o, step); }
+        LV_AddSpawned(o, from, vis, step);
     }
 }
 void Viewport3D::LocalViewEnter(){
     localViewSet.clear(); localViewStep.clear();
     for (size_t i = 0; i < ObjSelects.size(); i++){
-        LV_AddSubtree(ObjSelects[i], localViewSet);    // el seleccionado + su descendencia
+        localViewSet.insert(ObjSelects[i]);
         LV_AddAncestors(ObjSelects[i], localViewStep); // + su cadena de padres: solo de paso (no se dibujan)
     }
-    if (SceneCollection) localViewSet.insert(SceneCollection); // la raiz siempre traversable
+    if (SceneCollection) localViewStep.insert(SceneCollection);
     lvSpawned = W3dObjectsSpawned();   // desde aca, lo que nazca en esta vista entra a la vista local
     // snapshot de la camara para restaurarla al salir
     lvViewRot = viewRot; lvPivot = pivot; lvOrbitDistance = orbitDistance;
@@ -822,7 +836,10 @@ void Viewport3D::LocalViewToggle(){
 }
 
 void Viewport3D::Zoom(float delta){
-    if (W3dArActive(this)) return;
+    if (W3dArActive(this)) {
+        W3dArNavigate(this, expf(delta * 0.06f), width * .5f, height * .5f, 0, 0);
+        return;
+    }
     // vista de camara: el zoom es de INSPECCION (escala la vista + el marco), NO mueve la camara.
     if (ViewFromCameraActive){
         if (g_pureGame) return;   // (sin la UI se ve el juego tal cual: nada de inspeccion)
@@ -955,7 +972,10 @@ void Viewport3D::OrbitArrow(int ndx, int ndy){
 }
 
 void Viewport3D::Pan(){
-    if (W3dArActive(this)) return;
+    if (W3dArActive(this)) {
+        W3dArNavigate(this, 1.0f, 0, 0, dx, dy);
+        return;
+    }
     // vista de camara: el paneo es de INSPECCION (mueve la VISTA + el marco), NO mueve la camara.
     if (ViewFromCameraActive){
         if (g_pureGame) return;   // (sin la UI se ve el juego tal cual: nada de inspeccion)
@@ -1004,6 +1024,16 @@ void Viewport3D::event_finger_gesture(float zoomDelta, float panDx, float panDy)
         Pan();
         dx = odx; dy = ody;
     }
+}
+
+bool Viewport3D::event_finger_pinch(float cx, float cy, float panDx, float panDy,
+                                   float sx0, float sy0, float sx1, float sy1) {
+    if (!W3dArActive(this)) return false;
+    const float before = sqrtf(sx0 * sx0 + sy0 * sy0);
+    const float after = sqrtf(sx1 * sx1 + sy1 * sy1);
+    const float scale = (before >= 1.0f && after >= 1.0f) ? after / before : 1.0f;
+    W3dArNavigate(this, scale, cx - panDx - x, cy - panDy - y, panDx, panDy);
+    return true;
 }
 
 // El viewport 3D no scrollea CONTENIDO: el gesto de 1 dedo fuera de la barra orbita (lo maneja
@@ -1085,12 +1115,12 @@ bool Viewport3D::LockCameraRect(int& rx, int& ry, int& side) const {
     const int above = (int)floorf(cy - hh) - side - gapGS;
     const int besideRight = (int)ceilf(cx + hw) + gapGS;
     const int besideLeft = (int)floorf(cx - hw) - side - gapGS;
-    rx = std::max(left, std::min((int)cx - side / 2, right));
-    ry = std::max(top, std::min((int)cy - side / 2, bottom));
-    if (below <= bottom) ry = std::max(top, below);
-    else if (besideRight <= right) rx = std::max(left, besideRight);
-    else if (besideLeft >= left) rx = std::min(right, besideLeft);
-    else if (above >= top) ry = std::min(bottom, above);
+    rx = (std::max)(left, (std::min)((int)cx - side / 2, right));
+    ry = (std::max)(top, (std::min)((int)cy - side / 2, bottom));
+    if (below <= bottom) ry = (std::max)(top, below);
+    else if (besideRight <= right) rx = (std::max)(left, besideRight);
+    else if (besideLeft >= left) rx = (std::min)(right, besideLeft);
+    else if (above >= top) ry = (std::min)(bottom, above);
     else return false;
     return true;
 }
@@ -1133,11 +1163,11 @@ Viewport3D::Lens Viewport3D::CurrentLens() const {
     L.arr   = cam.rot * Vector3(0, 1, 0);
     L.fwd   = cam.rot * Vector3(0, 0, -1);      // hacia la escena
     if (!onlyScene && W3dArCamera(this)) {
-        float ra, nx, ny;
-        W3dArFrame(this, ra, nx, ny);
-        const float h = tanf(cam.fov * 3.14159265f / 360.0f);
-        L.ortho = false; L.zoom = 1.0f; L.panX = L.panY = 0.0f;
-        L.sx = h * ra / nx; L.sy = h / ny;
+        W3dView3D ar;
+        W3dArProjection(this, ar);
+        const float h = tanf(ar.fov * 3.14159265f / 360.0f);
+        L.ortho = false; L.zoom = ar.zoom; L.panX = ar.panX; L.panY = ar.panY;
+        L.sx = h * ar.imageAspect / ar.frameNX; L.sy = h / ar.frameNY;
         return L;
     }
     const bool camFrame = (ViewFromCameraActive && CameraActive);
@@ -1225,7 +1255,7 @@ float Viewport3D::DragVelocityWorld(){
     const Lens L = CurrentLens();
     float ez = 1.0f;                             // ortho: mundo-por-pixel constante (no depende de z)
     if (!L.ortho) {
-        ez = TransformingViewedCamera() ? std::max(orbitDistance, 1.0f) : (GizmoPivot() - L.pos).Dot(L.fwd);
+        ez = TransformingViewedCamera() ? (std::max)(orbitDistance, 1.0f) : (GizmoPivot() - L.pos).Dot(L.fwd);
         if (ez < nearClip) ez = nearClip;        // no detras de la camara
     }
     // alto visible a esa profundidad, repartido en 'height' pixeles = mundo por pixel
@@ -1302,6 +1332,7 @@ void Viewport3D::CurrentQuadrantView(int& yaw90, int& pitch, bool& exact) const 
     exact = (best > 0.9999f);   // coseno del medio angulo: pegado al cuadrante
 }
 void Viewport3D::QuadrantViewNav(int dx, int dy){
+    if (W3dArActive(this)) return;
     int yaw90, pitch; bool exact;
     CurrentQuadrantView(yaw90, pitch, exact);
     if (exact){                       // ya encuadrado: la flecha MUEVE
@@ -1320,6 +1351,7 @@ void Viewport3D::QuadrantViewNav(int dx, int dy){
 }
 
 void Viewport3D::SetViewpoint(Viewpoint value) {
+    if (W3dArActive(this)) return;
     ViewFromCameraActive = false;
     camFrameOn = false; camFrameNX = 1.0f; camFrameNY = 1.0f;
     camViewZoom = 1.0f; camViewPanX = 0.0f; camViewPanY = 0.0f;
@@ -1520,6 +1552,11 @@ static bool WP3DPaintMode() {
     // escriben, asi que todo el andamiaje del viewport es el mismo.
     return InteractionMode == WeightPaint || InteractionMode == VertexPaint || InteractionMode == TexturePaint;
 }
+
+static bool WP3DPrepareOcclusion(Viewport3D* vp, bool forStroke);
+static bool g_wpViewMoving = false;
+static Viewport3D* g_wpMapViewport = NULL;
+static unsigned g_wpMapRevision = 0;
 
 struct WP3DCtx { Viewport3D* vp; Mesh* m; Matrix4 W; const GLfloat* pos; };
 
@@ -1726,7 +1763,7 @@ static void WP3DProjBuild(WP3DProj& c, Viewport3D* vp, Mesh* m, int part, int tw
     const GLfloat* pos = c.gen ? m->genVertex : ((m->skinArmature && m->skinVertex) ? m->skinVertex : m->vertex);
     const int nv = c.gen ? m->genVertexSize : m->vertexSize;
     c.uv = c.gen ? m->genUV : m->uv;
-    c.vp = vp; c.m = m; c.part = part; c.tw = tw; c.th = th; c.occlusion = WPOcclusionActive(m);
+    c.vp = vp; c.m = m; c.part = part; c.tw = tw; c.th = th; c.occlusion = g_wpMapViewport == vp && WPOcclusionActive(m);
     const size_t n = (size_t)(nv > 0 ? nv : 0);
     c.wp.resize(n); c.sx.resize(n); c.sy.resize(n); c.sw.resize(n); c.ok.resize(n);
     for (size_t i = 0; i < n; i++) {
@@ -1814,9 +1851,11 @@ static void WP3DForTexelsPass(const WP3DProj& c, float bx, float by, float radiu
                     const float invs = 1.0f / dets;
                     float umin = 1e30f, umax = -1e30f, vmin = 1e30f, vmax = -1e30f;
                     bool box = true;
-                    for (int k = 0; k <= 16 && box; k++) {
-                        const float ang = (float)k * (6.2831853f / 16.0f);
-                        const float px = (k == 16) ? bx : bx + cosf(ang) * radiusPx, py = (k == 16) ? by : by + sinf(ang) * radiusPx;
+                    // The circle lies inside this square. With positive perspective depth,
+                    // the UV extrema over the square occur at its four corners.
+                    for (int k = 0; k < 4 && box; k++) {
+                        const float px = bx + ((k & 1) ? radiusPx : -radiusPx);
+                        const float py = by + ((k & 2) ? radiusPx : -radiusPx);
                         const float qx = px - S0x, qy = py - S0y;
                         const float l1 = (qx * cy - cx * qy) * invs, l2 = (ax * qy - qx * ay) * invs, l0 = 1.0f - l1 - l2;
                         const float q0 = l0 / w0, q1 = l1 / w1, q2 = l2 / w2, den = q0 + q1 + q2;
@@ -1828,7 +1867,7 @@ static void WP3DForTexelsPass(const WP3DProj& c, float bx, float by, float radiu
                     }
                     if (box) {
                         const float side = (umax - umin > vmax - vmin) ? umax - umin : vmax - vmin;
-                        const float mg = 2.0f + 0.05f * side;   // margen: el circulo se muestreo en 16 puntos
+                        const float mg = 2.0f + 0.05f * side;   // redondeo de coordenadas UV
                         const int cx0 = (int)floorf(umin - mg), cx1 = (int)ceilf(umax + mg);
                         const int cy0 = (int)floorf(vmin - mg), cy1 = (int)ceilf(vmax + mg);
                         if (cx0 > x0) x0 = cx0; if (cx1 < x1) x1 = cx1;
@@ -1873,8 +1912,15 @@ static bool WP3DTexelAt(const WP3DProj& c, float bx, float by, int& tx, int& ty,
     int bestT = -1; float bestW = 1e30f, bestU = 0, bestV = 0;
     const int onlyF = c.occlusion ? WPOcclusionFaceIn(bx, by) : -2;
     if (onlyF == -1) return false;   // (con mapa: fondo)
-    for (size_t t3 = 0; t3 + 2 < c.tri.size(); t3 += 3) {
-        if (onlyF >= 0 && c.occ[t3 / 3] != onlyF) continue;
+    size_t first = 0, last = c.occ.size();
+    if (onlyF >= 0) {
+        // Triangles enter the projection in face-ID order.
+        const std::pair<std::vector<int>::const_iterator, std::vector<int>::const_iterator> range =
+            std::equal_range(c.occ.begin(), c.occ.end(), onlyF);
+        first = (size_t)(range.first - c.occ.begin());
+        last = (size_t)(range.second - c.occ.begin());
+    }
+    for (size_t t3 = first * 3; t3 < last * 3; t3 += 3) {
         const int i0 = c.tri[t3], i1 = c.tri[t3 + 1], i2 = c.tri[t3 + 2];
         const float ax = c.sx[(size_t)i1] - c.sx[(size_t)i0], ay = c.sy[(size_t)i1] - c.sy[(size_t)i0];
         const float cx = c.sx[(size_t)i2] - c.sx[(size_t)i0], cy = c.sy[(size_t)i2] - c.sy[(size_t)i0];
@@ -1900,14 +1946,19 @@ static bool WP3DTexelAt(const WP3DProj& c, float bx, float by, int& tx, int& ty,
     return true;
 }
 
+struct WP3DStrokeDab : public WP3DTexelVisit {
+    TextureEditable* te; int* rect; float bx, by, r, a; const W3dFalloff* fo;
+    bool touched;
+};
+
 // el pincel BASICO (el de siempre): la curva de caida desde el centro, la fuerza por la presion del lapiz
-struct WP3DBasicDab : public WP3DTexelVisit {
-    TextureEditable* te; int* rect; float bx, by, r, a; unsigned char rgba[4]; const W3dFalloff* fo; bool erase;
+struct WP3DBasicDab : public WP3DStrokeDab {
+    unsigned char rgba[4]; bool erase;
     ViewportBase* svp;   // con STENCIL (edit/Stencil.h): el viewport donde se ve; NULL = el color del pincel
     WP3DBasicDab() : svp(NULL) {}
     void Texel(int x, int y, float sx, float sy) {
         const float dx = sx - bx, dy = sy - by;
-        float k = a * fo->Eval(sqrtf(dx * dx + dy * dy) / r);
+        float k = a * fo->Eval(sqrtf(dx * dx + dy * dy) / r) * BrushActive().stamp.Sample(dx / r, dy / r);
         if (k <= 0.0f) return;
         const unsigned char* col = rgba;
         unsigned char sc[4];
@@ -1915,27 +1966,41 @@ struct WP3DBasicDab : public WP3DTexelVisit {
         if (erase) TexEditSetTexel(te, x, y, col, k, true);
         else TexEditMix(te, x, y, col, k);
         TexEditRectJoin(rect, x, y);
+        touched = true;
     }
 };
 // CLONAR en el 3D: los texels que el circulo toca en la pantalla copian el de la imagen a la distancia fijada (en texels:
 // se clona en el espacio de la TEXTURA, no de lo que se ve)
-struct WP3DCloneDab : public WP3DTexelVisit {
-    TextureEditable* te; int* rect; float bx, by, r, a; const W3dFalloff* fo; int ox, oy;
+struct WP3DCloneDab : public WP3DStrokeDab {
+    int ox, oy;
     void Texel(int x, int y, float sx, float sy) {
         const float dx = sx - bx, dy = sy - by;
         const float k = a * fo->Eval(sqrtf(dx * dx + dy * dy) / r);
         if (k <= 0.0f) return;
-        if (TexEditCloneTexel(te, x, y, x + ox, y + oy, k)) TexEditRectJoin(rect, x, y);
+        if (TexEditCloneTexel(te, x, y, x + ox, y + oy, k)) {
+            TexEditRectJoin(rect, x, y);
+            touched = true;
+        }
     }
 };
+static void WP3DStamp(const WP3DProj& c, WP3DStrokeDab& dab) {
+    if (dab.r <= 0.0f) return;
+    dab.touched = false;
+    WP3DForTexels(c, dab.bx, dab.by, dab.r, dab);
+    // A one-pixel brush can land between projected texel centers.
+    int tx, ty;
+    if (!dab.touched && dab.r <= 1.0f && WP3DTexelAt(c, dab.bx, dab.by, tx, ty, NULL, NULL))
+        dab.Texel(tx, ty, dab.bx, dab.by);
+}
 // el ORIGEN del clonado con Ctrl + click sobre la malla: el lugar de la textura que esta debajo
-static bool WP3DCloneSource(Viewport3D* vp, int mx, int my) {
+bool Viewport3DCloneSource(Viewport3D* vp, int mx, int my) {
     Mesh* m = (ActiveObj && ActiveObj->getType() == ObjectType::mesh) ? (Mesh*)ActiveObj : NULL;
     if (!vp || !m || !m->uv) return false;
     int part = -1; Texture* t = WP3DActiveTexture(m, part);
     if (!t) return false;
     TextureEditable* te = TexEditGet(t);
     if (!te) return false;
+    WP3DPrepareOcclusion(vp, true);
     static WP3DProj c;
     WP3DProjBuild(c, vp, m, part, te->w, te->h);
     int tx, ty; float uv[2];
@@ -1972,7 +2037,7 @@ struct WP3DMyPaintSurface : public BrushSurface, public WP3DTexelVisit {
             sum[3] += (double)(w * col[3]); wsum += (double)w;
             return;
         }
-        const float mask = BrushDabMask(*dab, px, py);
+        const float mask = BrushDabMask(*dab, px, py, &BrushActive().stamp);
         if (mask <= 0.0f) return;
         if (svp) {   // con STENCIL: el color del dab, el de la imagen en ese lugar (mezclado), y su alfa recorta
             unsigned char sc[4]; float al;
@@ -1984,7 +2049,18 @@ struct WP3DMyPaintSurface : public BrushSurface, public WP3DTexelVisit {
         TexEditRectJoin(rect, x, y);
     }
 };
-static WP3DProj g_wpProj;
+static WP3DProj& WP3DProjectTexture(Viewport3D* vp, Mesh* m, int part, int tw, int th) {
+    static WP3DProj projection;
+    static unsigned revision = 0;
+    const bool cacheable = g_wpMapViewport == vp && WPOcclusionActive(m);
+    if (!cacheable || revision != g_wpMapRevision || projection.vp != vp || projection.m != m ||
+        projection.part != part || projection.tw != tw || projection.th != th ||
+        projection.uv != (WP3DUseGen(m) ? m->genUV : m->uv)) {
+        WP3DProjBuild(projection, vp, m, part, tw, th);
+        revision = g_wpMapRevision;
+    }
+    return projection;
+}
 // (svp: con STENCIL, el color de cada texel del bloque sale de la imagen en el punto del pincel (slx, sly))
 static void WP3DPixelStamp(TextureEditable* te, int tx, int ty, const unsigned char* rgba, float a, bool erase, int* rect,
                            ViewportBase* svp = NULL, float slx = 0.0f, float sly = 0.0f) {
@@ -2001,13 +2077,40 @@ static void WP3DPixelStamp(TextureEditable* te, int tx, int ty, const unsigned c
         TexEditRectJoin(rect, x, y);
     }
 }
+// Nearby screen samples can be many texels apart. Only join hits on a continuous UV surface.
+static bool WP3DPixelConnected(const WP3DProj& projection, int a, int b) {
+    if (a < 0 || b < 0) return false;
+    if (a == b) return true;
+    int shared = 0;
+    for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++)
+        if (projection.tri[a * 3 + i] == projection.tri[b * 3 + j]) shared++;
+    return shared >= 2;
+}
+static void WP3DPixelLine(TextureEditable* te, int x, int y, int endX, int endY,
+                           const unsigned char* rgba, float opacity, bool erase, int* rect,
+                           ViewportBase* stencil, float sx, float sy, float endSX, float endSY) {
+    const int dx = abs(endX - x), dy = abs(endY - y);
+    const int steps = (std::max)(dx, dy);
+    const int stepx = x < endX ? 1 : -1, stepy = y < endY ? 1 : -1;
+    int error = dx - dy;
+    for (int i = 0; i <= steps; i++) {
+        const float t = steps ? (float)i / steps : 1.0f;
+        WP3DPixelStamp(te, x, y, rgba, opacity, erase, rect, stencil,
+                       sx + (endSX - sx) * t, sy + (endSY - sy) * t);
+        if (x == endX && y == endY) break;
+        const int e = error * 2;
+        if (e > -dy) { error -= dy; x += stepx; }
+        if (e < dx) { error += dx; y += stepy; }
+    }
+}
 static double WP3DNowSec() { return (double)WP3DTicksMs() / 1000.0; }
 static void WP3DPaintTexture(Viewport3D* vp, int mx, int my) {
     Mesh* m = (ActiveObj && ActiveObj->getType() == ObjectType::mesh) ? (Mesh*)ActiveObj : NULL;
     if (!m || !g_wpTexEd || !m->uv) return;
     int part = -1; Texture* t = WP3DActiveTexture(m, part);
     if (!t || t != g_wpTexEd->tex) return;
-    WP3DProjBuild(g_wpProj, vp, m, part, g_wpTexEd->w, g_wpTexEd->h);
+    WP3DPrepareOcclusion(vp, true);
+    WP3DProj& projection = WP3DProjectTexture(vp, m, part, g_wpTexEd->w, g_wpTexEd->h);
     BrushState& br = BrushGet();
     const BrushPreset& bp = BrushActive();
     unsigned char rgba[4];
@@ -2019,49 +2122,62 @@ static void WP3DPaintTexture(Viewport3D* vp, int mx, int my) {
     // EL STENCIL (edit/Stencil.h): el color sale de la imagen que se ve en la pantalla (el clonado no lo usa)
     ViewportBase* svp = (bp.kind != BrushKindClone && StencilHere(vp) && StencilOn()) ? (ViewportBase*)vp : NULL;
     if (bp.kind == BrushKindPixel) {
-        // PIXEL ART: el texel que esta debajo, sin mezcla. Un trazo rapido se recorre de a 1 px (sin saltear texels)
-        const float px0 = (g_wpTexPrevX > -1e8f) ? g_wpTexPrevX : bx, py0 = (g_wpTexPrevX > -1e8f) ? g_wpTexPrevY : by;
-        const float dx = bx - px0, dy = by - py0, dist = sqrtf(dx * dx + dy * dy);
-        int n = (int)ceilf(dist); if (n < 1) n = 1; if (n > 4096) n = 4096;
-        for (int i = (g_wpTexPrevX > -1e8f) ? 1 : 0; i <= n; i++) {
-            const float f = (float)i / (float)n;
-            int tx, ty;
-            if (WP3DTexelAt(g_wpProj, px0 + dx * f, py0 + dy * f, tx, ty, NULL, NULL))
-                WP3DPixelStamp(g_wpTexEd, tx, ty, rgba, br.force >= 0.999f ? 1.0f : br.force, erase, rect,   // (la presion no: pixel art)
-                               svp, px0 + dx * f, py0 + dy * f);
+        const bool continued = g_wpTexPrevX > -1e8f;
+        const float px0 = continued ? g_wpTexPrevX : bx, py0 = continued ? g_wpTexPrevY : by;
+        const float dx = bx - px0, dy = by - py0;
+        const int samples = (std::max)(1, (int)ceilf(sqrtf(dx * dx + dy * dy)));
+        const float opacity = br.force >= 0.999f ? 1.0f : br.force;
+        int previousTri = -1, previousX = 0, previousY = 0;
+        float previousSX = px0, previousSY = py0;
+        for (int i = 0; i <= samples; i++) {
+            const float f = (float)i / samples;
+            const float sx = px0 + dx * f, sy = py0 + dy * f;
+            int tx, ty, tri;
+            if (!WP3DTexelAt(projection, sx, sy, tx, ty, &tri, NULL)) {
+                previousTri = -1;
+                continue;
+            }
+            if (WP3DPixelConnected(projection, previousTri, tri)) {
+                WP3DPixelLine(g_wpTexEd, previousX, previousY, tx, ty, rgba, opacity, erase, rect,
+                              svp, previousSX, previousSY, sx, sy);
+            } else if (i != 0 || !continued) {
+                WP3DPixelStamp(g_wpTexEd, tx, ty, rgba, opacity, erase, rect, svp, sx, sy);
+            }
+            previousX = tx; previousY = ty; previousTri = tri;
+            previousSX = sx; previousSY = sy;
         }
     } else if (bp.kind == BrushKindClone) {
         // CLONAR: el primer toque del trazo que cae sobre la malla fija la distancia (si el origen es nuevo)
         if (!g_wpCloneFixed) {
             int tx, ty; float uv[2];
-            if (WP3DTexelAt(g_wpProj, bx, by, tx, ty, NULL, uv)) { BrushCloneStroke(uv[0], uv[1]); g_wpCloneFixed = true; }
+            if (WP3DTexelAt(projection, bx, by, tx, ty, NULL, uv)) { BrushCloneStroke(uv[0], uv[1]); g_wpCloneFixed = true; }
         }
         float du, dv;
         if (g_wpCloneFixed && BrushCloneOffset(du, dv)) {
-            WP3DCloneDab d; d.te = g_wpTexEd; d.rect = rect; d.r = br.radiusPx; d.a = br.force * pressure; d.fo = &EffectiveBrushFalloff();
+            WP3DCloneDab d; d.te = g_wpTexEd; d.rect = rect; d.r = br.radiusPx; d.a = br.force * pressure; d.fo = &BrushPaintFalloff();
             d.ox = (int)floorf(du * g_wpTexEd->w + 0.5f); d.oy = (int)floorf(dv * g_wpTexEd->h + 0.5f);
             if (g_wpTexPrevX > -1e8f) {
                 const float dx = bx - g_wpTexPrevX, dy = by - g_wpTexPrevY, dist = sqrtf(dx*dx + dy*dy);
-                float step = br.radiusPx / 3.0f; if (step < 2.0f) step = 2.0f;
-                int n = (int)ceilf(dist / step); if (n < 1) n = 1; if (n > 64) n = 64;
-                for (int i = 1; i <= n; i++) { const float f = (float)i / (float)n; d.bx = g_wpTexPrevX + dx * f; d.by = g_wpTexPrevY + dy * f; WP3DForTexels(g_wpProj, d.bx, d.by, d.r, d); }
-            } else { d.bx = bx; d.by = by; WP3DForTexels(g_wpProj, bx, by, d.r, d); }
+                const float step = (std::max)(0.5f, br.radiusPx / 3.0f);
+                const int n = (std::max)(1, (int)ceilf(dist / step));
+                for (int i = 1; i <= n; i++) { const float f = (float)i / (float)n; d.bx = g_wpTexPrevX + dx * f; d.by = g_wpTexPrevY + dy * f; WP3DStamp(projection, d); }
+            } else { d.bx = bx; d.by = by; WP3DStamp(projection, d); }
         }
     } else if (bp.kind == BrushKindMyPaint) {
-        WP3DMyPaintSurface s; s.c = &g_wpProj; s.te = g_wpTexEd; s.rect = rect; s.dab = NULL; s.sampling = false; s.svp = svp;
+        WP3DMyPaintSurface s; s.c = &projection; s.te = g_wpTexEd; s.rect = rect; s.dab = NULL; s.sampling = false; s.svp = svp;
         const double now = WP3DNowSec();
         if (g_wpTexPrevX < -1e8f) BrushStrokeBegin(bx, by, now);
         const float rgb[3] = { br.color[0], br.color[1], br.color[2] };
         BrushStrokeTo(s, bx, by, now, br.radiusPx, br.force, rgb);
     } else {
-        WP3DBasicDab d; d.te = g_wpTexEd; d.rect = rect; d.r = br.radiusPx; d.a = br.force * pressure; d.fo = &EffectiveBrushFalloff();
+        WP3DBasicDab d; d.te = g_wpTexEd; d.rect = rect; d.r = br.radiusPx; d.a = br.force * pressure; d.fo = &BrushPaintFalloff();
         d.erase = erase; memcpy(d.rgba, rgba, 4); d.svp = svp;
         if (g_wpTexPrevX > -1e8f) {   // toques interpolados desde el anterior (sin huecos en un trazo rapido)
             const float dx = bx - g_wpTexPrevX, dy = by - g_wpTexPrevY, dist = sqrtf(dx*dx + dy*dy);
-            float step = br.radiusPx / 3.0f; if (step < 2.0f) step = 2.0f;
-            int n = (int)ceilf(dist / step); if (n < 1) n = 1; if (n > 64) n = 64;
-            for (int i = 1; i <= n; i++) { const float f = (float)i / (float)n; d.bx = g_wpTexPrevX + dx * f; d.by = g_wpTexPrevY + dy * f; WP3DForTexels(g_wpProj, d.bx, d.by, d.r, d); }
-        } else { d.bx = bx; d.by = by; WP3DForTexels(g_wpProj, bx, by, d.r, d); }
+            const float step = (std::max)(0.5f, br.radiusPx / 3.0f);
+            const int n = (std::max)(1, (int)ceilf(dist / step));
+            for (int i = 1; i <= n; i++) { const float f = (float)i / (float)n; d.bx = g_wpTexPrevX + dx * f; d.by = g_wpTexPrevY + dy * f; WP3DStamp(projection, d); }
+        } else { d.bx = bx; d.by = by; WP3DStamp(projection, d); }
     }
     g_wpTexPrevX = bx; g_wpTexPrevY = by;
     if (bp.kind != BrushKindPixel) TexBleedAfterPass(g_wpTexEd, rect);   // lo pintado se expande afuera de las islas: sin lineas
@@ -2082,8 +2198,7 @@ static bool WP3DTexelOutline(Viewport3D* vp, int mx, int my, std::vector<std::ve
     TextureEditable* te = TexEditFind(t);
     if (te) { tw = te->w; th = te->h; } else { tw = t->width; th = t->height; }
     if (tw <= 0 || th <= 0) return false;
-    static WP3DProj c;
-    WP3DProjBuild(c, vp, m, part, tw, th);
+    WP3DProj& c = WP3DProjectTexture(vp, m, part, tw, th);
     int tx, ty, f = -1;
     if (!WP3DTexelAt(c, (float)(mx - vp->x), (float)(my - vp->y), tx, ty, &f, NULL) || f < 0) return false;
     int x0, y0, n = 1;
@@ -2175,6 +2290,7 @@ int W3dTexelOutline3D(Viewport3D* vp, int mx, int my, int* pts) {
     return (int)polys.size();
 }
 static void WP3DPass(Viewport3D* vp, int mx, int my) {
+    if (InteractionMode != TexturePaint) WP3DPrepareOcclusion(vp, true);
     if (InteractionMode == VertexPaint)       WP3DPaintColor(vp, mx, my);
     else if (InteractionMode == TexturePaint) WP3DPaintTexture(vp, mx, my);
     else                                      WP3DPaint(vp, mx, my);
@@ -2262,14 +2378,14 @@ static std::vector<GLfloat> g_wpOclPos; static std::vector<GLubyte> g_wpOclCol; 
 // AL DEJAR LOS MODOS DE PINTURA (edit/ModeMemory.h): el mapa es del tamanio del viewport (con 1280x720, 3,5 MB) y los
 // triangulos, de toda la malla pintada
 static void WP3DOcclusionRelease() {
+    g_wpMapViewport = NULL;
+    g_wpViewMoving = false;
     WPOcclusionClear();
     std::vector<unsigned char>().swap(g_wpOclBuf);
     std::vector<GLfloat>().swap(g_wpOclPos); std::vector<GLubyte>().swap(g_wpOclCol); std::vector<MeshIndex>().swap(g_wpOclTri);
 }
 W3D_MODE_MEMORY(W3D_MODE_BIT(VertexPaint) | W3D_MODE_BIT(WeightPaint) | W3D_MODE_BIT(TexturePaint), WP3DOcclusionRelease);
-static void WP3DOcclusionPass(Viewport3D* vp) {
-    Mesh* m = (WP3DPaintMode() && ActiveObj && ActiveObj->getType() == ObjectType::mesh) ? (Mesh*)ActiveObj : NULL;
-    if (!m || g_xray || m->vertexSize <= 0 || vp->width <= 0 || vp->height <= 0) { WPOcclusionClear(); return; }
+static void WP3DOcclusionPass(Viewport3D* vp, Mesh* m) {
 #ifdef W3D_DREAMCAST
     // la PVR arma el cuadro recien al cerrarlo: este dibujo no se puede leer y el Clear no lo borra, asi que quedaba
     // ENCIMA de la escena (el cubo pintado se veia negro, solo las lineas). Sin mapa vale el test de back-facing, como
@@ -2341,6 +2457,76 @@ static void WP3DOcclusionPass(Viewport3D* vp) {
     gfx::MatrixMode(gfx::ModelView); gfx::LoadIdentity();   // como lo dejo W3dScene3DProjection
     gfx::Invalidate();
 }
+
+// The face-ID buffer is valid for one viewport, camera and mesh pose.
+static bool WP3DPrepareOcclusion(Viewport3D* vp, bool forStroke) {
+    if (!forStroke && vp != Viewport3DActive) return false;
+    Mesh* mesh = (WP3DPaintMode() && ActiveObj && ActiveObj->getType() == ObjectType::mesh) ? (Mesh*)ActiveObj : NULL;
+    if (!mesh || mesh->vertexSize <= 0 || vp->width <= 0 || vp->height <= 0) {
+        g_wpMapViewport = NULL;
+        g_wpViewMoving = false;
+        WPOcclusionClear();
+        return false;
+    }
+    static Mesh* mappedMesh = NULL;
+    static float lastView[20] = {0};
+    static Matrix4 lastWorld;
+    static int lastRect[5] = {0};
+    static unsigned lastGeom = 0, lastGen = 0, lastPose = 0, lastMotion = 0;
+    static int lastMode = 0;
+    static bool pending = false;
+    const Viewport3D::Lens lens = vp->CurrentLens();
+    const bool camera = vp->ViewFromCameraActive && CameraActive;
+    const float view[] = { lens.pos.x, lens.pos.y, lens.pos.z, lens.right.x, lens.right.y, lens.right.z,
+        lens.arr.x, lens.arr.y, lens.arr.z, lens.fwd.x, lens.fwd.y, lens.fwd.z, lens.sx, lens.sy,
+        lens.zoom, lens.panX, lens.panY, lens.ortho ? 1.0f : 0.0f,
+        camera ? CameraActive->nearClip : vp->NearView(), camera ? CameraActive->farClip : vp->farClip };
+    const int rect[] = { vp->x, vp->y, vp->width, vp->height, W3dScreenHeight };
+    vp->BindView();
+    Matrix4 world;
+    mesh->GetWorldMatrix(world);
+    const unsigned pose = mesh->skinArmature ? mesh->skinArmature->poseSerial : 0;
+    const unsigned now = WP3DTicksMs();
+    const bool ownerChanged = vp != g_wpMapViewport || mesh != mappedMesh;
+    const bool cameraMoved = !ownerChanged && memcmp(lastView, view, sizeof(view)) != 0;
+    const bool changed = ownerChanged || cameraMoved || memcmp(lastRect, rect, sizeof(rect)) != 0 ||
+        memcmp(lastWorld.m, world.m, sizeof(world.m)) != 0 || lastGeom != mesh->skinGeomVersion ||
+        lastGen != mesh->genVersion || lastPose != pose || lastMode != (int)InteractionMode;
+    if (changed) {
+        if (ownerChanged) g_wpViewMoving = false;
+        if (cameraMoved) { lastMotion = now; g_wpViewMoving = true; }
+        g_wpMapViewport = vp;
+        mappedMesh = mesh;
+        memcpy(lastView, view, sizeof(view));
+        memcpy(lastRect, rect, sizeof(rect));
+        lastWorld = world;
+        lastGeom = mesh->skinGeomVersion;
+        lastGen = mesh->genVersion;
+        lastPose = pose;
+        lastMode = (int)InteractionMode;
+        WPOcclusionClear();
+        pending = true;
+    }
+    if (g_wpViewMoving && !forStroke && now - lastMotion < 120u) {
+        g_redraw = true;
+        return false;
+    }
+    g_wpViewMoving = false;
+    if (g_xray) {
+        WPOcclusionClear();
+        pending = true;
+        return false;
+    }
+    if (pending) {
+        if (forStroke) vp->LoadProjectionView();
+        WP3DOcclusionPass(vp, mesh);
+        ++g_wpMapRevision;
+        pending = false;
+    }
+    return WPOcclusionActive(mesh);
+}
+
+unsigned WP3DOcclusionRevision() { return g_wpMapRevision; }  // harness
 
 // harness: cuantos face corners de la malla quedan visibles (marcas/pincel) en el viewport 3D activo
 int WP3DVisibleCorners(Mesh* m) {
@@ -2430,7 +2616,8 @@ static void WP3DDrawPreviewRadius(Viewport3D* vp, float alpha) {
 // GENERADA: el espejo tambien, genTriSrc dice de que cara sale cada triangulo), en negro translucido, solo donde se ven
 static std::vector<GLfloat> g_wpVeilPos;
 static void WP3DVeil3D(Viewport3D* vp) {
-    if (!WP3DPaintMode() || !WeightPaintOnlySel() || EyedropActive()) return;
+    if (!WP3DPaintMode() || !WeightPaintOnlySel() || EyedropActive() ||
+        (g_wpMapViewport == vp && g_wpViewMoving)) return;
     Mesh* m = (ActiveObj && ActiveObj->getType() == ObjectType::mesh) ? (Mesh*)ActiveObj : NULL;
     if (!m || m->vertexSize <= 0) return;
     std::vector<char> sel; WeightPaintSelectedFaces(m, sel);
@@ -2546,16 +2733,17 @@ static void WP3DRenderBrush(Viewport3D* vp) {
     if (!cursorInside && BrushGet().marks == MarksOff && !WeightPaintOnlySel() && alphaPreview <= 0.0f) return; // nada que dibujar
     // la VISTA DEL TEXEL (antes del ortho: proyecta con ESTA vista). El pincel Pixel no tiene circulo: su cursor es el texel
     const bool pixelBrush = (InteractionMode == TexturePaint && BrushActive().kind == BrushKindPixel);
+    const bool moving = g_wpMapViewport == vp && g_wpViewMoving;
     std::vector<std::vector<float> > texelPolys;
-    const bool texelView = cursorInside && InteractionMode == TexturePaint && BrushTexelPreview() &&
+    const bool texelView = !moving && cursorInside && InteractionMode == TexturePaint && BrushTexelPreview() &&
                            WP3DTexelOutline(vp, mx, my, texelPolys);
     // el contexto del proyector se arma ANTES del ortho 2D: GetWorldMatrix es la matriz
     // EFECTIVA (billboards/constraints miran a la camara), asi que necesita ESTA vista
     // bindeada -- y bindearla despues pisaria el ortho con el que se dibuja.
     Mesh* mm = (ActiveObj && ActiveObj->getType() == ObjectType::mesh) ? (Mesh*)ActiveObj : NULL;
     WP3DCtx c; bool hasCtx = false;
-    const bool hasMarks = (mm && BrushGet().marks != MarksOff && mm->vertexSize > 0);
-    if (mm && mm->vertexSize > 0 && (hasMarks || WeightPaintOnlySel())) {
+    const bool hasMarks = !moving && mm && BrushGet().marks != MarksOff && mm->vertexSize > 0;
+    if (hasMarks) {
         c.vp = vp; c.m = mm;
         vp->BindView();
         mm->GetWorldMatrix(c.W);
@@ -2806,7 +2994,7 @@ void Viewport3D::Render() {
     const int glY = W3dScreenHeight - y - height; // arbol arriba-izq -> GL
     w3dEngine::Enable(w3dEngine::ScissorTest);
     w3dEngine::Scissor(x, glY, width, height);
-    if (!onlyScene && (!arView || W3dArCamera(this))) WP3DOcclusionPass(this);   // mapa de oclusión de pintura
+    if (!onlyScene && (!arView || W3dArCamera(this))) WP3DPrepareOcclusion(this, false);
 
     // ZBuffer: fog de profundidad con rango FIJO en unidades de mundo (NO depende de la escena ni del
     // zoom). Es SOLO la distancia camera->object: en la camara = blanco, a fogFar o mas lejos = negro.
@@ -2928,8 +3116,6 @@ void Viewport3D::Render() {
         w3dEngine::Disable(w3dEngine::Lighting);
         w3dEngine::Disable(w3dEngine::Blend);
 
-        w3dEngine::TexFilter(false);
-        w3dEngine::TexFilter(false);
         w3dEngine::BlendAlpha();
 
         w3dEngine::Enable(w3dEngine::DepthTest);
@@ -2991,8 +3177,7 @@ void Viewport3D::Render() {
     // (los flags de dibujo del Core los dejo W3dScene3DMode mas arriba, junto con la
     //  posicion de la luz: tienen que quedar puestos con la modelview en identidad.)
 
-    // ZBuffer: RE-seteamos el fog de profundidad JUSTO antes de dibujar las mallas (RenderFloor lo pisa
-    // con su propio fog). Asi las mallas se sombrean por profundidad: cerca claro -> lejos oscuro.
+    // ZBuffer: restablecer el fog de profundidad para las mallas despues de dibujar la grilla.
     if (drawMode == RenderType::ZBuffer) {
         w3dEngine::Enable(w3dEngine::Fog);
         w3dEngine::FogMode(0);
@@ -3016,6 +3201,9 @@ void Viewport3D::Render() {
       const int _stBind0 = w3dEngine::g_statTexBinds;
       const int _stEst0  = w3dEngine::g_statStateChanges;
       const int _stOtr0  = w3dEngine::g_otherStat;
+      const int sceneGL0 = w3dEngine::g_statCalls[w3dEngine::StatCatScene] +
+                           w3dEngine::g_statCalls[w3dEngine::StatCatParticles];
+      BeginGeometryStats();
       // EL PASE DE ESCENA vive en libs/Whisk3DCore/render/SceneRender.cpp y lo llama TAMBIEN el
       // runtime del juego compilado: recorrido del arbol (que adentro resuelve culling,
       // LOD, visibilidad por celdas, espejos, instancias, luces y lotes) y despues los
@@ -3042,6 +3230,9 @@ void Viewport3D::Render() {
           if (withPost) { gVpPost = NULL; g_postInTree = 0; }
           if (withUI) { gVpUI = NULL; g_uiInTree = 0; }
       }
+      EndGeometryStats();
+      statSceneGL = w3dEngine::g_statCalls[w3dEngine::StatCatScene] +
+                    w3dEngine::g_statCalls[w3dEngine::StatCatParticles] - sceneGL0;
       // (P1) auditoria del cache de estado al CERRAR el pase de escena (solo si el
       // harness la prendio con 'glaudit'; en el frame normal cuesta cero): si algo
       // del pase toco GL crudo, aca se detecta y se acumula el desync.
@@ -3187,6 +3378,7 @@ void Viewport3D::RenderMotionTrail(){
     //      armature, igual que se dibujan los huesos.
     if (InteractionMode == PoseMode && ActiveObj && ActiveObj->getType() == ObjectType::armature){
         Armature* a = (Armature*)ActiveObj;
+        if (localViewActive && !localViewSet.count(a)) return;
         Matrix4 AW; a->GetWorldMatrix(AW);
         for (size_t b = 0; b < a->bones.size(); b++){
             if (!(a->bones[b].select || (int)b == a->activeBone)) continue;
@@ -3206,7 +3398,9 @@ void Viewport3D::RenderMotionTrail(){
     }
     else
     for (size_t s2 = 0; s2 < ObjSelects.size(); s2++){
-        if (!MotionTrailOf(ObjSelects[s2], pts, keys, from, until)) continue;
+        Object* obj = ObjSelects[s2];
+        if (localViewActive && !localViewSet.count(obj)) continue;
+        if (!MotionTrailOf(obj, pts, keys, from, until)) continue;
         // tramos: uno por FRAME, alternando el buffer -> claro/oscuro/claro...
         for (size_t i = 1; i < pts.size(); i++){
             std::vector<GLfloat>& dst = ((i & 1) ? bright : dark);
@@ -4067,21 +4261,26 @@ bool Viewport3D::RenderStripes(int outW, int outH, RenderType::Enum pass, W3dStr
 }
 
 void Viewport3D::RenderFloor() {
-    //hay un error en la malla 3d!!!
-    //explico... resulta que el fog se calcula en el vertice
-    //pero como el vertice esta fuera del nearClip y el farClip se ve mal casi siempre
-    //excepto en ciertos angulos... parece un glich. pero es asi openGL viejo
-    //la solucion seria poner un vertice en el medio de la linea. eso arreglaria bastante el problema
-    //por ahora el fog se quita... triste
-    w3dEngine::Enable(w3dEngine::Fog);
-    w3dEngine::FogMode(0);
-    w3dEngine::FogStart(nearClip);
-    w3dEngine::FogEnd(30.0f);
-
-    if (view == RenderType::Rendered) {
-        w3dEngine::FogColor(scene->backgroundColor);
+#if defined(_WIN32) && !defined(_WIN64)
+    // Keep the floor colors on native 32-bit Windows 7 graphics drivers.
+    static const bool floorFog = []() {
+        if (!IsWindows7OrGreater() || IsWindows8OrGreater()) return true;
+        SYSTEM_INFO systemInfo;
+        GetNativeSystemInfo(&systemInfo);
+        return systemInfo.wProcessorArchitecture != PROCESSOR_ARCHITECTURE_INTEL;
+    }();
+#else
+    const bool floorFog = true;
+#endif
+    if (floorFog) {
+        w3dEngine::Enable(w3dEngine::Fog);
+        w3dEngine::FogMode(0);
+        w3dEngine::FogStart(nearClip);
+        w3dEngine::FogEnd(30.0f);
+        w3dEngine::FogColor(view == RenderType::Rendered
+            ? scene->backgroundColor : ColorList[static_cast<int>(ColorID::background)]);
     } else {
-        w3dEngine::FogColor(ColorList[static_cast<int>(ColorID::background)]);
+        w3dEngine::Disable(w3dEngine::Fog);
     }
 
     w3dEngine::LineWidth(1);
@@ -4140,7 +4339,6 @@ void Viewport3D::RenderFloor() {
         );
         W3dDrawLinesF(objVertexdataFloor, GreenAxis, 2);
     }
-
     w3dEngine::Disable(w3dEngine::Fog);
 }
 
@@ -4216,8 +4414,6 @@ void Viewport3D::RenderOverlay() {
     w3dEngine::Disable(w3dEngine::Lighting);
     w3dEngine::Enable(w3dEngine::ColorMaterial);
     w3dEngine::DisableArray(w3dEngine::ColorArray);
-    w3dEngine::TexFilter(false);
-    w3dEngine::TexFilter(false);
     w3dEngine::Enable(w3dEngine::Blend);
     w3dEngine::BlendAlpha();
 
@@ -5024,6 +5220,26 @@ void Viewport3D::Accept() {
     TransformRedoAfterConfirm();
 }
 
+void Viewport3DPaintDown(Viewport3D* vp, int mx, int my) {
+    Mesh* m = (ActiveObj && ActiveObj->getType() == ObjectType::mesh) ? (Mesh*)ActiveObj : NULL;
+    if (InteractionMode == TexturePaint && StencilEditing() && StencilHere(vp)) {
+        if (StencilKeyActive()) StencilKeyConfirm();
+        else if (!Gizmo2DDown(vp, mx, my)) { StencilKeyStart(vp, 0, mx, my); g_stencilDrag3D = true; }
+        g_redraw = true;
+    } else if (LShiftPressed && !g_lastDownTouch) {
+        BrushRadiusDragBegin(mx, my);
+        g_redraw = true;
+    } else if (LCtrlPressed && InteractionMode == TexturePaint && BrushActive().kind == BrushKindClone) {
+        Viewport3DCloneSource(vp, mx, my);
+    } else if (m && g_lastDownTouch) {
+        g_wpPend = true; g_wpPendX = mx; g_wpPendY = my; g_wpPendTicks = WP3DTicksMs();
+        g_redraw = true;
+    } else if (m && WP3DStrokeStart(m)) {
+        g_wp3dPainting = true;
+        WP3DPass(vp, mx, my);
+    }
+}
+
 void Viewport3D::button_left(){
     W3D_ONLY_BY_CONTROLS();
 
@@ -5041,34 +5257,22 @@ void Viewport3D::button_left(){
     // WEIGHT PAINT: el click sobre el contenido PINTA (arranca el TRAZO: snapshot de undo +
     // primera pasada del pincel). El drag sigue en event_mouse_motion; el commit al soltar.
     else if (WP3DPaintMode() && !PopUpActive){
-        Mesh* m = (ActiveObj && ActiveObj->getType() == ObjectType::mesh) ? (Mesh*)ActiveObj : NULL;
         SaveMousePos();
-        // EL STENCIL con el tilde de MOVER: el click es para el (una manija del gizmo, o un arrastre libre que lo mueve);
-        // no se pinta. Con un G / R / S del teclado en curso, el click lo confirma
-        if (InteractionMode == TexturePaint && StencilEditing() && StencilHere(this)) {
-            if (StencilKeyActive()) StencilKeyConfirm();
-            else if (!Gizmo2DDown(this, lastMouseX, lastMouseY)) { StencilKeyStart(this, 0, lastMouseX, lastMouseY); g_stencilDrag3D = true; }
-            g_redraw = true;
-        }
-        // SHIFT + arrastrar: el TAMANIO del pincel (no pinta). CLONAR: Ctrl + click elige de donde se copia
-        else if (LShiftPressed && !g_lastDownTouch) { BrushRadiusDragBegin(lastMouseX, lastMouseY); g_redraw = true; }
-        else if (LCtrlPressed && InteractionMode == TexturePaint && BrushActive().kind == BrushKindClone) WP3DCloneSource(this, lastMouseX, lastMouseY);
-        else if (m && g_lastDownTouch) {
-            // dedo: el trazo queda PENDIENTE hasta que se mueva, pase la espera o se suelte (ver arriba)
-            g_wpPend = true; g_wpPendX = lastMouseX; g_wpPendY = lastMouseY; g_wpPendTicks = WP3DTicksMs();
-            g_redraw = true;
-        } else if (m && WP3DStrokeStart(m)){
-            g_wp3dPainting = true;
-            WP3DPass(this, lastMouseX, lastMouseY);
-        }
+        Viewport3DPaintDown(this, lastMouseX, lastMouseY);
     }
     else {
         SaveMousePos();
     }
 }
 
+#ifdef W3D_SYMBIAN
+extern bool LayoutVirtualPaintActive();
+#endif
+
 void Viewport3D::mouse_button_up(int button){
-    W3D_ONLY_BY_CONTROLS();
+#ifdef W3D_SYMBIAN
+    if (!W3dEventByControls() && !LayoutVirtualPaintActive()) return;
+#endif
     if (GizmoDragging()) { GizmoRelease(this); ViewPortClickDown = false; return; }   // soltar la manija = confirmar
     if (g_wpPend) WP3DPendingResolve(this, g_wpPendX, g_wpPendY, true);   // tap sin mover: UNA pasada ahi
     if (g_wp3dPainting){ g_wp3dPainting = false; WP3DStrokeEnd(); } // fin del trazo -> commit del undo
@@ -5088,14 +5292,15 @@ void Viewport3D::event_mouse_motion(int mx, int my){
     // objetos. Usa mx/my (delta con signo real), NO las globales dx/dy que no se actualizan durante el transform de hueso.
     { extern int g_poseMode; if (g_poseMode){ extern void PoseXformMotion(int,int); PoseXformMotion(mx, my); return; } }
 
-    W3D_ONLY_BY_CONTROLS();
-
     // MODO PINTURA: el circulo del pincel sigue al mouse -> guardar la posicion VIVA del
     // cursor (lastMouseX/Y solo se refrescan al clickear: el circulo quedaba congelado
     // hoverando) y redibujar en cada motion. Con un trazo en curso (mouse apretado), cada
     // motion PINTA otra pasada y consume el evento (asi el izquierdo no orbita en
     // Android/web mientras se pinta).
     if (WP3DPaintMode()) { g_wpCursorX = mx; g_wpCursorY = my; g_redraw = true; }
+#ifdef W3D_SYMBIAN
+    if (!W3dEventByControls() && !LayoutVirtualPaintActive()) return;
+#endif
     // EL STENCIL moviendose: el gizmo agarrado, o el arrastre / el G-R-S del teclado
     if (StencilGizmo(this) && Gizmo2DDragging()) { Gizmo2DMotion(this, mx, my); return; }
     if (StencilKeyActive()) {
@@ -5732,7 +5937,7 @@ void Viewport3D::event_key_down(int keyCode, bool repeat){
             case W3dK_L:
                 // L: Select Linked (la isla conectada bajo el mouse)
                 if (state == editNavigation && InteractionMode == EditMode && g_editMesh)
-                    LayoutSelectLinked(lastMouseX, lastMouseY);
+                    LayoutSelectLinked(lastMouseX, lastMouseY, LShiftPressed);
                 break;
             case W3dK_PGUP: case W3dK_PGDN:
                 // Re Pag / Av Pag: RADIO del proportional editing durante un transform (teclado sin rueda, N95)
@@ -6141,7 +6346,6 @@ static void GamePrepareViewportsRec(ViewportBase* v, bool turnOffOverlays) {
 // turnOffOverlays: true SOLO al INICIAR el juego (si el usuario los prende en
 // pausa, reanudar no se los vuelve a apagar)
 void GamePrepareViewports(bool turnOffOverlays) {
-    if (turnOffOverlays) W3dArStop();
     GamePrepareViewportsRec(rootViewport, turnOffOverlays);
     g_redraw = true;
 }

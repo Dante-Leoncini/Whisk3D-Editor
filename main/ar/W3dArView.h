@@ -20,7 +20,9 @@ void W3dArStop();
 void W3dArCheckVisible(const ViewportBase* root);
 void W3dArUpdate(const Viewport3D* vp);
 const CameraBase* W3dArCamera(const Viewport3D* vp);
-void W3dArFrame(const Viewport3D* vp, float& aspect, float& nx, float& ny);
+bool W3dArPlayerCamera(const CameraBase*& pose);
+// Anchor and pan are expressed in viewport-local pixels.
+void W3dArNavigate(const Viewport3D* vp, float scale, float anchorX, float anchorY, float dx, float dy);
 void W3dArProjection(const Viewport3D* vp, W3dView3D& view);
 void W3dArDrawVideo(const Viewport3D* vp);
 void W3dArDrawStatus(const Viewport3D* vp);
@@ -32,7 +34,8 @@ inline void W3dArStop() {}
 inline void W3dArCheckVisible(const ViewportBase*) {}
 inline void W3dArUpdate(const Viewport3D*) {}
 inline const CameraBase* W3dArCamera(const Viewport3D*) { return 0; }
-inline void W3dArFrame(const Viewport3D*, float&, float&, float&) {}
+inline bool W3dArPlayerCamera(const CameraBase*& pose) { pose = 0; return false; }
+inline void W3dArNavigate(const Viewport3D*, float, float, float, float, float) {}
 inline void W3dArProjection(const Viewport3D*, W3dView3D&) {}
 inline void W3dArDrawVideo(const Viewport3D*) {}
 inline void W3dArDrawStatus(const Viewport3D*) {}

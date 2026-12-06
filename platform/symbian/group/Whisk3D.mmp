@@ -146,8 +146,9 @@ SOURCEPATH      ..\..\..\libs\Whisk3DCore\objects
 SOURCE          Empty.cpp
 SOURCEPATH      ..\..\..\main\objects
 SOURCEPATH      ..\..\..\libs\Whisk3DCore\objects
-SOURCE          Camera.cpp Target.cpp Curve.cpp ObjectMode.cpp Instance.cpp
+SOURCE          Camera.cpp Target.cpp Curve.cpp Instance.cpp
 SOURCEPATH      ..\..\..\main\objects
+SOURCE          ObjectMode.cpp
 
 // Fase 4: importador OBJ compartido con PC
 SOURCEPATH      ..\..\..\main\importers
@@ -197,8 +198,9 @@ SOURCEPATH      ..\..\..\main\edit
 SOURCE          RoutineEditor.cpp // validacion de las rutinas antes de dibujarlas (solo el editor)
 
 SOURCEPATH      ..\..\..\main\render
-SOURCE          render.cpp RenderOptions.cpp
+SOURCE          render.cpp
 SOURCEPATH      ..\..\..\libs\Whisk3DCore\render
+SOURCE          RenderOptions.cpp
 SOURCE          SceneRender.cpp // el pase 3D compartido con el runtime de los juegos
 SOURCEPATH      ..\..\..\main\render
 SOURCEPATH      ..\..\..\libs\Whisk3DCore\render
@@ -270,7 +272,12 @@ SOURCEPATH      ..\..\..\libs\Whisk3DCore
 SOURCE          W3dRoots.cpp   // las ESCENAS 3D y los PREFABS del proyecto (raices, carga perezosa, cambiarEscena)
 SOURCEPATH      ..\..\..\main
 SOURCEPATH      ..\..\..\main\io
-SOURCE          SaveW3D.cpp W3dContainer.cpp UI2DFormat.cpp Texture2D.cpp Font2D.cpp SkinAtlas.cpp Video2DCache.cpp GeneratedTexture.cpp UVExport.cpp EditedTexture.cpp W3dWeb.cpp W3dMp4.cpp W3dAac.cpp W3dH264.cpp
+SOURCE          SaveW3D.cpp SkinAtlas.cpp Video2DCache.cpp GeneratedTexture.cpp UVExport.cpp EditedTexture.cpp W3dWeb.cpp W3dMp4.cpp W3dAac.cpp W3dH264.cpp
+SOURCEPATH      ..\..\..\libs\Whisk3DCore\io
+SOURCE          W3dContainer.cpp
+SOURCEPATH      ..\..\..\libs\WhiskUI\io
+SOURCE          UI2DFormat.cpp Texture2D.cpp Font2D.cpp
+SOURCEPATH      ..\..\..\main\io
 SOURCE          PhotoTexture.cpp
 SOURCEPATH      ..\src
 SOURCE          w3dSymbianCamera.cpp
@@ -278,8 +285,6 @@ SOURCEPATH      ..\..\..\main\ar
 SOURCE          W3dArView.cpp
 SOURCEPATH      ..\..\..\libs\Whisk3DCore\ar
 SOURCE          W3dQrTracking.cpp W3dPatternMarker.cpp W3dCameraTexture.cpp
-SOURCEPATH      ..\..\..\libs\Whisk3DCore\thirdparty\quirc
-SOURCE          quirc.c identify.c version_db.c
 SOURCEPATH      ..\..\..\main\io
 SOURCE          ProjectMeshes.cpp // editor: publicar/hacer unica/duplicar y el guardado de las mallas como recurso
 SOURCE          W3dNodes.cpp   // oclusion por nodos de riel (.w3dnodos, estilo SLST de PS1)
@@ -311,8 +316,11 @@ SOURCEPATH      ..\..\..\libs\Whisk3DCore\objects
 SOURCE          ReflectionProbe.cpp   // objeto Sonda de reflejo (una imagen 360 horneada para los reflejos)
 SOURCEPATH      ..\..\..\main\objects
 SOURCEPATH      ..\..\..\main\render
+SOURCE          RayTracer.cpp Denoiser.cpp RTGpu.cpp UpscalingFSR.cpp
+SOURCEPATH      ..\..\..\libs\Whisk3DCore\render
+SOURCE          MotionVectors.cpp PostProcess.cpp
 SOURCEPATH      ..\..\..\libs\WhiskUI\render
-SOURCE          UIOverlay.cpp RayTracer.cpp Denoiser.cpp RTGpu.cpp MotionVectors.cpp UpscalingFSR.cpp PostProcess.cpp   // Postproceso: la pila de efectos (por CPU en el N95); VectoresMovimiento: el pase de vectores (GL 1.1) y el desenfoque por CPU; RayTracer: trazado de rayos por CPU (un hilo en el N95); Denoiser y RTGpu: vacios en Symbian
+SOURCE          UIOverlay.cpp
 SOURCEPATH      ..\..\..\main\render
 // audio del Core: el dispatcher (mixer por software) + el backend de salida de Symbian
 // (CMdaAudioOutputStream en su propio hilo, doble-buffer). Con W3D_ENABLE_AUDIO arriba
@@ -391,8 +399,9 @@ SOURCEPATH      ..\..\..\main\script
 // ScriptUI.cpp: engancha gBindExtra (constructor estatico) -> registra los binds de JUEGO
 // (sonido/setTexto/posPx/pantalla/...). Sin esto, un .lua que llama sonido() da "nil value".
 SOURCEPATH      ..\..\..\libs\Whisk3DCore\script
-SOURCE          BindsGame.cpp SimGame.cpp ScriptUI.cpp
+SOURCE          BindsGame.cpp
 SOURCEPATH      ..\..\..\main\script
+SOURCE          SimGame.cpp ScriptUI.cpp
 
 // OJO: volver al SOURCEPATH local (las rutas de recursos de abajo se
 // resuelven contra el ultimo SOURCEPATH)
@@ -467,6 +476,7 @@ SYSTEMINCLUDE   \epoc32\include\platform\mw
 
 LIBRARY         avkon.lib euser.lib apparc.lib cone.lib eikcore.lib
 LIBRARY         eikcoctl.lib estlib.lib fbscli.lib ecam.lib
+STATICLIBRARY   w3dquirc.lib
 LIBRARY         efsrv.lib
 LIBRARY         hal.lib // HAL::Get(EMemoryRAMFree): la RAM libre en el log ([mem], w3dlog.cpp)
 LIBRARY         hwrmvibraclient.lib // CHWRMVibra: el vibrador del telefono (W3dVibrate.cpp: el OK mantenido, vibrar() de lua)

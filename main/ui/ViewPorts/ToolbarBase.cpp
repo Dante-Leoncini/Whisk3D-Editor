@@ -201,6 +201,7 @@ static int   gBBdownX   = 0, gBBdownY = 0;
 static float gBBRadius0 = 0.0f;          // radio al apoyar (el radio se arrastra RELATIVO a el)
 static bool  gBBMoved   = false;         // ya paso el umbral -> es arrastre, no tap
 static int   gBBFocus   = -1;            // teclado: barra enfocada (-1 = ninguna)
+static ViewportBase* gBBFocusVp = NULL;
 static bool  gBBedit    = false;         // teclado: OK apretado -> izq/der mueven el valor
 
 // El PropFloat no edita el pincel DIRECTO sino estos espejos, por las unidades: la fuerza vive
@@ -277,7 +278,8 @@ int ViewportBase::BrushBarHeight() const {
 
 // las dos celdas: mitad y mitad, con el mismo gap de la toolbar como margen y separacion
 static void BBCells(const ViewportBase* vp, int& cx0, int& cx1, int& cw){
-    cw  = (vp->width - gapGS * 3) / 2;
+    const int cells = PaintBarBlendOn(vp) ? 3 : 2;
+    cw = (vp->width - gapGS * (cells + 1)) / cells;
     if (cw < 1) cw = 1;
     cx0 = vp->x + gapGS;
     cx1 = cx0 + cw + gapGS;
@@ -311,6 +313,12 @@ bool ViewportBase::BrushBarClick(int mx, int my){
     // igual que en el panel de propiedades. Sino quedaba un campo a medio tipear invisible.
     if (NumEditActive()) NumEditCommit();
     int cx0, cx1, cw; BBCells(this, cx0, cx1, cw);
+    const int blendX = cx1 + cw + gapGS;
+    if (PaintBarBlendOn(this) && mx >= blendX) {
+        const int h = BrushBarHeight();
+        PaintBarBlendMenuAt(blendX, y + height - BBHeightToolbar(this) - h, h);
+        return true;
+    }
     gBBvp    = this;
     gBBidx   = (mx < cx1) ? 0 : 1;   // el gap del medio cae del lado del radio: da igual, no hay valor ahi
     gBBdownX = mx; gBBdownY = my;
@@ -331,6 +339,7 @@ bool BrushBarDragActive(){ return gBBvp != NULL; }
 // del gesto): olvidarlo sin pasar por el camino de "tap" (no hay barra a la que abrirle el teclado).
 void BrushBarForgetViewport(ViewportBase* vp){
     if (gBBvp == vp){ gBBvp = NULL; gBBidx = -1; gBBMoved = false; }
+    if (gBBFocusVp == vp) BrushBarReleaseFocus();
 }
 
 void BrushBarDragMove(int mx, int my){
@@ -379,21 +388,46 @@ void BrushBarDragRelease(){
 int  BrushBarFocus(){ return gBBFocus; }
 bool BrushBarDraggingRadius(){ return gBBvp && gBBidx == 0 && gBBMoved; }
 bool BrushBarEditing(){ return gBBedit; }
-void BrushBarReleaseFocus(){ gBBFocus = -1; gBBedit = false; }
+void BrushBarReleaseFocus(){ gBBFocusVp = NULL; gBBFocus = -1; gBBedit = false; }
+
+bool BrushBarHasFocus(const ViewportBase* vp) { return vp && gBBFocusVp == vp && gBBFocus >= 0; }
+
+bool BrushBarEditFocused(ViewportBase* vp) {
+    if (!BrushBarHasFocus(vp) || !vp->BrushBarVisible()) return false;
+    if (gBBFocus == 2 && PaintBarBlendOn(vp)) {
+        int cx0, cx1, cw;
+        BBCells(vp, cx0, cx1, cw);
+        const int h = vp->BrushBarHeight();
+        PaintBarBlendMenuAt(cx1 + cw + gapGS, vp->y + vp->height - BBHeightToolbar(vp) - h, h);
+        gBBedit = false;
+        return true;
+    }
+    PropFloat* field = BBprop(gBBFocus);
+    if (!field) return false;
+    field->StartEditText();
+    g_redraw = true;
+    return true;
+}
 
 bool BrushBarKey(ViewportBase* vp, int key){
     if (!vp || !(vp->BrushBarVisible() || vp->PropBarVisible())) return false;
+    if (gBBFocusVp != vp) BrushBarReleaseFocus();
     switch (key){
         case LayoutKey::Up:
         case LayoutKey::Down:
-            // turnar entre las dos barras (la primera vez entra en la de arriba a la izquierda)
-            gBBFocus = (gBBFocus < 0) ? 0 : (gBBFocus == 0 ? 1 : 0);
+            if (PaintBarBlendOn(vp)) {
+                const int step = key == LayoutKey::Up ? 2 : 1;
+                gBBFocus = gBBFocus < 0 ? 0 : (gBBFocus + step) % 3;
+            } else gBBFocus = (gBBFocus <= 0) ? (gBBFocus < 0 ? 0 : 1) : 0;
+            gBBFocusVp = vp;
             gBBedit  = false;
             g_redraw = true;
             return true;
         case LayoutKey::Enter:
             if (gBBFocus < 0) gBBFocus = 0;   // OK sin foco: entra a la primera
-            else gBBedit = !gBBedit;          // OK con foco: entra/sale del ajuste con izq/der
+            else if (gBBFocus == 2 && PaintBarBlendOn(vp)) return BrushBarEditFocused(vp);
+            else gBBedit = !gBBedit;
+            gBBFocusVp = vp;
             g_redraw = true;
             return true;
         case LayoutKey::Left:
@@ -422,7 +456,7 @@ bool BrushBarKey(ViewportBase* vp, int key){
         }
         case LayoutKey::Cancel:
             if (gBBFocus < 0) return false;  // sin foco, el Cancel es del viewport (salir del modo, etc.)
-            gBBFocus = -1; gBBedit = false;
+            BrushBarReleaseFocus();
             g_redraw = true;
             return true;
     }
@@ -500,7 +534,7 @@ void ViewportBase::RenderBrushBar(){
     bool edV = (gBBpfValue && g_propFloatEditing == gBBpfValue);
 
     int cx0, cx1, cw; BBCells(this, cx0, cx1, cw);
-    bool focus = (this == viewPortActive) && gBBFocus >= 0; // el foco de teclado es de UN viewport
+    const bool focus = this == viewPortActive && BrushBarHasFocus(this);
 
     w3dEngine::PushMatrix();
     w3dEngine::Translatef(0, (GLfloat)yLocal, 0);
@@ -512,6 +546,18 @@ void ViewportBase::RenderBrushBar(){
     // RADIO: sin relleno (no tiene tope) | VALOR: relleno 0..100%
     BBrenderCell(barCard, cx0 - x, cw, h, -1.0f, txtRadius, focus && gBBFocus == 0, edR ? &gBBpfRadius->field : (edP ? &gBBpfPixel->field : NULL), barAlpha);
     BBrenderCell(barCard, cx1 - x, cw, h, BrushGet().force, txtValue, focus && gBBFocus == 1, edV ? &gBBpfValue->field : NULL, barAlpha);
+    if (PaintBarBlendOn(this)) {
+        static Button blend("", -1, false);
+        blend.caretMenu = true;
+        blend.text = std::string(T("Blend")) + ": " + T(BrushBlendName(BrushActive().blend));
+        blend.focusMenu = focus && gBBFocus == 2;
+        blend.alpha = barAlpha;
+        blend.Resize(cw);
+        w3dEngine::PushMatrix();
+        w3dEngine::Translatef((GLfloat)(cx1 + cw + gapGS - x), (GLfloat)((h - blend.height) / 2), 0);
+        blend.Render();
+        w3dEngine::PopMatrix();
+    }
     w3dEngine::PopMatrix();
 }
 
@@ -569,6 +615,7 @@ bool BrushBarCellCenter(ViewportBase* vp, int idx, int& cx, int& cy) {
     int cx0, cx1, cw; BBCells(vp, cx0, cx1, cw);
     const int h = vp->BrushBarHeight();
     const int yTop = vp->y + vp->height - BBHeightToolbar(vp) - h;
-    cx = (idx == 0 ? cx0 : cx1) + cw / 2; cy = yTop + h / 2;
+    const int cell = idx == 0 ? cx0 : (idx == 2 && PaintBarBlendOn(vp) ? cx1 + cw + gapGS : cx1);
+    cx = cell + cw / 2; cy = yTop + h / 2;
     return true;
 }

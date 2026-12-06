@@ -1,6 +1,6 @@
 #include "W3dLang.h"   // T(): los avisos salen en el idioma del editor
 #include "import_fbx.h"
-#include "import_obj.h"          // Wavefront / Face / FaceCorner / ExtractBaseName / EnqueueTexture
+#include "importers/import_obj.h" // Wavefront / Face / FaceCorner / ExtractBaseName / EnqueueTexture
 #include "objects/Mesh.h"
 #include "objects/Armature.h"    // esqueleto (bones) importado del FBX
 #include "animation/SkeletalAnimation.h" // animaciones (clips) importadas del FBX

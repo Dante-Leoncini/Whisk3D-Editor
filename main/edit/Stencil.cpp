@@ -5,6 +5,11 @@
 #include "ViewPorts/ViewPort3D.h"            // el marco de la camara (camFrameOn, el zoom y el paneo de la vista de camara)
 #include "ViewPorts/UVEditor.h"              // uvMode: el editor UV pintando
 #include "ViewPorts/Gizmo.h"                 // Gizmo2DClient
+#include "ViewPorts/NumInput.h"
+#include "ViewPorts/Notifications.h"
+#include "ViewPorts/PopUp/NamePopup.h"
+#include "WhiskUI/Propieties/PropText.h"
+#include "W3dLang.h"
 #include "objects/Textures.h"
 #include "io/EditedTexture.h"                // TexEditPixels: los pixeles de la imagen
 #include "edit/WeightPaint.h"                // BrushDrawPolygon: el marco
@@ -13,6 +18,7 @@
 #include "WhiskUI/draw/glesdraw.h"           // W3dDrawStrip4
 #include "w3dGraphics.h"
 #include <math.h>
+#include <stdio.h>
 #include <vector>
 
 namespace gfx = w3dEngine;
@@ -36,6 +42,7 @@ static bool Alive(const Texture* t) {
 }
 Texture* StencilTexture() { return Alive(gTex) ? gTex : NULL; }
 void StencilSet(Texture* t) {
+    if (StencilKeyActive()) StencilKeyCancel();
     if (t) TextureRetain(t);
     if (Alive(gTex)) TextureRelease(gTex);
     gTex = t;
@@ -204,6 +211,7 @@ Gizmo2DClient* StencilGizmo(ViewportBase* vp) {
 
 // --------------------------------------------------------------------------- el teclado (G / R / S, 1 / 2 / 3) ----
 static bool gKey = false;
+static bool gKeypad = false;
 static int  gKeyMode = 0, gKeyX0 = 0, gKeyY0 = 0;
 static float gKeyCx = 0.0f, gKeyCy = 0.0f;
 static ViewportBase* gKeyVp = NULL;
@@ -212,13 +220,14 @@ bool StencilKeyStart(ViewportBase* vp, int mode, int mx, int my) {
     if (!StencilHere(vp)) return false;
     float c[8], cx, cy; StencilCorners(vp, c, cx, cy);
     gKey = true; gKeyMode = mode; gKeyX0 = mx; gKeyY0 = my; gKeyVp = vp; gKeyStart = gXf;
+    gKeypad = false;
     gKeyCx = (float)vp->x + cx; gKeyCy = (float)vp->y + cy;
     g_redraw = true;
     return true;
 }
 bool StencilKeyActive() { return gKey; }
 void StencilKeyMotion(int mx, int my) {
-    if (!gKey || !gKeyVp) return;
+    if (!gKey || !gKeyVp || gKeypad) return;
     float x0, y0, w, h; StencilFrame(gKeyVp, x0, y0, w, h);
     gXf = gKeyStart;
     if (gKeyMode == 0) { gXf.cx += (float)(mx - gKeyX0) / w; gXf.cy += (float)(my - gKeyY0) / h; }
@@ -232,5 +241,95 @@ void StencilKeyMotion(int mx, int my) {
     }
     g_redraw = true;
 }
-void StencilKeyConfirm() { gKey = false; gKeyVp = NULL; g_redraw = true; }
-void StencilKeyCancel() { if (gKey) gXf = gKeyStart; gKey = false; gKeyVp = NULL; g_redraw = true; }
+void StencilKeyConfirm() { gKey = gKeypad = false; gKeyVp = NULL; g_redraw = true; }
+void StencilKeyCancel() { if (gKey) gXf = gKeyStart; StencilKeyConfirm(); }
+
+bool StencilKeypadActive() {
+    return gKeypad && gKeyVp == viewPortActive && gEditing && StencilHere(gKeyVp);
+}
+
+bool StencilKeypadStart(int mode) {
+    if (!gEditing || !StencilHere(viewPortActive)) return false;
+    if (StencilKeyActive()) StencilKeyConfirm();
+    gKeypad = StencilKeyStart(viewPortActive, mode, 0, 0);
+    return gKeypad;
+}
+
+void StencilKeypadArrow(int dx, int dy) {
+    if (!StencilKeypadActive()) return;
+    if (gKeyMode == 0) {
+        float x, y, w, h;
+        StencilFrame(gKeyVp, x, y, w, h);
+        gXf.cx += 2.0f * dx / w;
+        gXf.cy += 2.0f * dy / h;
+    } else if (gKeyMode == 1) {
+        gXf.rot += (dx - dy) * (3.14159265f / 180.0f);
+    } else {
+        gXf.height *= powf(1.02f, (float)(dx - dy));
+        if (gXf.height < 0.01f) gXf.height = 0.01f;
+    }
+    g_redraw = true;
+}
+
+static void OpenStencilExactValue(bool vertical);
+static float gExactX = 0.0f;
+
+static bool StencilExactValue(const std::string& text, float& value, bool vertical) {
+    if (!StencilKeypadActive()) return false;
+    if (W3dEvalExpr(text, value) && (gKeyMode != 2 || value > 0.0f)) return true;
+    Notify(T("Invalid value"), true);
+    OpenStencilExactValue(vertical);
+    return false;
+}
+
+static void ApplyStencilExactY(const std::string& text) {
+    float value;
+    if (!StencilExactValue(text, value, true)) return;
+    float x, y, w, h;
+    StencilFrame(gKeyVp, x, y, w, h);
+    gXf.cx = gKeyStart.cx + gExactX / w;
+    gXf.cy = gKeyStart.cy + value / h;
+    g_redraw = true;
+}
+
+static void ApplyStencilExactValue(const std::string& text) {
+    float value;
+    if (!StencilExactValue(text, value, false)) return;
+    if (gKeyMode == 0) {
+        gExactX = value;
+        OpenStencilExactValue(true);
+    } else if (gKeyMode == 1) {
+        gXf.rot = gKeyStart.rot + value * (3.14159265f / 180.0f);
+    } else {
+        gXf.height = gKeyStart.height * value;
+        if (gXf.height < 0.01f) gXf.height = 0.01f;
+    }
+    g_redraw = true;
+}
+
+static void OpenStencilExactValue(bool vertical) {
+    float value;
+    const char* label;
+    if (gKeyMode == 0) {
+        float x, y, w, h;
+        StencilFrame(gKeyVp, x, y, w, h);
+        value = vertical ? (gXf.cy - gKeyStart.cy) * h : (gXf.cx - gKeyStart.cx) * w;
+        label = vertical ? "Y (px)" : "X (px)";
+    } else if (gKeyMode == 1) {
+        value = (gXf.rot - gKeyStart.rot) * (180.0f / 3.14159265f);
+        label = T("Angle");
+    } else {
+        value = gXf.height / gKeyStart.height;
+        label = T("Scale");
+    }
+    char initial[32];
+    snprintf(initial, sizeof(initial), "%.6g", value);
+    OpenNamePopup(T("Stencil"), T(gKeyMode == 0 && !vertical ? "Next" : "Apply"), initial,
+                  vertical ? ApplyStencilExactY : ApplyStencilExactValue);
+    namePopup->pName->field.numeric = true;
+    namePopup->pName->name = label;
+}
+
+void StencilKeypadExactValue() {
+    if (StencilKeypadActive()) OpenStencilExactValue(false);
+}

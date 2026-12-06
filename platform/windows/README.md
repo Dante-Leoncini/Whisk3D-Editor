@@ -1,6 +1,6 @@
 # Whisk3D en Windows
 
-Se compila con **CMake + Visual Studio (MSVC)**. Nada de Git Bash ni MinGW.
+El editor se compila con **CMake + Visual Studio (MSVC)**. Para preparar FFmpeg al empaquetar el instalador se usa **MSYS2**.
 
 ## Requisitos
 
@@ -41,6 +41,55 @@ cpack -G NSIS
 ```
 
 Genera `Whisk3D-<fecha>-win64.exe` (accesos directos + asociación de `.w3d`). Sin NSIS, `cpack -G ZIP` hace un `.zip` portable.
+
+El instalador incluye FFmpeg para exportar MP4 y MKV. `build_windows.bat` prepara el paquete de FFmpeg con MSYS2 si falta. En MSYS2 se necesitan `mingw-w64-x86_64-gcc`, `make`, `curl` y `xz`. Si MSYS2 está en otra carpeta, definí `MSYS2_ROOT`. Para empaquetar a mano, corré primero `bash platform/windows/build_ffmpeg.sh x64` desde la terminal MINGW64.
+
+FFmpeg se instala en la subcarpeta `ffmpeg`, junto con su código fuente, licencia LGPL y el script de compilación. La copia incluida exporta video MPEG-4 y audio AAC.
+
+### Firma Authenticode
+
+Para publicar un instalador firmado, configurá el certificado de firma de código y su token
+o proveedor en Windows. El certificado debe estar disponible en el almacén Personal del
+usuario que ejecuta CPack. En `platform\windows\build`, con `signtool.exe` del SDK de Windows en el PATH:
+
+```bat
+cpack -G NSIS -C Release -B firmado -D W3D_SIGN_CERT_THUMBPRINT=HUELLA_DEL_CERTIFICADO
+```
+
+La huella tiene 40 dígitos hexadecimales. Si el certificado está en el almacén Personal del
+equipo, agregá `-D W3D_SIGN_MACHINE_STORE=ON`. También podés indicar la ruta de SignTool con
+`-D "W3D_SIGNTOOL=C:/ruta/signtool.exe"` o el servidor de sellado RFC 3161 del proveedor con
+`-D W3D_SIGN_TIMESTAMP_URL=https://servidor-del-proveedor`.
+
+CPack firma y verifica Whisk3D y el FFmpeg compilado para la distribución antes de empaquetarlos.
+Después firma y verifica el instalador. Una falla de firma, sellado o verificación interrumpe la publicación.
+
+### Microsoft Store (MSIX para Windows 10 x64)
+
+Compilá en Release y prepará el FFmpeg x64 incluido en la distribución. Usá el nombre y el
+editor de identidad públicos de Partner Center, el nombre visible del editor y una versión
+superior a la publicada. La versión tiene cuatro componentes y termina en `.0`.
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File platform/windows/build_store_msix.ps1 `
+  -IdentityName 'Editor.Whisk3D' -Publisher 'CN=ID_PUBLICO' -PublisherDisplayName 'EDITOR' `
+  -Version 26.12.6.0 -OutputDirectory '../Whisk3D-publicacion'
+```
+
+El script usa MakeAppx del SDK de Windows y deja el paquete para validación y entrega a Microsoft Store.
+La Store firma el MSIX al publicarlo. La distribución de un instalador EXE/MSI en la Store usa el
+flujo de firma Authenticode y requiere un certificado de confianza.
+
+### Windows 7 de 32 bits
+
+Instalá el toolset MSVC v142 y prepará FFmpeg con `build_ffmpeg.sh x86` desde MINGW32. Usá
+un directorio de compilación independiente para conservar el destino Win32.
+
+```bat
+cmake -S . -B platform/windows/build_win32 -A Win32 -T v142 -DW3D_VULKAN=OFF -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded -DCMAKE_INSTALL_SYSTEM_RUNTIME_LIBS_SKIP=TRUE
+cmake --build platform/windows/build_win32 --config Release
+cpack --config platform/windows/build_win32/CPackConfig.cmake -C Release -G NSIS -B ../Whisk3D-publicacion
+```
 
 ## Correr
 

@@ -13,8 +13,10 @@
 #include "objects/Objects.h"         // g_editMesh, EditSelectMode (caras)
 #include "objects/Mesh.h"            // Mesh (caras)
 #include "graphics/w3dGraphics.h"     // w3dEngine::g_indices16 (indices16)
+#include "graphics/w3dBackend.h"
 #include "ViewPorts/Pick3D.h"          // el cuchillo (Knife*)
 #include "edit/Modifier.h"           // Modifier (modeje)
+#include "edit/MeshParts.h"
 #include "objects/Empty.h"           // el dibujo del Vacio (vaciodibujo)
 #include "objects/Textures.h"        // la imagen de la referencia (emptyimage)
 #include "animation/Animation.h"     // las curvas de los keyframes (keyinterp)
@@ -42,6 +44,12 @@ Button* PropsHelpIn(Properties* p, int mx, int my);   // el cartelito de ayuda d
 #include "edit/Stencil.h"            // fingerstencil: el stencil de la pintura con el dedo
 #include "ViewPorts/ViewportTabs.h"   // tabs: el modo pestanias de un viewport
 #include "ViewPorts/UVEditor.h"   // uvopt / uvui: el editor UV (sus opciones, sus botones)
+#include "ViewPorts/UVTextureKeypad.h"
+#include "WhiskUI/Propieties/PropFloat.h"
+#include "ViewPorts/PaintBar.h"
+#include "edit/BrushEngine.h"
+#include "edit/WeightPaint.h"
+#include "io/EditedTexture.h"
 #include "ViewPorts/PopUp/RedoMeshPanel.h"   // slideuv: el panel Vertex Slide
 #include "test/W3dScript.h"   // slideuv: W3dRunCommand
 #include "WhiskUI/widgets/Tab.h"
@@ -49,6 +57,7 @@ Button* PropsHelpIn(Properties* p, int mx, int my);   // el cartelito de ayuda d
 #include "WhiskUI/Propieties/PropButton.h"
 #include "WhiskUI/Propieties/PropButtonRow.h"
 #include "WhiskUI/Propieties/PropBool.h"
+#include "WhiskUI/Propieties/PropList.h"
 #include "stb/stb_image.h"            // leer un PNG del render (pngpx; la implementacion esta en constructor.cpp)
 #include "importers/import_obj.h"   // LoadAllPendingTextures (texturas)
 #include "undo/Undo.h"               // UndoConstraintAdd / UndoModAdd (agregar)
@@ -1255,6 +1264,12 @@ bool W3dCapturesCmd(const std::string& cmd, std::istringstream& ss, std::string&
         extern void RenderRowsFormat(Properties* P); RenderRowsFormat(PropsActive);
         return true;
     }
+    if (cmd == "renderanimation") {
+        extern void W3dRenderAtStart(bool animation);
+        Frame();
+        W3dRenderAtStart(true);
+        return true;
+    }
     // 'renderaudio <wav|flac|mp3|aac|opus> [kbps] [sonido 0|1]': el formato de audio de la tarjeta Render (el del boton
     // "Renderizar audio" y el del sonido de los videos) y el tilde "Con sonido"
     if (cmd == "renderaudio") {
@@ -1840,6 +1855,10 @@ bool W3dCapturesCmd(const std::string& cmd, std::istringstream& ss, std::string&
     // que ser n)
     if (cmd == "viewcache") {
         int want = -1; ss >> want;
+#if defined(_WIN32) && !defined(_WIN64)
+        int win32Count = 0;
+        if (ss >> win32Count) want = win32Count;
+#endif
         extern int g_viewCacheFrames;
         const int got = g_viewCacheFrames; g_viewCacheFrames = 0;
         printf("      [viewcache] %d cuadro(s) con los paneles guardados\n", got);
@@ -2238,6 +2257,99 @@ bool W3dCapturesCmd(const std::string& cmd, std::istringstream& ss, std::string&
         ClickIn(x, y, 2);
         Write(newValue);
         KeyEv(SDLK_RETURN, true, 0); KeyEv(SDLK_RETURN, false, 0);
+        return true;
+    }
+    // Click real sobre un punto local de la malla, en coordenadas internas.
+    if (cmd == "facepick" || cmd == "vertexclick" || cmd == "partclick") {
+        float x, y, z;
+        Viewport3D* vp = (Viewport3D*)TypeLeaf(rootViewport, 1);
+        Mesh* m = ActiveObj && ActiveObj->getType() == ObjectType::mesh ? (Mesh*)ActiveObj : NULL;
+        if (!vp || !m || !(ss >> x >> y >> z)) {
+            err = cmd + ": hace falta un visor 3D y un punto local de la malla activa"; return false;
+        }
+        if (cmd == "facepick" && (m != g_editMesh || EditSelectMode != SelFace)) {
+            err = "facepick: hace falta una malla en modo cara"; return false;
+        }
+        if (cmd == "vertexclick" && (m != g_editMesh || EditSelectMode != SelVertex)) {
+            err = "vertexclick: hace falta una malla en modo vértice"; return false;
+        }
+        Frame();
+        Matrix4 world; m->GetWorldMatrix(world);
+        float px, py;
+        if (!vp->ProjectPoint(world * Vector3(x, y, z), px, py)) { err = cmd + ": punto fuera de vista"; return false; }
+        ClickIn(vp->x + (int)(px + 0.5f), vp->y + (int)(py + 0.5f), 1);
+        if (cmd == "partclick") {
+            if (ActiveObj == m && m->select) return true;
+            err = "partclick: no quedó seleccionada la malla"; return false;
+        }
+        const EditMesh* edit = m->edit;
+        if (cmd == "vertexclick") {
+            float vx, vy, vz;
+            if (!(ss >> vx >> vy >> vz) || !edit || edit->activeIdx < 0 || edit->activeIdx >= edit->NumVerts()) {
+                err = "vertexclick: sin vértice activo o sin posición esperada"; return false;
+            }
+            const GLfloat* p = &edit->pos[(size_t)edit->activeIdx * 3];
+            printf("      [vertexclick] vértice (%g,%g,%g)\n", p[0], p[1], p[2]);
+            if ((Vector3(p[0], p[1], p[2]) - Vector3(vx, vy, vz)).Length() <= 0.0001f) return true;
+            err = "vertexclick: el clic eligió otro vértice"; return false;
+        }
+        int expected = -1; ss >> expected;
+        const int actual = edit && edit->activeIdx >= 0 ? edit->faceSrc[edit->activeIdx] : -1;
+        printf("      [facepick] (%g,%g,%g) en (%g,%g): cara %d\n", x, y, z, px, py, actual);
+        if (actual != expected) { err = "facepick: el clic eligio otra cara"; return false; }
+        return true;
+    }
+    if (cmd == "meshparts") {
+        Mesh* m = ActiveObj && ActiveObj->getType() == ObjectType::mesh ? (Mesh*)ActiveObj : NULL;
+        if (!m) { err = "meshparts: falta la malla activa"; return false; }
+        std::string op; ss >> op;
+        if (op == "active") {
+            Frame();
+            Properties* p = (Properties*)TypeLeaf(rootViewport, 3);
+            if (!p || !p->propMeshParts) { err = "meshparts active: falta Propiedades"; return false; }
+            const PropListMeshParts* list = static_cast<PropListMeshParts*>(p->propMeshParts->properties[0]);
+            int expected = -1; ss >> expected;
+            printf("      [meshparts] parte activa %d (esperaba %d)\n", list->selectIndex, expected);
+            if (list->mesh == m && list->selectIndex == expected) return true;
+            err = "meshparts: la parte activa no coincide"; return false;
+        }
+        if (op == "purge" || op == "merge") {
+            int active = 0, wantActive = 0; ss >> active >> wantActive;
+            if (op == "purge") W3dPurgeEmptyMeshParts(m, active);
+            else W3dMergeMatchingMeshParts(m, active);
+            if (active != wantActive) { err = "meshparts: la parte activa no coincide"; return false; }
+            return true;
+        }
+        std::vector<int> actual, expected;
+        int count;
+        while (ss >> count) expected.push_back(count);
+        if (op == "faces") W3dMeshPartFaceCounts(m, actual);
+        else if (op == "visible" && m->edit) actual = m->edit->visCount;
+        else if (op == "generated")
+            for (size_t i = 0; i < m->genMaterialsGroup.size(); ++i) actual.push_back(m->genMaterialsGroup[i].indicesDrawnCount);
+        else { err = "meshparts: operacion desconocida o sin datos de edicion"; return false; }
+        printf("      [meshparts] %s:", op.c_str());
+        for (size_t i = 0; i < actual.size(); ++i) printf(" %d", actual[i]);
+        printf("\n");
+        if (actual != expected) { err = "meshparts: los conteos no coinciden"; return false; }
+        return true;
+    }
+    // 'viewportstats <vertices> <caras> <triangulos>': topologia visible en el overlay del visor.
+    if (cmd == "viewportstats") {
+        int verts, faces, tris;
+        Viewport3D* vp = (Viewport3D*)TypeLeaf(rootViewport, 1);
+        if (!vp || !(ss >> verts >> faces >> tris)) { err = "viewportstats: falta el visor o la topologia esperada"; return false; }
+        const bool hadVerts = vp->OverlayStatVertices, hadFaces = vp->OverlayStatFaces;
+        vp->OverlayStatVertices = vp->OverlayStatFaces = true;
+        Frame();
+        vp->OverlayStatVertices = hadVerts;
+        vp->OverlayStatFaces = hadFaces;
+        printf("      [viewportstats] %d vertices, %d caras, %d triangulos, %d llamadas GL\n",
+               vp->statVisibleVerts, vp->statVisibleFaces, vp->statVisibleTris, vp->statSceneGL);
+        if (vp->statVisibleVerts != verts || vp->statVisibleFaces != faces || vp->statVisibleTris != tris) {
+            err = "viewportstats: no coincide la topologia visible";
+            return false;
+        }
         return true;
     }
     // 'viewlocal <objeto> <0|1>': ese objeto se ve (1) o no (0) en la vista local de la Vista 3D activa. Lo que
@@ -2988,6 +3100,259 @@ bool W3dCapturesCmd(const std::string& cmd, std::istringstream& ss, std::string&
     }
     // 'painteye 0|1': EL OJO de la pintura (lo oculto con H en Edit Mode a la vista o no; Mesh.h g_w3dPaintShowHidden)
     if (cmd == "painteye") { int v = 0; ss >> v; g_w3dPaintShowHidden = (v != 0); Frame(); return true; }
+    if (cmd == "paintcache") {
+        Viewport3D* vp = (Viewport3D*)TypeLeaf(rootViewport, 1);
+        if (!vp || InteractionMode != TexturePaint) { err = "paintcache: falta Texture Paint"; return false; }
+        extern unsigned WP3DOcclusionRevision();
+        viewPortActive = vp;
+        Viewport3DActive = vp;
+        Frame();
+        const unsigned before = WP3DOcclusionRevision();
+        Frame();
+        if (!before || WP3DOcclusionRevision() != before) { err = "paintcache: no reutilizo el mapa"; return false; }
+        for (int i = 0; i < 3; i++) {
+            vp->OrbitArrow(12, 5);
+            Frame();
+            if (WP3DOcclusionRevision() != before) { err = "paintcache: recalculo durante la orbita"; return false; }
+        }
+        SDL_Delay(150);
+        Frame();
+        if (WP3DOcclusionRevision() != before + 1) { err = "paintcache: no preparo el mapa al parar"; return false; }
+        Frame();
+        if (WP3DOcclusionRevision() != before + 1) { err = "paintcache: no reutilizo el mapa preparado"; return false; }
+        return true;
+    }
+    if (cmd == "paint3dkeypad") {
+        ViewportBase* vp = TypeLeaf(rootViewport, 1);
+        if (!vp || !vp->BrushBarVisible()) { err = "paint3dkeypad: falta el pincel 3D"; return false; }
+        viewPortActive = vp;
+        extern bool LayoutToolbarKey(int);
+        extern bool LayoutToolbarFocusActive();
+        extern bool LayoutToolbarFocusToggle();
+        extern bool LayoutMoveVirtualPaint(int, int);
+        std::string action; ss >> action;
+        bool ok = false;
+        if (action == "paint") {
+            Frame();
+            const int x = vp->x + vp->width / 2, y = vp->y + vp->height / 2;
+            ok = LayoutClickViewport(x - 12, y) && LayoutMoveVirtualPaint(x, y);
+            LayoutReleaseViewport(x, y);
+        } else if (action == "blank") {
+            TextureEditable* texture = ActiveObj && ActiveObj->getType() == ObjectType::mesh
+                ? TexEditFind(UVShownTexture((Mesh*)ActiveObj)) : NULL;
+            ok = texture && !texture->rgba.empty();
+            for (size_t i = 0; ok && i + 3 < texture->rgba.size(); i += 4)
+                ok = texture->rgba[i] == 128 && texture->rgba[i + 1] == 128 && texture->rgba[i + 2] == 128;
+        } else if (action == "softleft") {
+            const bool focused = LayoutToolbarFocusActive() || BrushBarFocus() >= 0;
+            const bool wasOpen = LayoutMenuOpen();
+            LayoutToggleBarActiveViewport();
+            ok = !LayoutToolbarFocusActive() && BrushBarFocus() < 0 &&
+                 LayoutMenuOpen() == (!focused && !wasOpen);
+        } else if (action == "softright") {
+            ok = LayoutToolbarFocusToggle() && LayoutToolbarFocusActive();
+        } else if (action == "softrightheader") {
+            extern bool LayoutPaintControlsFromHeader();
+            LayoutToggleBarActiveViewport();
+            ok = LayoutMenuOpen() && LayoutPaintControlsFromHeader() && !LayoutMenuOpen() &&
+                 !LayoutToolbarFocusActive() && BrushBarFocus() == 0;
+            LayoutToolbarKey(LayoutKey::Cancel);
+        } else if (action == "clone") {
+            extern bool Viewport3DCloneSource(Viewport3D*, int, int);
+            Frame();
+            ok = Viewport3DCloneSource(static_cast<Viewport3D*>(vp), vp->x + vp->width / 2, vp->y + vp->height / 2)
+                 && BrushCloneHasSource();
+        } else if (action == "stencilkeys") {
+            extern bool StencilKeypadStart(int);
+            extern bool StencilKeypadActive();
+            extern void StencilKeypadArrow(int, int);
+            extern void StencilKeypadExactValue();
+            Texture* texture = ActiveObj && ActiveObj->getType() == ObjectType::mesh
+                ? UVShownTexture(static_cast<Mesh*>(ActiveObj)) : NULL;
+            StencilSet(texture);
+            StencilEditing() = true;
+            const StencilXform before = StencilTransform();
+            ok = StencilKeypadStart(0) && StencilKeypadActive();
+            StencilKeypadArrow(1, -1);
+            ok = ok && StencilTransform().cx > before.cx && StencilTransform().cy < before.cy;
+            StencilKeypadExactValue();
+            ok = ok && PopUpActive && TextFieldInputChar('1') && TextFieldInputChar('2');
+            LayoutKeyPanelActive(LayoutKey::Enter);
+            ok = ok && PopUpActive && TextFieldInputChar('-') && TextFieldInputChar('6');
+            LayoutKeyPanelActive(LayoutKey::Enter);
+            float x, y, width, height;
+            StencilFrame(vp, x, y, width, height);
+            ok = ok && !PopUpActive && fabsf((StencilTransform().cx - before.cx) * width - 12.0f) < 0.001f &&
+                 fabsf((StencilTransform().cy - before.cy) * height + 6.0f) < 0.001f;
+            StencilKeyCancel();
+            ok = ok && StencilTransform().cx == before.cx && StencilTransform().cy == before.cy;
+            ok = StencilKeypadStart(1) && ok;
+            StencilKeypadArrow(1, 0);
+            ok = ok && StencilTransform().rot > before.rot;
+            StencilKeyConfirm();
+            ok = StencilKeypadStart(2) && ok;
+            StencilKeypadArrow(0, -1);
+            ok = ok && StencilTransform().height > before.height;
+            StencilSet(NULL);
+        } else if (action == "shortcuts") {
+            const float radius = BrushGet().radiusPx;
+            PaintBarResizeBrush(+1);
+            ok = BrushGet().radiusPx > radius && PaintBarKeypadShortcut(vp, '8') && PopUpActive;
+            if (PopUpActive) LayoutKeyUI(LayoutKey::Cancel, 0, 0);
+            ok = ok && PaintBarKeypadShortcut(vp, '9') && LayoutMenuOpen() && OpenMenu->gridCell > 0;
+            if (LayoutMenuOpen()) LayoutKeyUI(LayoutKey::Cancel, 0, 0);
+        } else if (action == "brushgrid") {
+            if (!PaintBarKeypadShortcut(vp, '7') || !LayoutMenuOpen() || OpenMenu->gridCell <= 0) {
+                err = "paint3dkeypad: falta la cuadricula de pinceles";
+                return false;
+            }
+            PopupMenu* menu = OpenMenu;
+            const int count = (int)menu->items.size();
+            int group = 0;
+            while (group < count && !menu->items[group]->submenu) ++group;
+            if (group < count) {
+                menu->selectIndex = group;
+                LayoutKeyUI(LayoutKey::Right, 0, 0);
+                ok = menu->selectIndex == (group + 1) % count && !menu->openSubmenu;
+                LayoutKeyUI(LayoutKey::Left, 0, 0);
+                LayoutKeyUI(LayoutKey::Enter, 0, 0);
+                PopupMenu* submenu = menu->openSubmenu;
+                ok = ok && submenu && submenu->open && submenu->gridCell > 0;
+                if (ok) {
+                    submenu->selectIndex = 0;
+                    LayoutKeyUI(LayoutKey::Left, 0, 0);
+                    ok = submenu->open && submenu->selectIndex == (int)submenu->items.size() - 1;
+                }
+            }
+            LayoutKeyUI(LayoutKey::Cancel, 0, 0);
+        } else if (action == "radius" || action == "value") {
+            std::string digits; ss >> digits;
+            const int index = action == "radius" ? 0 : 1;
+            ok = LayoutToolbarKey(index == 0 ? LayoutKey::Up : LayoutKey::Right) &&
+                BrushBarFocus() == index && LayoutToolbarKey(LayoutKey::Enter) && NumEditActive();
+            if (ok) {
+                for (size_t i = 0; i < digits.size(); ++i) TextFieldInputChar(digits[i]);
+                LayoutKeyPanelActive(LayoutKey::Enter);
+                const float value = index == 0 ? BrushGet().radiusPx : BrushGet().force * 100.0f;
+                ok = !NumEditActive() && fabsf(value - (float)atoi(digits.c_str())) < 0.01f;
+            }
+        } else if (action == "cancel") {
+            ok = LayoutToolbarKey(LayoutKey::Cancel) && BrushBarFocus() < 0;
+        } else {
+            const int role = action == "brush" ? PB_Brush : action == "texel" ? PB_Texel :
+                             action == "stencil" ? PB_Stencil : action == "history" ? PB_Source : PB_Swatch0;
+            const bool texel = BrushTexelPreview();
+            if (action == "swatch") {
+                const float sample[4] = { 0, 1, 0, 1 };
+                PaintColorUsed(sample);
+            }
+            vp->ToolbarUpdate();
+            for (size_t i = 0; LayoutToolbarFocusActive() && i < vp->ToolButtons.size(); ++i) {
+                if (vp->ToolButtons[vp->toolFocus]->role == role) {
+                    ok = LayoutToolbarKey(LayoutKey::Enter);
+                    break;
+                }
+                LayoutToolbarKey(LayoutKey::Right);
+            }
+            if (action == "texel") ok = ok && BrushTexelPreview() != texel;
+            else if (action == "swatch") ok = ok && BrushGet().color[1] == 1.0f && BrushGet().color[0] == 0.0f;
+            else {
+                ok = ok && LayoutMenuOpen();
+                if (ok) LayoutKeyUI(LayoutKey::Cancel, 0, 0);
+            }
+        }
+        if (!ok) err = "paint3dkeypad: falló " + action;
+        return ok;
+    }
+#if defined(W3D_MULTIBACKEND)
+    if (cmd == "texfiltercache") {
+        if (w3dEngine::ActiveBackend() != w3dEngine::BackendOpenGL) {
+            err = "texfiltercache: requiere OpenGL";
+            return false;
+        }
+        const unsigned char pixels[16] = { 25, 125, 225, 255, 0, 0, 0, 255,
+                                          0, 0, 0, 255, 25, 125, 225, 255 };
+        const unsigned int id = w3dEngine::UploadRGBA(pixels, 2, 2, true, false);
+        if (!id) { err = "texfiltercache: no subió la textura"; return false; }
+        w3dEngine::BindTexture(id);
+        w3dEngine::TexFilter(true);
+        w3dEngine::Invalidate();
+        w3dEngine::TexFilter(false);
+        GLint nearest = 0, linear = 0;
+        glGetTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, &nearest);
+        w3dEngine::BindTexture(id);
+        w3dEngine::TexFilter(true);
+        glGetTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, &linear);
+        w3dEngine::DeleteTexture(id);
+        if (nearest != GL_NEAREST || linear != GL_LINEAR) {
+            err = "texfiltercache: el filtrado real no coincide tras invalidar el estado";
+            return false;
+        }
+        return true;
+    }
+#endif
+    if (cmd == "uvkeypad") {
+        UVEditor* uv = (UVEditor*)TypeLeaf(rootViewport, 4);
+        if (!uv || uv->uvMode != UVModeTexture) { err = "uvkeypad: falta Edición de textura"; return false; }
+        viewPortActive = uv;
+        std::string action; ss >> action;
+        if (action == "maximize") { LayoutMaximize(); return LayoutIsMaximized(); }
+        if (action == "cursor" || action == "preview") {
+            float u, v;
+            if (!(ss >> u >> v)) { err = "uvkeypad: se esperan U y V"; return false; }
+            extern void UVEditorUVToScreen(UVEditor*, float, float, int&, int&);
+            int x, y;
+            UVEditorUVToScreen(uv, u, v, x, y);
+            if (action == "cursor") { uv->lastMx = x; uv->lastMy = y; return true; }
+            int red, green, blue;
+            if (!(ss >> red >> green >> blue)) { err = "uvkeypad preview: se espera un color RGB"; return false; }
+            uv->Render();
+            w3dEngine::Finish();
+            unsigned char rgb[4];
+            w3dEngine::ReadPixelsRGBA(x, W3dScreenHeight - y - 1, 1, 1, rgb);
+            if (abs(rgb[0] - red) > 10 || abs(rgb[1] - green) > 10 || abs(rgb[2] - blue) > 10) {
+                char color[48]; snprintf(color, sizeof color, "(%d, %d, %d)", rgb[0], rgb[1], rgb[2]);
+                err = std::string("uvkeypad preview: color en pantalla ") + color;
+                return false;
+            }
+            return true;
+        }
+        bool ok = true;
+        if (action == "down") ok = UVTextureKeypadPress(LayoutKey::Enter);
+        else if (action == "up") UVTextureKeypadRelease();
+        else if (action == "move" || action == "zoom" || action == "pan" || action == "radius") {
+            int dx, dy, speed = 1;
+            if (!(ss >> dx >> dy)) { err = "uvkeypad: se espera la dirección"; return false; }
+            ss >> speed;
+            const float zoom = uv->zoom, panX = uv->panX, panY = uv->panY;
+            const int x = uv->lastMx, y = uv->lastMy;
+            UVTextureKeypadMove(dx, dy, action == "zoom", action == "pan", action == "radius", speed);
+            if (action == "move") ok = x != uv->lastMx || y != uv->lastMy;
+            if (action == "zoom") ok = uv->zoom != zoom && x == uv->lastMx && y == uv->lastMy;
+            if (action == "pan") ok = (uv->panX != panX || uv->panY != panY) && x == uv->lastMx && y == uv->lastMy;
+        } else if (action == "palette") {
+            extern bool LayoutToolbarFocusToggle();
+            extern bool LayoutToolbarKey(int);
+            ok = LayoutToolbarFocusToggle();
+            for (size_t i = 0; ok && i < uv->ToolButtons.size() && uv->ToolButtons[uv->toolFocus]->role != PB_Source; ++i)
+                ok = uv->ToolbarFocusMove(+1);
+            ok = ok && uv->ToolButtons[uv->toolFocus]->role == PB_Source && LayoutToolbarKey(LayoutKey::Enter) && LayoutMenuOpen();
+            if (ok) OpenMenu->Close();
+            LayoutToolbarFocusToggle();
+        } else if (action == "closemenu") {
+            ok = LayoutMenuOpen();
+            if (ok) OpenMenu->Close();
+        } else {
+            char key;
+            if (action != "key" || !(ss >> key)) { err = "uvkeypad: se espera una tecla"; return false; }
+            ok = UVTextureKeypadPress(key);
+            if (key == '4') ok = ok && BrushCloneHasSource();
+            else if (key == '8') ok = ok && PopUpActive;
+            else ok = ok && LayoutMenuOpen();
+        }
+        if (!ok) err = "uvkeypad: falló " + action;
+        return ok;
+    }
     // 'uvopt <campo> 0|1' | 'uvopt is <campo> 0|1' | 'uvopt mode object|edit|weights' | 'uvopt modeis object|edit':
     // EL EDITOR UV (el primero que se ve): lo que se ve (su menu View: showUV, showArm2D, showCursor2D, showGizmo,
     // syncSelection, repeatTexture) y su selector de MODO (por la accion del menu)
@@ -3003,9 +3368,39 @@ bool W3dCapturesCmd(const std::string& cmd, std::istringstream& ss, std::string&
             if (n == "showCursor2D") return &u->showCursor2D;
             if (n == "syncSelection") return &u->syncSelection;
             if (n == "repeatTexture") return &u->repeatTexture;
+            if (n == "unfilteredTexture") return &u->unfilteredTexture;
+            if (n == "snapEnabled") return &u->uvSnapEnabled;
+            if (n == "snapClosest") return &u->uvSnapClosest;
             if (n == "onlySelected") return &u->uvOnlySel;
             if (n == "showHidden") return &u->uvShowHidden;
             return NULL; } };
+        if (a == "snapTarget" || a == "snapTargetIs") {
+            int target = -1; ss >> target;
+            if (target < UVEditor::SnapVertex || target > UVEditor::SnapTexelCenters) {
+                err = "uvopt: destino de imán inválido"; return false;
+            }
+            if (a == "snapTarget") uv->uvSnapTarget = (UVEditor::SnapTarget)target;
+            else if (uv->uvSnapTarget != target) { err = "uvopt: destino de imán distinto"; return false; }
+            return true;
+        }
+        if (a == "movecheck") {
+            int axis; float u, v, expectedU, expectedV;
+            if (!(ss >> axis >> u >> v >> expectedU >> expectedV)) {
+                err = "uvopt movecheck: eje, movimiento U/V y resultado U/V"; return false;
+            }
+            Mesh* m = (ActiveObj && ActiveObj->getType() == ObjectType::mesh) ? (Mesh*)ActiveObj : NULL;
+            uv->StartXform(m, 1);
+            if (!uv->uvXform) { err = "uvopt movecheck: falta una selección UV"; return false; }
+            uv->uvXAxis = axis;
+            uv->ApplyXform(m, uv->uvXStartU + u, uv->uvXStartV + v);
+            const float actualU = uv->uvXValU, actualV = uv->uvXValV;
+            uv->CancelXform(m);
+            printf("      [uvopt] desplazamiento %.6f %.6f (esperaba %.6f %.6f)\n", actualU, actualV, expectedU, expectedV);
+            if (fabsf(actualU - expectedU) > 0.00001f || fabsf(actualV - expectedV) > 0.00001f) {
+                err = "uvopt movecheck: el desplazamiento no coincide"; return false;
+            }
+            return true;
+        }
         // 'uvopt press onlysel|showhidden': el boton de la barra de abajo (el cuadrado punteado / el ojo)
         if (a == "press") {
             std::string w; ss >> w;
@@ -3241,6 +3636,95 @@ bool W3dCapturesCmd(const std::string& cmd, std::istringstream& ss, std::string&
         ViewportTabs* t = LayoutTabsOf(v);
         if (sub == "toggle") { LayoutTabsToggle(v); Frame(); return true; }
         if (!t) { err = "tabs: ese viewport no esta en un grupo de pestanias"; return false; }
+        if (sub == "menuwrap") {
+            viewPortActive = v;
+            extern void LayoutOpenMenuType(ViewportBase*);
+            LayoutOpenMenuType(v);
+            PopupMenu* menu = OpenMenu;
+            if (!menu || !menu->open || menu->items.empty()) {
+                err = "tabs menuwrap: no se abrio el menu de viewport"; return false;
+            }
+            menu->selectIndex = 0;
+            LayoutKeyUI(LayoutKey::Up, 0, 0);
+            if (!menu->open || menu->selectIndex != (int)menu->items.size() - 1) {
+                err = "tabs menuwrap: Arriba no llevo a la ultima opcion"; return false;
+            }
+            LayoutKeyUI(LayoutKey::Down, 0, 0);
+            if (!menu->open || menu->selectIndex != 0) {
+                err = "tabs menuwrap: Abajo no llevo a la primera opcion"; return false;
+            }
+            LayoutKeyUI(LayoutKey::Cancel, 0, 0);
+            if (menu->open || viewPortActive != t->Strip()) {
+                err = "tabs menuwrap: Cancelar no devolvio el foco a la tira"; return false;
+            }
+            Frame(); return true;
+        }
+        if (sub == "maximize") {
+            if (LayoutIsMaximized()) { err = "tabs maximize: el layout ya esta maximizado"; return false; }
+            ViewportBase* const full = rootViewport;
+            const int x = full->width / 4, y = full->height / 4;
+            ViewportBase* const previousTarget = FindViewportUnderMouse(full, x, y);
+            if (!previousTarget || previousTarget == v) {
+                err = "tabs maximize: el punto de prueba debe estar en otro viewport"; return false;
+            }
+            static ViewportBase* cachedRoot;
+            cachedRoot = full;
+            void (*previousHook)() = LayoutChangedTree;
+            LayoutChangedTree = []() { cachedRoot = rootViewport; };
+            viewPortActive = t->Strip();
+            LayoutMaximize();
+            const bool maximized = cachedRoot == v && viewPortActive == v &&
+                                   FindViewportUnderMouse(cachedRoot, x, y) == v;
+            if (LayoutIsMaximized()) LayoutMaximize();
+            const bool restored = cachedRoot == full && viewPortActive == v &&
+                                  FindViewportUnderMouse(cachedRoot, x, y) == previousTarget;
+            LayoutChangedTree = previousHook;
+            cachedRoot = NULL;
+            if (!maximized || !restored) {
+                err = "tabs maximize: el puntero no siguio el layout visible"; return false;
+            }
+            Frame(); return true;
+        }
+        if (sub == "keypad") {
+            int expected = 0; std::string action; ss >> expected >> action;
+            if (expected < 0 || expected >= t->Count()) {
+                err = "tabs keypad: indice de pestania invalido"; return false;
+            }
+            viewPortActive = v;
+            LayoutToggleBarActiveViewport();
+            if (LayoutMenuOpen() || viewPortActive != t->Strip() || t->Strip()->barFocusIndex != t->active) {
+                err = "tabs keypad: el softkey izquierdo no enfoco la pestania activa"; return false;
+            }
+            if (action == "menu") {
+                if (!LayoutKeyUI(LayoutKey::Down, 0, 0) || !LayoutMenuOpen() || viewPortActive != v) {
+                    err = "tabs keypad: Abajo no abrio el menu del viewport"; return false;
+                }
+                LayoutKeyUI(LayoutKey::Cancel, 0, 0);
+                if (LayoutMenuOpen() || viewPortActive != t->Strip() || t->active != expected) {
+                    err = "tabs keypad: Cancelar no volvio a la pestania activa"; return false;
+                }
+                Frame(); return true;
+            }
+            for (int i = t->active; i != expected; i += i < expected ? 1 : -1)
+                LayoutKeyUI(i < expected ? LayoutKey::Right : LayoutKey::Left, 0, 0);
+            if (action == "close") {
+                const int before = t->Count();
+                if (!LayoutKeyUI(LayoutKey::Backspace, 0, 0) || t->Count() != before - 1 || viewPortActive != t->Strip()) {
+                    err = "tabs keypad: C no cerro la pestania enfocada"; return false;
+                }
+                Frame(); return true;
+            }
+            if (!LayoutKeyUI(LayoutKey::Enter, 0, 0) || t->active != expected || viewPortActive != t->Strip()) {
+                err = "tabs keypad: OK no activo la pestania elegida"; return false;
+            }
+            if (action == "activate_close") {
+                const int before = t->Count();
+                if (!LayoutKeyUI(LayoutKey::Backspace, 0, 0) || t->Count() != before - 1) {
+                    err = "tabs keypad: C no cerro la pestania despues de OK"; return false;
+                }
+            }
+            Frame(); return true;
+        }
         if (sub == "add") {
             int id = 0; ss >> id;
             extern bool LayoutTabsAddKind(ViewportTabs* t, int id);
@@ -3251,20 +3735,27 @@ bool W3dCapturesCmd(const std::string& cmd, std::istringstream& ss, std::string&
             ViewportTabStrip* s = t->Strip();
             s->Layout();
             int mx = 0, my = s->y + s->height / 2;
+            bool closeWithKey = false;
             if (sub == "plus") mx = s->plus->sx + s->plus->width / 2;
             else {
                 int i = 0; std::string w; ss >> i >> w;
                 if (i < 0 || i >= (int)s->tabs.size()) { err = "tabs click: no hay esa pestania"; return false; }
                 const Tab* tb = s->tabs[(size_t)i];
                 mx = (w == "close") ? tb->sx + tb->width - gapGS - s->CloseSize() / 2 : tb->sx + gapGS * 2;
+                closeWithKey = w == "backspace";
             }
             extern bool LayoutClickUI(int mx, int my);
             leftMouseDown = true; ViewPortClickDown = true;
             LayoutClickUI(mx, my);
             // (y se suelta, como un click de verdad: apretar una pestania la deja agarrada para arrastrarla)
-            leftMouseDown = false;
-            if (viewPortActive && viewPortActive->ViewportKind() == 10) viewPortActive->mouse_button_up(1);
+            LayoutReleaseViewport(mx, my);
             ViewPortClickDown = false;
+            if (closeWithKey) {
+                const int before = t->Count();
+                if (!LayoutKeyUI(LayoutKey::Backspace, mx, my) || t->Count() != before - 1) {
+                    err = "tabs click: C no cerro la pestania seleccionada con el cursor"; return false;
+                }
+            }
             Frame(); return true;
         }
         // 'tabs drag <kind> <de> <a>': agarrar la pestania <de> (un click de verdad), moverla con el boton apretado hasta

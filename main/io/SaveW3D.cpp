@@ -1209,15 +1209,20 @@ static void LayoutWriteNode(std::string& s, ViewportBase* v, int ind) {
         const UVEditor* uv = (const UVEditor*)v;
         struct { const char* k; bool v, def; } op[] = {
             { "syncSelection", uv->syncSelection, false }, { "repeatTexture", uv->repeatTexture, false },
+            { "unfilteredTexture", uv->unfilteredTexture, false },
+            { "snapEnabled", uv->uvSnapEnabled, false }, { "snapClosest", uv->uvSnapClosest, true },
             { "showUV", uv->showUV, true }, { "showArm2D", uv->showArm2D, true },
             { "showCursor2D", uv->showCursor2D, true }, { "showGizmo", uv->showGizmo, true },
             { "onlySelected", uv->uvOnlySel, false }, { "showHidden", uv->uvShowHidden, true } };
-        bool any = false;
+        bool any = uv->uvSnapTarget != UVEditor::SnapVertex;
         for (size_t k = 0; k < sizeof(op) / sizeof(op[0]); k++) if (op[k].v != op[k].def) any = true;
         if (any) {
             JSang(s, ind); s += name; s += " {\n";
             for (size_t k = 0; k < sizeof(op) / sizeof(op[0]); k++)
                 if (op[k].v != op[k].def) { JSang(s, ind + 1); s += op[k].k; s += ": "; s += op[k].v ? "true" : "false"; s += "\n"; }
+            if (uv->uvSnapTarget != UVEditor::SnapVertex) {
+                JSang(s, ind + 1); s += "snapTarget: "; JNum(s, (float)uv->uvSnapTarget); s += "\n";
+            }
             JSang(s, ind); s += "}\n";
             return;
         }

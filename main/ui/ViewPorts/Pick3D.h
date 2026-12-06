@@ -12,7 +12,7 @@
 bool EditSelAdvance(int step, bool extend);
 bool EditSelAllToggle();
 bool EditSelToggleCurrent();
-void LayoutSelectLinked(int mx, int my);
+void LayoutSelectLinked(int mx, int my, bool deselect);
 bool LoopSelOrienting();
 void LayoutLoopSelectGuided(); // definida mas abajo (modo guiado: pide click cuando no hay elemento activo);
 void LayoutLoopSelectActive(int type);
@@ -24,7 +24,7 @@ void LayoutPickPathStart(bool fill);
 void LayoutPickPathCancel();
 bool GuidedUnClickActive();
 void LayoutGuidedCancel();
-void LayoutSelectLinkedGuided();
+void LayoutSelectLinkedGuided(bool deselect);
 
 // BOX SELECT del viewport 3D: aplica la caja (en coords de PANTALLA) sobre los objetos
 // (Object Mode) o los sub-elementos (Edit Mode). 'tocar' = regla azul (alcanza con rozar);

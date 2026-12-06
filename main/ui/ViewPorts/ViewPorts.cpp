@@ -865,7 +865,12 @@ bool ViewportBase::BarClick(int mx, int my){
 extern int g_pureGame;   // (render/RenderOptions.h: el modo juego puro no tiene paneles)
 namespace {
 bool gCacheNav = false, gCacheChanged = false, gCacheValid = false;
+#if defined(_WIN32) && !defined(_WIN64)
+// Legacy Windows OpenGL drivers can read stale frames during viewport navigation.
+bool gCacheOff = true;
+#else
 bool gCacheOff = false;   // (la lectura de la pantalla volvio negra: en esta GPU no se guarda, se dibuja todo)
+#endif
 int gCacheW = 0, gCacheH = 0, gCacheTexW = 0, gCacheTexH = 0;
 unsigned int gCacheTex = 0;
 std::vector<unsigned char> gCachePx;

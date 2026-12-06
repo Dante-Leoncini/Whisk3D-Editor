@@ -2,6 +2,7 @@
 #include <sys/stat.h>   // mkdir (la carpeta temporal del usuario en --script)
 #endif
 #include "app/W3dKeyboard.h"   // teclado en pantalla de Android + pantalla completa automatica
+#include "app/W3dWindowsTitleBar.h"
 #include "ViewPorts/PopUp/PhotoTexturePopup.h"
 #include "ar/W3dArView.h"
 #include "audio/W3dAudio.h"    // pausa del mixer con el juego en pausa
@@ -430,6 +431,7 @@ static void W3dCaptureFrame(SDL_Window* w) {
 
 #ifdef _WIN32
     #include <windows.h>
+    #include <SDL2/SDL_syswm.h>
 #else
     #include <unistd.h>
     #include <limits.h>
@@ -457,6 +459,57 @@ static void W3dCaptureFrame(SDL_Window* w) {
 // Reloj de ms: el Core ya trae uno portable; aca le damos el de SDL, que mide tiempo de PARED
 // (el respaldo del Core usa clock(), que mide CPU). Se registra en el arranque, ver W3dSetClock.
 static unsigned int ClockSDL() { return SDL_GetTicks(); }
+
+#ifdef _WIN32
+W3dTitleBarTheme g_windowsTitleBarTheme = W3dTitleBarSystem;
+
+const char* W3dTitleBarThemeKey(W3dTitleBarTheme theme) {
+    switch (theme) {
+        case W3dTitleBarDark: return "dark";
+        case W3dTitleBarLight: return "light";
+        default: return "system";
+    }
+}
+
+static HWND g_windowsTitleBarWindow = NULL;
+
+void W3dWindowsTitleBarApply() {
+    if (!g_windowsTitleBarWindow) return;
+    typedef HRESULT (WINAPI *SetWindowAttribute)(HWND, DWORD, LPCVOID, DWORD);
+    static HMODULE dwm = LoadLibraryW(L"dwmapi.dll");
+    static SetWindowAttribute setAttribute = dwm
+        ? reinterpret_cast<SetWindowAttribute>(GetProcAddress(dwm, "DwmSetWindowAttribute")) : NULL;
+    if (!setAttribute) return;
+
+    const bool system = g_windowsTitleBarTheme == W3dTitleBarSystem;
+    DWORD light = 1;
+    DWORD size = sizeof(light);
+    if (system) {
+        RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+                     L"AppsUseLightTheme", RRF_RT_REG_DWORD, NULL, &light, &size);
+    }
+    const BOOL dark = g_windowsTitleBarTheme == W3dTitleBarDark || (system && light == 0);
+    // 19 es el atributo que usaban las primeras versiones de Windows 10 con barra oscura.
+    const DWORD immersiveDarkMode = 20;
+    if (FAILED(setAttribute(g_windowsTitleBarWindow, immersiveDarkMode, &dark, sizeof(dark))))
+        setAttribute(g_windowsTitleBarWindow, 19, &dark, sizeof(dark));
+
+    // En Windows 11, los modos fijos eligen color y contraste aun con el tema opuesto del sistema.
+    const COLORREF defaultColor = 0xffffffff;
+    const COLORREF caption = system ? defaultColor : (dark ? RGB(0, 0, 0) : RGB(255, 255, 255));
+    const COLORREF text = system ? defaultColor : (dark ? RGB(255, 255, 255) : RGB(0, 0, 0));
+    const DWORD captionColor = 35, textColor = 36;
+    setAttribute(g_windowsTitleBarWindow, captionColor, &caption, sizeof(caption));
+    setAttribute(g_windowsTitleBarWindow, textColor, &text, sizeof(text));
+    RedrawWindow(g_windowsTitleBarWindow, NULL, NULL, RDW_INVALIDATE | RDW_FRAME);
+}
+
+static void SDLCALL WindowsTitleBarMessage(void*, void* hwnd, unsigned int message, Uint64, Sint64) {
+    if (hwnd == g_windowsTitleBarWindow && g_windowsTitleBarTheme == W3dTitleBarSystem &&
+        (message == WM_SETTINGCHANGE || message == WM_THEMECHANGED))
+        W3dWindowsTitleBarApply();
+}
+#endif
 
 // ---------------------------------------------------------------------------------------------------------------
 //  VENTANA + CONTEXTO GL, CON INTENTOS DE RESPALDO.
@@ -568,22 +621,7 @@ static std::vector<char> W3dReadRW(SDL_RWops* rw) {
 #endif
 Config loadConfig(const std::string& filename) {
     Config cfg;
-
-    std::string configPath = filename;
-
-    #ifdef WHISK3D_LINUX
-        // 1. Intentar primero desde config de usuario
-        std::string userConfigDir = GetResDir();
-        if (!userConfigDir.empty()) {
-            std::string userConfigPath = userConfigDir + "/config.ini";
-            if (std::filesystem::exists(userConfigPath)) {
-                configPath = userConfigPath;
-                std::cout << "Usando config de usuario: " << configPath << "\n";
-            } else {
-                std::cout << "No se encontró config en directorio de usuario, usando sistema: " << filename << "\n";
-            }
-        }
-    #endif
+    const std::string& configPath = filename;
 
     #ifdef __ANDROID__
         SDL_RWops* rw = SDL_RWFromFile(configPath.c_str(), "rb");
@@ -622,17 +660,27 @@ Config loadConfig(const std::string& filename) {
             else if (key == "height") cfg.height = std::stoi(value);
             else if (key == "displayIndex") cfg.displayIndex = std::stoi(value);
             else if (key == "scale") cfg.scale = std::stoi(value);
-            else if (key == "newUser") cfg.newUser = (value == "true" || value == "1"); // barra de herramientas
+            else if (key == "newUser" || key == "nuevoUsuario") cfg.newUser = (value == "true" || value == "1");
             else if (key == "autoKey") cfg.autoKey = (value == "true" || value == "1");      // boton AUTO KEY del timeline
             else if (key == "SkinName") cfg.SkinName = value;
             else if (key == "theme") cfg.themeKey = W3dThemeKey(W3dThemeFromKey(value));
+#ifdef _WIN32
+            else if (key == "titleBarTheme") {
+                g_windowsTitleBarTheme = W3dTitleBarSystem;
+                for (int i = 0; i < W3dTitleBarThemeCount; ++i) {
+                    const W3dTitleBarTheme theme = static_cast<W3dTitleBarTheme>(i);
+                    if (value == W3dTitleBarThemeKey(theme)) g_windowsTitleBarTheme = theme;
+                }
+            }
+#endif
             else if (key == "graphicsAPI") cfg.graphicsAPI = value;
             else if (key == "repoPath") cfg.repoPath = value;   // raiz del repo para Compilar (editor instalado)
             else if (key == "logs") cfg.logs = std::stoi(value);   // nivel de los logs del editor (Ajustes > Logs)
-            else if (key == "systemKeyboard") cfg.keyboardSystem = (value == "true" || value == "1");   // Ajustes > teclado
-            else if (key == "language") {
+            else if (key == "systemKeyboard" || key == "tecladoSistema") cfg.keyboardSystem = (value == "true" || value == "1");
+            else if (key == "language" || key == "idioma") {
                 // "auto" (o ausente) = seguir al sistema. Cualquier otra cosa FUERZA ese idioma.
-                if (value != "auto" && !value.empty()) { g_language = W3dLanguageOf(value.c_str()); g_languageForced = true; }
+                g_languageForced = value != "auto" && !value.empty();
+                if (g_languageForced) g_language = W3dLanguageOf(value.c_str());
             }
         }
     }
@@ -861,6 +909,11 @@ extern bool W3dWebRenderTick();
 static bool W3dWebRenderInProgress() { return false; }
 #endif
 static void ProcessEvent(SDL_Event& e) {
+#ifdef _WIN32
+    if (e.type == SDL_WINDOWEVENT && e.window.event == SDL_WINDOWEVENT_FOCUS_GAINED &&
+        g_windowsTitleBarTheme == W3dTitleBarSystem)
+        W3dWindowsTitleBarApply();
+#endif
 #ifndef __ANDROID__
     if (e.type == SDL_APP_WILLENTERBACKGROUND) W3dArStop();
 #endif
@@ -1346,6 +1399,15 @@ static void MainLoopFrame() {
         if (rootViewport){
             // (navegando una vista 3D: los paneles salen de la imagen guardada y se dibujan solo las vistas 3D, ver
             // W3dViewCacheBegin en ViewPorts.h)
+#if defined(_WIN32) && !defined(_WIN64)
+            // Start every displayed frame with a clean back buffer.
+            const float* bg = ColorList[static_cast<int>(ColorID::background)];
+            w3dEngine::Disable(w3dEngine::ScissorTest);
+            w3dEngine::ColorMask(true, true, true, true);
+            w3dEngine::DepthMask(true);
+            w3dEngine::ClearColor(bg[0], bg[1], bg[2], 1.0f);
+            w3dEngine::Clear(w3dEngine::ColorBuffer | w3dEngine::DepthBuffer);
+#endif
             const bool only3D = W3dViewCacheBegin(rootViewport, winW, winH);
             if (only3D) W3dViewCacheRender3D(rootViewport);
             else rootViewport->Render();
@@ -1428,6 +1490,10 @@ static void W3dOutsideScreenFboEnd() { w3dEngine::CaptureFinish(); }
 #endif
 
 int main(int argc, char* argv[]) {
+#ifdef _WIN32
+    SetErrorMode(GetErrorMode() | SEM_FAILCRITICALERRORS);
+    SDL_SetMainReady();
+#endif
 #ifdef W3D_MCP
     // --mcp: antes que nada imprima, stdin y stdout pasan a ser del protocolo (ver test/W3dMcp.cpp)
     for (int ai = 1; ai < argc; ai++)
@@ -1760,6 +1826,16 @@ int main(int argc, char* argv[]) {
     }
     if (g_glNoMsaa) w3dLogfW("Antialiasing pedido pero el driver no lo ofrece: se abre sin multisampling");
 
+#ifdef _WIN32
+    SDL_SysWMinfo windowInfo;
+    SDL_VERSION(&windowInfo.version);
+    if (SDL_GetWindowWMInfo(window, &windowInfo) && windowInfo.subsystem == SDL_SYSWM_WINDOWS) {
+        g_windowsTitleBarWindow = windowInfo.info.win.window;
+        W3dWindowsTitleBarApply();
+        SDL_SetWindowsMessageHook(WindowsTitleBarMessage, NULL);
+    }
+#endif
+
     SDL_GetWindowSize(window, &winW, &winH);
 
 #if defined(W3D_WEBGL) || defined(W3D_MULTIBACKEND)
@@ -2006,3 +2082,9 @@ int main(int argc, char* argv[]) {
     w3dLogf("[editor] cerrado");   // (la prueba de cierre de las consolas espera esta linea: no se trabo en el camino)
     return 0;
 }
+
+#ifdef _WIN32
+int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
+    return main(__argc, __argv);
+}
+#endif

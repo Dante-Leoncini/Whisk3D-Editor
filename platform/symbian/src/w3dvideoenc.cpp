@@ -50,7 +50,10 @@ TBool gBusy    = EFalse;
 void Output(void* ctx, const unsigned char* d, int n) {
     TVideo* v = (TVideo*)ctx;
     if (!v || n <= 0) return;
-    if (!v->mp4.Frame(d, (size_t)n)) w3dLogf("[video] el MP4 no tomo un pedazo: %s", v->mp4.error.c_str());
+    if (!v->failed && !v->mp4.Frame(d, (size_t)n)) {
+        w3dLogf("[video] el MP4 no tomo un pedazo: %s", v->mp4.error.c_str());
+        if (v->mp4.DiskWriteFailed()) v->failed = ETrue;
+    }
 }
 bool WriteMp4(const char* path, const unsigned char* d, size_t n) { return W3dWriteFile(path, d, (int)n) == KErrNone; }
 }
@@ -86,14 +89,18 @@ TBool W3dVideoSymbianFrame(const char* path, const unsigned char* rgba, TInt w, 
         gVideo->cod = gTable.Open(&gVideo->host, w, h, fps, kbps, pickedCodec /*0 H.264, 1 MPEG-4*/, &codec, &wr, &hr, &err);
         gBusy = EFalse;
         if (!gVideo->cod) { w3dLogf("[video] no se pudo abrir el codificador: %d", err); gVideo->failed = ETrue; return EFalse; }
-        if (!gVideo->mp4.Open(std::string(path), codec == 0 ? W3D_MP4_H264 : W3D_MP4_MPEG4, wr, hr, fps)) { gVideo->failed = ETrue; return EFalse; }
+        if (!gVideo->mp4.Open(std::string(path), codec == 0 ? W3D_MP4_H264 : W3D_MP4_MPEG4, wr, hr, fps, true)) {
+            w3dLogfE("[video] no se pudo empezar el MP4: %s", gVideo->mp4.error.c_str());
+            gVideo->failed = ETrue;
+            return EFalse;
+        }
     }
     if (gVideo->failed || !gVideo->cod) return EFalse;
     gBusy = ETrue;
     const int ok = gTable.Frame(gVideo->cod, rgba, w, h);
     gBusy = EFalse;
     if (!ok) gVideo->failed = ETrue;
-    return ok ? ETrue : EFalse;
+    return !gVideo->failed;
 }
 
 // ---- EL SONIDO: el WAV del render a AAC con el codificador PROPIO (main/io/W3dAac.h; el conversor de audio del N95
@@ -168,7 +175,7 @@ TBool W3dVideoSymbianClose() {
     }
     w3dLogf("[video] al MP4: %d cuadros", gVideo->mp4.Frames());
     if (gVideo->mp4.IsOpen()) {
-        if (!gVideo->mp4.Close(WriteMp4)) { w3dLogf("[video] el MP4 no se escribio: %s", gVideo->mp4.error.c_str()); ok = EFalse; }
+        if (!gVideo->mp4.Close()) { w3dLogf("[video] el MP4 no se escribio: %s", gVideo->mp4.error.c_str()); ok = EFalse; }
     }
     delete gVideo; gVideo = NULL;
     return ok;

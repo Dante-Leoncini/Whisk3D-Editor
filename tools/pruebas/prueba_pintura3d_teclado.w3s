@@ -1,0 +1,46 @@
+# El OK del cursor virtual abre un trazo en el 3D y lo confirma al soltar.
+add cube
+selobj Cubo.001
+newtex lienzo_virtual 128 128 blank
+mode edit
+select all
+smartuv
+mode object
+texassign
+mode texture
+brush whisk3d/basic
+brushradius 150
+brushcolor 0 0 1 1 1
+paint3dkeypad paint
+texfaces
+undo
+paint3dkeypad blank
+redo
+texfaces
+
+# La fila se alcanza desde la barra y OK entra a editar el número exacto.
+paint3dkeypad softleft
+paint3dkeypad softleft
+paint3dkeypad softright
+paint3dkeypad softleft
+paint3dkeypad softright
+paint3dkeypad radius 42
+paint3dkeypad value 65
+paint3dkeypad cancel
+paint3dkeypad softright
+paint3dkeypad brush
+paint3dkeypad softright
+paint3dkeypad texel
+paint3dkeypad stencil
+paint3dkeypad softright
+paint3dkeypad history
+paint3dkeypad softright
+paint3dkeypad swatch
+paint3dkeypad softleft
+paint3dkeypad clone
+paint3dkeypad shortcuts
+paint3dkeypad brushgrid
+paint3dkeypad softrightheader
+paint3dkeypad stencilkeys
+texfiltercache
+paintcache

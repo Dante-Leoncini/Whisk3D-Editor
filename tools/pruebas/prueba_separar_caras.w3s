@@ -1,0 +1,15 @@
+# P separa cinco caras aunque la sexta comparta vertices con las seleccionadas.
+selobj Cubo
+mode edit
+selmode face
+select face 0
+key Left_Ctrl down
+key i
+key Left_Ctrl up
+key p
+expect faces 1
+expect edges 4
+mode object
+selobj Cubo.001
+expect faces 5
+expect edges 12

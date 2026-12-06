@@ -126,6 +126,7 @@ bool ViewportTabStrip::OnPlus(int mx, int my) const {
 // ARRASTRAR: se agarra al apretar (LayoutTabsClick) y la tira se queda con el mouse hasta soltar
 void ViewportTabStrip::DragStart(int i, int mx) {
     dragIndex = i; dragStartX = mx; dragging = false;
+    barFocusIndex = i;
     viewPortActive = this; ViewPortClickDown = true;   // (los movimientos y el soltar vienen a la tira)
 }
 void ViewportTabStrip::mouse_button_up(int button) {
@@ -134,9 +135,7 @@ void ViewportTabStrip::mouse_button_up(int button) {
     dragIndex = -1; dragging = false;
     if (!was) return;
     ViewPortClickDown = false;
-    // el teclado vuelve a la pestania de la vista
-    ViewportBase* l = owner ? FirstLeaf(owner->childB) : NULL;
-    if (l) viewPortActive = l;
+    if (owner) barFocusIndex = owner->active;
     g_redraw = true;
 }
 void ViewportTabStrip::event_mouse_motion(int mx, int my) {
@@ -147,9 +146,9 @@ void ViewportTabStrip::event_mouse_motion(int mx, int my) {
         if (dragging) {
             // cruzo el CENTRO de la vecina: cambian de lugar (la que se arrastra sigue al mouse de pestania en pestania)
             if (dragIndex + 1 < (int)tabs.size() && mx > tabs[(size_t)dragIndex + 1]->sx + tabs[(size_t)dragIndex + 1]->width / 2) {
-                owner->Move(dragIndex, dragIndex + 1); dragIndex++; Layout();
+                owner->Move(dragIndex, dragIndex + 1); dragIndex++; barFocusIndex = dragIndex; Layout();
             } else if (dragIndex > 0 && mx < tabs[(size_t)dragIndex - 1]->sx + tabs[(size_t)dragIndex - 1]->width / 2) {
-                owner->Move(dragIndex, dragIndex - 1); dragIndex--; Layout();
+                owner->Move(dragIndex, dragIndex - 1); dragIndex--; barFocusIndex = dragIndex; Layout();
             }
             g_redraw = true;
         }
@@ -198,6 +197,7 @@ void ViewportTabStrip::Render() {
     const float* accent = ColorList[static_cast<int>(ColorID::accent)];
     const float* black = ColorList[static_cast<int>(ColorID::black)];
     const bool focused = owner && owner->ContentFocused();
+    const int keyboardFocus = viewPortActive == this ? barFocusIndex : -1;
     for (size_t i = 0; i < tabs.size(); i++) {
         Tab* t = tabs[i];
         gfx::PushMatrix();
@@ -217,8 +217,8 @@ void ViewportTabStrip::Render() {
             t->card->RenderObjectTab();
             // el CONTORNO solo en la activa: el color del borde del contenido (VERDE si es el viewport activo), asi sus
             // lados siguen en el borde de abajo
-            if (t->active) {
-                const float* c = focused ? accent : black;
+            if (t->active || (int)i == keyboardFocus) {
+                const float* c = focused || (int)i == keyboardFocus ? accent : black;
                 gfx::Color4f(c[0], c[1], c[2], 1.0f);
                 t->card->RenderBorderTab();
             }
@@ -255,7 +255,10 @@ void ViewportTabStrip::Render() {
     // el "+": otra pestania
     gfx::PushMatrix();
     gfx::Translatef((GLfloat)(plus->sx - x), (GLfloat)(plus->sy - y), 0);
+    const float* savedBorder = plus->borderColor;
+    if (keyboardFocus == (int)tabs.size()) plus->borderColor = accent;
     plus->Render();
+    plus->borderColor = savedBorder;
     gfx::PopMatrix();
     gfx::Disable(gfx::ScissorTest);
 }

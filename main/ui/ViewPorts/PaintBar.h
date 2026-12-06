@@ -24,15 +24,20 @@ class Button; class ViewportBase;
 
 // (el STENCIL -edit/Stencil.h-: su selector, el tilde de moverlo y su mezcla; van antes de los colores)
 enum { PB_Brush = 600, PB_Texel, PB_Source, PB_Swatch0, PB_SwatchLast = PB_Swatch0 + 31, PB_Add,
-       PB_Stencil, PB_StencilEdit, PB_StencilMix };
+       PB_Stencil, PB_StencilEdit, PB_StencilMix, PB_Falloff, PB_Stamp, PB_BrushEditor };
 enum { PB_MaxSwatches = 32 };
 
 void PaintBarCreate(std::vector<Button*>& bar);              // agrega sus botones (ocultos) a la barra de herramientas
 void PaintBarSync(std::vector<Button*>& bar, bool visible);   // cada cuadro: visibles, textos y colores
 // la fila del radio muestra (y edita) el TAMAÑO del pincel Pixel en vez del radio: pintando la textura con ese pincel
 bool PaintBarPixelSizeOn(const ViewportBase* vp);
+bool PaintBarBlendOn(const ViewportBase* vp);
+void PaintBarBlendMenuAt(int x, int y, int height);
 // un click en las barras de 'vp' en (mx, my) (right = el derecho): true si era de la barra de pintura (y ya hizo lo suyo)
 bool PaintBarClickAt(ViewportBase* vp, int mx, int my, bool right);
+bool PaintBarActivate(ViewportBase* vp, int role);
+bool PaintBarKeypadShortcut(ViewportBase* vp, int key);
+void PaintBarResizeBrush(int steps);
 bool PaintBarSwatchAt(ViewportBase* vp, int mx, int my);      // hay un color de la barra en (mx, my) (el dedo: tocar o mantener)
 void PaintColorUsed(const float* rgba);                       // un trazo arranco con este color: al historial
 // EL PORTAPAPELES DE COLORES (los colores de la barra y el selector de color): copiar guarda el color (con su alfa) y

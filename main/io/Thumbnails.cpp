@@ -373,8 +373,8 @@ struct PreviewTexture {
         const TextureEditable* edit = TexEditFind(TextureFind(path));
         if (edit && edit->w > 0 && edit->h > 0 && edit->rgba.size() >= (size_t)edit->w * edit->h * 4) {
             px = &edit->rgba[0]; w = edit->w; h = edit->h;
-        } else if (const SmallTex* small = SmallTexture(path)) {
-            px = &small->px[0]; w = small->w; h = small->h;
+        } else if (const SmallTex* thumbnail = SmallTexture(path)) {
+            px = &thumbnail->px[0]; w = thumbnail->w; h = thumbnail->h;
         }
     }
     float At(int x, int y, int channel) const {

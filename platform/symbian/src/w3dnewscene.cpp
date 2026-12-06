@@ -10,6 +10,7 @@
  */
 
 #include "objects/Routine.h"   // el CONSTRUCTOR y el "Limpiar pantalla" de todo proyecto
+#include "ar/W3dArView.h"
 #include "WhiskUI/theme/colors.h"   // el fondo del tema: el "Clear color" de un proyecto nuevo
 #include "W3dLang.h"
 #include "w3dnewscene.h"
@@ -34,6 +35,7 @@
 #include "importers/import_fbx.h" // ImportFBX (binario): mismo file browser que el OBJ
 #include "importers/import_gltf.h" // ImportGLTF (.gltf/.glb): detecta GLB por el magic, mismo browser
 #include "ViewPorts/ViewPort3D.h" // el viewport REAL de PC
+#include "ViewPorts/PaintBar.h"
 #include "objects/Empty.h"
 #include <string.h> // strncpy
 #include "ui/W3dColors.h"
@@ -271,6 +273,57 @@ void W3dNewOrbit(TInt aDx, TInt aDy) {
 // modificadores del keypad (N95): 0+flechas=zoom, *+flechas=paneo, #+flechas=primera persona.
 void W3dNewZoom(TInt aDelta) { if (Viewport3DActive) Viewport3DActive->Zoom((float)aDelta); }
 void W3dNewPan(TInt aDx, TInt aDy)  { if (Viewport3DActive) Viewport3DActive->PanArrow(-aDx, -aDy); } // invertido (Dante: las flechas iban al reves)
+bool W3dNewArView() { return W3dArActive(Viewport3DActive); }
+
+bool W3dNewTexturePaintActive() {
+    return InteractionMode == TexturePaint && viewPortActive && viewPortActive->isLeaf() &&
+           viewPortActive->ViewportKind() == 1;
+}
+
+bool W3dNewTexturePaintCursor(int dx, int dy, bool press) {
+    if (!W3dNewTexturePaintActive()) return false;
+    Viewport3D* vp = static_cast<Viewport3D*>(viewPortActive);
+    extern GLshort mouseX, mouseY;
+    const int left = vp->x, right = left + vp->width - 1;
+    const int top = vp->y + vp->BarTopOffset();
+    const int toolbar = vp->ToolbarVisible() ? vp->ToolbarHeight() : 0;
+    const int menu = vp->barDown && vp->barCard ? vp->BarHeight() : 0;
+    const int bottom = vp->y + vp->height - (std::max)(menu, toolbar + vp->BrushBarHeight()) - 1;
+    if (right < left || bottom < top) return false;
+    if (mouseX < left || mouseX > right || mouseY < top || mouseY > bottom) {
+        mouseX = (GLshort)((left + right) / 2);
+        mouseY = (GLshort)((top + bottom) / 2);
+    }
+    const int px = (std::max)(left, (std::min)(right, mouseX + dx));
+    const int py = (std::max)(top, (std::min)(bottom, mouseY + dy));
+    const bool moved = px != mouseX || py != mouseY;
+    mouseX = (GLshort)px;
+    mouseY = (GLshort)py;
+    if (press) {
+        vp->event_mouse_motion(px, py);
+        return LayoutClickViewport(px, py);
+    }
+    extern bool LayoutVirtualPaintActive();
+    extern bool LayoutMoveVirtualPaint(int, int);
+    if (LayoutVirtualPaintActive()) {
+        if (moved) LayoutMoveVirtualPaint(px, py);
+    } else {
+        vp->event_mouse_motion(px, py);
+    }
+    return true;
+}
+
+bool W3dNewTexturePaintShortcut(int key) {
+    if (!W3dNewTexturePaintActive()) return false;
+    if (key == '4') {
+        extern bool Viewport3DCloneSource(Viewport3D*, int, int);
+        extern GLshort mouseX, mouseY;
+        if (W3dNewTexturePaintCursor(0, 0, false))
+            Viewport3DCloneSource(static_cast<Viewport3D*>(viewPortActive), mouseX, mouseY);
+        return true;
+    }
+    return PaintBarKeypadShortcut(viewPortActive, key);
+}
 
 void W3dNewTransformEnd(TBool aCancel) {
     // TIMELINE: el transform de keyframes (o de una tira de sonido) se acepta/cancela solo (no toca gTMode ni estado)

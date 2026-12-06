@@ -55,13 +55,66 @@ static int InputIndex(const std::string& n) {
     return -1;
 }
 
-BrushPreset::BrushPreset() : kind(BrushKindMyPaint), smudges(false) {
+BrushPreset::BrushPreset() : kind(BrushKindMyPaint), smudges(false), blend(BrushBlendNormal), radius(-1.0f), strength(1.0f) {
     for (int i = 0; i < BS_Count; i++) base[i] = kSettingDefaults[i];
 }
 
 static bool MapIsUsed(const BrushPreset& p, int setting) {
     for (size_t i = 0; i < p.maps.size(); i++) if (p.maps[i].setting == setting) return true;
     return false;
+}
+
+static int HexDigit(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    return -1;
+}
+
+static void ReadBrushExtras(JVal* root, BrushPreset& brush) {
+    JVal* extras = JChild(root, "whisk3d", 4);
+    if (!extras) return;
+    if (JF(extras, "basic", 0) == 1) brush.kind = BrushKindBasic;
+    JVal* label = JChild(extras, "name", 2);
+    if (label) brush.name = label->str;
+    const float blend = JF(extras, "blend", 0);
+    if (blend >= 0 && blend < BrushBlendCount) brush.blend = (int)blend;
+    brush.radius = std::max(0.0f, std::min(4000.0f, JF(extras, "radius", 40)));
+    brush.strength = std::max(0.0f, std::min(1.0f, JF(extras, "strength", 1)));
+    const float type = JF(extras, "falloff", FoSmooth);
+    if (type >= 0 && type < FoTotal) brush.falloff.type = (int)type;
+    JVal* curve = JChild(extras, "curve", 5);
+    if (curve && curve->list.size() >= 2) {
+        std::vector<W3dFalloffPoint> points;
+        for (size_t i = 0; i < curve->list.size(); ++i) {
+            JVal* row = curve->list[i];
+            if (JRowLen(row) != 2) break;
+            const float x = JRowNum(row, 0, -1), y = JRowNum(row, 1, -1);
+            if (x < 0 || x > 1 || y < 0 || y > 1 || (!points.empty() && x < points.back().x)) break;
+            points.push_back(W3dFalloffPoint(x, y));
+        }
+        if (points.size() == curve->list.size() && points.front().x == 0 && points.back().x == 1)
+            brush.falloff.points.swap(points);
+    }
+    const float width = JF(extras, "stamp_width", 0), height = JF(extras, "stamp_height", 0);
+    if (!(width >= 1 && height >= 1 && width <= 64 && height <= 64)) return;
+    const int w = (int)width, h = (int)height;
+    JVal* mask = JChild(extras, "stamp_mask", 2);
+    if (!mask || mask->str.size() != (size_t)(2*w*h)) return;
+    BrushStamp stamp;
+    for (size_t i = 0; i < mask->str.size(); i += 2) {
+        const int hi = HexDigit(mask->str[i]), lo = HexDigit(mask->str[i+1]);
+        if (hi < 0 || lo < 0) return;
+        stamp.mask.push_back((unsigned char)(16*hi + lo));
+    }
+    stamp.width = w;
+    stamp.height = h;
+    JVal* name = JChild(extras, "stamp_name", 2);
+    if (name) stamp.name = name->str;
+    brush.stamp = stamp;
+}
+
+void BrushRefreshSettings(BrushPreset& p) {
+    p.smudges = p.base[BS_Smudge] != 0.0f || MapIsUsed(p, BS_Smudge);
 }
 
 bool BrushParseMyb(const char* json, size_t len, BrushPreset& out) {
@@ -96,7 +149,18 @@ bool BrushParseMyb(const char* json, size_t len, BrushPreset& out) {
                     if (bm.xy.size() >= 4) out.maps.push_back(bm);
                 }
             }
-            out.smudges = out.base[BS_Smudge] != 0.0f || MapIsUsed(out, BS_Smudge);
+            if (!JChild(st, kSettingNames[BS_OpaqueMultiply], 4)) {
+                BrushMap pressure;
+                pressure.setting = BS_OpaqueMultiply; pressure.input = BI_Pressure;
+                pressure.xy.push_back(0); pressure.xy.push_back(0);
+                pressure.xy.push_back(1); pressure.xy.push_back(1);
+                out.maps.push_back(pressure);
+            }
+            out.stamp = BrushStamp();
+            out.falloff = W3dFalloff();
+            out.radius = -1; out.strength = 1; out.blend = BrushBlendNormal;
+            ReadBrushExtras(root, out);
+            BrushRefreshSettings(out);
         }
     }
     delete root;
@@ -107,6 +171,7 @@ bool BrushParseMyb(const char* json, size_t len, BrushPreset& out) {
 static std::vector<BrushPreset> gPresets;
 static bool gPresetsLoaded = false;
 static int  gActive = 0;
+static BrushPreset gSelectedBrush;
 static std::string gPresetsDir;   // "" = res/brushes
 
 // los de Whisk3D (en codigo, siempre estan)
@@ -123,7 +188,7 @@ static void AddBuiltins() {
 }
 
 static std::string Basename(const std::string& id) {
-    size_t s = id.find_last_of('/');
+    size_t s = id.find_last_of("/\\");
     return (s == std::string::npos) ? id : id.substr(s + 1);
 }
 static std::string Pretty(const std::string& file) {
@@ -183,6 +248,7 @@ static void LoadDir(const std::string& dir) {
         p.name = Pretty(Basename(ids[i]));
         p.group = groups[i];
         const std::string prev = dir + "/" + ids[i] + "_prev.png";
+        p.sourcePath = dir + "/" + ids[i] + ".myb";
         if (w3dFileSystem::FileExists(prev)) p.preview = prev;
         gPresets.push_back(p);
     }
@@ -194,25 +260,256 @@ static void EnsurePresets() {
     gPresets.clear();
     AddBuiltins();
     LoadDir(gPresetsDir.empty() ? w3dFileSystem::GetResDir() + "/brushes" : gPresetsDir);
-    const std::string user = w3dFileSystem::GetUserDataDir();
-    if (!user.empty() && gPresetsDir.empty()) LoadDir(user + "/brushes");
+#ifndef W3D_SYMBIAN
+    if (gPresetsDir.empty())
+#endif
+    {
+        const std::string library = BrushLibraryPath();
+        if (library != w3dFileSystem::GetResDir() + "/brushes") LoadDir(library);
+        std::vector<w3dFileSystem::DirEntry> files;
+        w3dFileSystem::ListDir(library, files);
+        for (size_t i = 0; i < files.size(); ++i) {
+            const std::string& name = files[i].name;
+            if (!files[i].isDir && name.size() > 4 && name.compare(name.size() - 4, 4, ".myb") == 0)
+                BrushAddUserPreset(w3dFileSystem::JoinPath(library, name));
+        }
+    }
     if (gActive < 0 || gActive >= (int)gPresets.size()) gActive = 0;
+    gSelectedBrush = gPresets[gActive];
 }
 
 const std::vector<BrushPreset>& BrushPresets() { EnsurePresets(); return gPresets; }
 int  BrushActiveIndex() { EnsurePresets(); return gActive; }
-void BrushSetActive(int i) { EnsurePresets(); if (i >= 0 && i < (int)gPresets.size()) gActive = i; }
-const BrushPreset& BrushActive() { EnsurePresets(); return gPresets[(size_t)gActive]; }
+void BrushSetActive(int i) {
+    EnsurePresets();
+    if (i < 0 || i >= (int)gPresets.size()) return;
+    gActive = i;
+    gSelectedBrush = gPresets[i];
+    const BrushPreset& preset = gSelectedBrush;
+    if (preset.radius >= 0) {
+        BrushGet().radiusPx = preset.radius;
+        BrushGet().force = preset.strength;
+    }
+}
+BrushPreset& BrushEditActive() { EnsurePresets(); return gSelectedBrush; }
+bool BrushHasFalloff() { return BrushActive().kind == BrushKindBasic || BrushActive().kind == BrushKindClone; }
+bool BrushHasStamp() { return BrushActive().kind == BrushKindBasic || BrushActive().kind == BrushKindMyPaint; }
+
+W3dFalloff& BrushPaintFalloff() {
+    BrushPreset& preset = BrushEditActive();
+    return preset.radius >= 0 ? preset.falloff : BrushGet().falloff;
+}
+
+std::string BrushLibraryPath() {
+#if defined(W3D_SYMBIAN)
+    return "E:/whisk3d/brushes";
+#else
+    return w3dFileSystem::GetUserDataDir() + "/brushes";
+#endif
+}
+const BrushPreset& BrushActive() { EnsurePresets(); return gSelectedBrush; }
 int BrushFind(const std::string& id) {
     for (size_t i = 0; i < gPresets.size(); i++) if (gPresets[i].id == id) return (int)i;
     return -1;
 }
+void BrushSetPresetsDirectory(const std::string& dir) {
+    gPresetsDir = dir;
+    gPresetsLoaded = false;
+    gActive = 0;
+}
+
 void BrushReloadPresets(const std::string& dir) {
     std::string keep = gPresetsLoaded && gActive < (int)gPresets.size() ? gPresets[(size_t)gActive].id : std::string();
-    gPresetsDir = dir; gPresetsLoaded = false; gActive = 0;
+    BrushSetPresetsDirectory(dir);
     EnsurePresets();
     const int k = keep.empty() ? -1 : BrushFind(keep);
-    if (k >= 0) gActive = k;
+    if (k >= 0) BrushSetActive(k);
+}
+
+int BrushAddUserPreset(const std::string& path) {
+    EnsurePresets();
+    BrushPreset preset;
+    if (!LoadMybFile(path, preset)) return -1;
+    preset.sourcePath = path;
+    if (preset.radius < 0)
+        preset.radius = std::max(0.25f, std::min(4000.0f, expf(preset.base[BS_RadiusLog])));
+    preset.group = "My brushes";
+    const std::string file = Basename(path);
+    const std::string stem = file.substr(0, file.size() - 4);
+    if (preset.name.empty()) preset.name = stem;
+    preset.id = "personal/" + stem;
+    const std::string preview = path.substr(0, path.size() - 4) + "_prev.png";
+    if (w3dFileSystem::FileExists(preview)) preset.preview = preview;
+    for (size_t i = 0; i < gPresets.size(); ++i) {
+        if (gPresets[i].sourcePath == path) {
+            gPresets[i] = preset;
+            return (int)i;
+        }
+    }
+    gPresets.push_back(preset);
+    return (int)gPresets.size() - 1;
+}
+
+
+static std::string BrushJsonString(const std::string& str) {
+    std::string result = "\"";
+    for (size_t i = 0; i < str.size(); ++i) {
+        const unsigned char c = (unsigned char)str[i];
+        if (c == '"' || c == '\\') { result += '\\'; result += (char)c; }
+        else if (c < 32) {
+            char escape[8];
+            snprintf(escape, sizeof(escape), "\\u%04x", (unsigned)c);
+            result += escape;
+        } else result += (char)c;
+    }
+    return result + "\"";
+}
+
+static std::string BrushJson(const JVal* value) {
+    if (!value) return "null";
+    if (value->type == 1) return JsonNumText((float)value->num);
+    if (value->type == 2) return BrushJsonString(value->str);
+    if (value->type == 3) return value->b ? "true" : "false";
+    if (value->type == 4) {
+        std::string result = "{";
+        for (std::map<std::string, JVal*>::const_iterator it = value->obj.begin(); it != value->obj.end(); ++it) {
+            if (it != value->obj.begin()) result += ",";
+            result += BrushJsonString(it->first) + ":" + BrushJson(it->second);
+        }
+        return result + "}";
+    }
+    if (value->type == 5) {
+        std::string result = "[";
+        if (!value->nums.empty()) {
+            for (size_t i = 0; i < value->nums.size(); ++i) {
+                if (i) result += ",";
+                result += JsonNumText(value->nums[i]);
+            }
+        } else {
+            for (size_t i = 0; i < value->list.size(); ++i) {
+                if (i) result += ",";
+                result += BrushJson(value->list[i]);
+            }
+        }
+        return result + "]";
+    }
+    return "null";
+}
+
+static void SetBrushJson(JVal* parent, const std::string& key, JVal* value) {
+    JVal*& old = parent->obj[key];
+    delete old;
+    old = value;
+}
+static JVal* BrushNumber(float n) {
+    JVal* val = new JVal();
+    val->type = 1; val->num = n;
+    return val;
+}
+static void SetMyPaintBase(JVal* settings, int setting, float value) {
+    JVal* entry = JChild(settings, kSettingNames[setting], 4);
+    if (!entry) {
+        entry = new JVal(); entry->type = 4;
+        SetBrushJson(settings, kSettingNames[setting], entry);
+    }
+    SetBrushJson(entry, "base_value", BrushNumber(value));
+    if (!JChild(entry, "inputs", 4)) {
+        JVal* inputs = new JVal(); inputs->type = 4;
+        SetBrushJson(entry, "inputs", inputs);
+    }
+}
+
+std::string BrushWriteMyb(const BrushPreset& p, const std::string& name, float radius, float strength) {
+    std::string original = p.sourcePath.empty() ? std::string() : w3dFileSystem::ReadTextFile(p.sourcePath);
+    JParser parser(original.c_str(), original.size());
+    JVal* document = parser.Value();
+    if (parser.error || !document || document->type != 4) {
+        delete document;
+        document = new JVal(); document->type = 4;
+    }
+    SetBrushJson(document, "version", BrushNumber(3));
+    JVal* description = new JVal(); description->type = 2; description->str = name;
+    SetBrushJson(document, "description", description);
+    JVal* settings = JChild(document, "settings", 4);
+    if (!settings) {
+        settings = new JVal(); settings->type = 4;
+        SetBrushJson(document, "settings", settings);
+    }
+    if (p.kind == BrushKindBasic) {
+        const W3dFalloff& curve = p.radius >= 0 ? p.falloff : BrushGet().falloff;
+        SetMyPaintBase(settings, BS_Opaque, strength);
+        SetMyPaintBase(settings, BS_OpaqueMultiply, 0);
+        const char pressure[] = "{\"pressure\":[[0,0],[1,1]]}";
+        JParser pressureParser(pressure, sizeof(pressure)-1);
+        SetBrushJson(JChild(settings, kSettingNames[BS_OpaqueMultiply], 4), "inputs", pressureParser.Value());
+        SetMyPaintBase(settings, BS_Hardness, std::max(0.01f, curve.Eval(0.5f)));
+        SetMyPaintBase(settings, BS_DabsPerActualRadius, 3);
+    } else {
+        for (int i = 0; i < BS_Count; ++i) {
+            JVal* setting = JChild(settings, kSettingNames[i], 4);
+            if (setting || p.base[i] != kSettingDefaults[i]) SetMyPaintBase(settings, i, p.base[i]);
+        }
+    }
+    SetMyPaintBase(settings, BS_RadiusLog, logf(std::max(0.25f, radius)));
+    const W3dFalloff& falloff = p.radius >= 0 ? p.falloff : BrushGet().falloff;
+    std::string extras = "{\"basic\":" + JsonNumText(p.kind == BrushKindBasic ? 1 : 0)
+        + ",\"radius\":" + JsonNumText(radius) + ",\"strength\":" + JsonNumText(strength)
+        + ",\"blend\":" + JsonNumText((float)p.blend) + ",\"falloff\":" + JsonNumText((float)falloff.type)
+        + ",\"name\":" + BrushJsonString(name) + ",\"curve\":[";
+    for (size_t i = 0; i < falloff.points.size(); ++i) {
+        if (i) extras += ",";
+        extras += "[" + JsonNumText(falloff.points[i].x) + "," + JsonNumText(falloff.points[i].y) + "]";
+    }
+    extras += "]";
+    if (!p.stamp.mask.empty()) {
+        extras += ",\"stamp_width\":" + JsonNumText((float)p.stamp.width)
+            + ",\"stamp_height\":" + JsonNumText((float)p.stamp.height)
+            + ",\"stamp_name\":" + BrushJsonString(p.stamp.name) + ",\"stamp_mask\":\"";
+        const char* hex = "0123456789abcdef";
+        for (size_t i = 0; i < p.stamp.mask.size(); ++i) {
+            extras += hex[p.stamp.mask[i] >> 4];
+            extras += hex[p.stamp.mask[i] & 15];
+        }
+        extras += "\"";
+    }
+    extras += "}";
+    JParser extrasParser(extras.c_str(), extras.size());
+    SetBrushJson(document, "whisk3d", extrasParser.Value());
+    const std::string result = BrushJson(document) + "\n";
+    delete document;
+    return result;
+}
+
+const char* BrushBlendName(int mode) {
+    static const char* names[] = { "Normal", "Add", "Subtract", "Multiply", "Screen", "Darken", "Lighten" };
+    return names[mode >= 0 && mode < BrushBlendCount ? mode : BrushBlendNormal];
+}
+
+void BrushBlendRGB(float dest[3], const float source[3], int mode) {
+    for (int i = 0; i < 3; ++i) {
+        const float d = dest[i], s = source[i];
+        switch (mode) {
+        case BrushBlendAdd: dest[i] = std::min(1.0f, d + s); break;
+        case BrushBlendSubtract: dest[i] = std::max(0.0f, d - s); break;
+        case BrushBlendMultiply: dest[i] = d * s; break;
+        case BrushBlendScreen: dest[i] = d + s - d * s; break;
+        case BrushBlendDarken: dest[i] = std::min(d, s); break;
+        case BrushBlendLighten: dest[i] = std::max(d, s); break;
+        default: dest[i] = s; break;
+        }
+    }
+}
+
+float BrushStamp::Sample(float x, float y) const {
+    if (mask.empty()) return 1;
+    const float fx = (x + 1) * 0.5f * (width - 1), fy = (y + 1) * 0.5f * (height - 1);
+    if (fx < 0 || fy < 0 || fx > width - 1 || fy > height - 1) return 0;
+    const int ix = (int)fx, iy = (int)fy;
+    const int right = std::min(ix + 1, width - 1), bottom = std::min(iy + 1, height - 1);
+    const float dx = fx - ix, dy = fy - iy;
+    const float top = mask[iy*width+ix] * (1-dx) + mask[iy*width+right] * dx;
+    const float lower = mask[bottom*width+ix] * (1-dx) + mask[bottom*width+right] * dx;
+    return (top * (1-dy) + lower * dy) / 255.0f;
 }
 
 // -------------------------------------------------------------------------------------------------- el lapiz ----
@@ -601,7 +898,7 @@ void BrushStrokeTo(BrushSurface& s, float x, float y, double t, float radiusPx, 
 void BrushStrokeEnd() { gReset = true; }
 
 // ---------------------------------------------------------------------------------- la forma y la mezcla ----
-float BrushDabMask(const BrushDab& d, float px, float py) {
+float BrushDabMask(const BrushDab& d, float px, float py, const BrushStamp* texture) {
     const float xx = px - d.x, yy = py - d.y;
     float rr;
     if (d.ratio > 1.0f) {
@@ -611,29 +908,36 @@ float BrushDabMask(const BrushDab& d, float px, float py) {
     } else rr = (xx * xx + yy * yy) / (d.radius * d.radius);
     if (rr > 1.0f) return 0.0f;
     float h = d.hardness;
-    if (h >= 0.9999f) return 1.0f;
+    const float stamp = texture ? texture->Sample(xx / d.radius, yy / d.radius) : 1.0f;
+    if (h >= 0.9999f) return stamp;
     if (h <= 0.0001f) h = 0.0001f;
     float opa = (rr <= h) ? 1.0f + rr * (-(1.0f / h - 1.0f)) : h / (1.0f - h) + rr * (-h / (1.0f - h));
-    return Clamp(opa, 0.0f, 1.0f);
+    return Clamp(opa, 0.0f, 1.0f) * stamp;
 }
 
-void BrushBlendTexel(unsigned char* px, const BrushDab& d, float mask) {
+void BrushBlendTexel(unsigned char* px, const BrushDab& d, float mask, int blend) {
     float a = mask * d.opaque;
     if (a <= 0.0f) return;
     if (a > 1.0f) a = 1.0f;
     // a premultiplicado, la cuenta de MyPaint, y de vuelta
     float da = px[3] / 255.0f;
     float dr = px[0] / 255.0f * da, dg = px[1] / 255.0f * da, db = px[2] / 255.0f * da;
+    float color[3] = { d.color[0], d.color[1], d.color[2] };
+    if (blend != BrushBlendNormal && da > 0) {
+        for (int i = 0; i < 3; ++i) color[i] = px[i] / 255.0f;
+        BrushBlendRGB(color, d.color, blend);
+        for (int i = 0; i < 3; ++i) color[i] = d.color[i] + (color[i] - d.color[i]) * da;
+    }
     const float lock = d.lockAlpha;
     const float aNormal = a * (1.0f - lock), aLock = a * lock;
     if (aNormal > 0.0f) {   // normal + borrador: va hacia el color con el alfa eraseAlpha
         const float opa_b = 1.0f - aNormal, opa_a = aNormal * d.eraseAlpha;
-        dr = opa_a * d.color[0] + opa_b * dr; dg = opa_a * d.color[1] + opa_b * dg; db = opa_a * d.color[2] + opa_b * db;
+        dr = opa_a * color[0] + opa_b * dr; dg = opa_a * color[1] + opa_b * dg; db = opa_a * color[2] + opa_b * db;
         da = opa_a + opa_b * da;
     }
     if (aLock > 0.0f) {     // lock alpha: el color cambia, el alfa no
         const float opa_b = 1.0f - aLock;
-        dr = aLock * d.color[0] * da + opa_b * dr; dg = aLock * d.color[1] * da + opa_b * dg; db = aLock * d.color[2] * da + opa_b * db;
+        dr = aLock * color[0] * da + opa_b * dr; dg = aLock * color[1] * da + opa_b * dg; db = aLock * color[2] * da + opa_b * db;
     }
     if (da > 1.0f / 512.0f) {
         px[0] = (unsigned char)(Clamp(dr / da, 0, 1) * 255.0f + 0.5f);
@@ -641,6 +945,94 @@ void BrushBlendTexel(unsigned char* px, const BrushDab& d, float mask) {
         px[2] = (unsigned char)(Clamp(db / da, 0, 1) * 255.0f + 0.5f);
     }
     px[3] = (unsigned char)(Clamp(da, 0, 1) * 255.0f + 0.5f);
+}
+
+// ---------------------------------------------------------------------------------------------------- vista previa ----
+class BrushPreviewSurface : public BrushSurface {
+public:
+    std::vector<unsigned char>& pixels;
+    int width, height;
+    const BrushPreset& brush;
+    const W3dFalloff& falloff;
+
+    BrushPreviewSurface(std::vector<unsigned char>& p, int w, int h, const BrushPreset& b)
+        : pixels(p), width(w), height(h), brush(b), falloff(BrushPaintFalloff()) {}
+
+    void DrawDab(const BrushDab& dab) {
+        const int x0 = std::max(0, (int)floorf(dab.x - dab.radius));
+        const int y0 = std::max(0, (int)floorf(dab.y - dab.radius));
+        const int x1 = std::min(width, (int)ceilf(dab.x + dab.radius));
+        const int y1 = std::min(height, (int)ceilf(dab.y + dab.radius));
+        for (int y = y0; y < y1; ++y) for (int x = x0; x < x1; ++x) {
+            float mask = 0;
+            if (brush.kind == BrushKindMyPaint) mask = BrushDabMask(dab, x + 0.5f, y + 0.5f, &brush.stamp);
+            else {
+                const float dx = (x + 0.5f - dab.x) / dab.radius, dy = (y + 0.5f - dab.y) / dab.radius;
+                const float distance = sqrtf(dx * dx + dy * dy);
+                if (distance <= 1) mask = falloff.Eval(distance) * brush.stamp.Sample(dx, dy);
+            }
+            BrushBlendTexel(&pixels[(y*width+x)*4], dab, mask);
+        }
+    }
+    bool SampleColor(float x, float y, float, float rgba[4]) {
+        const int ix = (int)x, iy = (int)y;
+        if (ix < 0 || ix >= width || iy < 0 || iy >= height) return false;
+        for (int i = 0; i < 4; ++i) rgba[i] = pixels[(iy*width+ix)*4+i] / 255.0f;
+        return true;
+    }
+};
+
+void BrushPreviewPixels(std::vector<unsigned char>& pixels, int w, int h, bool stroke) {
+    pixels.assign(w*h*4, 255);
+    const BrushPreset& brush = BrushActive();
+    BrushPreviewSurface surface(pixels, w, h, brush);
+    const BrushState& settings = BrushGet();
+    const float radius = Clamp(settings.radiusPx * 0.45f, 0, h * 0.42f);
+    if (radius <= 0) return;
+
+    const PenState pen = gPen;
+    const double fixedStep = gFixedStep, lastT = gLastT, fakeT = gFakeT;
+    const bool reset = gReset;
+    const unsigned rng = gRng;
+    float states[ST_Count], values[BS_Count], gamma[2], slope[2], offset[2];
+    memcpy(states, S, sizeof(S)); memcpy(values, V, sizeof(V));
+    memcpy(gamma, gSpeedGamma, sizeof(gamma)); memcpy(slope, gSpeedM, sizeof(slope)); memcpy(offset, gSpeedQ, sizeof(offset));
+
+    BrushSeed(233);
+    gPen = PenState();
+    gPen.active = true;
+    gFixedStep = 1.0 / 60.0;
+    const float length = w * 0.7f + h * 0.55f;
+    const unsigned basicSamples = 1 + (unsigned)(length / std::max(1.0f, radius / 3.0f));
+    const unsigned samples = !stroke ? 1 : (brush.kind == BrushKindBasic ? basicSamples : 72);
+    BrushDab dab = { 0, 0, radius, 1, 1, 1, 0, { 0, 0, 0 }, 1, 0 };
+    for (unsigned i = 0; i < samples; ++i) {
+        const float t = stroke ? i / (float)(samples - 1) : 0.5f;
+        dab.x = w * (0.15f + t * 0.7f);
+        dab.y = h * (0.50f + (stroke ? 0.23f*sinf(t*6.2831853f) : 0));
+        gPen.pressure = stroke ? 0.15f + 0.85f*sinf(t*3.14159265f) : 1.0f;
+        if (brush.kind == BrushKindMyPaint) {
+            if (i == 0) BrushStrokeBegin(dab.x, dab.y, 0);
+            BrushStrokeTo(surface, dab.x, dab.y, 0, radius, settings.force, dab.color);
+        } else if (brush.kind == BrushKindPixel) {
+            int x0, y0, size;
+            BrushPixelBlock((int)dab.x, (int)dab.y, x0, y0, size);
+            for (int y = y0; y < std::min(y0+size, h); ++y) for (int x = x0; x < std::min(x0+size, w); ++x)
+                pixels[(y*w+x)*4] = pixels[(y*w+x)*4+1] = pixels[(y*w+x)*4+2] = (unsigned char)(255 * (1 - settings.force));
+        } else {
+            dab.opaque = settings.force * gPen.pressure;
+            surface.DrawDab(dab);
+        }
+    }
+    for (size_t i = 0; i < pixels.size(); i += 4) {
+        const unsigned char gray = std::min(pixels[i], std::min(pixels[i+1], pixels[i+2]));
+        const unsigned char ink = std::min(gray, pixels[i+3]);
+        pixels[i] = pixels[i+1] = pixels[i+2] = ink;
+        pixels[i+3] = 255;
+    }
+    gPen = pen; gFixedStep = fixedStep; gLastT = lastT; gFakeT = fakeT; gReset = reset; gRng = rng;
+    memcpy(S, states, sizeof(S)); memcpy(V, values, sizeof(V));
+    memcpy(gSpeedGamma, gamma, sizeof(gamma)); memcpy(gSpeedM, slope, sizeof(slope)); memcpy(gSpeedQ, offset, sizeof(offset));
 }
 
 // ---------------------------------------------------------------------------------------------------- el clonado ----

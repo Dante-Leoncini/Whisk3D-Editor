@@ -27,6 +27,16 @@ El proyecto de Symbian está en esta carpeta:
 
 Se compila con el SDK de S60 3rd Edition + **Carbide.c++** (o `bldmake` + `abld` a mano). La toolchain es vieja (**C++03**: sin `nullptr`, `auto`, range-for, `vector::data`...) y no todo el subsistema nuevo (FBX, skinning) está portado — mirá los `#ifndef W3D_SYMBIAN` del código.
 
+Con SBS en el PATH, corré `platform\symbian\build_symbian.ps1` desde la raíz del repo.
+El script recompila el archivo de versión en cada build para que el inicio y el log
+muestren la fecha y hora de esa compilación.
+
+Para distribuir, usá `Whisk3D_armv5.pkg` con OpenGL ES 1.1 para N95, o
+`Whisk3D_gles2_armv5.pkg` con OpenGL ES 2.0 para Symbian^3. El segundo paquete
+incluye el modo multitáctil en teléfonos compatibles. Ejecutá MakeSIS en
+`platform/symbian/sis` para resolver las rutas del proyecto y SignSIS con el
+certificado de distribución y su clave privada local. La clave queda fuera del repositorio.
+
 ## Pantalla táctil
 
 Los gestos son los mismos de Android y la web, con el mismo código:

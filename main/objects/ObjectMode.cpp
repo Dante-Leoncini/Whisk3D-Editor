@@ -1009,7 +1009,7 @@ void SeekSceneParticles() {
 			emitter.ResetSimulation();
 			emitter.RefreshDrawConfig();
 		}
-		const int from = restart ? begin : std::max(begin, state.frame);
+		const int from = restart ? begin : (std::max)(begin, state.frame);
 		if (from < CurrentFrame) {
 			const std::vector<AnimProperty>* channels = NULL;
 			std::vector<const AnimProperty*> visibilityTracks;
@@ -1038,7 +1038,7 @@ void SeekSceneParticles() {
 			bool sampleVisible = visible;
 			for (int f = from; f < CurrentFrame; ++f) {
 				// Antes del primer fotograma se repite la pose inicial de la escena.
-				const int sample = std::max(f, StartFrame);
+				const int sample = (std::max)(f, StartFrame);
 				if (sample != lastSample) {
 					if (channels) W3dApplyParticleCurves(emitter, *channels, (float)sample);
 					if (moving) sampleWorld = WorldInFrame(&emitter, sample);
@@ -1900,11 +1900,7 @@ bool SeparateSelectionEdit(Mesh* m) {
     if (!newValue) return false;
     newValue->SetNameObj(m->name); // nombre UNICO (la puerta comun; ver W3dNames.h)
 
-    // 2) NUEVO: quedarse SOLO con las caras seleccionadas. NO se puede con DeleteSelectionEdit (su seleccion es
-    //    por POSICION: borrar las NO-seleccionadas cubre todas las esquinas del cubo y se lleva tambien las
-    //    seleccionadas). Cirugia directa igual que las ops de MeshEdit: nf3d con las caras sel3d + survCorner
-    //    (corners viejos, para conservar UV/color/vertex-groups) -> CompactLayers + GenerateRender (remapea y
-    //    DESCARTA los verts sin referencia).
+    // 2) NUEVO: conservar las caras elegidas y sus corners originales para remapear UV, colores y pesos.
     newValue->PopulateLayers();
     { // LA CIRUGIA DEL PEDAZO VA **EN REPOSO**. El GenerateRender de abajo poda las marcas por
       // POSICION (PruneMarksNoEdge) y el clon puede nacer POSADO (el playhead fuera del
@@ -1946,9 +1942,7 @@ bool SeparateSelectionEdit(Mesh* m) {
         for (size_t f = 0; f < e->faces.size(); f++)
             if (f < e->faceSrc.size()) { int f3 = e->faceSrc[f];
                 if (f3 >= 0 && f3 < (int)m->faces3d.size() && sel3d[f3]) e->faceSel[f] = 1; }
-        // noRests: el pedazo se va ENTERO. Con el borrado de caras de siempre (X > Caras) sus aristas y sus vertices
-        // quedaban en el original como lineas sueltas: en el Modo Objeto se seguia viendo el contorno del pedazo
-        // que ya era otra malla (bug del duenio, 2026-11-09)
+        // Separar se lleva el pedazo entero y conserva las aristas compartidas con el original.
         m->DeleteSelectionEdit(SelFace, true);
     }
     EditSelectMode = prevMode;

@@ -45,6 +45,7 @@ void W3dNewTransformEnd(TBool aCancel);   // izq=aceptar, der=cancelar
 void W3dNewOrbit(TInt aDx, TInt aDy);
 void W3dNewZoom(TInt aDelta);       // 0 + flechas arriba/abajo = zoom (keypad N95)
 void W3dNewPan(TInt aDx, TInt aDy);  // * + flechas = paneo
+bool W3dNewArView();
 // 1/2/3 durante un transform = eje X/Y/Z (cicla global/local/view/libre)
 void W3dNewTransformAxis(TInt aAxis);
 // 0 durante una rotacion: alterna trackball <-> orbital/gimbal

@@ -53,6 +53,7 @@ void FalloffEditor::Open(W3dFalloff* Target, int px, int py) {
     drag = 0;
     x = px; y = py;
     Reflow();
+    previous = NULL;
     PopUpActive = this;
     g_redraw = true;
 }
@@ -403,17 +404,19 @@ bool FalloffEditor::Key(int key) {
 void FalloffEditor::Close() {
     target = NULL;          // no sobrevivir al dato que se estaba editando
     drag = 0; editingPoint = false; selPoint = -1;
-    if (PopUpActive == this) PopUpActive = NULL;
+    if (PopUpActive == this) PopUpActive = previous;
+    previous = NULL;
     g_redraw = true;
 }
 
 // ---------------------------------------------------------------------------
 //  LA PUERTA reutilizable
 // ---------------------------------------------------------------------------
-void FalloffEditorOpen(W3dFalloff* target, int px, int py) {
+void FalloffEditorOpen(W3dFalloff* target, int px, int py, PopUpBase* previous) {
     if (!target) return;
     if (!falloffEditor) falloffEditor = new FalloffEditor();
     falloffEditor->Open(target, px, py);
+    falloffEditor->previous = previous;
 }
 
 bool FalloffEditorActive(const W3dFalloff* target) {

@@ -1,7 +1,6 @@
 // ===================================================================================================
 //  OVERLAY de estadisticas del Viewport3D (arriba a la derecha): vertices, caras, modgen, ms, fps.
 //  Extraido de ViewPort3D.cpp (Fase 2 del reorg). El metodo ya esta declarado en Viewport3D (ViewPort3D.h).
-//  Solo LEE globales ya expuestos (g_profShow del profiler, g_genMeshCount/g_currentFps de OpcionesRender).
 // ===================================================================================================
 #include "w3dGraphics.h"                 // w3dEngine::Color4f/PushMatrix/Translatef/PopMatrix
 #include "ViewPorts/ViewPort3D.h"        // Viewport3D + members; arrastra variables.h (SceneCollection)
@@ -12,11 +11,20 @@
 #include "render/RenderOptions.h"        // g_genMeshCount, g_currentFps
 #include "render/RayTracer.h"            // g_rt / RTImagesPerSecond (las imagenes trazadas por segundo)
 #include "objects/Mesh.h"                // Mesh (contar vertices/caras de la escena)
+#include "objects/EditMesh.h"
+#include "objects/W3dViewportGeometry.h"
 #include "objects/Routine.h"             // W3dRoutineCount (lo que dibujan las rutinas)
 #include <cstdio>                        // sprintf
+#include <set>
 #include "W3dLang.h"                      // T(): las lineas de vertices / caras en el idioma del sistema
 
-// suma recursiva de las estadisticas de malla de toda la escena (la usa tambien el comando de prueba "carastotal")
+static int LogicalFaces(const Mesh* mesh) {
+    if (!mesh->faces3d.empty()) return (int)mesh->faces3d.size();
+    if (!mesh->pendingEdit.empty() && mesh->w3dmForeign.nFaces > 0) return mesh->w3dmForeign.nFaces;
+    return mesh->facesSize / 3;
+}
+
+// Contador global del comando de prueba facestotal.
 void W3dCountMeshes(Object* o, int& vAdd, int& vReal, int& fLog, int& fTri){
     if (!o) return;
     if (o->getType() == ObjectType::mesh){
@@ -25,9 +33,7 @@ void W3dCountMeshes(Object* o, int& vAdd, int& vReal, int& fLog, int& fTri){
         vReal += m->vertexSize;
         // caras LOGICAS: las de la edicion; si esta pendiente (la malla de un recurso compartido,
         // o una .w3db leida como el juego), las que dice el sello del archivo (sin materializar)
-        fLog  += !m->faces3d.empty() ? (int)m->faces3d.size()
-               : (!m->pendingEdit.empty() && m->w3dmForeign.nFaces > 0) ? m->w3dmForeign.nFaces
-               : (m->facesSize / 3);
+        fLog  += LogicalFaces(m);
         fTri  += m->facesSize / 3;
     } else if (o->getType() == ObjectType::routine){
         // lo que dibujan las rutinas (un escenario unido, instancias): sin esto "dibujadas" pasaba al total
@@ -39,6 +45,71 @@ void W3dCountMeshes(Object* o, int& vAdd, int& vReal, int& fLog, int& fTri){
         W3dCountMeshes(o->Childrens[i], vAdd, vReal, fLog, fTri);
 }
 
+namespace {
+Viewport3D* statsViewport = NULL;
+std::set<const Object*> measuredObjects;
+
+void CountViewportGeometry(Object* object) {
+    if (!measuredObjects.insert(object).second) return;
+    Viewport3D& vp = *statsViewport;
+    if (object->getType() == ObjectType::routine) {
+        int verts, tris;
+        W3dRoutineCount(static_cast<Routine*>(object), verts, tris);
+        vp.statVisibleVerts += verts;
+        vp.statVisibleFaces += tris;
+        vp.statVisibleTris += tris;
+        return;
+    }
+
+    const Mesh* mesh = static_cast<Mesh*>(object);
+    if (W3dMeshHidesHidden(mesh)) {
+        const EditMesh& edit = *mesh->edit;
+        for (int i = 0; i < edit.NumVerts(); ++i)
+            if (!edit.Hidden(SelVertex, i)) ++vp.statVisibleVerts;
+        for (int i = 0; i < edit.NumFaces(); ++i) {
+            if (edit.Hidden(SelFace, i) || edit.faces[i].size() < 3) continue;
+            ++vp.statVisibleFaces;
+            vp.statVisibleTris += (int)edit.faces[i].size() - 2;
+        }
+    } else if (object != g_editMesh && mesh->genValid && mesh->genVertex && mesh->genFaces) {
+        vp.statVisibleVerts += mesh->genVertexSize;
+        vp.statVisibleFaces += mesh->genFacesSize / 3;
+        vp.statVisibleTris += mesh->genFacesSize / 3;
+    } else if (object != g_editMesh && mesh->pvsFaces && mesh->pvsGroups.size() == mesh->materialsGroup.size()) {
+        std::vector<char> seen(mesh->vertexSize, 0);
+        const bool grouped = mesh->posRep.size() == seen.size();
+        for (int i = 0; i < mesh->pvsFacesSize; ++i) {
+            const int idx = mesh->pvsFaces[i];
+            if (idx < 0 || idx >= mesh->vertexSize) continue;
+            const int rep = grouped ? mesh->posRep[idx] : idx;
+            if (rep < 0 || rep >= mesh->vertexSize || seen[rep]) continue;
+            seen[rep] = 1;
+            ++vp.statVisibleVerts;
+        }
+        vp.statVisibleFaces += mesh->pvsFacesSize / 3;
+        vp.statVisibleTris += mesh->pvsFacesSize / 3;
+    } else {
+        vp.statVisibleVerts += mesh->groupedVerts > 0 ? mesh->groupedVerts : mesh->vertexSize;
+        vp.statVisibleFaces += LogicalFaces(mesh);
+        vp.statVisibleTris += mesh->facesSize / 3;
+    }
+}
+}
+
+void Viewport3D::BeginGeometryStats() {
+    statVisibleVerts = statVisibleFaces = statVisibleTris = 0;
+    if (!OverlayStatVertices && !OverlayStatFaces) return;
+    statsViewport = this;
+    g_w3dViewportGeometry = CountViewportGeometry;
+}
+
+void Viewport3D::EndGeometryStats() {
+    if (statsViewport != this) return;
+    g_w3dViewportGeometry = NULL;
+    statsViewport = NULL;
+    measuredObjects.clear();
+}
+
 // dibuja una linea del overlay alineada a la derecha, en la fila actual, y avanza a la siguiente
 static void StatLine(const char* buf, int width, int margin, int& ly, int lineH){
     w3dEngine::PushMatrix();
@@ -48,9 +119,7 @@ static void StatLine(const char* buf, int width, int margin, int& ly, int lineH)
     ly += lineH;
 }
 
-// texto blanco arriba a la derecha: vertices agrupados/reales, caras logicas/
-// triangulos y fps. Se llama dentro del pase 2D de RenderUI (ortho + fuente ya
-// seteados). Los contadores por malla estan precalculados (no se cuenta por frame).
+// Muestra la geometria del pase de escena de este visor dentro del pase 2D de RenderUI.
 void Viewport3D::RenderStats(){
     // Las stats (faces/gl/lua/times/fps) son DEBUG y se controlan por SUS PROPIOS flags (View menu / --stats),
     // NO por "Show Overlays" (que es para los gizmos del editor: grilla, ejes...). Sin esto no se veian jugando,
@@ -61,27 +130,18 @@ void Viewport3D::RenderStats(){
     const int lineH = LetterHeightGS + gapGS;
     int ly = (barDown ? 0 : BarHeight()) + gapGS; // debajo de la barra si esta arriba
     char buf[64];
-    if (OverlayStatVertices || OverlayStatFaces){
-        int vAdd=0, vReal=0, fLog=0, fTri=0;
-        W3dCountMeshes(SceneCollection, vAdd, vReal, fLog, fTri);
-        if (OverlayStatVertices){ snprintf(buf, sizeof buf, T("vertex: %d/%d"), vAdd, vReal); StatLine(buf, width, margin, ly, lineH); }
-        // "faces: DIBUJADAS/total": lo que el pase de escena de ESTE frame emitio de
-        // verdad (indices/3 de los contadores del Core, ya con frustum + LOD + Culling
-        // + celdas por triangulo aplicados; los mide Render(), misma fuente que el
-        // bench) contra el total de triangulos de la escena. Pedido del dueno:
-        // "cuantos poligonos con el culling se estan dibujando y cuantas hay en
-        // total. asi sabemos cuanto ahorramos". Antes mostraba logicas/triangulos
-        // (total/total): no reflejaba el culling.
-        if (OverlayStatFaces){    snprintf(buf, sizeof buf, T("faces: %d/%d"), statTrisFrame, fTri); StatLine(buf, width, margin, ly, lineH); }
+    if (OverlayStatVertices) {
+        snprintf(buf, sizeof buf, "%s: %d", T("Vertices"), statVisibleVerts);
+        StatLine(buf, width, margin, ly, lineH);
+    }
+    if (OverlayStatFaces) {
+        snprintf(buf, sizeof buf, "%s: %d", T("Faces"), statVisibleFaces);
+        StatLine(buf, width, margin, ly, lineH);
+        snprintf(buf, sizeof buf, "%s: %d", T("Triangles"), statVisibleTris);
+        StatLine(buf, width, margin, ly, lineH);
     }
     if (OverlayStatGL){
-        // TODAS las llamadas al driver del cuadro anterior (cada gl* = 1; los ahorros del cache de estado no llegan):
-        // la escena (con sus particulas), la interfaz del JUEGO y la del editor, y de la escena los draws, binds y
-        // cambios de estado. Antes era solo la escena y sin clear/viewport/color/niebla/lineas: no contaba la UI
-        const w3dEngine::FrameStats& c = w3dEngine::g_statFrame;
-        sprintf(buf, "gl: %d", c.total); StatLine(buf, width, margin, ly, lineH);
-        sprintf(buf, " esc %d ui %d ed %d", c.calls[w3dEngine::StatCatScene] + c.calls[w3dEngine::StatCatParticles],
-                c.calls[w3dEngine::StatCatUI], c.calls[w3dEngine::StatCatEditor]);
+        snprintf(buf, sizeof buf, "%s: %d", T("GL Calls"), statSceneGL);
         StatLine(buf, width, margin, ly, lineH);
         sprintf(buf, " escena: dw %d tx %d st %d", statDrawsFrame, statBindsFrame, statStatesFrame);
         StatLine(buf, width, margin, ly, lineH);

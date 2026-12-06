@@ -1,0 +1,13 @@
+o Partes
+v 0 0 0
+v 2 0 0
+v 2 2 0
+v 0 2 0
+v 0.05 0.05 -1
+v 1 -1 -1
+v -1 -1 -1
+v -1 1 -1
+usemtl Frente
+f 1 2 3 4
+usemtl Fondo
+f 8 7 6 5

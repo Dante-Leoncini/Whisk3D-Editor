@@ -23,6 +23,8 @@ tabs count 3 2 1
 tabs add 3 3
 tabs count 4 3 2
 layout structure F(C(3D,T(TL,PROP,UV:2)),C(OUT,PROP))
+tabs maximize 4
+layout structure F(C(3D,T(TL,PROP,UV:2)),C(OUT,PROP))
 uishot /tmp/w3d_prueba_pestanias.png
 # --- 7) arrastrar: el Editor UV (el de la vista) al principio y de vuelta; despues el timeline (minimizado) al medio
 tabs drag 4 2 0
@@ -56,6 +58,18 @@ layout phone 1
 layout set default
 layout structure F(3D,T(TL,PROP,OUT:1))
 uishot /tmp/w3d_prueba_pestanias_telefono.png
+tabs menuwrap 3
+tabs keypad 3 0
+layout structure F(3D,T(TL,PROP,OUT:0))
+tabs click 5 1
+tabs keypad 3 2
+layout structure F(3D,T(TL,PROP,OUT:2))
+tabs keypad 2 2 menu
+tabs click 2 1
+tabs keypad 3 0 activate_close
+layout structure F(3D,T(PROP,OUT:0))
+tabs click 3 0 backspace
+layout structure F(3D,T(OUT:0))
 layout phone 0
 layout set default
 # --- 8) el tilde dos veces con el menu abierto

@@ -46,6 +46,11 @@ if not defined NSISDIR if exist "%PF%\NSIS\makensis.exe"   set "NSISDIR=%PF%\NSI
 if not defined NSISDIR goto :sin_nsis
 
 if not "%NSISDIR%"=="." set "PATH=%PATH%;%NSISDIR%"
+if not exist "platform\windows\build_ffmpeg\bundle-x64\ffmpeg.exe" (
+  echo == Preparando FFmpeg para el instalador...
+  if not defined MSYS2_ROOT set "MSYS2_ROOT=C:\msys64"
+  call :build_ffmpeg || goto :fail
+)
 echo == Generando instalador .exe con NSIS...
 pushd platform\windows\build
 cpack -G NSIS -C %CONFIG%
@@ -75,3 +80,13 @@ echo *** La compilacion FALLO. Revisa el error de arriba. ***
 popd
 pause
 exit /b 1
+
+:build_ffmpeg
+setlocal
+if not exist "%MSYS2_ROOT%\usr\bin\bash.exe" (
+  echo ERROR: para preparar FFmpeg, instala MSYS2 con mingw-w64-x86_64-gcc y make.
+  exit /b 1
+)
+set "PATH=%MSYS2_ROOT%\mingw64\bin;%MSYS2_ROOT%\usr\bin;%SystemRoot%\System32;%SystemRoot%"
+"%MSYS2_ROOT%\usr\bin\bash.exe" platform/windows/build_ffmpeg.sh x64
+exit /b %errorlevel%

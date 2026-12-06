@@ -163,13 +163,17 @@ class Viewport3D : public ViewportBase, public WithBorder {
         // de dibujar Render() EMITIO de verdad (con frustum culling, LOD, Culling y
         // celdas por triangulo ya aplicados). Render() las mide como DELTA de los
         // contadores del Core (g_stat*, la misma fuente que 'bench'/'presupuesto')
-        // alrededor del pase de escena; las lee RenderStats (overlay
-        // "faces: dibujadas/total" y "gl: llamadas por frame").
+        // alrededor del pase de escena; las estadísticas de topología se
+        // recogen de las mallas que llegan al dibujo de este viewport.
         int statTrisFrame;   // triangulos emitidos (indices/3) por el pase de escena
         int statDrawsFrame;  // draw calls de triangulos
         int statBindsFrame;  // glBindTexture REALES (los cacheados no cuentan)
         int statStatesFrame; // cambios de estado que llegaron al driver
         int statOtherFrame;  // matrices, glGet, punteros y binds de VBO (w3dEngine::g_otherStat)
+        int statVisibleVerts, statVisibleFaces, statVisibleTris;
+        int statSceneGL;
+        void BeginGeometryStats();
+        void EndGeometryStats();
         // (aca vivia ShowUi, que salteaba RenderUI entero: dada de baja. RenderUI no es un
         //  overlay, es el chrome del area + el reseteo del estado GL 2D; sin el, viewport
         //  inusable y estado sucio. El lector de .w3d IGNORA la prop si viene guardada.)
@@ -342,6 +346,8 @@ class Viewport3D : public ViewportBase, public WithBorder {
         void event_mouse_wheel(float dy, int mx, int my) W3D_OVERRIDE;
         void event_mouse_motion(int mx, int my) W3D_OVERRIDE;
         void event_finger_gesture(float zoomDelta, float panDx, float panDy) W3D_OVERRIDE; // 2 dedos: zoom + paneo
+        bool event_finger_pinch(float cx, float cy, float panDx, float panDy,
+                                float sx0, float sy0, float sx1, float sy1) W3D_OVERRIDE;
         bool event_finger_scroll(int px, int py, int dx, int dy) W3D_OVERRIDE; // 1 dedo sobre el TOOLBAR = scroll horiz
         bool ArrowCommon(int fx, int fy);   // las flechas de la vista: orbitar / transform / el iman (ViewPort3D.cpp)
         void KeyRight();

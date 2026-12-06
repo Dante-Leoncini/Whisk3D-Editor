@@ -10,20 +10,22 @@
 //      cada NAL). El SPS y el PPS se toman del primero que los traiga y van al avcC (no a los cuadros).
 //    - MPEG-4 parte 2 (mp4v + esds): cada cuadro un VOP (00 00 01 B6); lo que viene antes del primero (VOS / VO / VOL)
 //      es la configuracion del decodificador (el esds).
-//  El INDICE (moov) va al PRINCIPIO del archivo: se reproduce apenas empieza a leerse. Todo se arma en memoria y se
-//  escribe de una al cerrar (un video del telefono, 240p a unos cientos de kbps, son pocos MB).
+//  En modo archivo se escribe cada cuadro comprimido en el mdat y el índice al cerrar.
 //  C++03 (Symbian).
 // ============================================================================
 #include <string>
 #include <vector>
+#include <cstdio>
 
 enum { W3D_MP4_H264 = 0, W3D_MP4_MPEG4 = 1, W3D_MP4_ONLY_AUDIO = 2 };   // (SOLO_AUDIO: un .m4a, sin video)
 
 class W3dMp4Writer {
 public:
     W3dMp4Writer();
+    ~W3dMp4Writer();
+    void Reset();
     // 'fps' entero (los del render); el ancho y el alto, los del video
-    bool Open(const std::string& path, int codec, int w, int h, int fps);
+    bool Open(const std::string& path, int codec, int w, int h, int fps, bool streamToDisk = false);
     // UN CUADRO comprimido (un access unit). false = no se entendio (sin el SPS/PPS o el VOL todavia, datos vacios)
     bool Frame(const unsigned char* data, size_t length);
     // la configuracion que el codificador da APARTE (algunos la entregan antes del primer cuadro): SPS+PPS en Annex B,
@@ -40,11 +42,16 @@ public:
                   int delay = 0, long samples = 0);
     int Frames() const { return (int)size.size(); }
     bool IsOpen() const { return open; }
+    bool DiskWriteFailed() const { return streamFailed; }
     std::string error;
 
 private:
     bool open;
     std::string path;
+    FILE* stream;
+    std::string temporary;
+    size_t streamDataSize, mdatPosition;
+    bool streamFailed;
     int codec, w, h, fps;
     std::vector<unsigned char> data;        // los cuadros, uno detras del otro (lo que va en el mdat)
     std::vector<unsigned int> size;         // el tamanio de cada uno
@@ -57,6 +64,10 @@ private:
     long aSamples;
     bool FrameH264(const unsigned char* d, size_t n);
     bool FrameMpeg4(const unsigned char* d, size_t n);
+    bool AppendFrameBytes(const unsigned char* d, size_t n);
+    void DiscardStream();
+    W3dMp4Writer(const W3dMp4Writer&);
+    W3dMp4Writer& operator=(const W3dMp4Writer&);
 };
 
 // LA PISTA AAC de un .mp4 / .m4a / .3gp ya escrito (el que deja el conversor de audio del telefono, o ffmpeg): la

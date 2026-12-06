@@ -1,0 +1,47 @@
+# Repeated textures are edited as one tile, including across UV corners.
+add cube
+selobj Cubo.001
+newtex lienzo_repetible 64 64 blank
+mode edit
+select all
+smartuv
+mode object
+texassign
+vpkind 5 3
+uvedit
+uvkeypad maximize
+brush whisk3d/pixel
+pixelsize 3
+brushcolor 1 0 0 1 1
+uvtexclick 0.99 0.99
+texpixel 0.005 0.005 128 128 128 0
+undo
+uvopt repeatTexture 1
+uvtexclick 0.99 0.99
+texpixel 0.005 0.005 255 0 0 0
+texpixel 0.99 0.005 255 0 0 0
+texpixel 0.005 0.99 255 0 0 0
+undo
+texpixel 0.005 0.005 128 128 128 0
+# A red source well inside the tile. Clone once across the right seam.
+pixelsize 9
+uvtexclick 0.5 0.5
+brush whisk3d/clone
+brushradius 28
+mod ctrl
+uvtexclick 0.5 0.5
+mod
+uvtexclick 0.99 0.75
+texpixel 0.99 0.75 255 0 0 40
+texpixel 0.005 0.75 255 0 0 80
+undo
+texpixel 0.005 0.75 128 128 128 0
+# A long Basic stroke at less than a texel in radius stays continuous.
+brush whisk3d/basic
+brushradius 1
+brushcolor 0 0 1 1 1
+uvtexclick 0.1 0.625 0.9 0.625
+texpixel 0.16 0.625 0 0 255 12
+texpixel 0.34 0.625 0 0 255 12
+texpixel 0.53 0.625 0 0 255 12
+texpixel 0.79 0.625 0 0 255 12

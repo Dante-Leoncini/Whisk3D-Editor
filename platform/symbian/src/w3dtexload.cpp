@@ -208,6 +208,30 @@ bool DecodeImage(const char* path, unsigned char** outRGBA, int* outW, int* outH
     return true;
 }
 
+bool DecodeThumbnail(const char* path, int maxSize, unsigned char** outRGBA, int* outW, int* outH) {
+    if (!outRGBA) return false;
+    *outRGBA = NULL;
+    if (!path || maxSize < 1) return false;
+    if (IsW3dt(path)) return DecodeW3dt(path, maxSize, outRGBA, outW, outH);
+
+    unsigned char* rgba = NULL;
+    int w = 0, h = 0;
+    if (!DecodeImage(path, &rgba, &w, &h)) return false;
+    while (w > maxSize || h > maxSize) {
+        int reducedW = 0, reducedH = 0;
+        unsigned char* reduced = ReduceHalfRGBA(rgba, w, h, reducedW, reducedH);
+        FreeImage(rgba);
+        if (!reduced) return false;
+        rgba = reduced;
+        w = reducedW;
+        h = reducedH;
+    }
+    *outRGBA = rgba;
+    if (outW) *outW = w;
+    if (outH) *outH = h;
+    return true;
+}
+
 // GLES 1.1 del N95: NPOT es zona gris (el driver puede aceptar la subida pero sin REPEAT ni
 // mips, o rechazarla con INVALID_VALUE). Las texturas de MATERIAL necesitan REPEAT (tiling),
 // asi que lo que no es potencia de dos se REMUESTREA (vecino mas cercano) al POT siguiente,
@@ -246,9 +270,6 @@ bool LoadTexture(const char* path, unsigned int& outId, int* outW, int* outH) {
         if (!esc) { return false; }
         rgba = esc; w = pw; h = ph;
     }
-    // limpiar errores GL VIEJOS encolados (p.ej. la miniatura NPOT del file browser): sin esto,
-    // el glGetError() de abajo los atribuia a ESTA subida y "Cargar textura" fallaba en SILENCIO
-    // (el browser se cerraba y la textura nunca aparecia) aunque el upload hubiera salido bien.
     // el PROYECTO pidio sus texturas a la MITAD en el telefono (TexturesHalfFrom: un proyecto pensado para PC no
     // entra en la memoria). Se informa el tamano de antes (las UV van de 0 a 1: el dibujo no cambia)
     const int half = TexturesHalfFrom();
@@ -257,16 +278,14 @@ bool LoadTexture(const char* path, unsigned int& outId, int* outW, int* outH) {
         unsigned char* m = ReduceHalfRGBA(rgba, w, h, mw, mh);
         if (m) { FreeImage(rgba); rgba = m; w = mw; h = mh; }
     }
-    while (glGetError() != GL_NO_ERROR) {}
     outId = UploadRGBA(rgba, w, h, true, true, false, true);   // (16 bits si entra sin perdida: la mitad de memoria)
-    GLenum e = glGetError();
     // (con lo que ya hay en GL: texturas y VBO comparten la memoria del MBX)
-    w3dLogf("LoadTexture: subida %dx%d glErr=%x id=%d (en GL: texturas %d KB, VBO %d KB)", w, h, e, (TInt)outId,
+    w3dLogf("LoadTexture: %dx%d id=%d (en GL: texturas %d KB, VBO %d KB)", w, h, (TInt)outId,
             (TInt)(TexturesMemory().bytes / 1024), (TInt)(VBOMemory() / 1024));
     FreeImage(rgba);
     if (outW) { *outW = origW; }
     if (outH) { *outH = origH; }
-    return (e == 0 && outId != 0);
+    return outId != 0;
 }
 
 // SAVE (firma del motor): EncodePNG (portable, w3dTexture.cpp) + escritura con RFile. En PC/Web
@@ -323,6 +342,31 @@ static TInt WriteFile(const char* path, const unsigned char* data, int len) {
 }
 
 } // namespace w3dEngine
+
+bool W3dSymbianEnsureDirectory(const char* path) {
+    TFileName dir;
+    for (const char* p = path; *p; ++p) {
+        if (dir.Length() == dir.MaxLength() - 1) return false;
+        dir.Append((TChar)(*p == '/' ? '\\' : (TUint8)*p));
+    }
+    if (!dir.Length()) return false;
+    if (dir[dir.Length() - 1] != '\\') dir.Append('\\');
+    RFs fs;
+    if (fs.Connect() != KErrNone) return false;
+    TInt err;
+    if (dir.Length() == 3 && dir[1] == ':') {
+        TInt drive;
+        err = RFs::CharToDrive(dir[0], drive);
+        if (err == KErrNone) {
+            TVolumeInfo volume;
+            err = fs.Volume(volume, drive);
+        }
+    } else {
+        err = fs.MkDirAll(dir);
+    }
+    FsCloseCompat(fs);
+    return err == KErrNone || err == KErrAlreadyExists;
+}
 
 // firma vieja (core/objects/Textures.h) que usan el importador OBJ y el
 // selector de texturas: delega en el cargador del motor.

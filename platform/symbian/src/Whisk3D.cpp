@@ -13,6 +13,7 @@
 #include "math/w3dmath.h" // w3dClamp compartido (4 OS)
 #include "W3dInitUI.h" // init de UI compartido (texturas+fuente+iconos)
 #include "w3dFilesystem.h" // FileExists: detectar el proyecto bundleado (modo juego)
+#include "edit/BrushEngine.h"
 #include <string>
 
 #include "Whisk3D.h"
@@ -90,6 +91,10 @@ void CWhisk3D::AppInit( void ){
     // ruta de la carpeta privada (donde estan los assets de UI)
 	TFileName fullFilePath = RootDirectory;
     fullFilePath.Append(privateDir);
+    std::string brushDir;
+    for (TInt i = 0; i < fullFilePath.Length(); ++i)
+        brushDir += fullFilePath[i] == '\\' ? '/' : (char)fullFilePath[i];
+    BrushSetPresetsDirectory(brushDir + "brushes");
 
 	// skin.start COMPARTIDO (misma paleta que PC: verde whisk3d). Antes de las
 	// texturas: los colores no dependen de ellas pero conviene tenerlos ya.

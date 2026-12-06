@@ -22,6 +22,7 @@
 // ============================================================================
 #include <string>
 #include <vector>
+#include "edit/W3dFalloff.h"
 
 // LAS ENTRADAS (los nombres de MyPaint)
 enum BrushInputId {
@@ -44,6 +45,18 @@ enum BrushSettingId {
 // CLONAR: copia la textura desde otro lugar de ella misma (BrushCloneSetSource, abajo)
 enum BrushKind { BrushKindBasic = 0, BrushKindMyPaint = 1, BrushKindPixel = 2, BrushKindClone = 3 };
 
+enum BrushBlendMode { BrushBlendNormal, BrushBlendAdd, BrushBlendSubtract, BrushBlendMultiply,
+                      BrushBlendScreen, BrushBlendDarken, BrushBlendLighten, BrushBlendCount };
+const char* BrushBlendName(int mode);
+
+struct BrushStamp {
+    std::string name;
+    std::vector<unsigned char> mask;
+    int width, height;
+    BrushStamp() : width(0), height(0) {}
+    float Sample(float x, float y) const; // coordinates relative to the radius of the dab
+};
+
 // una curva de un ajuste: el ajuste suma y(entrada), lineal entre los puntos (x creciente)
 struct BrushMap {
     short setting, input;
@@ -59,6 +72,11 @@ struct BrushPreset {
     float base[BS_Count];    // el valor base de cada ajuste
     std::vector<BrushMap> maps;
     bool  smudges;           // algun dab puede leer el color de abajo (smudge != 0 o con curvas): la vista lo pide
+    std::string sourcePath;
+    W3dFalloff falloff;
+    BrushStamp stamp;
+    int blend;
+    float radius, strength;
     BrushPreset();
 };
 
@@ -88,11 +106,22 @@ const std::vector<BrushPreset>& BrushPresets();
 int  BrushActiveIndex();                  // el elegido (0 = Basico)
 void BrushSetActive(int i);
 const BrushPreset& BrushActive();
+BrushPreset& BrushEditActive();
+bool BrushHasFalloff();
+bool BrushHasStamp();
+W3dFalloff& BrushPaintFalloff();
+std::string BrushLibraryPath();
+int BrushAddUserPreset(const std::string& path);
+std::string BrushWriteMyb(const BrushPreset& p, const std::string& name, float radius, float strength);
+void BrushPreviewPixels(std::vector<unsigned char>& pixels, int w, int h, bool stroke);
+void BrushRefreshSettings(BrushPreset& p);
+void BrushBlendRGB(float dest[3], const float source[3], int mode);
 int  BrushFind(const std::string& id);    // -1 si no esta
 // lee un .myb (el texto JSON) a 'out' (id, name y group los pone el que llama). false = no es un pincel valido
 bool BrushParseMyb(const char* json, size_t len, BrushPreset& out);
 // recarga la lista (las pruebas: otra carpeta de pinceles; "" = la de siempre)
 void BrushReloadPresets(const std::string& dir);
+void BrushSetPresetsDirectory(const std::string& dir);
 
 // ---- EL LAPIZ (la tableta): lo pone la entrada de la plataforma (XInput2 en Linux) y lo lee el trazo ----
 struct PenState {
@@ -127,9 +156,9 @@ double BrushFixedStepValue();
 
 // ---- la MEZCLA de un dab sobre un texel (la usan las dos superficies): rgba8 sin premultiplicar ----
 // mask = cuanto del dab cae en el texel (0..1, la forma). La cuenta de MyPaint (normal + borrador + lock alpha).
-void BrushBlendTexel(unsigned char* px, const BrushDab& d, float mask);
+void BrushBlendTexel(unsigned char* px, const BrushDab& d, float mask, int blend = BrushBlendNormal);
 // la forma del dab en (px, py): 0..1 (el centro, la dureza, la elipse)
-float BrushDabMask(const BrushDab& d, float px, float py);
+float BrushDabMask(const BrushDab& d, float px, float py, const BrushStamp* texture = 0);
 
 // ---- EL CLONADO (el pincel "Clonar") ----
 // Copia la textura desde OTRO lugar de la misma textura. El ORIGEN se elige con Ctrl + click (en el editor UV, o sobre la

@@ -492,7 +492,6 @@ void W3dLayoutRender() {
 
     // renderiza el rootViewport COMPARTIDO (no gRoot): "Maximize" reemplaza rootViewport por el viewport
     // activo -> dibuja SOLO ese y los demas NO se renderizan ni recalculan (clave para el rendimiento del N95).
-    // Sin maximizar rootViewport==gRoot (se sincronizan en el setup/expand), asi que el caso normal no cambia.
     // (navegando una vista 3D: los paneles salen de la imagen guardada y se dibujan solo las vistas 3D, ver
     // W3dViewCacheBegin en ViewPorts.h; en el N95 los paneles se llevaban buena parte de cada cuadro)
     {
@@ -542,6 +541,8 @@ void W3dLayoutRender() {
 // en PC); con mas viewports 3D aca tambien se intercambiarian las camaras
 void W3dLayoutMouseMoved(TInt aX, TInt aY) {
     if (!gRoot) return;
+    extern bool LayoutVirtualPaintActive();
+    if (LayoutVirtualPaintActive()) return;
     g_redraw = true; // se movio el cursor -> redibujar (hover, etc.)
     ViewportBase* under = FindViewportUnderMouse(gRoot, aX, aY);
     if (under && under->isLeaf() && under != viewPortActive) {
@@ -602,6 +603,8 @@ TBool W3dLayoutScrollGrab(TInt aMx, TInt aMy) {
 // movimiento -> el panel bajo el mouse (drag de scrollbar de PC + hover)
 void W3dLayoutMouseMotion(TInt aMx, TInt aMy) {
     if (!gRoot) return;
+    extern bool LayoutMoveVirtualPaint(int, int);
+    if (LayoutMoveVirtualPaint(aMx, aMy)) return;
     // menu abierto / hover de barras / viewport 3D activo: compartido
     if (LayoutMotionUI(aMx, aMy)) {
         return;
@@ -627,23 +630,26 @@ void W3dLayoutMouseMotion(TInt aMx, TInt aMy) {
 // main/ViewPorts/LayoutInput.cpp (COMPARTIDO con PC/Android) ----
 
 // recolecta los punteros que el shell Symbian cachea (gView3D/etc)
-static void W3dCollectPanels(ViewportBase* aNode) {
-    if (!aNode) return;
+static bool W3dCollectPanels(ViewportBase* aNode) {
+    if (!aNode) return false;
     if (aNode->isLeaf()) {
         switch (aNode->ViewportKind()) {
             case 1: if (!gView3D) gView3D = (Viewport3D*)aNode; break;
             case 2: if (!gOutliner) gOutliner = (Outliner*)aNode; break;
             case 3: if (!gProps) gProps = (Properties*)aNode; break;
         }
-        return;
+        return aNode == viewPortActive;
     }
     if (aNode->ContainerKind() == 1) {
-        W3dCollectPanels(((ViewportRow*)aNode)->childA);
-        W3dCollectPanels(((ViewportRow*)aNode)->childB);
+        const bool focusA = W3dCollectPanels(((ViewportRow*)aNode)->childA);
+        const bool focusB = W3dCollectPanels(((ViewportRow*)aNode)->childB);
+        return focusA || focusB;
     } else if (aNode->ContainerKind() == 2) {
-        W3dCollectPanels(((ViewportColumn*)aNode)->childA);
-        W3dCollectPanels(((ViewportColumn*)aNode)->childB);
+        const bool focusA = W3dCollectPanels(((ViewportColumn*)aNode)->childA);
+        const bool focusB = W3dCollectPanels(((ViewportColumn*)aNode)->childB);
+        return focusA || focusB;
     }
+    return false;
 }
 
 static ViewportBase* W3dFirstContainer(ViewportBase* aNode) {
@@ -673,12 +679,13 @@ static void W3dChangedTreeHook() {
     gView3D = 0;
     gOutliner = 0;
     gProps = 0;
-    W3dCollectPanels(gRoot);
-    // re-anclar el viewport ACTIVO al arbol NUEVO: al abrir un .w3d el arbol se reconstruye y viewPortActive
-    // podia quedar apuntando a un viewport del arbol VIEJO (huerfano/liberado) -> hover/maximize/ruteo de teclas
-    // rotos, y con el fix de 1-viewport el 3D es el que hay que enfocar. Preferir el 3D; si no hay, la raiz.
-    viewPortActive = gView3D ? (ViewportBase*)gView3D : gRoot;
-    if (gView3D) Viewport3DActive = gView3D;
+    // LayoutRescan ya eligio el foco. Reanclar solo cuando su hoja ya no este visible.
+    if (!W3dCollectPanels(gRoot)) {
+        viewPortActive = NULL;
+        LayoutAnchorActive();
+    }
+    Viewport3DActive = viewPortActive && viewPortActive->isLeaf() && viewPortActive->ViewportKind() == 1
+        ? (Viewport3D*)viewPortActive : gView3D;
     gContRoot  = gRoot->isLeaf() ? 0 : gRoot;
     gContChild = W3dFirstContainer(gRoot);
     if (gContRoot) gRootIsRow = (gRoot->ContainerKind() == 1);
@@ -716,6 +723,10 @@ void W3dLayoutCycleViewport(TInt aDir) {
 // soft-izquierda: abre/cierra la barra de menu del viewport activo.
 void W3dLayoutToggleBar() {
     LayoutToggleBarActiveViewport();
+}
+
+TBool W3dLayoutTabStripActive() {
+    return viewPortActive && viewPortActive->ViewportKind() == 10 && viewPortActive->barFocusIndex >= 0;
 }
 
 // verde + flechas: redimensiona el viewport activo en un eje (paso chico)
@@ -836,6 +847,7 @@ TBool W3dLayoutClickUI(TInt aX, TInt aY) {
 // teclado -> el viewport BAJO EL MOUSE (como PC: el hover decide quien
 // recibe el teclado). Todos los paneles, no solo propiedades.
 TBool W3dLayoutKey(TInt aScan, TInt aMx, TInt aMy) {
+    if (aScan == EStdKeyBackspace && LayoutKeyUI(LayoutKey::Backspace, aMx, aMy)) return ETrue;
     // traduccion Symbian -> teclas abstractas del ruteo compartido
     int k = -1;
     switch (aScan) {
@@ -898,11 +910,9 @@ TBool W3dXformRotatesInView() {
 // EL SOFTKEY DERECHO: un toque = el foco en la barra de herramientas (abajo) del viewport activo; con el foco puesto,
 // las flechas / OK / C son de la barra (W3dLayoutToolbarKey)
 extern bool LayoutToolbarFocusToggle();
-extern bool LayoutToolbarFocusActive();
 extern bool LayoutToolbarKey(int key);
 TBool W3dLayoutToolbarToggle() { return LayoutToolbarFocusToggle() ? ETrue : EFalse; }
 TBool W3dLayoutToolbarKey(TInt aScan) {
-    if (!LayoutToolbarFocusActive()) return EFalse;
     int k = -1;
     switch (aScan) {
         case EStdKeyUpArrow:    k = LayoutKey::Up; break;
@@ -1100,27 +1110,9 @@ void W3dLayoutGet3DRect(TInt& aX, TInt& aY, TInt& aW, TInt& aH, TInt& aScreenH) 
     aScreenH = gScreenH;
 }
 
-// libera el arbol de viewports COMPLETO. OJO: los dtors de ViewportRow/Column borran childB pero NO childA
-// (a proposito, para evitar doble-free) -> un `delete gRoot` a secas FUGA toda la cadena de childA (el 3D, etc.).
-// Bajamos a mano y NULL-eamos los hijos antes del delete (mismo patron que LayoutDeleteSubtree en LayoutInput.cpp).
-static void W3dDeleteTree(ViewportBase* aNode) {
-    if (!aNode) return;
-    if (!aNode->isLeaf()) {
-        if (aNode->ContainerKind() == 1) {
-            ViewportRow* r = (ViewportRow*)aNode;
-            W3dDeleteTree(r->childA); W3dDeleteTree(r->childB);
-            r->childA = NULL; r->childB = NULL;
-        } else {
-            ViewportColumn* c = (ViewportColumn*)aNode;
-            W3dDeleteTree(c->childA); W3dDeleteTree(c->childB);
-            c->childA = NULL; c->childB = NULL;
-        }
-    }
-    delete aNode;
-}
-
 void W3dLayoutDestroy() {
-    W3dDeleteTree(gRoot); // libera TODO el arbol (sin fugar el childA chain). gOutliner ya esta dentro si se agrego.
+    // Si el arbol del telefono esta maximizado, gRoot apunta solo a su hoja visible.
+    ViewportDeleteTree(gRoot == rootViewport ? LayoutCompleteRoot() : gRoot);
     gRoot = 0;
     gView3D = 0;
     gProps = 0;

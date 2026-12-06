@@ -285,7 +285,8 @@ vec3 Visibilidad(vec3 o, vec3 d, float tMax) {   // (por canal: lo que pasa por 
     if (pc.info.y == 0) return vec3(1.0);
     return VisibilidadUnaPasada(o, d, tMax);
 }
-// LAS CAUSTICAS en 'p' (cara con normal 'n'): los fotones de las 27 celdas de alrededor (CausticsIn de RayTracer.cpp)
+)GLSL"
+R"GLSL(// LAS CAUSTICAS en 'p' (cara con normal 'n'): los fotones de las 27 celdas de alrededor (CausticsIn de RayTracer.cpp)
 uint CeldaFoton(ivec3 c) { return uint(c.x) * 73856093u ^ uint(c.y) * 19349663u ^ uint(c.z) * 83492791u; }
 vec3 CausticasEn(vec3 p, vec3 n) {
     if (causInfo.w < 0.5) return vec3(0.0);

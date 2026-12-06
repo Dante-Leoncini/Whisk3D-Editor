@@ -419,6 +419,7 @@ Clips	Clips
 Clone	Clonar
 Clone screen	Clonar pantalla
 Clone: Ctrl + click where to copy from	Clonar: Ctrl + click donde copiar
+Clone: press 4 to set the source	Clonar: pulsá 4 para fijar el origen
 Clone: copying from here	Clonar: se copia desde aca
 Close	Cerrar
 Close Viewport	Cerrar viewport
@@ -1265,6 +1266,12 @@ New Game	Nuevo juego
 New Library	Biblioteca nueva
 New Material	Nuevo Material
 New Mesh Part	Nueva parte de malla
+Purge Empty Mesh Parts	Purgar mesh parts vacíos
+Merge Mesh Parts	Unir mesh parts
+Matching mesh parts merged	Se unieron los mesh parts con el mismo material y capas
+Empty mesh parts purged	Se purgaron los mesh parts vacíos
+No mesh parts share the same material and layers	Ningún mesh part comparte el mismo material y capas
+No empty mesh parts to purge	No hay mesh parts vacíos para purgar
 New Palette	Nueva paleta
 New Prefab	Nuevo prefab
 New Scene	Nueva escena
@@ -1654,6 +1661,8 @@ Render mode	Modo de render
 Render saved!	¡Render guardado!
 Render start	Inicio del render
 Render to...	Renderizar en...
+Browse render folder	Buscar carpeta de render
+Cannot open render folder	No se puede abrir la carpeta de render
 Render with the first	Render con el primero
 Renderable	Renderizar
 Rendered	Render
@@ -1666,6 +1675,7 @@ Repeat Before	Repetir antes
 Repeat Mirrored	Repetir en espejo
 Repeat Motion	Repetir movimiento
 Repeat Texture	Repetir Textura
+Unfiltered Texture	Textura sin filtrado
 Repeat with Offset	Repetir con desplazamiento
 Repeats	Repeticiones
 Replace	Reemplazar
@@ -1885,6 +1895,10 @@ Sizes	Tamaños
 Skin	Tema
 Skin resources	Recursos de interfaz
 Theme	Tema
+Title bar	Barra de título
+Use system theme	Usar el tema del sistema
+Dark title bar	Oscura
+Light title bar	Clara
 Original	Original
 Light theme	Claro
 Dark pink theme	Oscuro rosa
@@ -1904,6 +1918,11 @@ Smooth shading	Sombreado suave
 Smooth texture	Textura suave
 Smoother	Más suave
 Snap	Imán
+Deselect Linked	Deseleccionar vinculados
+Click an element to deselect its linked geometry (Esc to cancel)	Hacé clic en un elemento para deseleccionar su geometría vinculada (Esc para cancelar)
+Select faces to join	Seleccioná caras para unir
+Cannot create a face from the selection	No se puede crear una cara con esa selección
+Select connected faces from one mesh part with a simple outer boundary	Seleccioná caras conectadas de una misma parte con un solo contorno sin cruces
 Snap Base	Base de Snap
 Snap Base:	Base de Snap:
 Snap Target	Destino de Snap
@@ -2002,6 +2021,8 @@ Test	Test
 Test + Write (opaque)	Test + escritura (opaco)
 Test, no Write (decal)	Test, sin escritura (calcomanía)
 Texel	Texel
+Texel Centers	Centros de texel
+Texel Corners	Esquinas de texel
 Texel view: the exact texel the brush will paint	Vista del texel: el texel exacto que va a pintar el pincel
 Text	Texto
 Text Color	Color de texto
@@ -2163,6 +2184,9 @@ Compare Materials	Comparar materiales
 Deselect Joined	Deseleccionar caras unidas
 Select at least two triangles	Seleccioná al menos dos triángulos
 No triangle pairs match the current settings	Ningún par de triángulos cumple con los ajustes actuales
+Join Two Triangles	Unir dos triángulos
+Select exactly two triangles to join	Seleccioná exactamente dos triángulos para unir
+The selected triangles cannot be joined into a quad	Los triángulos seleccionados no se pueden unir en una cara de cuatro vértices
 Trim end	Recorte del final
 Trim start	Recorte del principio
 Turbulence	Turbulencia
@@ -2176,6 +2200,7 @@ UV Grid	Grilla UV
 UV Group	Grupo UV
 UV Groups	Grupos UV
 UV Map	Mapa UV
+UV Origin	Origen UV
 UV Maps	Mapas UV
 UV Sphere	Esfera UV
 UV array	array de UV
@@ -2494,3 +2519,30 @@ Augmented Reality	Realidad aumentada
 Could not open AR camera	No se pudo abrir la cámara para AR
 Marker out of view	Marcador fuera de cuadro
 Point the camera at a marker	Apuntá la cámara a un marcador
+Edit brush	Editar pincel
+Brush texture	Textura del pincel
+Single dab	Toque
+Pressure stroke	Trazo con presi?n
+Brush settings	Ajustes del pincel
+Save brush	Guardar pincel
+Import brush...	Importar pincel?
+Export brush...	Exportar pincel?
+Brush saved	Pincel guardado
+Brush exported	Pincel exportado
+Brush imported	Pincel importado
+Could not read MyPaint brush	No se pudo leer el pincel de MyPaint
+Could not save brush	No se pudo guardar el pincel
+Could not read brush texture	No se pudo leer la textura del pincel
+Dab density	Densidad de toques
+Dabs per second	Toques por segundo
+Radius variation	Variaci?n del radio
+Slow tracking	Seguimiento lento
+Smudge length	Longitud del arrastre
+Pressure gain	Ganancia de presi?n
+My brushes	Mis pinceles
+Hardness	Dureza
+Smudge	Arrastre
+Lock alpha	Bloquear alfa
+No texture	Sin textura
+Anti-aliasing	Suavizado de bordes
+Eraser	Goma

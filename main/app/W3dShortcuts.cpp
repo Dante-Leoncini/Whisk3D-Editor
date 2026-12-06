@@ -49,6 +49,7 @@ static const W3dShortcutDef kShortcuts[] = {
     { "3d.invert",          W3dATC_3D,       "Invert Selection",           "Ctrl+I" },
     { "3d.box",              W3dATC_3D,       "Box Select",                 "B" },
     { "3d.linked",         W3dATC_3D,       "Select Linked",              "L" },
+    { "3d.deselectLinked", W3dATC_3D,       "Deselect Linked",            "Shift L" },
     { "3d.add",           W3dATC_3D,       "Add",                        "Shift+A" },
     { "3d.apply",           W3dATC_3D_OBJ,   "Apply",                      "Ctrl+A" },
     { "3d.move",             W3dATC_3D,       "Move",                       "G", "1", "G" },

@@ -982,6 +982,9 @@ class Properties : public ViewportBase, public WithBorder, public Scrollable, pu
         PropBool*   propSettingsAntialias;
         PropButton* propSettingsBackend;  // dropdown del backend grafico
         PropButton* propSettingsTheme;    // paleta activa, incluida la vista previa
+#ifdef _WIN32
+        PropButton* propSettingsTitleBar;
+#endif
         PropButton* propSettingsSkin;     // recursos de un skin instalado
         PropButton* propSettingsLogs;      // nivel de los logs del editor (todo / avisos / errores / nada)
         PropText*   propSettingsRepo;     // raiz del repo para Compilar (editor instalado)

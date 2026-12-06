@@ -28,13 +28,50 @@
 #include "ViewPorts/Properties.h"   // DialogLoadTexture: "Cargar imagen..." del stencil
 #include "objects/Materials.h"
 #include "w3dTexture.h"             // las vistas previas de los pinceles (DecodeThumbnail / UploadRGBA)
+#include "io/W3dWeb.h"
+#include "PopUp/FalloffEditor.h"
+#include "PopUp/FileBrowser.h"
+#include "PopUp/NamePopup.h"
+#include "ViewPorts/LayoutInput.h"
+#include "ViewPorts/Notifications.h"
+#include <algorithm>
 #include <map>
+#if defined(W3D_SYMBIAN)
+extern bool W3dSymbianEnsureDirectory(const char*);
+#elif defined(_WIN32)
+#include <direct.h>
+#else
+#include <sys/stat.h>
+#endif
 #include <math.h>
 #include "objects/Textures.h"
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
 #include <string>
+
+bool PaintBarKeypadShortcut(ViewportBase* vp, int key) {
+    int role;
+    switch (key) {
+        case '7': role = PB_Brush; break;
+        case '8': role = TBR_ColorBrush; break;
+        case '9': role = PB_Stencil; break;
+        default: return false;
+    }
+    vp->ToolbarUpdate();
+    vp->ToolbarActionRole(role);
+    return true;
+}
+
+void PaintBarResizeBrush(int steps) {
+    if (BrushActive().kind == BrushKindPixel) {
+        BrushPixelSize() = (std::max)(1, (std::min)(64, BrushPixelSize() + steps));
+    } else {
+        float radius = BrushGet().radiusPx + steps * 2.0f * GlobalScale;
+        BrushGet().radiusPx = (std::max)(0.0f, (std::min)(4000.0f, radius));
+    }
+    g_redraw = true;
+}
 
 extern Texture* WP3DPaintedTexture();   // ViewPort3D.cpp: la textura que pinta el 3D
 
@@ -293,11 +330,17 @@ static const float* Accent() { return ColorList[static_cast<int>(ColorID::accent
 void PaintBarCreate(std::vector<Button*>& bar) {
     Button* b = new Button(""); b->role = PB_Brush; b->dropdown = true; b->caretMenu = true; b->separator = true;
         b->help = "Brush"; b->visible = false; bar.push_back(b);
+    b = new Button(""); b->role = PB_Falloff; b->dropdown = true; b->caretMenu = true;
+        b->visible = false; b->help = "Falloff"; bar.push_back(b);
+    b = new Button("", (int)IconType::modifier); b->role = PB_BrushEditor; b->square = true;
+        b->visible = false; b->help = "Edit brush"; bar.push_back(b);
     b = new Button("Texel"); b->role = PB_Texel; b->visible = false;
         b->help = "Texel view: the exact texel the brush will paint"; bar.push_back(b);
     // EL STENCIL: el selector (una cuadricula con las texturas), el tilde de moverlo y su mezcla
     b = new Button(""); b->role = PB_Stencil; b->dropdown = true; b->caretMenu = true; b->icon = (int)IconType::texture;
         b->visible = false; b->help = "Stencil: an image the brush paints through"; bar.push_back(b);
+    b = new Button("", (int)IconType::texture); b->role = PB_Stamp; b->dropdown = true; b->caretMenu = true;
+        b->visible = false; b->help = "Brush texture"; bar.push_back(b);
     b = new Button(""); b->role = PB_StencilEdit; b->square = true; b->icon = (int)IconType::cross; b->visible = false;
         b->help = "Move, rotate and scale the stencil (G / R / S)"; bar.push_back(b);
     b = new Button(""); b->role = PB_StencilMix; b->dropdown = true; b->caretMenu = true; b->separator = true; b->visible = false;
@@ -312,7 +355,11 @@ void PaintBarCreate(std::vector<Button*>& bar) {
 }
 
 bool PaintBarPixelSizeOn(const ViewportBase* vp) {
-    if (!vp || BrushActive().kind != BrushKindPixel) return false;
+    return PaintBarBlendOn(vp) && BrushActive().kind == BrushKindPixel;
+}
+
+bool PaintBarBlendOn(const ViewportBase* vp) {
+    if (!vp) return false;
     if (vp->ViewportKind() == 4) return ((const UVEditor*)vp)->uvMode == UVModeTexture;
     return vp->ViewportKind() == 1 && InteractionMode == TexturePaint;
 }
@@ -338,6 +385,19 @@ void PaintBarSync(std::vector<Button*>& bar, bool visible) {
     static float green[3];
     for (int k = 0; k < 3; k++) green[k] = acc[k] * 0.4f;
     if (Button* b = BarRoleBtn(bar, PB_Brush)) { b->visible = visible; b->text = (bp.group == "Whisk3D") ? T(bp.name.c_str()) : bp.name; }
+    if (Button* b = BarRoleBtn(bar, PB_Falloff)) {
+        b->visible = visible && BrushHasFalloff();
+        if (b->visible) {
+            const int type = BrushPaintFalloff().type;
+            b->icon = IconIndex(W3dFalloffIcon(type));
+            b->text = T(W3dFalloffName(type));
+        }
+    }
+    if (Button* b = BarRoleBtn(bar, PB_BrushEditor)) b->visible = visible;
+    if (Button* b = BarRoleBtn(bar, PB_Stamp)) {
+        b->visible = visible && BrushHasStamp();
+        b->text = bp.stamp.mask.empty() ? std::string(T("No texture")) : bp.stamp.name;
+    }
     if (Button* b = BarRoleBtn(bar, PB_Texel)) {
         b->visible = visible; b->text = T("Texel");
         b->tint = BrushTexelPreview() ? green : NULL; b->textColor = BrushTexelPreview() ? acc : NULL;
@@ -575,7 +635,7 @@ static void OpenBrushMenu(Button* b) {
     for (size_t g = 0; g < groups.size(); g++) {
         if (usedGroups >= gMenuGroups.size()) gMenuGroups.push_back(new PopupMenu());
         PopupMenu* sub = gMenuGroups[usedGroups++];
-        sub->Clear(); sub->action = ActionBrush; sub->title = groups[g];
+        sub->Clear(); sub->action = ActionBrush; sub->title = groups[g] == "My brushes" ? std::string(T("My brushes")) : groups[g];
         sub->gridCols = 6; sub->gridCell = 40 * GlobalScale;
         bool hasActive = false; int first = -1;
         for (size_t i = 0; i < ps.size(); i++) if (ps[i].group == groups[g]) {
@@ -583,7 +643,7 @@ static void OpenBrushMenu(Button* b) {
             MenuItem* it = sub->Add(ps[i].name, ID_Brush + (int)i);
             if (it && (int)i == active) { it->green = true; hasActive = true; }
         }
-        MenuItem* it = gMenuBrush->Add(groups[g], -1, -1, sub);
+        MenuItem* it = gMenuBrush->Add(sub->title, -1, -1, sub);
         if (it) { it->thumb = PaintPreviewBrush(first, &it->thumbW, &it->thumbH); if (hasActive) it->green = true; }
     }
     OpenAt(gMenuBrush, b);
@@ -736,6 +796,424 @@ bool PaintBarSwatchAt(ViewportBase* vp, int mx, int my) {
     }
     return false;
 }
+
+static PopupMenu* gBrushBlendMenu = NULL;
+static PopupMenu* gBrushStampMenu = NULL;
+static PopupMenu* gBrushSettingsMenu = NULL;
+
+static void SetBrushBlend(int id) {
+    if (id >= 0 && id < BrushBlendCount) BrushEditActive().blend = id;
+    g_redraw = true;
+}
+
+void PaintBarBlendMenuAt(int x, int y, int height) {
+    if (!gBrushBlendMenu) gBrushBlendMenu = new PopupMenu();
+    gBrushBlendMenu->Clear();
+    gBrushBlendMenu->title = T("Blend");
+    gBrushBlendMenu->action = SetBrushBlend;
+    for (int i = 0; i < BrushBlendCount; ++i) {
+        MenuItem* item = gBrushBlendMenu->Add(T(BrushBlendName(i)), i);
+        if (item) item->green = i == BrushActive().blend;
+    }
+    Button anchor("");
+    anchor.sx = x; anchor.sy = y; anchor.height = height;
+    OpenAt(gBrushBlendMenu, &anchor);
+}
+
+static void OpenBrushStampMenu(Button* anchor);
+static void OpenBrushSettings(Button* anchor);
+static void ImportBrush(const std::string& path);
+static void SaveBrush(const std::string& name);
+static void ExportBrush(const std::string& path);
+static void LoadBrushStamp(const std::string& path);
+
+class BrushEditorPopup : public PopUpBase {
+public:
+    enum Control { Dab, Stroke, Settings, Curve, Stamp, Blend, Save, Import, Export, Done, Count };
+    BrushEditorPopup() : PopUpBase(T("Edit brush")), focus(0), preview(0), stroke(false), dirty(true) {
+        const char* labels[] = { "Single dab", "Pressure stroke", "Brush settings", "Falloff", "Brush texture",
+                                  "Blend", "Save brush", "Import brush...", "Export brush...", "Done" };
+        for (int i = 0; i < Count; ++i) buttons.push_back(new Button(T(labels[i]), -1, false));
+    }
+    ~BrushEditorPopup() {
+        if (preview) w3dEngine::DeleteTexture(preview);
+        for (int i = 0; i < Count; ++i) delete buttons[i];
+    }
+    bool MenuOnTop() const W3D_OVERRIDE { return true; }
+    void Open() {
+        if (OpenMenu && OpenMenu->open) OpenMenu->Close();
+        if (PopUpActive && PopUpActive != this) PopUpActive->Close();
+        PopUpActive = this;
+        if (!Available(focus)) focus = Dab;
+        Changed();
+    }
+    void Close() W3D_OVERRIDE {
+        if (preview) w3dEngine::DeleteTexture(preview);
+        preview = 0;
+        PopUpBase::Close();
+        g_redraw = true;
+    }
+    void Changed() { dirty = true; g_redraw = true; }
+    bool Serializable() const { return BrushHasStamp(); }
+    bool StrokePreview() const { return stroke; }
+
+    void Render() W3D_OVERRIDE {
+        const int width = (std::min)(MenuScreenW, 228 * GlobalScale);
+        const int row = UIButtonHeight();
+        const int previewH = (std::max)(16, (std::min)(width / 2, MenuScreenH - row * 6 - gapGS * 8));
+        const int height = row * 6 + gapGS * 8 + previewH;
+        x = (MenuScreenW - width) / 2;
+        y = (std::max)(0, (MenuScreenH - height) / 2);
+        popUpWindow->Resize(width, height);
+
+        if (dirty) {
+            std::vector<unsigned char> pixels;
+            BrushPreviewPixels(pixels, 128, 64, stroke);
+            if (preview) w3dEngine::DeleteTexture(preview);
+            preview = w3dEngine::UploadRGBA(&pixels[0], 128, 64, true, false);
+            dirty = false;
+        }
+        initView();
+        w3dEngine::BindTexture(Textures[0]->iID);
+        SetColorID(ColorID::gray, 1);
+        popUpWindow->Render(false);
+        SetColorID(ColorID::accent, 1);
+        popUpWindow->RenderBorder(false);
+        w3dEngine::PushMatrix();
+        w3dEngine::Translatef((GLfloat)gapGS, (GLfloat)gapGS, 0);
+        SetColorID(ColorID::white, 1);
+        const BrushPreset& brush = BrushActive();
+        const std::string title = brush.group == "Whisk3D" ? std::string(T(brush.name.c_str())) : brush.name;
+        RenderBitmapText(title, textAlign::center, width - 2 * gapGS);
+        w3dEngine::PopMatrix();
+
+        const short top = (short)(row + gapGS);
+        const short bottom = (short)(top + previewH);
+        GLshort vertices[] = { (short)gapGS, top, (short)(width-gapGS), top,
+                               (short)gapGS, bottom, (short)(width-gapGS), bottom };
+        const GLfloat uv[] = { 0, 0, 1, 0, 0, 1, 1, 1 };
+        if (preview) {
+            w3dEngine::BindTexture(preview);
+            w3dEngine::Color4f(1, 1, 1, 1);
+            W3dDrawStrip4(vertices, uv);
+            w3dEngine::BindTexture(Textures[0]->iID);
+        }
+        const int cell = (width - 3 * gapGS) / 2;
+        int visibleIndex = 0;
+        for (int i = 0; i < Count; ++i) {
+            Button* button = buttons[i];
+            button->visible = Available(i);
+            if (!button->visible) continue;
+            button->focusMenu = focus == i;
+            const int bx = gapGS + (visibleIndex % 2) * (cell + gapGS);
+            const int by = bottom + gapGS + (visibleIndex / 2) * (row + gapGS);
+            button->Resize(cell);
+            button->sx = x + bx; button->sy = y + by;
+            button->textColor = (i == Stroke && stroke) || (i == Dab && !stroke) ? Accent() : NULL;
+            button->caretMenu = i == Stamp || i == Blend || i == Settings;
+            w3dEngine::PushMatrix();
+            w3dEngine::Translatef((GLfloat)bx, (GLfloat)by, 0);
+            button->Render();
+            w3dEngine::PopMatrix();
+            ++visibleIndex;
+        }
+        endView();
+    }
+
+    bool Click(int mx, int my) W3D_OVERRIDE {
+        if (!Contains(mx, my)) return false;
+        for (int i = 0; i < Count; ++i) {
+            if (Available(i) && buttons[i]->Contains(mx, my)) { focus = i; Activate(); break; }
+        }
+        return true;
+    }
+    bool Key(int key) W3D_OVERRIDE {
+        if (key == LayoutKey::Cancel) Close();
+        else if (key == LayoutKey::Enter) Activate();
+        else if (key == LayoutKey::Up || key == LayoutKey::Left ||
+                 key == LayoutKey::Down || key == LayoutKey::Right) {
+            const int step = key == LayoutKey::Up || key == LayoutKey::Left ? -1 : 1;
+            do { focus = (focus + Count + step) % Count; } while (!Available(focus));
+            g_redraw = true;
+        }
+        return true;
+    }
+
+private:
+    std::vector<Button*> buttons;
+    int focus;
+    unsigned preview;
+    bool stroke, dirty;
+
+    bool Available(int i) const {
+        if (i == Curve) return BrushHasFalloff();
+        if (i == Stamp || i == Save || i == Export) return Serializable();
+        return true;
+    }
+    void Activate() {
+        Button* button = buttons[focus];
+        if (focus == Dab || focus == Stroke) { stroke = focus == Stroke; Changed(); }
+        else if (focus == Settings) OpenBrushSettings(button);
+        else if (focus == Curve) {
+            Changed();
+            FalloffEditorOpen(&BrushPaintFalloff(), x, y, this);
+        } else if (focus == Stamp) OpenBrushStampMenu(button);
+        else if (focus == Blend) PaintBarBlendMenuAt(button->sx, button->sy, button->height);
+        else if (focus == Save) OpenNamePopup(T("Save brush"), T("Save"), BrushActive().name, SaveBrush);
+        else if (focus == Import) OpenFileBrowser(T("Import brush..."), T("Import"), ".myb", ImportBrush);
+        else if (focus == Export) OpenFileBrowserSaveAs(T("Export brush..."), T("Export"), ".myb",
+                                                       BrushActive().name, "", ExportBrush);
+        else if (focus == Done) Close();
+    }
+};
+
+static BrushEditorPopup* gBrushEditor = NULL;
+static void OpenBrushEditor() {
+    if (!gBrushEditor) gBrushEditor = new BrushEditorPopup();
+    gBrushEditor->Open();
+}
+
+static float gBrushPixelSize = 1;
+
+static void BrushSettingsChanged(int id) {
+    if (id == 2) BrushPixelSize() = (int)(gBrushPixelSize + 0.5f);
+    BrushRefreshSettings(BrushEditActive());
+    if (gBrushEditor) gBrushEditor->Changed();
+}
+
+static void OpenBrushSettings(Button* anchor) {
+    if (!gBrushSettingsMenu) gBrushSettingsMenu = new PopupMenu();
+    PopupMenu* menu = gBrushSettingsMenu;
+    menu->Clear();
+    menu->title = T("Brush settings");
+    menu->action = BrushSettingsChanged;
+    BrushPreset& preset = BrushEditActive();
+    menu->AddFloat(T("Radius"), 0, &BrushGet().radiusPx, 0, 256);
+    menu->AddFloat(T("Value"), 1, &BrushGet().force, 0, 1);
+    if (preset.kind == BrushKindMyPaint) {
+        struct Setting { int id; const char* label; float min, max; };
+        const Setting editable[] = {
+            { BS_Opaque, "Opacity", 0, 2 }, { BS_Hardness, "Hardness", 0, 1 },
+            { BS_AntiAliasing, "Anti-aliasing", 0, 5 }, { BS_DabsPerActualRadius, "Dab density", 0, 12 },
+            { BS_DabsPerSecond, "Dabs per second", 0, 80 }, { BS_OffsetByRandom, "Scatter", 0, 3 },
+            { BS_RadiusByRandom, "Radius variation", 0, 1 }, { BS_SlowTracking, "Slow tracking", 0, 10 },
+            { BS_EllipticalDabRatio, "Aspect ratio", 1, 10 }, { BS_EllipticalDabAngle, "Angle", 0, 180 },
+            { BS_Smudge, "Smudge", 0, 1 }, { BS_SmudgeLength, "Smudge length", 0, 1 },
+            { BS_Eraser, "Eraser", 0, 1 }, { BS_LockAlpha, "Lock alpha", 0, 1 },
+            { BS_PressureGainLog, "Pressure gain", -1.8f, 1.8f }
+        };
+        for (size_t i = 0; i < sizeof(editable) / sizeof(editable[0]); ++i) {
+            const Setting& set = editable[i];
+            menu->AddFloat(T(set.label), 10 + set.id, &preset.base[set.id], set.min, set.max);
+        }
+    }
+    OpenAt(menu, anchor);
+}
+
+static void SetBrushStamp(const std::string& name, const unsigned char* rgba, int w, int h) {
+    BrushStamp stamp;
+    stamp.name = name;
+    stamp.width = (std::min)(w, 64);
+    stamp.height = (std::min)(h, 64);
+    bool hasAlpha = false;
+    for (int y = 0; y < stamp.height && !hasAlpha; ++y) for (int x = 0; x < stamp.width; ++x) {
+        const size_t i = ((size_t)(y*h/stamp.height)*w+x*w/stamp.width)*4;
+        if (rgba[i+3] != 255) { hasAlpha = true; break; }
+    }
+    for (int y = 0; y < stamp.height; ++y) for (int x = 0; x < stamp.width; ++x) {
+        const size_t i = ((size_t)(y*h/stamp.height)*w+x*w/stamp.width)*4;
+        stamp.mask.push_back(hasAlpha ? rgba[i+3] : (unsigned char)(255 - (rgba[i]*54 + rgba[i+1]*183 + rgba[i+2]*19)/256));
+    }
+    BrushEditActive().stamp = stamp;
+    if (gBrushEditor) gBrushEditor->Changed();
+    g_redraw = true;
+}
+
+static bool gBrushStampFromEditor = false;
+static void LoadBrushStamp(const std::string& path) {
+    unsigned char* rgba = NULL;
+    int w = 0, h = 0;
+    if (w3dEngine::DecodeThumbnail(path.c_str(), 64, &rgba, &w, &h) && rgba && w > 0 && h > 0)
+        SetBrushStamp(BaseName(path), rgba, w, h);
+    else Notify(T("Could not read brush texture"), true);
+    if (rgba) w3dEngine::FreeImage(rgba);
+    if (gBrushStampFromEditor) OpenBrushEditor();
+}
+
+static void ChooseBrushStamp(int id) {
+    if (id == 0) BrushEditActive().stamp = BrushStamp();
+    else if (id == 1) {
+        OpenFileBrowser(T("Brush texture"), T("Open"), ".png .jpg .jpeg .bmp .tga", LoadBrushStamp);
+    } else {
+        const size_t i = (size_t)TexturesBase() + (size_t)(id - 2);
+        if (i < Textures.size() && Textures[i]) {
+            Texture* texture = Textures[i];
+            TexPixels pixels;
+            if (TexEditPixels(texture, pixels)) SetBrushStamp(BaseName(texture->path), pixels.px, pixels.w, pixels.h);
+            else Notify(T("Could not read brush texture"), true);
+        }
+    }
+    if (gBrushEditor) gBrushEditor->Changed();
+    g_redraw = true;
+}
+
+static void OpenBrushStampMenu(Button* anchor) {
+    if (!gBrushStampMenu) gBrushStampMenu = new PopupMenu();
+    gBrushStampFromEditor = gBrushEditor && PopUpActive == gBrushEditor;
+    PopupMenu* menu = gBrushStampMenu;
+    menu->Clear();
+    menu->title = T("Brush texture");
+    menu->action = ChooseBrushStamp;
+    MenuItem* empty = menu->Add(T("No texture"), 0, (int)IconType::close);
+    if (empty) empty->green = BrushActive().stamp.mask.empty();
+    menu->Add(T("Load Image..."), 1, (int)IconType::archive);
+    for (size_t i = (size_t)TexturesBase(); i < Textures.size(); ++i) {
+        Texture* t = Textures[i];
+        if (!t || t->path.empty()) continue;
+        menu->Add(BaseName(t->path), 2 + (int)(i - (size_t)TexturesBase()), (int)IconType::texture);
+    }
+    OpenAt(menu, anchor);
+}
+
+static std::string UserBrushPath(const std::string& name) {
+    const std::string dir = BrushLibraryPath();
+#if defined(W3D_SYMBIAN)
+    W3dSymbianEnsureDirectory(dir.c_str());
+#elif defined(_WIN32)
+    _mkdir(dir.c_str());
+#else
+    mkdir(dir.c_str(), 0755);
+#endif
+    if (!w3dFileSystem::IsDir(dir)) return "";
+    std::string safe = name;
+    for (size_t i = 0; i < safe.size(); ++i) {
+        if ((unsigned char)safe[i] < 32 || (unsigned char)safe[i] >= 127 || strchr("<>:\"/\\|?*", safe[i])) safe[i] = '_';
+    }
+    // A collision creates another preset and leaves the library copy intact.
+    std::string path = w3dFileSystem::JoinPath(dir, safe + ".myb");
+    for (int i = 2; w3dFileSystem::FileExists(path); ++i) {
+        char suffix[24];
+        snprintf(suffix, sizeof(suffix), " (%d).myb", i);
+        path = w3dFileSystem::JoinPath(dir, safe + suffix);
+    }
+    return path;
+}
+
+static std::string BrushPreviewPath(const std::string& path) {
+    return path.substr(0, path.size()-4) + "_prev.png";
+}
+
+static bool WriteBrushPreview(const std::string& path) {
+    std::vector<unsigned char> preview, square(128*128*4, 255);
+    BrushPreviewPixels(preview, 128, 64, gBrushEditor && gBrushEditor->StrokePreview());
+    std::copy(preview.begin(), preview.end(), square.begin() + 128*32*4);
+    return w3dEngine::SavePNG(path.c_str(), &square[0], 128, 128, false);
+}
+
+static bool WriteBrushFile(const std::string& path, const std::string& json) {
+    if (path.empty()) return false;
+    const std::string tmp = path + ".tmp";
+    const std::string preview = BrushPreviewPath(path);
+    const std::string previewTmp = preview + ".tmp";
+    const std::string oldPreview = preview + ".w3d-backup";
+    const bool hadPreview = w3dFileSystem::FileExists(preview);
+    bool movedPreview = false, installedPreview = false, ok = false;
+    if (w3dFileSystem::WriteTextFile(tmp, json) && WriteBrushPreview(previewTmp)) {
+        if (hadPreview && !w3dFileSystem::FileExists(oldPreview))
+            movedPreview = rename(preview.c_str(), oldPreview.c_str()) == 0;
+        if (!hadPreview || movedPreview) {
+            installedPreview = rename(previewTmp.c_str(), preview.c_str()) == 0;
+            if (installedPreview) ok = w3dFileSystem::ReplaceFile(tmp, path);
+        }
+    }
+    if (ok) {
+        if (movedPreview) remove(oldPreview.c_str());
+    } else {
+        if (installedPreview) remove(preview.c_str());
+        if (movedPreview) rename(oldPreview.c_str(), preview.c_str());
+        remove(tmp.c_str());
+        remove(previewTmp.c_str());
+    }
+    return ok;
+}
+
+static void SaveBrush(const std::string& name) {
+    const std::string path = UserBrushPath(name);
+    const std::string json = BrushWriteMyb(BrushActive(), name, BrushGet().radiusPx, BrushGet().force);
+    const int index = WriteBrushFile(path, json) ? BrushAddUserPreset(path) : -1;
+    if (index < 0) Notify(T("Could not save brush"), true);
+    else {
+        BrushSetActive(index);
+        Notify(T("Brush saved"), false);
+    }
+    OpenBrushEditor();
+}
+
+static void ExportBrush(const std::string& path) {
+    const std::string leaf = BaseName(path);
+    const std::string json = BrushWriteMyb(BrushActive(), leaf.substr(0, leaf.size()-4),
+                                          BrushGet().radiusPx, BrushGet().force);
+    const bool ok = WriteBrushFile(path, json);
+    if (ok) {
+        W3dDownloadIfWeb(path);
+        W3dDownloadIfWeb(BrushPreviewPath(path));
+    }
+    Notify(T(ok ? "Brush exported" : "Could not save brush"), !ok);
+    OpenBrushEditor();
+}
+
+static void ImportBrush(const std::string& path) {
+    bool read = false;
+    const std::string json = w3dFileSystem::ReadTextFile(path, &read);
+    BrushPreset preset;
+    if (!read || !BrushParseMyb(json.c_str(), json.size(), preset)) {
+        Notify(T("Could not read MyPaint brush"), true);
+        OpenBrushEditor();
+        return;
+    }
+    const std::string leaf = BaseName(path);
+    const std::string dest = UserBrushPath(leaf.substr(0, leaf.size()-4));
+    if (dest.empty() || !w3dFileSystem::WriteTextFile(dest, json)) Notify(T("Could not save brush"), true);
+    else {
+        unsigned char* rgba = NULL;
+        int w = 0, h = 0;
+        const bool hasPreview = w3dEngine::DecodeThumbnail(BrushPreviewPath(path).c_str(), 128, &rgba, &w, &h) && rgba;
+        if (hasPreview) w3dEngine::SavePNG(BrushPreviewPath(dest).c_str(), rgba, w, h, false);
+        if (rgba) w3dEngine::FreeImage(rgba);
+        const int index = BrushAddUserPreset(dest);
+        if (index >= 0) {
+            BrushSetActive(index);
+            if (!hasPreview && WriteBrushPreview(BrushPreviewPath(dest))) BrushAddUserPreset(dest);
+            Notify(T("Brush imported"), false);
+        } else Notify(T("Could not read MyPaint brush"), true);
+    }
+    OpenBrushEditor();
+}
+
+static void PaintBarActivateButton(ViewportBase* vp, Button* b) {
+    const int role = b->role;
+    if (role >= PB_Swatch0 && role <= PB_SwatchLast) PaintBarPick(role - PB_Swatch0);
+    else if (role == PB_Brush) OpenBrushMenu(b);
+    else if (role == PB_Falloff) FalloffEditorOpen(&BrushPaintFalloff(), b->sx, b->sy);
+    else if (role == PB_Stamp) OpenBrushStampMenu(b);
+    else if (role == PB_BrushEditor) OpenBrushEditor();
+    else if (role == PB_Stencil) OpenStencilMenu(b);
+    else if (role == PB_StencilEdit) { StencilEditing() = !StencilEditing(); if (!StencilEditing() && StencilKeyActive()) StencilKeyConfirm(); }
+    else if (role == PB_StencilMix) OpenMixMenu(b);
+    else if (role == PB_Texel) BrushTexelPreview() = !BrushTexelPreview();
+    else if (role == PB_Source) OpenSourceMenu(vp, b);
+    else if (role == PB_Add) PaintPaletteAdd(BrushGet().color);
+    g_redraw = true;
+}
+
+bool PaintBarActivate(ViewportBase* vp, int role) {
+    if (role < PB_Brush || role > PB_BrushEditor) return false;
+    Button* b = BarRoleBtn(vp->ToolButtons, role);
+    if (!b || !b->visible) return false;
+    PaintBarActivateButton(vp, b);
+    return true;
+}
+
 bool PaintBarClickAt(ViewportBase* vp, int mx, int my, bool right) {
     if (!vp) return false;
     Button* hit = NULL;
@@ -743,26 +1221,13 @@ bool PaintBarClickAt(ViewportBase* vp, int mx, int my, bool right) {
         std::vector<Button*>& bar = which == 0 ? vp->ToolButtons : vp->BarButtons;
         for (size_t i = 0; i < bar.size(); i++) {
             Button* b = bar[i];
-            if (b && b->visible && b->role >= PB_Brush && b->role <= PB_StencilMix && b->Contains(mx, my)) { hit = b; break; }
+            if (b && b->visible && b->role >= PB_Brush && b->role <= PB_BrushEditor && b->Contains(mx, my)) { hit = b; break; }
         }
     }
     if (!hit) return false;
-    const int role = hit->role;
-    if (role >= PB_Swatch0 && role <= PB_SwatchLast) {
-        const int i = role - PB_Swatch0;
-        if (!right) { PaintBarPick(i); return true; }
-        OpenSwatchMenu(hit, i);   // copiar / pegar / duplicar / editar / borrar (el historial: copiar / editar / sacar)
-        return true;
-    }
-    if (right) return true;   // (el derecho sobre los otros botones: nada)
-    if (role == PB_Brush) OpenBrushMenu(hit);
-    else if (role == PB_Stencil) OpenStencilMenu(hit);
-    else if (role == PB_StencilEdit) { StencilEditing() = !StencilEditing(); if (!StencilEditing() && StencilKeyActive()) StencilKeyConfirm(); }
-    else if (role == PB_StencilMix) OpenMixMenu(hit);
-    else if (role == PB_Texel) BrushTexelPreview() = !BrushTexelPreview();
-    else if (role == PB_Source) OpenSourceMenu(vp, hit);
-    else if (role == PB_Add) PaintPaletteAdd(BrushGet().color);
-    g_redraw = true;
+    if (!right) PaintBarActivateButton(vp, hit);
+    else if (hit->role >= PB_Swatch0 && hit->role <= PB_SwatchLast)
+        OpenSwatchMenu(hit, hit->role - PB_Swatch0);
     return true;
 }
 
@@ -774,6 +1239,7 @@ bool PaintBarOpenMenu(ViewportBase* vp, int role) {
     else if (role == PB_Stencil) OpenStencilMenu(b);
     else if (role == PB_StencilMix) OpenMixMenu(b);
     else if (role == PB_Source) OpenSourceMenu(vp, b);
+    else if (role == PB_Stamp) OpenBrushStampMenu(b);
     else return false;
     g_redraw = true;
     return OpenMenu != NULL;

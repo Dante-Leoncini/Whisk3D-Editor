@@ -1,0 +1,51 @@
+add plane
+selobj Plano
+mode edit
+selmode face
+select all
+uvreset
+triangulate
+expect tris3d 2
+expect edges 5
+mouseview3d
+
+# Una sola cara seleccionada no puede modificar la malla.
+select face 0
+key f
+expect tris3d 2
+expect edges 5
+expect sel 1
+
+select all
+key f
+expect faces 1
+expect quads 1
+expect verts 4
+expect edges 4
+expect sel 1
+uvcheck area 1 0.001
+undo
+expect tris3d 2
+expect edges 5
+expect sel 2
+redo
+expect quads 1
+
+# Dos triangulos sin borde compartido dejan su geometria y seleccion intactas.
+triangulate
+select face 0
+editdelete
+expect tris3d 1
+select all
+duplicate
+move 4
+select all
+expect tris3d 2
+expect edges 6
+expect sel 2
+key f
+expect tris3d 2
+expect edges 6
+expect sel 2
+undo
+expect sel 1

@@ -164,7 +164,7 @@ bool Viewport3D::ToolbarVisible() const {
     // el panel "ajustar la ultima operacion" ocupa su lugar mientras esta abierto
     { extern bool TransformRedoOpen(const Viewport3D*); if (TransformRedoOpen(this)) return false; }
 #ifdef W3D_SYMBIAN
-    return cfg.newUser; // el N95 va a teclas; un N8 tactil la prende por config
+    return cfg.newUser || InteractionMode == TexturePaint;
 #else
     return true; // PC/Android/Web: SIEMPRE (Undo/Redo tienen que estar; el experimentado ve solo esos)
 #endif
@@ -287,6 +287,9 @@ void Viewport3D::ToolbarSync(){
             // toggle VIEW: solo en Edit Mode y con pantalla tactil (en PC el mouse orbita distinto). Verde = ON.
             // ...y en PINTURA tactil: ON = el dedo navega la camara; OFF = el dedo pinta (con la espera anti-gesto)
             btn->visible = touch && (InteractionMode == EditMode || InteractionMode == WeightPaint || InteractionMode == VertexPaint || InteractionMode == TexturePaint);
+#if defined(W3D_SYMBIAN) || defined(__ANDROID__)
+            if (texture) btn->visible = true;
+#endif
             btn->tint = g_viewEditMode ? TbGreenBg() : NULL;
             btn->textColor = g_viewEditMode ? accent : white;
         } else if (role == TBR_Snap){
@@ -324,7 +327,7 @@ void Viewport3D::ToolbarSync(){
             }
         } else if (role == TBR_ColorBrush){
             btn->visible = (color || texture) && !transforming;
-            btn->tint = BrushGet().color;   // el boton ES la muestra de color (se tinta en vivo)
+            btn->fill = BrushGet().color;
             btn->textColor = NULL;
         } else if (role == TBR_Marks){
             // los cuadraditos por punto pintable: toggle, accent cuando esta ON
@@ -340,7 +343,7 @@ void Viewport3D::ToolbarSync(){
             btn->textColor = on ? accent : white;
         } else if (role == TBR_Falloff){
             // muestra el falloff ACTIVO (icono si ya tiene arte + nombre traducido)
-            btn->visible = brush && !transforming;
+            btn->visible = brush && !texture && !transforming;
             const int type = BrushGet().falloff.type;
             btn->icon = IconIndex(W3dFalloffIcon(type));
             btn->text = T(W3dFalloffName(type));
@@ -383,6 +386,7 @@ void Viewport3D::ToolbarSync(){
 // accion de un boton de la toolbar (la busqueda tolerante + el consumo los hace el
 // ToolbarClick COMPARTIDO de ViewportBase; aca llega solo el ROL del boton pulsado).
 void Viewport3D::ToolbarActionRole(int role){
+    if (InteractionMode == TexturePaint && PaintBarActivate(this, role)) return;
     // EL CUCHILLO: el tilde corta (con el dedo, el punto candidato entra), "Siguiente punto" lo fija, la cruz cancela
     if (KnifeActive() && (role == TBR_Accept || role == TBR_KnifeNext || role == TBR_Cancel)) {
         extern bool g_lastDownTouch;

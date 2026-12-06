@@ -3723,7 +3723,7 @@ void UndoModRemoveBaked(Mesh* m, const std::vector<Modifier*>& baked) {
         if (std::find(baked.begin(), baked.end(), m->modifiers[i]) == baked.end())
             m->modifiers[write++] = m->modifiers[i];
     m->modifiers.resize(write);
-    m->activeModifier = std::min(m->activeModifier, (int)write-1);
+    m->activeModifier = (std::min)(m->activeModifier, (int)write-1);
     ModPushSync(c);
 }
 void UndoModMove(Mesh* m, int dir) {

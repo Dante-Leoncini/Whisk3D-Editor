@@ -12,7 +12,7 @@ vpstate orbit 6 2
 tick
 vpstate orbit -3 4
 tick
-viewcache 2
+viewcache 2 0
 buffershot /tmp/w3d_paneles_guardados.png
 # un cuadro sin navegar (algo pudo cambiar en los paneles): todo de nuevo, con la misma vista
 tick

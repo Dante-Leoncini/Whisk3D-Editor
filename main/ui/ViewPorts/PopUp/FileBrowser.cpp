@@ -1272,10 +1272,8 @@ static bool IsPathAbsolute(const std::string& r) {
 std::string W3dFolderBaseOutput() {
     // con un proyecto abierto, "al lado del proyecto" es lo que espera el usuario
     // (tipear "renders" guarda en <carpeta del .w3d>/renders, no en el CWD del editor)
-    if (!w3dPath.empty()) {
-        size_t s = w3dPath.find_last_of("/\\");
-        if (s != std::string::npos && s > 0) return w3dPath.substr(0, s);
-    }
+    const std::string projectDir = w3dFileSystem::ParentPath(w3dPath);
+    if (!projectDir.empty()) return projectDir;
     return w3dFileSystem::GetDefaultOutputDir();
 }
 

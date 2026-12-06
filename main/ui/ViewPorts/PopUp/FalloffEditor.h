@@ -31,6 +31,7 @@
 class FalloffEditor : public PopUpBase {
     public:
         W3dFalloff* target;      // el falloff que se esta editando (de quien sea)
+        PopUpBase* previous;
         W3dFalloff  original;    // copia para cancelar (Esc / C)
         int  selPoint;           // punto de la curva seleccionado (-1 = ninguno)
         int  focus;              // teclado: 0..FoTotal-1 = fila de la lista; FoTotal = lienzo
@@ -71,7 +72,7 @@ extern FalloffEditor* falloffEditor;
 
 // abre el editor sobre 'target' (crea la instancia si hace falta). Es LA puerta:
 // cualquier parte del programa que tenga un W3dFalloff lo edita con esto.
-void FalloffEditorOpen(W3dFalloff* target, int px, int py);
+void FalloffEditorOpen(W3dFalloff* target, int px, int py, PopUpBase* previous = 0);
 // true si el popup activo es el editor de falloff (y esta editando 'target', si se pasa)
 bool FalloffEditorActive(const W3dFalloff* target = 0);
 

@@ -6,6 +6,7 @@
 //  guardar borraria lo que el usuario haya puesto a mano en el resto.
 // ============================================================================
 #include "variables.h"
+#include "app/W3dWindowsTitleBar.h"
 #include "W3dLang.h"
 #include "w3dFilesystem.h"
 #include <stdio.h>
@@ -68,22 +69,25 @@ bool W3dConfigSave(){
     fprintf(f, "width = %d\n",              cfg.width);
     fprintf(f, "height = %d\n",             cfg.height);
     fprintf(f, "displayIndex = %d\n",       cfg.displayIndex);
-    fprintf(f, "nuevoUsuario = %s\n",       cfg.newUser ? "true" : "false");
+    fprintf(f, "newUser = %s\n",            cfg.newUser ? "true" : "false");
     // AUTO KEY: preferencia del EDITOR (ver el comentario en variables.h). Se escribe desde el
     // boton del timeline para que quede prendido de una sesion a la otra.
     fprintf(f, "autoKey = %s\n",            cfg.autoKey ? "true" : "false");
     fprintf(f, "SkinName = %s\n",           cfg.SkinName.c_str());
     fprintf(f, "theme = %s\n",              cfg.themeKey.c_str());
+#ifdef _WIN32
+    fprintf(f, "titleBarTheme = %s\n",      W3dTitleBarThemeKey(g_windowsTitleBarTheme));
+#endif
     fprintf(f, "graphicsAPI = %s\n",        cfg.graphicsAPI.c_str());
     // raiz del repo para Compilar (la fija el usuario en Ajustes cuando el editor corre instalado). Solo se
     // escribe si hay una: sin valor no se escribe la clave, asi un editor "desde el arbol" no la clava vacia.
     if (!cfg.repoPath.empty()) fprintf(f, "repoPath = %s\n", cfg.repoPath.c_str());
     fprintf(f, "logs = %d\n",               cfg.logs);
-    fprintf(f, "tecladoSistema = %s\n",     cfg.keyboardSystem ? "true" : "false");
+    fprintf(f, "systemKeyboard = %s\n",     cfg.keyboardSystem ? "true" : "false");
     // "auto" = seguir al sistema (lo que hace si la clave no esta). Un idioma explicito PISA la deteccion: el que
     // quiere el editor en ingles con Windows en espaniol tiene que poder. Si el usuario NUNCA eligio idioma
     // (g_languageForced false), se escribe "auto": guardar otro ajuste no debe clavar el idioma detectado.
-    fprintf(f, "idioma = %s\n",             g_languageForced ? W3dLanguageCode(g_language) : "auto");
+    fprintf(f, "language = %s\n",           g_languageForced ? W3dLanguageCode(g_language) : "auto");
 
     // el ferror/fclose es parte del resultado: con stdio bufferado el disco lleno recien
     // aparece en el FLUSH de fclose, y descartarlo devolvia true con el config a medio escribir

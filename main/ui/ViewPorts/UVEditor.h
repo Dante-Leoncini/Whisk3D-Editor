@@ -23,12 +23,7 @@ enum BarRoleUV {
     BRUV_View,      // checkboxes (Sync Selection / Repeat Texture / Chrome UV) + Frame Selected / Frame All
     BRUV_SelMode,   // VERTICE (solo icono). Con BRUV_SelEdge / BRUV_SelFace: los tres de un click, como el 3D
     BRUV_Pivot,     // Transform Pivot (solo icono, = el del 3D)
-    BRUV_Snap,      // menu "UV" (pedido del duenio, 2026-11-29): Mover / Rotar / Escalar y el Iman (Snap: las ops del
-                    // CURSOR 2D). Antes era el boton "Cursor": (Cursor to Selection / Selection to Cursor /
-                    // Cursor to Center). SE LLAMA "Cursor" y NO "Snap" a proposito: en el viewport 3D
-                    // "Snap" es el IMAN (BR_Snap, g_snap) y estas ops viven en Mesh > Snap. Tener dos
-                    // botones con el mismo nombre y distinto significado era la trampa de consistencia
-                    // que reporto la auditoria; el UV todavia no tiene iman (ver ApplyXformValues).
+    BRUV_Snap,      // menu "UV": transformaciones, iman y cursor 2D
     BRUV_Texture,   // dropdown: que textura/parte ver
     BRUV_Mipmap,    // dropdown: inspector de la piramide de la textura mostrada (Auto / un nivel)
     BRUV_Animation, // menu Animation: keyframes de la VERTEX ANIM activa (icono keyframe, como BR_Animation)
@@ -137,6 +132,10 @@ class UVEditor : public ViewportBase, public WithBorder, public Gizmo2DClient {
         //      bug -- es la razon por la que el default es OFF.
         bool  syncSelection;
         bool  repeatTexture; // true: textura repetida (tiling)
+        bool  unfilteredTexture;
+        enum SnapTarget { SnapVertex, SnapOrigin, SnapTexelCorners, SnapTexelCenters };
+        bool uvSnapEnabled, uvSnapClosest;
+        SnapTarget uvSnapTarget;
         bool  showChromeUV; // overlay LIVE de las UV del reflejo chrome equirect (demo/debug; off = 0 CPU extra)
         // LO QUE SE VE (menu View; viajan con el layout del .w3d): el wireframe de la malla (las UV), los armatures 2D,
         // el cursor 2D y el GIZMO 2D (toque = mover / rotar / escalar, para el dedo)
@@ -163,6 +162,9 @@ class UVEditor : public ViewportBase, public WithBorder, public Gizmo2DClient {
         float uvXValU, uvXValV, uvXValAng, uvXValFac;
         std::vector<int>   uvXIdx;  // verts de render seleccionados (los que se mueven)
         std::vector<float> uvXOrig; // su uv ORIGINAL (2 por vert): base estable + para cancelar
+        std::vector<std::pair<float, float> > uvSnapVertices;
+        bool uvSnapVerticesReady, uvSnapHit;
+        float uvSnapU, uvSnapV;
         std::vector<std::vector<std::pair<float, float> > > uvSlideDirs;
         std::vector<float> uvXPivots; // pivote POR VERT (2 por vert; solo con Pivot=Individual en modo
                                       // cara: cada cara rota/escala alrededor de SU centro). Vacio = global
@@ -269,7 +271,8 @@ class UVEditor : public ViewportBase, public WithBorder, public Gizmo2DClient {
         void ApplyXform(Mesh* m, float curU, float curV); // deriva delta/angulo/factor del cursor y aplica
         // nucleo del apply (el lock de eje se aplica ADENTRO): lo comparten el mouse (ApplyXform)
         // y la entrada numerica exacta (XformNumValue), sin duplicar los loops.
-        void ApplyXformValues(Mesh* m, float dU, float dV, float ang, float f);
+        void ApplyXformValues(Mesh* m, float dU, float dV, float ang, float f, bool snapMove = false);
+        void SnapMove(Mesh* m, float& dU, float& dV);
         void ApplySlide(Mesh* m, float dU, float dV, const float* fraction);
         void ConfirmXform();                          // fija el cambio
         void CancelXform(Mesh* m);                    // restaura los uv originales
@@ -451,6 +454,7 @@ void UVPaintWeights(UVEditor* uv, Mesh* m);
 // donde cae en la pantalla (coords globales) un punto (u, v) de la imagen que muestra el editor: el MISMO mapeo
 // (y aspecto) del Render. Para que el harness haga clicks y trazos reales sobre el editor (uvtexclick).
 void UVScreenOfUV(UVEditor* uv, float u, float v, int& mx, int& my);
+bool UVTexelOutline(UVEditor* uv, float out[8]);
 
 // ===== API LIBRE del ARMATURE 2D (sin instancia del editor): la comparten la tarjeta
 // "Armature 2D" del panel Properties, los atajos Ctrl+P / Alt+P (Parent.cpp) y el harness. =====

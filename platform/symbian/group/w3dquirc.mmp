@@ -1,0 +1,12 @@
+TARGET          w3dquirc.lib
+TARGETTYPE      lib
+
+SOURCEPATH      ..\..\..\libs\Whisk3DCore\thirdparty\quirc
+SOURCE          quirc.c identify.c version_db.c
+SYSTEMINCLUDE   \epoc32\include\stdapis
+SYSTEMINCLUDE   \epoc32\include
+
+// Las extensiones GNU de RVCT 2.2 permiten compilar el C de quirc.
+OPTION          ARMCC --gnu
+OPTION_REPLACE  ARMCC --cpu 6
+OPTION_REPLACE  ARMCC --fpu vfpv2 --fpmode fast

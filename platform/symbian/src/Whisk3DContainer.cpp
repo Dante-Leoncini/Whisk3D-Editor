@@ -8,18 +8,25 @@
 // INCLUDE FILES
 #include <eiklabel.h>
 #include "ViewPorts/Timeline.h"  // DopeNavKey: el lapiz sobre el timeline navega keyframes
+#include "ViewPorts/UVTextureKeypad.h"
+#include "ViewPorts/PaintBar.h"
+#include "ViewPorts/LayoutInput.h"
+#include "ViewPorts/ViewPorts.h"
+#include "edit/Stencil.h"
 #include <e32math.h>
 
 #include "Whisk3DContainer.h"
 #include "Whisk3DAppUi.h"
 #include "whisk3D.hrh"
 #include "w3dlog.h" // log de diagnostico E:\whisk3d.log (modo dev)
+#include "w3dVersion.h"
 #include "w3dlayout.h" // layout compartido (Fase 1 unificacion)
 #include "w3dt9.h"     // entrada de texto multi-tap (T9) del keypad
 #include "w3dnewscene.h"
 #include <GLES/gl.h> // modelo compartido de PC (Fase 3c): init+render
 #include "render/RenderOptions.h"     // g_redraw (render event-driven)
 #include "objects/Materials.h"        // HasAnimationActive / UpdateAnimatedMaterials
+#include "objects/ObjectMode.h"       // ApplyAnimationObjects / ApplyObjectAnimationPose
 #include "animation/Animation.h"      // PlayAnimation / AnimFPS / AnimTick (avance del play)
 #include "w3dpantallas.h"             // pantallas externas (TV-out / HDMI): deteccion + superficie propia
 #include "ViewPorts/ExternalScreens.h" // ...y su dibujo (el popup y los viewports son del editor)
@@ -44,12 +51,27 @@ void LayoutCycleActiveViewport(int dir);
 extern void (*LayoutSwapBuffers)();
 static EGLDisplay gSwapDisplay = NULL;
 static EGLSurface gSwapSurface = NULL;
+
+static void KeepScreenAwake() {
+#ifdef __WINS__
+    const TUint interval = 400;
+#else
+    const TUint interval = 2000;
+#endif
+    static TUint last = 0;
+    const TUint now = User::NTickCount();
+    if (!last || now - last >= interval) {
+        User::ResetInactivityTime();
+        last = now;
+    }
+}
 // (antes del swap, lo que el motor tiene JUNTADO sin dibujar: el swap es EGL directo y no lo manda. Como PCSwapBuffers)
 // MIENTRAS UN RENDER LARGO BLOQUEA (la barra de progreso): una espera anidada CORTA deja llegar las teclas pendientes a
 // OfferKeyEventL (la derecha, la C o Escape cancelan; el resto se descarta) y vuelve sola con un CIdle (prioridad
 // minima: corre despues de todo lo pendiente). El DrawCallBack no dibuja mientras haya barra
 static TInt ProgressStop(TAny* p) { CActiveSchedulerWait* w = (CActiveSchedulerWait*)p; if (w->IsStarted()) w->AsyncStop(); return 0; }
 static void ProgressPollSymbian() {
+    KeepScreenAwake();
     static TBool inside = EFalse;
     if (inside) return;
     inside = ETrue;
@@ -59,7 +81,11 @@ static void ProgressPollSymbian() {
     delete idle; delete w;
     inside = EFalse;
 }
-static void W3dProgressSwap() { w3dEngine::DrawPending(); if (gSwapDisplay) eglSwapBuffers(gSwapDisplay, gSwapSurface); }
+static void W3dProgressSwap() {
+    KeepScreenAwake();
+    w3dEngine::DrawPending();
+    if (gSwapDisplay) eglSwapBuffers(gSwapDisplay, gSwapSurface);
+}
 
 // ---- DIBUJAR FUERA DE LA PANTALLA (render/RenderOptions.h): un PBUFFER del tamanio mas grande que se haya pedido. En el
 //      N95 lo dibujado en la ventana se veia antes del swap: las franjas del render a archivo parpadeaban en pantalla.
@@ -69,12 +95,35 @@ static EGLContext gOutsideCtx = EGL_NO_CONTEXT;
 static EGLSurface gOutsidePb = EGL_NO_SURFACE, gOutsideReturn = EGL_NO_SURFACE;
 static TInt gOutsideW = 0, gOutsideH = 0, gOutsideLevel = 0;
 static TBool gOutsideServes = EFalse;
+static void OutsideRelease() {
+    if (gOutsidePb == EGL_NO_SURFACE) return;
+    if (eglDestroySurface(gSwapDisplay, gOutsidePb) != EGL_TRUE) {
+        w3dLogfW("[fuera] no se pudo liberar el pbuffer (0x%x)", (TInt)eglGetError());
+        return;
+    }
+    w3dLogf("[fuera] pbuffer de %dx%d liberado", gOutsideW, gOutsideH);
+    gOutsidePb = EGL_NO_SURFACE;
+    gOutsideW = gOutsideH = 0;
+}
+
+static void LogGraphicsMemory(const char* stage) {
+    w3dLogMemory(stage);
+    w3dLogf("[mem] %s: GL texturas %d KB (%d), VBO %d KB", stage,
+            (TInt)(w3dEngine::TexturesMemory().bytes / 1024), w3dEngine::LiveTextures(),
+            (TInt)(w3dEngine::VBOMemory() / 1024));
+    w3dLogFlush();
+}
+
+extern bool ProgressActive();
+extern TBool W3dBusyVideoSymbian();
+
 static bool OutsideBegin(int w, int h) {
     if (gOutsideLevel > 0) { gOutsideLevel++; return true; }
     if (!gOutsideServes || !gSwapDisplay || w <= 0 || h <= 0) return false;
     if (gOutsidePb == EGL_NO_SURFACE || w > gOutsideW || h > gOutsideH) {
-        if (gOutsidePb != EGL_NO_SURFACE) { eglDestroySurface(gSwapDisplay, gOutsidePb); gOutsidePb = EGL_NO_SURFACE; }
         const TInt nw = w > gOutsideW ? w : gOutsideW, nh = h > gOutsideH ? h : gOutsideH;
+        OutsideRelease();
+        if (gOutsidePb != EGL_NO_SURFACE) return false;
         const EGLint at[] = { EGL_WIDTH, nw, EGL_HEIGHT, nh, EGL_NONE };
         gOutsidePb = eglCreatePbufferSurface(gSwapDisplay, gOutsideCfg, at);
         if (gOutsidePb == EGL_NO_SURFACE) {
@@ -97,7 +146,10 @@ static void OutsideFinish() {
     if (gOutsideLevel <= 0) return;
     if (--gOutsideLevel > 0) return;
     w3dEngine::DrawPending();
-    eglMakeCurrent(gSwapDisplay, gOutsideReturn, gOutsideReturn, gOutsideCtx);
+    if (eglMakeCurrent(gSwapDisplay, gOutsideReturn, gOutsideReturn, gOutsideCtx) != EGL_TRUE) {
+        w3dLogfE("[fuera] no se pudo restaurar la superficie anterior (0x%x)", (TInt)eglGetError());
+    }
+    gOutsideReturn = EGL_NO_SURFACE;
 }
 
 // ---- LAS TECLAS DE VOLUMEN (w3dvolumen.dll, RemCon): un paso de 10% por toque, con el aviso del porcentaje ----------
@@ -192,7 +244,8 @@ static void DumpCapacitiesGL(EGLDisplay d){
 void CWhisk3DContainer::ConstructL(const TRect& /*aRect*/){
     // el log arranca ACA (antes de EGL y del compilado de shaders): si el arranque de GL falla, queda escrito
     w3dLogReset();
-    w3dLog("ConstructL: inicio");
+    w3dLogf("ConstructL: inicio Whisk3D %s", W3dVersionBuild());
+    LogGraphicsMemory("antes de iniciar EGL");
     CreateWindowL();
     // el FONDO de la ventana en NEGRO (el de fabrica es BLANCO): cuando el sistema la invalida -mientras se renderiza,
     // esperando al codificador de video- el servidor de ventanas la limpia con este color antes de que GL vuelva a
@@ -524,8 +577,10 @@ static TBool gGreenHeld = EFalse, gUsedGreen = EFalse;
 // (como siempre) y, si se mantiene sin mover el cursor, sale el menu ahi (el click derecho).
 static TBool gOkWaiting = EFalse;     // el OK esta apretado y todavia no se decidio (corto o largo)
 static TBool gOkWithMouse = EFalse;   // ...con el mouse virtual (el click ya se hizo)
+static TBool gOkPointerDown = EFalse;
 static TBool gOkVibrating = EFalse;
 static TBool gOkLongDone = EFalse;  // ya salio el menu: soltar el OK no hace nada mas
+static TBool gTabOkConsumed = EFalse;
 static TUint gOkTick = 0;
 static TInt  gOkMx = 0, gOkMy = 0;    // (con el mouse virtual: donde estaba el cursor)
 static const TUint kOkVibrateMs = 150, kOkLongMs = 500;   // (los de la pulsacion larga del tactil)
@@ -557,6 +612,7 @@ static void OkLongTick() {
     gOkLongDone = ETrue;
     if (gOkWithMouse) {
         W3dLayoutReleaseViewport(gOkMx, gOkMy);   // (suelta el click del OK antes de abrir el menu)
+        gOkPointerDown = EFalse;
         LayoutMenuContextIn(gOkMx, gOkMy);
     } else {
         LayoutMenuContextKeyboard();
@@ -582,6 +638,16 @@ static void Key6LongTick() {
 extern bool mouseVisible;
 extern GLshort mouseX, mouseY; // pos del cursor virtual a nivel de archivo (el OK del loop cut la usa)
 void W3dMouseMoveArrows(int aDx, int aDy);
+extern bool g_viewEditMode;
+bool W3dNewTexturePaintActive();
+bool W3dNewTexturePaintCursor(int dx, int dy, bool press);
+bool W3dNewTexturePaintShortcut(int key);
+void LayoutToolbarReleaseFocus();
+bool LayoutPaintControlsFromHeader();
+bool StencilKeypadStart(int mode);
+bool StencilKeypadActive();
+void StencilKeypadArrow(int dx, int dy);
+void StencilKeypadExactValue();
 // el IMAN con las flechas (main/ui/ViewPorts/LayoutInput.cpp): moviendo con el iman prendido, cada flecha salta al
 // siguiente nivel de la geometria (en vez de deslizar)
 bool SnapByArrows();
@@ -713,6 +779,24 @@ static TUint gSoftRightTick = 0;
 static const TUint kSoftRightLongMs = 500;
 static TBool gStarHeld = EFalse;
 static TBool gHashHeld = EFalse, gHashArrowUsed = EFalse; // # + flecha = vista por cuadrante; tap sin flecha = orto/perspectiva
+static TBool gUVKeypadOk = EFalse;
+static TUint gPaintArrowTick = 0;
+
+static bool TexturePaint3DKeypadActive() {
+	return W3dNewTexturePaintActive() && !g_viewEditMode;
+}
+
+static bool PaintKeypadArrowsActive() {
+	return StencilKeypadActive() || UVTextureKeypadActive() || (gHashHeld && TexturePaint3DKeypadActive());
+}
+
+static void PaintKeypadArrows(TInt dx, TInt dy, TInt speed) {
+	if (g0Held) g0ArrowUsed = ETrue;
+	if (gHashHeld) gHashArrowUsed = ETrue;
+	if (StencilKeypadActive()) StencilKeypadArrow(dx, dy);
+	else if (UVTextureKeypadActive()) UVTextureKeypadMove(dx, dy, g0Held, gStarHeld, gHashHeld, speed);
+	else PaintBarResizeBrush(dx - dy);
+}
 // C/backspace como MODIFICADOR (mismo patron que el LAPIZ): tap = popup de confirmar borrado al soltar;
 // mantener + flecha IZQ = undo (Ctrl+Z); mantener + flecha DER = redo (Ctrl+Y).
 static TBool gCHeld = EFalse, gCArrowUsed = EFalse;
@@ -745,7 +829,8 @@ static void ApplyArrows3D(){
 		return;
 	} }
 	// (el foco en la barra de herramientas: las flechas son de ella, una por pulsacion)
-	{ extern bool LayoutToolbarFocusActive(); if (LayoutToolbarFocusActive()) return; }
+	{ extern bool LayoutToolbarFocusActive(); extern bool LayoutPaintSliderFocusActive();
+	  if (LayoutToolbarFocusActive() || LayoutPaintSliderFocusActive()) return; }
 	// INSERTAR CARAS / BEVEL: izq/der (y en el inset tambien arr/ab) agrandan / achican el valor, en PIXELES de pantalla
 	// por frame: arranca en 1 px (un ajuste fino) y en ~3 s llega a 12 px por frame
 	if (MeshModalActive()){
@@ -768,6 +853,12 @@ static void ApplyArrows3D(){
 	  if (gGreenHeld && TimelinePanelFocusActive() && dx != 0){ gUsedGreen = ETrue; TimelinePanelWidth(dx); return; } }
 	if (gGreenHeld){
 		W3dLayoutResizeViewport(dx, dy); // un eje (der/abajo agranda childA)
+		return;
+	}
+	if (PaintKeypadArrowsActive()){
+		if (W3dLayoutOpenMenu() || gCHeld) return;
+		const TUint ms = OkTicksToMs(User::NTickCount() - gPaintArrowTick);
+		if (ms >= 140) PaintKeypadArrows(dx, dy, ms < 450 ? 2 : ms < 900 ? 4 : 7);
 		return;
 	}
 	// IDE editando: las flechas MANTENIDAS mueven el cursor con aceleracion (delay inicial, despues rapido).
@@ -808,6 +899,31 @@ static void ApplyArrows3D(){
 		}
 		return;
 	  }
+	}
+	// En AR, los modificadores de navegacion tambien funcionan con el cursor virtual visible.
+	if ((g0Held || gHashHeld) && W3dLayout3DActive() && W3dNewArView()) {
+		if (g0Held) {
+			if (dy) W3dNewZoom(-dy);
+			g0ArrowUsed = ETrue;
+		} else {
+			W3dNewPan(dx * 8, dy * 8);
+			gHashArrowUsed = ETrue;
+		}
+		return;
+	}
+	if (W3dNewTexturePaintActive()) {
+		if (g0Held) {
+			if (dy) W3dNewZoom(-dy);
+			g0ArrowUsed = ETrue;
+		} else if (gStarHeld) {
+			W3dNewPan(dx * 8, dy * 8);
+		} else if (g_viewEditMode) {
+			W3dNewOrbit(dx * 8, dy * 8);
+		} else {
+			const TInt speed = gMouseAccel++ < 8 ? 2 : 5;
+			W3dNewTexturePaintCursor(dx * speed, dy * speed, false);
+		}
+		return;
 	}
 	// MOUSE VIRTUAL visible: las flechas mueven el CURSOR como un mouse (no la camara).
 	// TAMBIEN durante un transform 3D/de malla (pedido Dante): se mantiene el softkey derecho para que salga el cursor
@@ -905,6 +1021,19 @@ TKeyResponse CWhisk3DContainer::OfferKeyEventL( const TKeyEvent& aKeyEvent,TEven
 	// EEventKey (auto-repeat) se ignora: las flechas mantenidas las aplica el
 	// loop de frame (gHeld* + ApplyArrows3D), no el repeat lento del telefono.
 	if (aType == EEventKey) return EKeyWasConsumed;
+	if (aType == EEventKeyUp && gOkPointerDown && aKeyEvent.iScanCode == EStdKeyDevice3) {
+		gOkPointerDown = EFalse;
+		gOkWaiting = EFalse;
+		W3dLayoutReleaseViewport(mouseX, mouseY);
+		g_redraw = true;
+		return EKeyWasConsumed;
+	}
+	if (aType == EEventKeyUp && gUVKeypadOk &&
+	    (aKeyEvent.iScanCode == EStdKeyDevice3 || aKeyEvent.iScanCode == EStdKeyEnter)){
+		gUVKeypadOk = EFalse;
+		UVTextureKeypadRelease();
+		return EKeyWasConsumed;
+	}
 	// UN RENDER EN CURSO (la barra de progreso): la tecla derecha, la C o Escape lo cancelan; nada mas se atiende
 	{ extern bool ProgressActive(); extern void ProgressCancel();
 	  if (ProgressActive()) {
@@ -991,6 +1120,7 @@ TKeyResponse CWhisk3DContainer::OfferKeyEventL( const TKeyEvent& aKeyEvent,TEven
 				// soft DER (165) sobre un MENU desplegable (no un popup modal) -> lo CIERRA, igual que el soft
 				// IZQ. (En un popup -ej color picker- 165 sigue siendo Aceptar/OK.) Pedido Dante.
 				if (sc == 165 && W3dLayoutOpenMenu() && !W3dLayoutActivePopup()){
+					if (LayoutPaintControlsFromHeader()) return EKeyWasConsumed;
 					W3dLayoutKey(164, mouseX, mouseY); // 164 = Cancel = cierra el menu
 					return EKeyWasConsumed;
 				}
@@ -1007,6 +1137,16 @@ TKeyResponse CWhisk3DContainer::OfferKeyEventL( const TKeyEvent& aKeyEvent,TEven
 				W3dLayoutKey(sc, mouseX, mouseY);
 				return EKeyWasConsumed; // modal: traga el resto tambien
 			}
+			if (sc == 165 && !W3dT9Active() && LayoutPaintControlsFromHeader()) return EKeyWasConsumed;
+			{ extern TBool W3dLayoutTabStripActive();
+			  if (!gGreenHeld && W3dLayoutTabStripActive() && W3dLayoutKey(sc, 0, 0)) {
+				if (sc == EStdKeyDevice3 || sc == EStdKeyEnter) {
+					gTabOkConsumed = ETrue;
+					gOkWaiting = EFalse;
+				}
+				if (sc == EStdKeyBackspace) gCHeld = EFalse;
+				return EKeyWasConsumed;
+			  } }
 			// EDICION NUMERICA por texto en curso (un PropFloat en Propiedades): el keypad ESCRIBE el valor.
 			// 0-9 = digitos, '*' = punto decimal, C(backspace) borra un digito, OK aplica, soft-IZQ(164) cancela,
 			// izq/der mueven el caret. Todo lo demas se consume (no toca la escena). Va ANTES de softkeys/1-2-3/etc.
@@ -1057,8 +1197,53 @@ TKeyResponse CWhisk3DContainer::OfferKeyEventL( const TKeyEvent& aKeyEvent,TEven
 				if (sc == '2'){ extern void TimelinePanelEye(); TimelinePanelEye(); return EKeyWasConsumed; }
 			  } }
 			// FOCO EN LA BARRA DE HERRAMIENTAS (softkey derecho): flechas / OK / C son de ella
+			if (!gGreenHeld && sc >= '1' && sc <= '3' && StencilKeypadStart(sc - '1')) {
+				UVTextureKeypadRelease();
+				LayoutToolbarReleaseFocus();
+				return EKeyWasConsumed;
+			}
+			if (!gGreenHeld && StencilKeypadActive()) {
+				if (sc == EStdKeyLeftShift || sc == EStdKeyRightShift) {
+					StencilKeypadExactValue();
+					return EKeyWasConsumed;
+				}
+				if (sc == EStdKeyDevice3 || sc == EStdKeyEnter) {
+					StencilKeyConfirm();
+					return EKeyWasConsumed;
+				}
+				if (sc == EStdKeyBackspace || sc == EStdKeyEscape) {
+					StencilKeyCancel();
+					return EKeyWasConsumed;
+				}
+			}
 			{ extern TBool W3dLayoutToolbarKey(TInt aScan);
 			  if (sc != 164 && sc != 165 && W3dLayoutToolbarKey(sc)) return EKeyWasConsumed; }
+			if (sc == 164 || sc == 165 || sc == EStdKeyYes || sc == EStdKeyBackspace)
+				UVTextureKeypadRelease();
+			const bool uvPaint = UVTextureKeypadActive();
+			const bool paint3D = TexturePaint3DKeypadActive();
+			if (!gGreenHeld && (uvPaint || paint3D)){
+				if (uvPaint && (sc == EStdKeyDevice3 || sc == EStdKeyEnter)){
+					if (!gUVKeypadOk && !g0Held && !gStarHeld && !gHashHeld)
+						UVTextureKeypadPress(LayoutKey::Enter);
+					gUVKeypadOk = ETrue;
+					return EKeyWasConsumed;
+				}
+				if (uvPaint && sc == '0'){ g0Held = g0ArrowUsed = ETrue; return EKeyWasConsumed; }
+				if (sc == EStdKeyHash){
+					LayoutToolbarReleaseFocus();
+					gHashHeld = gHashArrowUsed = ETrue;
+					gPaintArrowTick = User::NTickCount();
+					return EKeyWasConsumed;
+				}
+				if (sc == '4' || sc == '7' || sc == '8' || sc == '9'){
+					if (uvPaint && UVTextureKeypadPress(sc)) return EKeyWasConsumed;
+					if (paint3D){
+						LayoutToolbarReleaseFocus();
+						if (W3dNewTexturePaintShortcut(sc)) return EKeyWasConsumed;
+					}
+				}
+			}
 			// soft IZQ: VERDE + izquierda = PAUSA el juego (combo DELIBERADO). El softkey SOLO no pausa: seria un
 			// desastre por inercia (salis de un menu en el timeline y pausas sin querer). En un viewport de juego la
 			// izquierda va al juego (W3dGameKeyName, se captura arriba); en el resto abre/cierra la barra de menu.
@@ -1149,6 +1334,17 @@ TKeyResponse CWhisk3DContainer::OfferKeyEventL( const TKeyEvent& aKeyEvent,TEven
 					else if (sc == EStdKeyRightArrow) UndoRedo();
 					return EKeyWasConsumed;
 				}
+				if (!gGreenHeld && PaintKeypadArrowsActive()){
+					const TInt dx = (sc == EStdKeyRightArrow) - (sc == EStdKeyLeftArrow);
+					const TInt dy = (sc == EStdKeyDownArrow) - (sc == EStdKeyUpArrow);
+					if (!gHeldLeft && !gHeldRight && !gHeldUp && !gHeldDown) gPaintArrowTick = User::NTickCount();
+					if (dx < 0) gHeldLeft = ETrue;
+					if (dx > 0) gHeldRight = ETrue;
+					if (dy < 0) gHeldUp = ETrue;
+					if (dy > 0) gHeldDown = ETrue;
+					PaintKeypadArrows(dx, dy, 1);
+					return EKeyWasConsumed;
+				}
 				// LAPIZ mantenido + flecha = navegar la seleccion (sub-elemento de malla; objeto = ciclado). SOLO
 				// sin mouse virtual: con el mouse visible el lapiz es SHIFT (para shift+click = seleccion multiple) y
 				// las flechas deben MOVER EL CURSOR (uno instintivamente manteniene shift y mueve con flechas). Sin
@@ -1167,6 +1363,18 @@ TKeyResponse CWhisk3DContainer::OfferKeyEventL( const TKeyEvent& aKeyEvent,TEven
 					else if (sc == EStdKeyUpArrow)    inEdit = EditSelAllToggle();          // todo / nada
 					else                              inEdit = EditSelToggleCurrent();      // togglea el activo
 					if (!inEdit && (sc == EStdKeyRightArrow || sc == EStdKeyDownArrow) && !W3dNewTransformActive()) W3dNewCycleSelect();
+					return EKeyWasConsumed;
+				}
+				const bool arNavigation = !gGreenHeld && (g0Held || gHashHeld) && W3dLayout3DActive() && W3dNewArView();
+				if (arNavigation) {
+					if ((g0Held && !g0ArrowUsed) || (!g0Held && !gHashArrowUsed))
+						w3dLogf("[AR] teclado: %s", g0Held ? "zoom" : "paneo");
+					if (g0Held) g0ArrowUsed = ETrue;
+					if (gHashHeld) gHashArrowUsed = ETrue;
+					if (sc == EStdKeyLeftArrow)       gHeldLeft = ETrue;
+					else if (sc == EStdKeyRightArrow) gHeldRight = ETrue;
+					else if (sc == EStdKeyUpArrow)    gHeldUp = ETrue;
+					else                              gHeldDown = ETrue;
 					return EKeyWasConsumed;
 				}
 				// # mantenido + flecha = VISTA POR CUADRANTE (el 1/3/7 del numpad que el telefono no tiene). Va en el
@@ -1355,27 +1563,40 @@ TKeyResponse CWhisk3DContainer::OfferKeyEventL( const TKeyEvent& aKeyEvent,TEven
 					W3dNewTransformEnd(EFalse);
 					return EKeyWasConsumed;
 				}
+				if (W3dNewTexturePaintActive()) {
+					gOkWaiting = gOkLongDone = EFalse;
+					if (!g_viewEditMode && !gOkPointerDown)
+						gOkPointerDown = W3dNewTexturePaintCursor(0, 0, true);
+					return EKeyWasConsumed;
+				}
 				// MOUSE VIRTUAL visible: OK = click izquierdo -> selecciona el vert/edge/face/objeto bajo el cursor
 				// (mismo pick que el mouse BT). LAPIZ/shift + OK = click ADITIVO: suma a la seleccion, el ultimo
 				// clickeado queda de ACTIVO (igual que Shift+click de PC). Asi se juntan varias cosas + un activo
 				// para Set Parent, etc. (antes el lapiz+OK hacia loop select y el tap del lapiz ciclaba -> desastre).
 				if (mouseVisible){
+					if (gOkPointerDown) return EKeyWasConsumed;
+					gOkWaiting = gOkLongDone = EFalse;
 					// PRIMERO la UI bajo el cursor (menus/barras/paneles/popups/'x' de notificaciones), igual que el
 					// BT mouse y PC. Antes el OK virtual hacia SIEMPRE pick 3D -> la cruz de cerrar no respondia (Dante).
-					if (W3dLayoutClickUI(mouseX, mouseY)){ return EKeyWasConsumed; }
+					if (W3dLayoutClickUI(mouseX, mouseY)){
+						extern bool leftMouseDown;
+						leftMouseDown = true;
+						gOkPointerDown = ETrue;
+						return EKeyWasConsumed;
+					}
 					extern bool LShiftPressed;
 					LShiftPressed = (gPencilHeld || iWhisk3D->iShiftPressed) ? true : false; // lapiz mantenido = shift
 					if (gPencilHeld) gPencilArrowUsed = ETrue; // que soltar el lapiz NO cicle la seleccion
 					// El OK es un CLICK DE VERDAD al viewport bajo el cursor: el mismo down que manda el mouse en PC.
 					// Asi el timeline se entera (curvas, keyframes, handles) sin que nadie reimplemente el click
 					// afuera, y mantener el OK queda como arrastre solo (el cursor ya emite event_mouse_motion).
-					// El 3D es la excepcion: su button_left() todavia es stub en el telefono -> su pick va aparte.
-					// (mantenerlo quieto despues: el menu contextual ahi, ver OkLongTick)
+					gOkPointerDown = W3dLayoutClickViewport(mouseX, mouseY);
+					extern bool LayoutVirtualPaintActive();
+					if (LayoutVirtualPaintActive()) return EKeyWasConsumed;
+					// Al mantener el cursor quieto fuera de pintura, abre el menú contextual.
 					gOkWaiting = ETrue; gOkWithMouse = ETrue; gOkVibrating = EFalse; gOkLongDone = EFalse;
 					gOkTick = User::NTickCount(); gOkMx = mouseX; gOkMy = mouseY;
-					if (!W3dLayoutMouseOver3D(mouseX, mouseY) && W3dLayoutClickViewport(mouseX, mouseY)){
-						return EKeyWasConsumed;
-					}
+					if (gOkPointerDown) return EKeyWasConsumed;
 					iWhisk3D->ClickSelect();
 					return EKeyWasConsumed;
 				}
@@ -1431,6 +1652,10 @@ TKeyResponse CWhisk3DContainer::OfferKeyEventL( const TKeyEvent& aKeyEvent,TEven
 			{
 			// soltar una flecha: deja de aplicarse en el loop de frame
 			TInt usc = aKeyEvent.iScanCode;
+			if (gTabOkConsumed && (usc == EStdKeyDevice3 || usc == EStdKeyEnter)) {
+				gTabOkConsumed = EFalse;
+				return EKeyWasConsumed;
+			}
 			// T9: soltar '#' mientras se edita texto resuelve el cambio de modo (tap=Abc/abc/ABC, mantenido=123).
 			// TAMBIEN soltar las teclas NUMERICAS: el T9 usa el key-UP para distinguir MANTENER (auto-repeat, sin
 			// release) de un re-tap deliberado -> sin esto el "mantener->digito" no anda y el multi-tap se rompe.
@@ -1455,6 +1680,7 @@ TKeyResponse CWhisk3DContainer::OfferKeyEventL( const TKeyEvent& aKeyEvent,TEven
 			}
 			if (usc == EStdKeyYes){
 				if (!gUsedGreen){
+					if (StencilKeypadActive()) StencilKeyConfirm();
 					W3dLayoutCycleViewport(1); // tap = ciclar viewport
 					// al cambiar de viewport durante el juego, soltar las teclas del juego: si se ciclo con
 					// una flecha mantenida, que no quede la pala "trabada" moviendose sola.
@@ -1474,7 +1700,6 @@ TKeyResponse CWhisk3DContainer::OfferKeyEventL( const TKeyEvent& aKeyEvent,TEven
 					return EKeyWasConsumed;
 				}
 				gOkWaiting = EFalse;
-				if (mouseVisible) W3dLayoutReleaseViewport(mouseX, mouseY);
 				return EKeyWasConsumed;
 			}
 			if (usc == '6' && (g6Waiting || g6LongDone)){ // 6 soltada: un toque = el siguiente modo de vista
@@ -1496,7 +1721,8 @@ TKeyResponse CWhisk3DContainer::OfferKeyEventL( const TKeyEvent& aKeyEvent,TEven
 				return EKeyWasConsumed;
 			}
 			if (usc == EStdKeyHash){ // soltada SIN haber tocado una flecha = TAP -> ortografica <-> perspectiva
-				if (gHashHeld && !gHashArrowUsed) W3dPerspectiveViewToggle();
+				if (gHashHeld && !gHashArrowUsed && !TexturePaint3DKeypadActive() &&
+				    !UVTextureKeypadActive() && !(W3dLayout3DActive() && W3dNewArView())) W3dPerspectiveViewToggle();
 				gHashHeld = EFalse;
 				return EKeyWasConsumed;
 			}
@@ -1547,6 +1773,7 @@ CWhisk3DContainer::~CWhisk3DContainer(){
     // desde aca el editor se esta desarmando: el tactil ya no le manda nada (perder el foco al cerrar levantaba los
     // dedos y mandaba eventos a viewports a medio destruir: KERN-EXEC 3 al salir)
     iOpenGlInitialized = EFalse;
+    LogGraphicsMemory("antes de liberar graficos");
     w3dEngine::GamepadsClose();   // (apaga la vibracion y suelta el driver de los joysticks)
     delete iPeriodic;
 
@@ -1560,11 +1787,25 @@ CWhisk3DContainer::~CWhisk3DContainer(){
     W3dLayoutDestroy();
 
     W3dScreensDestroy();   // (sus superficies comparten el contexto: antes de destruirlo)
-    eglMakeCurrent( iEglDisplay, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT );
-    eglDestroySurface( iEglDisplay, iEglSurface );
-    eglDestroyContext( iEglDisplay, iEglContext );
-    eglTerminate( iEglDisplay );                   // Release resources associated
-                                                   // with EGL and OpenGL ES
+    if (iEglDisplay != EGL_NO_DISPLAY) {
+        eglMakeCurrent(iEglDisplay, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+        OutsideRelease();
+        if (iEglSurface != EGL_NO_SURFACE) eglDestroySurface(iEglDisplay, iEglSurface);
+        if (iEglContext != EGL_NO_CONTEXT) eglDestroyContext(iEglDisplay, iEglContext);
+        if (eglTerminate(iEglDisplay) != EGL_TRUE) {
+            w3dLogfW("[cierre] eglTerminate fallo (0x%x)", (TInt)eglGetError());
+        }
+    }
+    gOutsideServes = EFalse;
+    gOutsideLevel = 0;
+    gOutsideReturn = EGL_NO_SURFACE;
+    gOutsideCtx = EGL_NO_CONTEXT;
+    W3dOutsideScreenBegin = 0;
+    W3dOutsideScreenFinish = 0;
+    gSwapDisplay = EGL_NO_DISPLAY;
+    gSwapSurface = EGL_NO_SURFACE;
+    w3dLogMemory("despues de liberar EGL");
+    w3dLogFlush();
 }
 
 // ---------------------------------------------------------
@@ -1643,9 +1884,13 @@ int CWhisk3DContainer::DrawCallBack( TAny* aInstance )
     CWhisk3DContainer* instance = (CWhisk3DContainer*) aInstance;
     // ESPERANDO AL CODIFICADOR DE VIDEO (render a MP4): su espera anidada deja correr este CPeriodic; no se dibuja ni se
     // toca nada hasta que vuelva (w3dvideoenc.cpp)
-    { extern TBool W3dBusyVideoSymbian(); if (W3dBusyVideoSymbian()) return 0; }
+    if (W3dBusyVideoSymbian()) { KeepScreenAwake(); return 0; }
     // (un render con su barra de progreso: la espera corta de la barra deja correr este CPeriodic; no se dibuja)
-    { extern bool ProgressActive(); if (ProgressActive()) return 0; }
+    if (ProgressActive()) { KeepScreenAwake(); return 0; }
+    // Reusar durante el render completo, incluso entre cuadros de un video.
+    if (gOutsidePb != EGL_NO_SURFACE && gOutsideLevel == 0 &&
+        eglGetCurrentSurface(EGL_DRAW) != gOutsidePb) OutsideRelease();
+    if (PlayAnimation) KeepScreenAwake();
     instance->iFrame++;
     OkLongTick();  // el OK mantenido: vibrar y, al terminar, el menu contextual
     Key6LongTick();   // el 6 mantenido: el menu de los modos de vista
@@ -1765,8 +2010,12 @@ int CWhisk3DContainer::DrawCallBack( TAny* aInstance )
     // gate da true y todo anima como antes. ActiveAnimKind!=3 = no pisar la edicion de vertex-anim del timeline.
     // (Las particulas ya estan gateadas por PlayAnimation dentro del bloque 'juego' de abajo: no van aca.)
     { extern bool TextFieldBlinkTick(); if (TextFieldBlinkTick()) g_redraw = true; }   // el cursor que parpadea
+    // Con Propiedades sola y en pausa, el panel necesita la pose editada,
+    // pero no las previsualizaciones que recorren la escena oculta.
+    const bool updateScenePreview = PlayAnimation || !LayoutIsMaximized() ||
+        !rootViewport || rootViewport->ViewportKind() != 3 || ExternalScreensCount() > 0;
     { extern int ActiveAnimKind;
-      if (!(AnimIsGame && !PlayAnimation) && ActiveAnimKind != 3) {
+      if (updateScenePreview && !(AnimIsGame && !PlayAnimation) && ActiveAnimKind != 3) {
           UpdateAnimatedMaterials();
           extern bool UpdateUVAnims(float); if (UpdateUVAnims(dtFrame)) g_redraw = true;
           extern bool UpdateFlipbooks(float); if (UpdateFlipbooks(dtFrame)) g_redraw = true;
@@ -1873,7 +2122,8 @@ int CWhisk3DContainer::DrawCallBack( TAny* aInstance )
     // ni el scrub del timeline movian nada (el frame avanzaba y la escena quedaba quieta). Va FUERA del tick de
     // AnimFPS, como en PC: al scrubear con las flechas se tiene que ver YA, no al ritmo del play. Guard interno:
     // solo trabaja al CAMBIAR de frame.
-    { extern void ApplyAnimationObjects(); ApplyAnimationObjects(); }
+    if (updateScenePreview) ApplyAnimationObjects();
+    else ApplyObjectAnimationPose();
     // VERTEX ANIM ACTIVA EN EL TIMELINE (kind 3): posa la malla al frame del playhead. En PC vive en main.cpp; en
     // el N95 FALTABA -> al seleccionar un clip (ej "correr") y dar Play, la timeline avanzaba pero la vertex-anim
     // NO cambiaba. UpdateAnimations la saltea a proposito (kind 3): manda el playhead, no el auto-avance.
@@ -1885,7 +2135,8 @@ int CWhisk3DContainer::DrawCallBack( TAny* aInstance )
     // casi 0. El timer sigue tickeando, pero sin trabajo de GPU.
     // SOLO LA EXTERNA: el editor entero se dibuja en la pantalla externa; el telefono no gasta GPU (ni swap)
     extern TBool W3dMouseFrameCursor();   // (w3dmouse.cpp)
-    if (ExternalScreenOnly() && (g_redraw || HasAnimationActive())) {
+    const bool redrawSceneAnimation = updateScenePreview && HasAnimationActive();
+    if (ExternalScreenOnly() && (g_redraw || redrawSceneAnimation)) {
         g_redraw = false;
         TUint _pfS = User::NTickCount();
         ExternalScreensRender();
@@ -1898,7 +2149,7 @@ int CWhisk3DContainer::DrawCallBack( TAny* aInstance )
     else if (ExternalScreenOnly() && W3dMouseFrameCursor()) {
         // (solo se movio el cursor: repuesto lo de abajo y dibujado en el lugar nuevo, sin redibujar el editor)
     }
-    else if (g_redraw || HasAnimationActive()) {
+    else if (g_redraw || redrawSceneAnimation) {
         // CAPTURAR y apagar g_redraw ANTES de dibujar (mismo orden que PC main.cpp): lo que se prenda
         // DURANTE el render vale para el frame SIGUIENTE. Apagarlo despues PISABA esos pedidos: el ray
         // tracer progresivo (RTViewportStep prende g_redraw para seguir avanzando) quedaba congelado
@@ -1957,11 +2208,6 @@ int CWhisk3DContainer::DrawCallBack( TAny* aInstance )
         gPfFrames++;
     }
 
-    // To keep the background light on
-    if ( !(instance->iFrame%100) ){
-        User::ResetInactivityTime();
-    }
-
     /* Suspend the current thread for a short while. Give some time
        to other threads and AOs, avoids the ViewSrv error in ARMI and
        THUMB release builds. One may try to decrease the callback
@@ -2015,11 +2261,24 @@ void CWhisk3DContainer::SetFirstPlane( TBool aFirstPlane )
             iPeriodic->Start( 100, 100, TCallBack( CWhisk3DContainer::DrawCallBack, this ) );
             }
         g_redraw = true;
+        LogGraphicsMemory("al volver al frente");
         }
     else
         {
+        if (gOkPointerDown) {
+            gOkPointerDown = gOkWaiting = EFalse;
+            W3dLayoutReleaseViewport(mouseX, mouseY);
+        }
+        UVTextureKeypadRelease();
+        if (gUVKeypadOk) {
+            gUVKeypadOk = EFalse;
+            gHeldLeft = gHeldRight = gHeldUp = gHeldDown = EFalse;
+        }
         iPeriodic->Cancel();
         if ( iOpenGlInitialized && w3dEngine::TouchGetFingers() > 0 ) w3dEngine::TouchReleaseAll();
+        if (gOutsidePb != EGL_NO_SURFACE && !ProgressActive() && !W3dBusyVideoSymbian() && gOutsideLevel == 0 &&
+            eglGetCurrentSurface(EGL_DRAW) != gOutsidePb) OutsideRelease();
+        LogGraphicsMemory("en segundo plano");
         }
     }
 

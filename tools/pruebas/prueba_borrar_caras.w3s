@@ -1,0 +1,48 @@
+# Borrar cinco caras del cubo conserva la sexta y sus cuatro aristas.
+selobj Cubo
+mode edit
+selmode face
+select face 0
+key Left_Ctrl down
+key i
+key Left_Ctrl up
+menuobject 363
+expect faces 1
+expect edges 4
+undo
+expect faces 6
+expect edges 12
+redo
+expect faces 1
+expect edges 4
+select all
+menuobject 363
+expect faces 0
+expect edges 0
+
+# Un loop de cuatro caras comparte todos sus vértices con las dos tapas.
+mode object
+add cube
+mode edit
+selmode face
+loop face 0
+expect sel 4
+mouseview3d
+key x
+menupick Faces
+expect faces 2
+expect edges 8
+expect verts 8
+expect sel 0
+key x
+menupick Faces
+expect faces 2
+expect edges 8
+undo
+expect faces 6
+expect edges 12
+expect sel 4
+redo
+expect faces 2
+expect edges 8
+expect sel 0

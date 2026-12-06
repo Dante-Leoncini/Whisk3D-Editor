@@ -71,6 +71,7 @@ extern int W3dActiveFingers();     // (controls.cpp) dedos apoyados segun el edi
 #include "ViewPorts/ViewPort3D.h"   // animmenu: la barra del 3D (BR_Animation / BarRoleBtn)
 #include "ViewPorts/PoseTransform.h" // consbind: PoseXformStart/Motion/Cancel (el transform de pose real)
 #include "ViewPorts/UVEditor.h"     // uvbar: barra/toolbar del UV editor (roles BRUV_* / TBR_UVHist / modos)
+#include "ViewPorts/Eyedropper.h"
 #include "ViewPorts/Outliner.h"     // uvarm2d: la fila VIRTUAL "Armature 2D" del outliner
 #include "ViewPorts/Parent.h"       // reparentundo: ActionSetParent/ActionClearParent (el menu del Ctrl+P)
 #include "ViewPorts/PopUp/PopUpBase.h" // vatest: cerrar el panel redo del loop cut antes de la tecla I
@@ -33844,14 +33845,13 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
         if (!pr->propSettings){ err="settings: no se creo la tarjeta"; delete pr; return false; }
         printf("      [ajustes] titulo='%s' | filas=%d\n", pr->propSettings->name.c_str(),
                (int)pr->propSettings->properties.size());
-        // idioma / antialiasing / backend / skin / escala / guardar = 6
-        // (la fila "Escala" del editor se agrego con el trabajo de paletas/UI)
-        bool okRows = ((int)pr->propSettings->properties.size() == 6);
+        const bool okRows = pr->propSettingsLanguage && pr->propSettingsAntialias &&
+                            pr->propSettingsBackend && pr->propSettingsSkin;
         printf("      [ajustes] idioma=%s antialias=%s backend=%s skin=%s -> %s\n",
                pr->propSettingsLanguage?"si":"NO", pr->propSettingsAntialias?"si":"NO",
                pr->propSettingsBackend?"si":"NO", pr->propSettingsSkin?"si":"NO",
-               (okRows && pr->propSettingsLanguage && pr->propSettingsAntialias && pr->propSettingsBackend && pr->propSettingsSkin) ? "OK" : "MAL");
-        if (!okRows || !pr->propSettingsLanguage || !pr->propSettingsAntialias || !pr->propSettingsBackend || !pr->propSettingsSkin) ok = false;
+               okRows ? "OK" : "MAL");
+        if (!okRows) { err = "settings: faltan filas de ajustes"; delete pr; return false; }
 
         // el tilde escribe el config REAL (no una copia)
         printf("      [ajustes] el tilde apunta a cfg.enableAntialiasing: %s\n",
@@ -33873,20 +33873,21 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
 
         // guardar y volver a leer: el ida y vuelta REAL contra el disco
         extern bool W3dConfigSave();
-        W3dLanguage prevL = g_language; bool prevAA = cfg.enableAntialiasing;
-        W3dLanguageSet(W3dLangPT); cfg.enableAntialiasing = !prevAA;
+        extern Config loadConfig(const std::string&);
+        W3dLanguage prevL = g_language; bool prevAA = cfg.enableAntialiasing, prevForced = g_languageForced;
+        W3dLanguageSet(W3dLangPT); g_languageForced = true; cfg.enableAntialiasing = !prevAA;
         bool wrote = W3dConfigSave();
         std::string path = w3dFileSystem::GetUserDataDir() + "/config.ini";   // (la carpeta escribible del usuario)
-        std::string txt; { FILE* f = fopen(path.c_str(), "rb");
-            if (f){ char b[512]; size_t n; while ((n = fread(b,1,sizeof b,f)) > 0) txt.append(b,n); fclose(f); } }
-        bool hasLanguage = (txt.find("idioma = pt") != std::string::npos);
-        bool hasAA = (txt.find(std::string("enableAntialiasing = ") + (cfg.enableAntialiasing?"true":"false")) != std::string::npos);
-        printf("      [ajustes] guardado: escribio=%s | 'idioma = pt' en el ini=%s | antialias=%s -> %s\n",
+        W3dLanguageSet(W3dLangEN); g_languageForced = false;
+        const Config loaded = loadConfig(path);
+        bool hasLanguage = g_languageForced && g_language == W3dLangPT;
+        bool hasAA = loaded.enableAntialiasing == cfg.enableAntialiasing;
+        printf("      [ajustes] guardado: escribio=%s | idioma recuperado=%s | antialias=%s -> %s\n",
                wrote?"si":"NO", hasLanguage?"si":"NO", hasAA?"si":"NO",
                (wrote && hasLanguage && hasAA) ? "OK" : "MAL");
         if (!(wrote && hasLanguage && hasAA)) ok = false;
         // dejar el config como estaba (el test no le cambia la config al usuario)
-        W3dLanguageSet(prevL); cfg.enableAntialiasing = prevAA; W3dConfigSave();
+        W3dLanguageSet(prevL); g_languageForced = prevForced; cfg.enableAntialiasing = prevAA; W3dConfigSave();
 
         delete pr;
         if (!ok){ err = "settings: la tarjeta no quedo como se pidio"; return false; }
@@ -38278,6 +38279,85 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
         printf("      [brush] %s (%s, tipo %d)\n", BrushActive().id.c_str(), BrushActive().group.c_str(), BrushActive().kind);
         return true;
     }
+    // Exercise the brush editor through its UV toolbar and keyboard actions.
+    if (cmd == "brushstudio") {
+        std::string folder; ss >> folder;
+        if (!w3dFileSystem::IsDir(folder)) { err = "brushstudio: missing temporary folder"; return false; }
+        struct UserFolder {
+            std::string previous;
+            explicit UserFolder(const std::string& path) : previous(w3dFileSystem::GetUserDataDir()) {
+                w3dFileSystem::SetUserDataDir(path);
+            }
+            ~UserFolder() { w3dFileSystem::SetUserDataDir(previous); }
+        } isolated(folder);
+        ViewportBase* vp = viewPortActive;
+        if (!vp || vp->ViewportKind() != 4) { err = "brushstudio: UV editor is not active"; return false; }
+        BrushReloadPresets("");
+        vp->ToolbarSync();
+        if (!PaintBarActivate(vp, PB_BrushEditor) || !PopUpActive) {
+            err = "brushstudio: brush editor did not open"; return false;
+        }
+        BrushGet().radiusPx = 19;
+        BrushGet().force = 0.75f;
+        BrushPaintFalloff().type = FoConstant;
+        BrushEditActive().blend = BrushBlendMultiply;
+        BrushStamp& stamp = BrushEditActive().stamp;
+        stamp.name = "QA stamp"; stamp.width = 2; stamp.height = 1;
+        stamp.mask.push_back(255); stamp.mask.push_back(0);
+        std::vector<unsigned char> dab, stroke;
+        BrushPreviewPixels(dab, 128, 64, false);
+        BrushPreviewPixels(stroke, 128, 64, true);
+        if (dab == stroke || dab[(32*128+64)*4] >= 255 || dab[0] != 255) {
+            err = "brushstudio: preview modes did not render different marks"; return false;
+        }
+        const int mouseX = vp->x + 4, mouseY = vp->y + 4;
+        for (int i = 0; i < 6; ++i) LayoutKeyUI(LayoutKey::Down, mouseX, mouseY);
+        LayoutKeyUI(LayoutKey::Enter, mouseX, mouseY);
+        if (!g_activeTextField || !PopUpActive) { err = "brushstudio: name dialog did not open"; return false; }
+        g_activeTextField->text = "Pincel QA";
+        if (!PopUpActive->KeyInText(true)) { err = "brushstudio: name not accepted"; return false; }
+        const std::string id = BrushActive().id;
+        if (BrushActive().name != "Pincel QA" || BrushActive().preview.empty() ||
+            !w3dFileSystem::FileExists(BrushActive().preview) || !w3dFileSystem::FileExists(BrushActive().sourcePath)) {
+            err = "brushstudio: brush or PNG failed to save"; return false;
+        }
+        if (PopUpActive) PopUpActive->Close();
+        BrushSetActive(0);
+        BrushReloadPresets("");
+        const int saved = BrushFind(id);
+        if (saved < 0) { err = "brushstudio: missing saved brush after reload"; return false; }
+        BrushSetActive(saved);
+        if (BrushActive().kind != BrushKindBasic || BrushActive().blend != BrushBlendMultiply ||
+            BrushPaintFalloff().type != FoConstant || BrushGet().radiusPx != 19 || BrushGet().force != 0.75f ||
+            BrushActive().stamp.name != "QA stamp" || BrushActive().stamp.mask.size() != 2 ||
+            BrushActive().stamp.mask[0] != 255 || BrushActive().stamp.mask[1] != 0) {
+            err = "brushstudio: saved properties did not round-trip"; return false;
+        }
+        if (!PaintBarActivate(vp, PB_BrushEditor)) { err = "brushstudio: could not reopen editor"; return false; }
+        for (int i = 0; i < 2; ++i) LayoutKeyUI(LayoutKey::Down, mouseX, mouseY);
+        LayoutKeyUI(LayoutKey::Enter, mouseX, mouseY);
+        FileBrowser* exportDialog = dynamic_cast<FileBrowser*>(PopUpActive);
+        if (!exportDialog || !exportDialog->withName) { err = "brushstudio: missing export dialog"; return false; }
+        exportDialog->Open(folder);
+        exportDialog->fileName.SetText("Externo");
+        exportDialog->AcceptNow();
+        if (!w3dFileSystem::FileExists(w3dFileSystem::JoinPath(folder, "Externo.myb")) ||
+            !w3dFileSystem::FileExists(w3dFileSystem::JoinPath(folder, "Externo_prev.png"))) {
+            err = "brushstudio: missing exported brush or preview"; return false;
+        }
+        LayoutKeyUI(LayoutKey::Up, mouseX, mouseY);
+        LayoutKeyUI(LayoutKey::Enter, mouseX, mouseY);
+        FileBrowser* importDialog = dynamic_cast<FileBrowser*>(PopUpActive);
+        if (!importDialog || importDialog->withName) { err = "brushstudio: missing import dialog"; return false; }
+        importDialog->Open(folder);
+        if (!importDialog->EnterName("Externo.myb")) { err = "brushstudio: exported brush not listed"; return false; }
+        importDialog->AcceptNow();
+        if (BrushActive().name != "Externo" || BrushActive().stamp.mask.size() != 2 || BrushActive().preview.empty()) {
+            err = "brushstudio: imported brush or preview missing"; return false;
+        }
+        if (PopUpActive) PopUpActive->Close();
+        return true;
+    }
     // ---- brushlist [min] : cuantos pinceles hay (y por grupo); con min, ERROR si hay menos ----
     if (cmd == "brushlist") {
         int mn = 0; ss >> mn;
@@ -38378,7 +38458,6 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
         UVEditor* uv = (UVEditor*)VK::Find(rootViewport, 4);
         if (!uv) { err = "texeloutlineuv: no hay UV editor"; return false; }
         int mx, my; UVScreenOfUV(uv, u, v, mx, my); uv->lastMx = mx; uv->lastMy = my;
-        extern bool UVTexelOutline(UVEditor*, float*);
         float q[8];
         if (!UVTexelOutline(uv, q)) { err = "texeloutlineuv: no hay texel ahi"; return false; }
         const float w = q[2] - q[0], h = q[7] - q[1];
@@ -38507,7 +38586,6 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
         const float* c = BrushGet().color;
         const int r = (int)(c[0] * 255 + 0.5f), g = (int)(c[1] * 255 + 0.5f), b = (int)(c[2] * 255 + 0.5f);
         float scr[4] = { 0, 0, 0, 1 };
-        extern bool EyedropSampleNow(int, int, int, float*);
         EyedropSampleNow(mx, my, h, scr);   // (el cuadro sigue en el buffer: lo que se ve ahi)
         const int sr = (int)(scr[0] * 255 + 0.5f), sg = (int)(scr[1] * 255 + 0.5f), sb = (int)(scr[2] * 255 + 0.5f);
         printf("      [eyedropuv] (%.2f,%.2f) pantalla %d,%d: el click %s -> pincel %d %d %d (la pantalla ahi: %d %d %d)\n",
@@ -43081,20 +43159,21 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
             if (!has || !av.empty()) ok = false;
         }
 
-        // --- B) GEOMETRIA SUELTA: "Delete > Faces" deja los bordes sin caras ---
+        // --- B) GEOMETRIA SUELTA: borrar una esquina del plano deja dos aristas ---
         DeselectAll(); ObjSelects.clear();
-        if (!W3dRunCommand("add cube", e2))     { err = "dupmarcas: " + e2; return false; }
+        if (!W3dRunCommand("add plane", e2))    { err = "dupmarcas: " + e2; return false; }
         Mesh* s = ScriptActiveMesh();
         if (!s) { err = "dupmarks: no hay malla activa (B)"; return false; }
         s->SetNameObj("ConSueltos");
         if (!W3dRunCommand("mode edit", e2))    { err = "dupmarcas: " + e2; return false; }
-        if (!W3dRunCommand("selmode face", e2)) { err = "dupmarcas: " + e2; return false; }
-        if (!W3dRunCommand("select all", e2))   { err = "dupmarcas: " + e2; return false; }
+        if (!W3dRunCommand("selmode vertex", e2)) { err = "dupmarcas: " + e2; return false; }
+        if (!W3dRunCommand("select none", e2))    { err = "dupmarcas: " + e2; return false; }
+        if (!W3dRunCommand("select vert 0", e2))  { err = "dupmarcas: " + e2; return false; }
         if (!W3dRunCommand("editdelete", e2))   { err = "dupmarcas: " + e2; return false; }
         if (!W3dRunCommand("mode object", e2))  { err = "dupmarcas: " + e2; return false; }
         const int lEOrig = (int)s->looseEdges.size(), lVOrig = (int)s->looseVerts.size();
         if (lEOrig == 0 && lVOrig == 0)
-            { err = "dupmarks: el borrado de caras no dejo geometria suelta (el caso B no probaria nada)"; return false; }
+            { err = "dupmarks: el borrado del vertice no dejo geometria suelta"; return false; }
         DeselectAll(); ActiveObj = s; s->Select();
         ObjSelects.clear(); ObjSelects.push_back(s);
         before.clear(); W3dAllObjects(SceneCollection, before);
@@ -43283,23 +43362,24 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
             DELM_JUDGE(m, "B Delete>Edges")
         }
 
-        // --- C) DELETE > FACES: las aristas de la cara borrada SIGUEN EXISTIENDO
-        //     como looseEdges -> la marca NO se toca. Es el test de que la poda no
-        //     se pasa de lista y borra marcas que si tienen su arista.
+        // --- C) DELETE > FACES: las marcas siguen mientras su arista tenga caras.
         {
             Mesh* m = NULL; int va = -1, vb = -1;
             DELM_CUBE(m, va, vb)
             (void)va; (void)vb;
             if (!W3dRunCommand("selmode face", e2))  { err = "delmarcas: " + e2; return false; }
+            if (!W3dRunCommand("select none", e2))   { err = "delmarcas: " + e2; return false; }
+            if (!W3dRunCommand("select face 0", e2)) { err = "delmarcas: " + e2; return false; }
+            if (!W3dRunCommand("editdelete", e2))    { err = "delmarcas: " + e2; return false; }
+            const bool shared = m->faces3d.size() == 5 && m->looseEdges.empty() &&
+                                m->sharpEdges.size() == 1 && m->seamEdges.size() == 1;
+            if (!shared) ok = false;
+            DELM_JUDGE(m, "C Delete>Faces (arista compartida)")
             if (!W3dRunCommand("select all", e2))    { err = "delmarcas: " + e2; return false; }
             if (!W3dRunCommand("editdelete", e2))    { err = "delmarcas: " + e2; return false; }
             if (!W3dRunCommand("mode object", e2))   { err = "delmarcas: " + e2; return false; }
-            const bool survives = ((int)m->sharpEdges.size() == 1 && (int)m->seamEdges.size() == 1);
-            printf("      [delmarcas] C Delete>Faces (quedan %d looseEdges): la marca %s\n",
-                   (int)(m->looseEdges.size()/2),
-                   survives ? "SOBREVIVE OK (su arista sigue ahi)" : "SE PERDIO <-- MAL");
-            if (!survives) ok = false;
-            DELM_JUDGE(m, "C Delete>Faces")
+            if (!m->sharpEdges.empty() || !m->seamEdges.empty() || !m->looseEdges.empty()) ok = false;
+            DELM_JUDGE(m, "C Delete>Faces (sin caras)")
         }
 
         // --- D) BORRAR TODA LA GEOMETRIA: no queda ni un punto -> ninguna marca

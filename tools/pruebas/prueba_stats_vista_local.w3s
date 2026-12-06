@@ -1,0 +1,11 @@
+# El cubo inicial y otro agregado cuentan juntos fuera de la vista local.
+add cube
+viewportstats 16 12 24
+mouseview3d
+key Keypad_/
+viewportstats 8 6 12
+key Tab
+viewportstats 8 6 12
+key Tab
+key Keypad_/
+viewportstats 16 12 24

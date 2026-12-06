@@ -1370,7 +1370,7 @@ void InputUserSDL3(SDL_Event &e){
             int pmx, pmy; SDL_GetMouseState(&pmx, &pmy);
             if (!PopUpActive->Contains(pmx, pmy)) PopUpActive->ContinueWorking();
         }
-        if (PopUpActive && !PopUpLeavesPass()) {
+        if (PopUpActive && !PopUpLeavesPass() && !(LayoutMenuOpen() && PopUpActive->MenuOnTop())) {
             PopUpActive->Wheel(e.wheel.y); // popup modal (file browser, etc)
         } else if (LayoutMenuOpen() && OpenMenu) {
             menuRemainder += (float)e.wheel.y * 1.5f;
@@ -2296,6 +2296,7 @@ void InputUserSDL3(SDL_Event &e){
             case SDLK_RIGHT:  lk = LayoutKey::Right; break;
             case SDLK_RETURN: lk = LayoutKey::Enter; break;
             case SDLK_ESCAPE: lk = LayoutKey::Cancel; break;
+            case SDLK_BACKSPACE: lk = LayoutKey::Backspace; break;
             case SDLK_x:
                 // la X cancela el popup (color picker), como esc
                 if (PopUpActive) lk = LayoutKey::Cancel;

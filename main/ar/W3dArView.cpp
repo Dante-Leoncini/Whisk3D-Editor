@@ -27,6 +27,14 @@ int missedFrames = 0;
 W3dCameraTexture texture;
 CameraBase camera;
 bool tracked = false;
+float zoom = 1.0f, panX = 0.0f, panY = 0.0f;
+
+void Frame(const Viewport3D* vp, float& aspect, float& nx, float& ny) {
+    const float viewAspect = vp->width > 0 && vp->height > 0 ? (float)vp->width / vp->height : 1.0f;
+    aspect = height > 0 ? (float)width / height : viewAspect;
+    nx = std::max(1.0f, aspect / viewAspect);
+    ny = std::max(1.0f, viewAspect / aspect);
+}
 
 bool ContainsView(const ViewportBase* node) {
     if (!node || node->isLeaf()) return node == owner;
@@ -55,6 +63,8 @@ void W3dArStop() {
     owner = NULL;
     session = width = height = missedFrames = 0;
     tracked = false;
+    zoom = 1.0f;
+    panX = panY = 0.0f;
     g_redraw = true;
 }
 
@@ -93,11 +103,22 @@ void W3dArUpdate(const Viewport3D* vp) {
 
 const CameraBase* W3dArCamera(const Viewport3D* vp) { return W3dArActive(vp) && tracked ? &camera : NULL; }
 
-void W3dArFrame(const Viewport3D* vp, float& aspect, float& nx, float& ny) {
-    const float viewAspect = vp->width > 0 && vp->height > 0 ? (float)vp->width / vp->height : 1.0f;
-    aspect = height > 0 ? (float)width / height : viewAspect;
-    nx = std::max(1.0f, aspect / viewAspect);
-    ny = std::max(1.0f, viewAspect / aspect);
+bool W3dArPlayerCamera(const CameraBase*& pose) {
+    pose = W3dArCamera(owner);
+    return owner != NULL;
+}
+
+void W3dArNavigate(const Viewport3D* vp, float scale, float anchorX, float anchorY, float dx, float dy) {
+    if (!W3dArActive(vp) || vp->width <= 0 || vp->height <= 0) return;
+    const float nextZoom = std::max(0.2f, std::min(20.0f, zoom * scale));
+    const float ratio = nextZoom / zoom;
+    const float x = 2.0f * anchorX / vp->width - 1.0f;
+    const float y = 1.0f - 2.0f * anchorY / vp->height;
+    // Keep the point under the zoom anchor fixed, then move it with the drag.
+    panX = x + (panX - x) * ratio + 2.0f * dx / vp->width;
+    panY = y + (panY - y) * ratio - 2.0f * dy / vp->height;
+    zoom = nextZoom;
+    g_redraw = true;
 }
 
 void W3dArProjection(const Viewport3D* vp, W3dView3D& view) {
@@ -106,18 +127,20 @@ void W3dArProjection(const Viewport3D* vp, W3dView3D& view) {
     view.nearC = camera.nearZ;
     view.farC = camera.farZ;
     view.ortho = false;
-    view.panX = view.panY = 0.0f;
-    view.zoom = 1.0f;
-    W3dArFrame(vp, view.imageAspect, view.frameNX, view.frameNY);
-    view.imageHeightPx = view.frameNY * vp->height;
+    view.panX = panX;
+    view.panY = panY;
+    view.zoom = zoom;
+    Frame(vp, view.imageAspect, view.frameNX, view.frameNY);
+    view.imageHeightPx = view.frameNY * vp->height * zoom;
 }
 
 void W3dArDrawVideo(const Viewport3D* vp) {
     if (!texture.Id()) return;
     float aspect, nx, ny;
-    W3dArFrame(vp, aspect, nx, ny);
+    Frame(vp, aspect, nx, ny);
     const GLshort w = (GLshort)vp->width, h = (GLshort)vp->height;
     const GLshort rect[] = {0,0, w,0, 0,h, w,h};
+    // Keep the camera's aspect crop independent of the virtual scene controls.
     const float u = 0.5f - 0.5f / nx, v = 0.5f - 0.5f / ny;
     const GLfloat uv[] = {u,v, 1-u,v, u,1-v, 1-u,1-v};
     gfx::MixTexturesOff();

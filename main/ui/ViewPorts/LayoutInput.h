@@ -60,7 +60,7 @@ extern bool g_snapHit; extern float g_snapSx, g_snapSy; // ultimo snap (para el 
 //  Cancel = volver/cerrar (en Symbian: tecla soft IZQUIERDA del File browser)
 //  Accept = confirmar la accion principal (en Symbian: soft DERECHA = Import)
 struct LayoutKey {
-    enum Enum { Up, Down, Left, Right, Enter, Cancel, Accept };
+    enum Enum { Up, Down, Left, Right, Enter, Cancel, Accept, Backspace };
 };
 
 // cambia el modo de interaccion del objeto ACTIVO por el mismo camino que el menu Mode
@@ -228,7 +228,7 @@ void LayoutTrianglesToQuadsAdjust();
 void LayoutMarkSharp(bool sharp);     // Edge > Mark/Clear Sharp (borde afilado en malla smooth)
 void LayoutMenuSharp(int mx, int my); // tecla W: menu Mark/Clear Sharp en el cursor
 void LayoutMenuUV(int mx, int my);    // tecla U: menu UV (Mark Seam + proyecciones) en el cursor
-void LayoutSelectLinked(int mx, int my); // L: selecciona la isla conexa bajo el mouse
+void LayoutSelectLinked(int mx, int my, bool deselect); // L / Shift+L sobre una isla
 // navegacion de seleccion por teclado en Edit Mode (lapiz + flechas de Symbian)
 bool EditSelAdvance(int step, bool extend); // lapiz/flecha: avanza el activo (+1/-1); extender=mantiene
 bool EditSelAllToggle();                    // lapiz+arriba: todo <-> nada
@@ -275,7 +275,7 @@ void  LayoutPickPathStart(bool fill);
 void  LayoutPickPathCancel();          // ESC / click der: sale del modo guiado
 bool  PickPathGuided();                // true mientras espera los 2 clicks
 // modo guiado de 1 click: Select Linked (desde el menu) y Loop Select sin elemento activo
-void  LayoutSelectLinkedGuided();        // menu Select > Select Linked: pide click sobre el elemento
+void  LayoutSelectLinkedGuided(bool deselect); // pide click sobre la isla
 void  LayoutGuidedCancel();              // ESC / click der: sale del modo guiado de 1 click
 bool  GuidedUnClickActive();             // true mientras espera el click
 // menu de contexto de Edit Mode (W / boton de barra): abre el menu Vertex/Edge/Face

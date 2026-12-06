@@ -1,4 +1,13 @@
 #include "io/PhotoTexture.h"
+#ifdef W3D_SYMBIAN
+// ECam entrega JPEG/Exif en memoria y Symbian no enlaza el stb_image del editor de PC.
+#define STB_IMAGE_STATIC
+#define STB_IMAGE_IMPLEMENTATION
+#define STBI_ONLY_JPEG
+#define STBI_NO_STDIO
+#define STBI_NO_SIMD
+#define STBI_NO_LINEAR
+#endif
 #include "stb/stb_image.h"
 #include <algorithm>
 #include <string.h>

@@ -8,16 +8,17 @@ window 900 700
 visible 0 Cubo
 add plane
 mode edit
-selmode face
-select all
+selmode vertex
+select none
+select vert 0
 editdelete
 expect faces 0
-expect edges 4
+expect edges 2
 selmode edge
 select edge 0
 menuobject 362
-expect edges 3
+expect edges 1
 selmode vertex
-selverts 0 1
+select all
 menuobject 362
-expect edges 2
+expect edges 0

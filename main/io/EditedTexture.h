@@ -78,7 +78,10 @@ void TexEditSavedProject();                                  // el .w3d se escri
 bool TexEditSaveModifiedExternals(std::string& msg);
 void TexEditClearAll();                                      // cierre de proyecto
 // PINCEL: un toque en (cx,cy) texels de radio r texels. rect[4] = {x0,y0,x1,y1} acumula lo tocado (-1 = nada).
-bool TexEditDab(TextureEditable* te, float cx, float cy, float r, const unsigned char* rgba, float force, const W3dFalloff& fo, int* rect);
+bool TexEditDab(TextureEditable* te, float cx, float cy, float r, const unsigned char* rgba, float force, const W3dFalloff& fo, int* rect, bool repeat = false);
+int TexEditWrapCoordinate(int value, int size);
+// Limit each dab to one copy of each texel, even when the brush spans several tiles.
+void TexEditBrushRange(float center, float radius, int size, bool repeat, int& first, int& last);
 void TexEditMix(TextureEditable* te, int x, int y, const unsigned char* rgba, float a);
 void TexEditRectJoin(int* rect, int x, int y);
 // ---- el MOTOR DE PINCELES (edit/BrushEngine.h) y el PIXEL ART ----
@@ -100,7 +103,7 @@ void TexEditWriteMask(const std::vector<unsigned char>* mask);
 void TexEditCloneBegin(TextureEditable* te);
 void TexEditCloneEnd();
 bool TexEditCloneTexel(TextureEditable* te, int x, int y, int sx, int sy, float a);
-bool TexEditCloneDab(TextureEditable* te, float cx, float cy, float r, float dx, float dy, float force, const W3dFalloff& fo, int* rect);
+bool TexEditCloneDab(TextureEditable* te, float cx, float cy, float r, float dx, float dy, float force, const W3dFalloff& fo, int* rect, bool repeat = false);
 // ---- TEXTURAS INDEXADAS (ver 'index' arriba) ----
 bool TexEditIsIndexed(const TextureEditable* te);
 bool TexEditMakeIndexed(TextureEditable* te, const std::string& palette);       // cada texel al color mas cercano (Ctrl+Z)

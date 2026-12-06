@@ -1,0 +1,47 @@
+# El teclado pinta en el UV en modo Objeto y Deshacer restaura el trazo completo.
+add cube
+selobj Cubo.001
+newtex lienzo_teclado 512 512 blank
+mode edit
+select all
+smartuv
+mode object
+texassign
+vpkind 5 3
+uvedit
+uvkeypad maximize
+brushradius 8
+brushcolor 1 0 0 1 1
+uvkeypad cursor 0.375 0.5
+uvkeypad down
+texpixel 0.375 0.5 255 0 0 20
+uvkeypad move 1 0 140
+texpixel 0.5 0.5 255 0 0 10
+uvkeypad preview 0.5 0.5 255 0 0
+uvkeypad up
+undo
+texpixel 0.375 0.5 128 128 128 1
+texpixel 0.5 0.5 128 128 128 1
+redo
+texpixel 0.375 0.5 255 0 0 20
+texpixel 0.5 0.5 255 0 0 10
+
+uvkeypad radius 1 0
+brushradius is 8 more
+uvkeypad radius -1 0
+brushradius is 8
+uvkeypad zoom 0 -1
+uvkeypad pan 1 0
+uvkeypad cursor 0.5 0.5
+uvkeypad key 4
+brush whisk3d/clone
+uvkeypad cursor 0.5 0.625
+uvkeypad down
+uvkeypad up
+texpixel 0.5 0.625 255 0 0 20
+uvkeypad palette
+uvkeypad key 7
+uvkeypad closemenu
+uvkeypad key 9
+uvkeypad closemenu
+uvkeypad key 8

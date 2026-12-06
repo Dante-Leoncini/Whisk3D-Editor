@@ -80,6 +80,7 @@ static TInt WatchdogClose(TAny* /*aNada*/){
         RProcess().Panic(category, reason);   // el proceso termina igual que antes (el audio sin el principal no sirve)
     } else {
         w3dLogf("[cierre] el hilo principal termino (tipo %d, %s %d)", (int)type, cat, (int)reason);
+        w3dLogFlush();
         RProcess().Kill(reason);
     }
     return KErrNone;
@@ -122,12 +123,15 @@ void CWhisk3DAppUi::ConstructL(){
 
 // Destructor
 CWhisk3DAppUi::~CWhisk3DAppUi(){
+	w3dLog("[cierre] comienza el cierre de Whisk3D");
+	w3dLogFlush();
 	w3dEngine::W3dAudioShutdown();   // parar el hilo de audio antes de soltar el resto
-	w3dLogFlush();   // lo que el log tenia juntado, al archivo (ver w3dlog.cpp)
 	if ( iAppContainer ){
 		RemoveFromStack( iAppContainer );
 		delete iAppContainer;
 	}
+	w3dLog("[cierre] termina el cierre de Whisk3D");
+	w3dLogFlush();
 }
 
 // ------------------------------------------------------------------------------
@@ -402,9 +406,11 @@ void CWhisk3DAppUi::HandleCommandL(TInt aCommand){
         case EAknSoftkeyBack:
             iAppContainer->iWhisk3D->SetMouse();
             break;
+        case EAknCmdExit:
         case EEikCmdExit:
             {
-            // en el telefono se cierra y punto: sin el cartel de "cambios sin guardar" (ver ProjectChanges.cpp)
+            w3dLogf("[cierre] comando de salida del sistema: %d", aCommand);
+            w3dLogFlush();
             Exit();
             break;
             }

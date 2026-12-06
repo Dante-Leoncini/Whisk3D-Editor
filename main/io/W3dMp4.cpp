@@ -3,6 +3,7 @@
 //  formato de archivo) y 14496-15 (avcC) / 14496-1 (esds), escritas a mano.
 // ============================================================================
 #include "W3dMp4.h"
+#include "w3dFilesystem.h"
 #include <cstdio>
 #include <cstring>
 
@@ -34,6 +35,16 @@ struct Box {
         U32(0); U32(0); U32(0x40000000);
     }
 };
+
+void FileType(std::vector<unsigned char>& out, int codec) {
+    Box c(out, "ftyp");
+    if (codec == W3D_MP4_ONLY_AUDIO) {
+        c.Text4("M4A "); c.U32(0x200); c.Text4("M4A "); c.Text4("isom"); c.Text4("mp42");
+    } else {
+        c.Text4("isom"); c.U32(0x200); c.Text4("isom"); c.Text4("iso2");
+        c.Text4(codec == W3D_MP4_H264 ? "avc1" : "mp41"); c.Text4("mp41");
+    }
+}
 
 // los NAL de un cuadro en Annex B: [inicio, fin) de cada uno, sin el codigo de inicio
 void NalsAnnexB(const unsigned char* d, size_t n, std::vector<std::pair<size_t, size_t> >& out) {
@@ -70,8 +81,27 @@ bool BeginsWithStart(const unsigned char* d, size_t n) {
 }
 }
 
-W3dMp4Writer::W3dMp4Writer() : open(false), codec(W3D_MP4_H264), w(0), h(0), fps(25), aFreq(0), aCan(0), aKbps(0),
+W3dMp4Writer::W3dMp4Writer() : open(false), stream(NULL), streamDataSize(0), mdatPosition(0), streamFailed(false),
+    codec(W3D_MP4_H264), w(0), h(0), fps(25), aFreq(0), aCan(0), aKbps(0),
     aDelay(0), aSamples(0) {}
+
+W3dMp4Writer::~W3dMp4Writer() { DiscardStream(); }
+
+void W3dMp4Writer::DiscardStream() {
+    if (stream) { fclose(stream); stream = NULL; }
+    if (!temporary.empty()) { remove(temporary.c_str()); temporary.clear(); }
+}
+
+void W3dMp4Writer::Reset() {
+    DiscardStream();
+    open = false;
+    streamDataSize = mdatPosition = 0;
+    streamFailed = false;
+    std::vector<unsigned char>().swap(data);
+    std::vector<unsigned char>().swap(aData);
+    size.clear(); keys.clear(); sps.clear(); pps.clear(); dsi.clear(); error.clear();
+    aAsc.clear(); aSize.clear(); aFreq = aCan = aKbps = aDelay = 0; aSamples = 0;
+}
 
 void W3dMp4Writer::AudioAac(const std::vector<unsigned char>& asc, const std::vector<unsigned char>& d,
                               const std::vector<unsigned int>& t, int frequency, int channels, int kbps,
@@ -80,13 +110,43 @@ void W3dMp4Writer::AudioAac(const std::vector<unsigned char>& asc, const std::ve
     aDelay = delay > 0 ? delay : 0; aSamples = samples > 0 ? samples : 0;
 }
 
-bool W3dMp4Writer::Open(const std::string& r, int c, int width, int height, int f) {
+bool W3dMp4Writer::Open(const std::string& r, int c, int width, int height, int f, bool streamToDisk) {
+    Reset();
     path = r; codec = c; w = width; h = height; fps = f > 0 ? f : 25;
-    data.clear(); size.clear(); keys.clear(); sps.clear(); pps.clear(); dsi.clear(); error.clear();
-    aAsc.clear(); aData.clear(); aSize.clear(); aFreq = aCan = aKbps = aDelay = 0; aSamples = 0;
     open = (w > 0 && h > 0) || codec == W3D_MP4_ONLY_AUDIO;
     if (!open) error = "tamanio invalido";
+    if (open && streamToDisk) {
+        const std::string target = path + ".part";
+        stream = fopen(target.c_str(), "wb");
+        if (stream) {
+            temporary = target;
+            std::vector<unsigned char> header;
+            FileType(header, codec);
+            mdatPosition = header.size();
+            { Box mdat(header, "mdat"); }
+            if (fwrite(&header[0], 1, header.size(), stream) == header.size()) return true;
+            DiscardStream();
+        }
+        error = "no se pudo abrir el MP4 temporal para escribir";
+        open = false;
+    }
     return open;
+}
+
+bool W3dMp4Writer::AppendFrameBytes(const unsigned char* d, size_t n) {
+    if (!stream) { data.insert(data.end(), d, d + n); return true; }
+    if (n > 0xffffffffu - mdatPosition - 8u - streamDataSize) {
+        error = "el MP4 supera el tamaño máximo";
+        streamFailed = true;
+        return false;
+    }
+    if (fwrite(d, 1, n, stream) != n) {
+        error = "no se pudieron escribir los cuadros del MP4";
+        streamFailed = true;
+        return false;
+    }
+    streamDataSize += n;
+    return true;
 }
 
 void W3dMp4Writer::Config(const unsigned char* d, size_t n) {
@@ -113,8 +173,12 @@ bool W3dMp4Writer::FrameH264(const unsigned char* d, size_t n) {
     std::vector<std::pair<size_t, size_t> > nals;
     if (BeginsWithStart(d, n)) NalsAnnexB(d, n, nals);
     else if (!NalsWithLength(d, n, nals)) { error = "H.264 sin codigos de inicio ni largos"; return false; }
-    const size_t prev = data.size();
+    const size_t prev = stream ? streamDataSize : data.size();
     bool key = false, image = false;
+    for (size_t k = 0; k < nals.size(); k++) {
+        const int type = d[nals[k].first] & 0x1f;
+        if (type >= 1 && type <= 5) { image = true; break; }
+    }
     for (size_t k = 0; k < nals.size(); k++) {
         const unsigned char* p = d + nals[k].first; const size_t l = nals[k].second - nals[k].first;
         if (l == 0) continue;
@@ -123,13 +187,13 @@ bool W3dMp4Writer::FrameH264(const unsigned char* d, size_t n) {
         if (t == 8) { if (pps.empty()) pps.assign(p, p + l); continue; }
         if (t == 9) continue;                                              // (el delimitador: sobra)
         if (t == 5) key = true;
-        if (t >= 1 && t <= 5) image = true;
-        data.push_back((unsigned char)(l >> 24)); data.push_back((unsigned char)(l >> 16));
-        data.push_back((unsigned char)(l >> 8)); data.push_back((unsigned char)l);
-        data.insert(data.end(), p, p + l);
+        if (!image) continue;   // solo configuración
+        const unsigned char length[] = { (unsigned char)(l >> 24), (unsigned char)(l >> 16),
+                                        (unsigned char)(l >> 8), (unsigned char)l };
+        if (!AppendFrameBytes(length, sizeof length) || !AppendFrameBytes(p, l)) return false;
     }
-    if (!image) { data.resize(prev); return true; }   // (solo configuracion: no es un cuadro)
-    size.push_back((unsigned int)(data.size() - prev));
+    if (!image) return true;
+    size.push_back((unsigned int)((stream ? streamDataSize : data.size()) - prev));
     if (key) keys.push_back((unsigned int)size.size());
     return true;
 }
@@ -141,7 +205,7 @@ bool W3dMp4Writer::FrameMpeg4(const unsigned char* d, size_t n) {
     if (vop >= n) { return true; }                          // (solo configuracion)
     // I-VOP: los dos bits de arriba despues del B6 son 00
     const bool key = (vop + 4 < n) && ((d[vop + 4] >> 6) == 0);
-    data.insert(data.end(), d + vop, d + n);
+    if (!AppendFrameBytes(d + vop, n - vop)) return false;
     size.push_back((unsigned int)(n - vop));
     if (key) keys.push_back((unsigned int)size.size());
     return true;
@@ -149,6 +213,7 @@ bool W3dMp4Writer::FrameMpeg4(const unsigned char* d, size_t n) {
 
 bool W3dMp4Writer::Frame(const unsigned char* d, size_t n) {
     if (!open) { error = "no esta abierto"; return false; }
+    if (streamFailed) return false;
     if (!d || n == 0) return false;
     return codec == W3D_MP4_H264 ? FrameH264(d, n) : FrameMpeg4(d, n);
 }
@@ -164,16 +229,19 @@ static bool WriteStdio(const char* r, const unsigned char* d, size_t n) {
 bool W3dMp4Writer::Close(bool (*write)(const char*, const unsigned char*, size_t)) {
     if (!open) return false;
     open = false;
+    if (streamFailed) { DiscardStream(); return false; }
     const bool withVideo = codec != W3D_MP4_ONLY_AUDIO;
     const bool hasAudio  = !aSize.empty() && aFreq > 0 && !aAsc.empty();
-    if (withVideo && size.empty()) { error = "sin cuadros"; return false; }
-    if (!withVideo && !hasAudio) { error = "sin audio"; return false; }
-    if (codec == W3D_MP4_H264 && (sps.size() < 4 || pps.empty())) { error = "el codificador no dio el SPS / PPS"; return false; }
+    const char* invalid = NULL;
+    if (withVideo && size.empty()) invalid = "sin cuadros";
+    else if (!withVideo && !hasAudio) invalid = "sin audio";
+    else if (codec == W3D_MP4_H264 && (sps.size() < 4 || pps.empty())) invalid = "el codificador no dio el SPS / PPS";
+    if (invalid) { error = invalid; DiscardStream(); return false; }
     const unsigned scale = 90000, delta = 90000u / (unsigned)fps;
     const unsigned nFrames = (unsigned)size.size();
     const unsigned durMs = (unsigned)((unsigned long long)nFrames * 1000u / (unsigned)fps);
     const unsigned durScale = nFrames * delta;
-    const bool withAudio = !aSize.empty() && aFreq > 0 && !aAsc.empty();
+    const bool withAudio = hasAudio;
     // (lo que suena de verdad: sin el retardo del codificador ni el relleno del ultimo cuadro, si se sabe)
     const unsigned long long samplesA = withAudio ? (aSamples > 0 ? (unsigned long long)aSamples
                                          : (unsigned long long)aSize.size() * 1024u - (unsigned)aDelay) : 0u;
@@ -181,10 +249,9 @@ bool W3dMp4Writer::Close(bool (*write)(const char*, const unsigned char*, size_t
     const unsigned durTotalMs = durAudioMs > durMs ? durAudioMs : durMs;
 
     std::vector<unsigned char> out;
-    out.reserve(data.size() + 4096 + size.size() * 4);
-    { Box c(out, "ftyp");
-      if (!withVideo) { c.Text4("M4A "); c.U32(0x200); c.Text4("M4A "); c.Text4("isom"); c.Text4("mp42"); }
-      else { c.Text4("isom"); c.U32(0x200); c.Text4("isom"); c.Text4("iso2"); c.Text4(codec == W3D_MP4_H264 ? "avc1" : "mp41"); c.Text4("mp41"); } }
+    out.reserve(4096 + (size.size() + keys.size() + aSize.size()) * 4 +
+                (stream ? 0 : data.size() + aData.size()));
+    if (!stream) FileType(out, codec);
     size_t posStco = 0;   // donde va el offset del mdat (se completa cuando se sabe cuanto mide el moov)
     size_t posStcoA = 0;  // (el del audio: despues de los cuadros de video)
     { Box moov(out, "moov");
@@ -290,15 +357,34 @@ bool W3dMp4Writer::Close(bool (*write)(const char*, const unsigned char*, size_t
       }
     }
     // el mdat: los cuadros. El offset del primero (despues de la cabecera del mdat) va al stco
-    const size_t ofs = out.size() + 8;
+    const size_t ofs = (stream ? mdatPosition : out.size()) + 8;
     if (withVideo) {
         out[posStco] = (unsigned char)(ofs >> 24); out[posStco + 1] = (unsigned char)(ofs >> 16);
         out[posStco + 2] = (unsigned char)(ofs >> 8); out[posStco + 3] = (unsigned char)ofs;
     }
     if (withAudio) {
-        const size_t ofsA = ofs + data.size();
+        const size_t ofsA = ofs + (stream ? streamDataSize : data.size());
         out[posStcoA] = (unsigned char)(ofsA >> 24); out[posStcoA + 1] = (unsigned char)(ofsA >> 16);
         out[posStcoA + 2] = (unsigned char)(ofsA >> 8); out[posStcoA + 3] = (unsigned char)ofsA;
+    }
+    if (stream) {
+        const size_t audioSize = withAudio ? aData.size() : 0;
+        const size_t maxSize = 0xffffffffu;
+        bool ok = audioSize <= maxSize - ofs - streamDataSize &&
+                  out.size() <= maxSize - ofs - streamDataSize - audioSize;
+        if (ok && audioSize) ok = fwrite(&aData[0], 1, audioSize, stream) == audioSize;
+        if (ok) ok = fwrite(&out[0], 1, out.size(), stream) == out.size();
+        const size_t mdatSize = 8 + streamDataSize + audioSize;
+        const unsigned char bytes[] = { (unsigned char)(mdatSize >> 24), (unsigned char)(mdatSize >> 16),
+                                       (unsigned char)(mdatSize >> 8), (unsigned char)mdatSize };
+        if (ok) ok = fseek(stream, (long)mdatPosition, SEEK_SET) == 0 &&
+                     fwrite(bytes, 1, sizeof bytes, stream) == sizeof bytes;
+        if (fclose(stream) != 0) ok = false;
+        stream = NULL;
+        if (ok && w3dFileSystem::ReplaceFile(temporary, path)) { temporary.clear(); return true; }
+        error = "no se pudo finalizar el MP4 en el disco";
+        DiscardStream();
+        return false;
     }
     { Box m(out, "mdat"); out.insert(out.end(), data.begin(), data.end()); if (withAudio) out.insert(out.end(), aData.begin(), aData.end()); }
     std::vector<unsigned char>().swap(data);

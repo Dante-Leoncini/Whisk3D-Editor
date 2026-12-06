@@ -1,0 +1,28 @@
+window 1000 720
+layoutdefault
+import pick_cara_concava.obj
+mode edit
+selmode face
+select none
+mouseview3d
+key Keypad_/
+vporbit 0 0 0 8 0 0
+xray 0
+# El recorte de la cara concava deja ver la cara de atras.
+facepick 0.25 0 -1 1
+facepick -1.5 0 0 0
+# La cara oculta no puede tapar ni interceptar el clic.
+edithide hide
+facepick -1.5 0 -1 1
+edithide reveal
+# En rayos X se puede seleccionar una cara grande lejos de su centro.
+xray 1
+facepick 1.5 1.5 0 0
+
+# Una copia de Array selecciona la cara original editable de la que sale.
+xray 0
+modadd array
+modarray 2 1 0 0
+vporbit 2 0 0 12 0 0
+facepick 4.8 0 -1 1
+facepick 2.5 0 0 0
