@@ -7,3 +7,12 @@
 whisk3d.log
 *_rt_*.png
 *_rt_*.wav
+/prueba_animcache_v4off.w3d
+/prueba_animcache_v4on.w3d
+/prueba_mallacache_v4off.w3d
+/prueba_mallacache_v4on.w3d
+/prueba_shaders_rutina_tmp.w3d
+/w3d_prueba_wireframe.w3d
+
+# Archivo de entrada para prueba_layoutvida.w3s.
+!/prueba_espejo_v4.w3d

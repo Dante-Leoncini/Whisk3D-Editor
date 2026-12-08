@@ -47,6 +47,8 @@ build-*/
 #symbian
 *.sis
 *.sisx
+/comprobar-formato/
+/platform/symbian/debug/mr_*.w3d
 
 # Material privado de firma y artefactos de Microsoft Store.
 *.key
