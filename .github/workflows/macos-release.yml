@@ -20,10 +20,15 @@ jobs:
           tar -xf Whisk3D-26.12.08.tar.xz
       - name: Build for Apple Silicon and Intel
         run: |
+          mkdir -p "$PWD/mac-compat/GL"
+          for header in gl glext glu; do
+            printf '#include <OpenGL/%s.h>\n' "$header" > "$PWD/mac-compat/GL/$header.h"
+          done
           cmake -S Whisk3D-26.12.08 -B build -G Ninja \
             -DCMAKE_BUILD_TYPE=Release '-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64' \
             -DCMAKE_OSX_DEPLOYMENT_TARGET=13.3 -DSDL_TEST=OFF \
-            -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+            -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DW3D_VER=26.12.08 \
+            "-DCMAKE_CXX_FLAGS=-I$PWD/mac-compat -DGL_SILENCE_DEPRECATION"
           cmake --build build --parallel 3
       - name: Verify and package
         run: |
