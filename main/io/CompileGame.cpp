@@ -758,13 +758,11 @@ static void CarpAssetsDiscover(const std::string& out) {
 }
 
 // ============================================================================
-//  LO QUE EL PROYECTO NOMBRA POR RUTA RELATIVA Y NO ESTA EN NINGUNA LISTA.
-//
-//  Reporte del dueno: el .deb del demo salio con CERO archivos .wav. Y es cierto
+//  LO QUE EL PROYECTO NOMBRA POR RUTA RELATIVA Y NO ESTA EN NINGUNA LISTA.: el .deb del demo salio con CERO archivos .wav. Y es cierto
 //  que ningun paso lo copiaba: los sonidos del proyecto viven en sounds/ y
 //  music/ AL LADO del .w3d, no adentro del contenedor ni referenciados por
 //  ningun .w3dui -- los nombra el LUA y nada mas:
-//      sound("sounds/" .. n, ...)          -- prefijo + variable
+//      sound("sounds/" .. n...)          -- prefijo + variable
 //      RUTA[s] = "musica/inst" .. NN .. ".wav"
 //  El compilador copiaba (a) las entradas del contenedor, (b) las refs de los
 //  .w3dui y (c) las refs externas declaradas: nada de eso cubre una ruta que el

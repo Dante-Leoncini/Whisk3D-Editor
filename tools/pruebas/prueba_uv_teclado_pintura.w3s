@@ -33,13 +33,14 @@ brushradius is 8
 uvkeypad zoom 0 -1
 uvkeypad pan 1 0
 uvkeypad cursor 0.5 0.5
-uvkeypad key 4
+uvkeypad key 1
 brush whisk3d/clone
 uvkeypad cursor 0.5 0.625
 uvkeypad down
 uvkeypad up
 texpixel 0.5 0.625 255 0 0 20
 uvkeypad palette
+uvkeypad dismiss
 uvkeypad key 7
 uvkeypad closemenu
 uvkeypad key 9

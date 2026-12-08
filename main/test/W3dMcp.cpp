@@ -2,7 +2,7 @@
 //  W3dMcp.cpp -- el MCP de Whisk3D: un servidor del Model Context Protocol por la entrada y la salida estandar.
 //
 //  "whisk3d --mcp" abre el editor como siempre, con su ventana, y ademas atiende pedidos JSON-RPC 2.0 (uno por linea)
-//  por stdin; las respuestas salen por stdout. Lo lanza el cliente MCP (Claude Code, Claude Desktop, otro): la IA usa
+//  por stdin; las respuestas salen por stdout. El cliente MCP lanza el proceso y usa
 //  el mismo editor que se ve en la pantalla, y lo que hace queda en el Ctrl+Z como si lo hubiera hecho una persona.
 //  Las herramientas son el editor mismo: las acciones de los menus (agregar, importar, abrir, guardar), unas propias
 //  (ver la escena, sacar una captura, seleccionar, transformar) y, para todo lo demas, los comandos del harness de

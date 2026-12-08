@@ -4,7 +4,7 @@
 // ============================================================================
 //  W3dDock - barra de progreso EN EL ICONO del dock/lanzador (Linux de escritorio).
 //
-//  QUE ES: la API "LauncherEntry" que invento Unity y que hoy siguen soportando
+//  QUE ES: la API "LauncherEntry" compatible con
 //  el dock de Ubuntu (Dash-to-Dock), KDE Plasma y varios docks mas. Se emite una
 //  senal D-Bus 'Update' en com.canonical.Unity.LauncherEntry con el id de la app
 //  ("application://whisk3d.desktop") y un diccionario con 'progress' (0..1) y
@@ -18,7 +18,7 @@
 //
 //  SIN DEPENDENCIAS DE COMPILACION: GIO/GLib se cargan con dlopen EN EJECUCION.
 //  Si la libreria no esta, o no hay bus de sesion, todo queda en no-op silencioso
-//  (W3dDockAvailable() devuelve false) y el editor anda igual.
+//  (W3dDockAvailable devuelve false) y el editor anda igual.
 //
 //  EN EL RESTO DE LAS PLATAFORMAS (Windows/Android/Symbian/Web) esto NI EXISTE:
 //  son inline vacias, no hay .cpp que compilar ni simbolo que linkear (importa

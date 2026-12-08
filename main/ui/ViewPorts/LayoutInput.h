@@ -100,6 +100,10 @@ bool LayoutMotionUI(int mx, int my);
 
 // teclado: menu abierto > edicion de propiedad > panel bajo el mouse
 bool LayoutKeyUI(int key, int mx, int my);
+bool LayoutKeyUI(int key, int mx, int my, bool repeat);
+bool LayoutPropertyArrowRepeat(int dir);
+void LayoutPropertyArrowRelease(int dir = 0);
+bool LayoutPropertyKeyframeFocus();
 bool LayoutPopupRepeat(int key); // flecha MANTENIDA al popup activo (solo ajusta valores, no navega)
 
 // rutea una flecha/OK al viewport ACTIVO (sin mouse): propiedades/outliner.
@@ -203,7 +207,7 @@ void LayoutRipEdit();       // V en edit: separa la malla a lo largo de la selec
 void LayoutConnectVerticesEdit(); // J en edit: Connect Vertex Path (corta las caras entre 2 vertices)
 // VERTEX SLIDE: desliza cada vertice seleccionado por una de sus aristas, de 0% (donde esta) a 100%
 // (encima del vecino). Shift+V lo arranca; la segunda G lo prende/apaga sobre un move en curso.
-// las opciones del DESLIZAR VERTICES (G G / Shift+V) y su panel "Vertex Slide" (despues de confirmar, como Blender):
+// las opciones del DESLIZAR VERTICES (G G / Shift+V) y su panel "Vertex Slide" (despues de confirmar):
 // el factor (0 = donde estaba, 1 = encima del vecino), Even (la misma distancia para todos), Flipped (con Even, medido
 // desde la otra punta), Clamp (no pasar de las puntas) y Correct UVs (el UV acompania: lo pintado no se deforma)
 struct VertexSlideOptions { float factor; bool even, flipped, clamp, correctUV; };

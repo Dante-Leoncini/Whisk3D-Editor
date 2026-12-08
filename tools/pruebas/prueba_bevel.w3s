@@ -1,6 +1,6 @@
 # BEVEL (Ctrl+B en Edit Mode; Mesh::BevelEdit): redondea aristas (o vertices) con un perfil de N segmentos. Sobre el
 # cubo (lados de 2): la malla queda sana (indices, una entrada por corner en las capas, ninguna cara mirando para
-# adentro) y con la cantidad de vertices y caras que da Blender en los casos de siempre.
+# adentro) y con las cantidades esperadas de vertices y caras.
 window 1280 720
 selname Cubo
 mode edit

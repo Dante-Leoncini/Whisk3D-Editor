@@ -79,6 +79,7 @@ static float FrameAspect(float va) {
 #include "ar/W3dArView.h"
 #include "ViewPorts/UVEditor.h"    // roles TBR_Pincel*/TBR_Group (toolbar del modo Weight Paint, compartidos con el UV)
 #include "edit/WeightPaint.h"      // pincel + escritura de pesos (modo Weight Paint)
+#include "edit/Sculpt.h"
 #include "edit/ModeMemory.h"     // la memoria de la pintura se suelta al dejar sus modos
 #include "edit/BoxSelect.h"        // B: caja de seleccion (compartida con los otros editores)
 #include "edit/CircleSelect.h"     // C: el pincel de seleccion
@@ -197,11 +198,10 @@ Viewport3D::Viewport3D(Vector3 pos){
     // Cada boton lleva su ROL estable; el dispatch los busca por rol (BarRoleBtn) -> el ORDEN
     // VISUAL de aca se puede cambiar libremente sin tocar el dispatch. Orient va ANTES de Select.
     Button* b;
-    b = new Button(T("Object Mode"), (int)IconType::object); b->role = BR_Mode;
+    b = new Button(T("Object"), (int)IconType::object); b->role = BR_Mode;
         b->dropdown = true; b->visible = false; BarButtons.push_back(b); // solo si el activo es malla
     // VERTICE / ARISTA / CARA: un boton ALARGADO de tres iconos, el activo en VERDE; un click (o un toque, o las flechas +
-    // OK en Symbian) cambia de uno a otro sin abrir un menu (pedido del duenio, 2026-11-27: "detesto tener que ir al menu
-    // desplegable"). Solo en Edit Mode de una malla
+    // OK en Symbian) cambia de uno a otro sin abrir un menu. Solo en Edit Mode de una malla
     b = new Button("", (int)IconType::selVertex); b->role = BR_SelMode; b->square = true; b->help = "Vertex";
         b->joinNext = true; b->visible = false; BarButtons.push_back(b);
     b = new Button("", (int)IconType::selEdge); b->role = BR_SelEdge; b->square = true; b->help = "Edge";
@@ -224,8 +224,10 @@ Viewport3D::Viewport3D(Vector3 pos){
     // "Seleccionar"/"Anadir" comia ancho de barra (escaso, sobre todo en el N95).
     b = new Button("", IconType::selection); b->role = BR_Select; b->dropdown = true; b->help = "Select"; BarButtons.push_back(b);
     b = new Button("", IconType::plus); b->role = BR_Add; b->dropdown = true; b->help = "Add"; BarButtons.push_back(b);
-    b = new Button(T("Mesh")); b->role = BR_Mesh;                               // Transform/Snap/Delete comun
+    b = new Button("", IconType::mesh); b->role = BR_Mesh; b->help = "Mesh";
         b->dropdown = true; b->visible = false; BarButtons.push_back(b); // SOLO en edit mode
+    b = new Button("", IconType::texture); b->role = BR_UV; b->help = "UV";
+        b->dropdown = true; b->visible = false; BarButtons.push_back(b);
     b = new Button("", (int)IconType::save); b->role = BR_TexSave;   // pintura de textura: guardar lo pintado
         b->help = "Save Texture";
         b->dropdown = true; b->visible = false; BarButtons.push_back(b);
@@ -248,8 +250,6 @@ Viewport3D::Viewport3D(Vector3 pos){
     // Sin ellos, un layout con solo el viewport 3D no tenia forma de pausar/parar.
     b = new Button(T("Stop")); b->role = BR_GameStop; b->visible = false; BarButtons.push_back(b);
     b = new Button(T("Play")); b->role = BR_GamePlay;  b->visible = false; BarButtons.push_back(b);
-    b = new Button(T("UV")); b->role = BR_UV;                                  // Mark Seam + proyecciones
-        b->dropdown = true; b->visible = false; BarButtons.push_back(b); // SOLO en edit
     barAlpha = 0.5f; // en el 3D la barra deja ver la escena detras
     // barra de HERRAMIENTAS (abajo): MISMOS Button que la barra de arriba. El mecanismo (layout/
     // scroll/hit/render) es el COMPARTIDO de ViewportBase (ToolbarBase.cpp); la visibilidad/colores
@@ -293,6 +293,10 @@ Viewport3D::Viewport3D(Vector3 pos){
     // El RADIO y el VALOR no tienen boton: son la fila de barras deslizables de arriba de la
     // toolbar (ViewportBase::RenderBrushBar), que se arrastran sin abrir ningun desplegable.
     b = new Button("+");     b->role = TBR_BrushMode;   b->centered = true; b->square = true; b->visible = false; ToolButtons.push_back(b);
+    b = new Button(T("Drawing")); b->role = TBR_SculptBrush; b->dropdown = true; b->visible = false; ToolButtons.push_back(b);
+    b = new Button("Dyntopo"); b->role = TBR_SculptDyntopo; b->visible = false; ToolButtons.push_back(b);
+    b = new Button("", IconType::modifier); b->role = TBR_SculptSettings; b->dropdown = true; b->visible = false;
+    b->help = "Brush settings"; ToolButtons.push_back(b);
     b = new Button(T("Group"), (int)IconType::armature); b->role = TBR_Group; b->dropdown = true; b->visible = false; ToolButtons.push_back(b);
     // MARCAS: icono de malla. Prendido = se ven los cuadraditos pintables y el pincel trabaja
     // sobre ELLOS (al valor de la barra, sin falloff), no sobre la superficie.
@@ -446,29 +450,25 @@ Viewport3D::Viewport3D(Vector3 pos){
         MenuTransformEdit->Add(T("Shrink/Fatten"), 103)->shortcut = "@3d.clearScale"; // cada vert por su normal
         MenuMesh = new PopupMenu();
         MenuMesh->title = T("Mesh");
-        MenuMesh->Add(T("Transform"), 0, -1, MenuTransformEdit);        // arriba de todo (Move/Rotate/Scale/Shrink)
-        MenuMesh->Add(T("Vertex"), 0, -1, LayoutSubmenuEditVertex());   // los de W, los tres (como las barras de Blender)
-        MenuMesh->Add(T("Edge"), 0, -1, LayoutSubmenuEditEdge());
-        MenuMesh->Add(T("Face"), 0, -1, LayoutSubmenuEditFace());
-        MenuMesh->Add(T("Triangles to Quads"), 325)->shortcut = "@3d.trianglesToQuads";
-        MenuMesh->Add(T("Duplicate"), 314)->shortcut = "@3d.duplicate";          // comun a vertice/borde/cara
-        MenuMesh->Add(T("Separate"), 316)->shortcut = "@3d.separate";                 // caras selec -> mesh NUEVO
+        MenuMesh->Add(T("Transform"), 0, IconType::empty, MenuTransformEdit);
+        MenuMesh->Add(T("Vertex"), 0, IconType::selVertex, LayoutSubmenuEditVertex());
+        MenuMesh->Add(T("Edge"), 0, IconType::selEdge, LayoutSubmenuEditEdge());
+        MenuMesh->Add(T("Face"), 0, IconType::selFace, LayoutSubmenuEditFace());
+        MenuMesh->Add(T("Triangles to Quads"), 325, IconType::plane)->shortcut = "@3d.trianglesToQuads";
+        MenuMesh->Add(T("Duplicate"), 314, IconType::copy)->shortcut = "@3d.duplicate";
+        MenuMesh->Add(T("Separate"), 316, IconType::columns)->shortcut = "@3d.separate";
         MenuMesh->Add(T("Knife"), 347)->shortcut = "@3d.knife";   // el cuchillo (corta la malla entera, no solo caras)
         MenuMesh->Add(T("Merge"), 0, -1, LayoutSubmenuMerge())->shortcut = "@3d.merge"; // suelda verts (limpia duplicados)
-        // Auto Merge (opt-in, OFF por defecto): al confirmar un move suelda los verts movidos con los que queden
-        // a <= Threshold. Con el auto merge apagado, "Threshold" se ve en gris (->gray = &g_autoMerge).
-        // ids 390/391: fuera del rango 0-7 (que LayoutActionMesh rutea a Snap) y sin caso en LayoutActionObject
-        // (no-op). El toggle del check y el set del slider los hace el propio item; la accion no tiene que hacer nada.
+        // LayoutSyncMeshAutoMerge agrega el umbral junto al check cuando está activo.
         MenuMesh->AddCheck(T("Auto Merge"), 390, &g_autoMerge);
-        MenuMesh->AddFloat(T("Threshold"), 391, &g_autoMergeThreshold, 0.0f, 0.1f)->gray = &g_autoMerge;
-        MenuMesh->Add(T("Normals"), 0, -1, LayoutSubmenuNormals()); // Recalculate Normals + Flip
-        // OCULTAR / MOSTRAR, a la vista en Malla (pedido del duenio, 2026-11-29: en el submenu Show/Hide no se
+        MenuMesh->Add(T("Normals"), 0, IconType::normalFace, LayoutSubmenuNormals());
+        // OCULTAR / MOSTRAR, a la vista en Malla (en el submenu Show/Hide no se
         // encontraban). Van aca y no en Vertice / Borde / Cara: actuan sobre lo elegido, sea lo que sea
         MenuMesh->Add(T("Hide Selected"), 395, IconType::hidden)->shortcut = "@3d.hideSelected";     // H
-        MenuMesh->Add(T("Hide Unselected"), 396)->shortcut = "@3d.hideUnselected";                          // Shift+H
+        MenuMesh->Add(T("Hide Unselected"), 396, IconType::hidden)->shortcut = "@3d.hideUnselected"; // Shift+H
         MenuMesh->Add(T("Reveal Hidden"), 397, IconType::visible)->shortcut = "@3d.reveal";              // Alt+H
-        MenuMesh->Add(T("Snap"), 0, -1, LayoutSubmenuSnap())->shortcut = "@global.menuSnap";
-        MenuMesh->Add(T("Delete"), 360, -1, LayoutSubmenuDelete())->shortcut = "@3d.delete"; // abajo de todo
+        MenuMesh->Add(T("Snap"), 0, IconType::snap, LayoutSubmenuSnap())->shortcut = "@global.menuSnap";
+        MenuMesh->Add(T("Delete"), 360, IconType::trash, LayoutSubmenuDelete())->shortcut = "@3d.delete";
     }
     if (!MenuView){
         // boton "View" (antes de Select): submenu Viewpoint con los 7 puntos de vista (mismos atajos del numpad).
@@ -1285,7 +1285,7 @@ void Viewport3D::RotateFromView(int mx, int my){
     float delta = ang - gTrackballAng0;
     gAngleTransform = delta; // barra de estado (angulo del mouse)
     Vector3 cf = RotView() * Vector3(0, 0, -1);
-    // -delta: el usuario lo quiere al reves (mouse horario -> objeto horario)
+    // -delta: el giro del objeto sigue el sentido del puntero
     // Edit Mode: el trackball gira los VERTICES seleccionados (rotacion absoluta).
     if (InteractionMode == EditMode && EditXformActive()) {
         EditXformRotAbs(Quaternion::FromAxisAngle(cf, -delta));
@@ -1518,6 +1518,7 @@ static void WeightPaintUpdate() {
 //  proyectan los vertices a pantalla (ProjectPoint) y se rutean los eventos.
 // ============================================================================
 static bool g_wp3dPainting = false; // hay un trazo en curso en un viewport 3D (mouse apretado)
+static int g_wpStrokeMode = ObjectMode;
 // TRAZO PENDIENTE (pantalla tactil): al apoyar un dedo NO se pinta enseguida; se espera un ratito
 // (o que el dedo se mueva) por si viene un 2do dedo, que es un gesto de camara. Asi no se pintan
 // pesos/colores sin querer al querer orbitar o hacer zoom. Un tap solo (levantar sin mover) pinta
@@ -1547,10 +1548,7 @@ static int g_wpCursorX = -1, g_wpCursorY = -1;
 // guarda la posicion y redibuja. Extensible: sumar aca vertex/texture paint cuando pinten
 // con el mismo pincel. (El UV editor en UVModeWeights lleva su propio cursor lastMx/lastMy.)
 static bool WP3DPaintMode() {
-    // los DOS pinceles: el de pesos y el de vertex color. Comparten TODO (circulo, radio,
-    // valor, falloff, marcas, mascara "solo lo seleccionado") y se diferencian solo en QUE
-    // escriben, asi que todo el andamiaje del viewport es el mismo.
-    return InteractionMode == WeightPaint || InteractionMode == VertexPaint || InteractionMode == TexturePaint;
+    return W3dBrushMode(InteractionMode);
 }
 
 static bool WP3DPrepareOcclusion(Viewport3D* vp, bool forStroke);
@@ -1687,8 +1685,8 @@ static bool WP3DCreateTexturePaint(Mesh* m) {
         if (W3dSmartUVProjectAll(m, 66.0f, 0.02f, msg)) Notify(T("Automatic UVs were generated to paint"), false);
     }
     if (!m->uv) return false;
-    // 256x256 en todas las plataformas: alcanza para pintar y en el telefono/Android una mas grande era lentisima
-    // (pedido del dueno). El que quiera mas definicion crea la textura a mano en el editor UV (Nueva Textura).
+    // La textura inicial es de 256x256 para limitar el costo en dispositivos moviles.
+    // El editor UV permite crear texturas de mayor resolucion.
     const int side = 256;
     // la textura arranca con el color del material, y el material pasa a blanco: el color queda en la textura (sino
     // se multiplicaria dos veces y lo pintado se veria oscuro)
@@ -1732,8 +1730,8 @@ static bool WP3DTexStrokeStart(Mesh* m) {
 }
 // LA PROYECCION DE LA PARTE, una vez por evento (la vista no cambia en medio de un trazo): cada render-vert en el mundo y
 // en la pantalla. Los dabs (MyPaint pone varios por evento) y el pincel Pixel la reusan.
-// LA GEOMETRIA QUE SE PINTA: con modificadores (el ESPEJO, la subdivision...) la malla GENERADA, que es la que se ve
-// (pedido del duenio, 2026-11-29: "dejalo pintar en el espejo"). Las caras reflejadas comparten el UV con las de la malla,
+// LA GEOMETRIA QUE SE PINTA: con modificadores (el ESPEJO, la subdivision..). la malla GENERADA, que es la que se ve.
+// Las caras reflejadas comparten el UV con las de la malla,
 // asi que pintar del lado del espejo escribe los mismos texels (pintura simetrica). Sin modificadores, las caras de la
 // malla. (Con esqueleto, la pose: la generada no la sigue)
 static bool WP3DUseGen(const Mesh* m) {
@@ -2290,6 +2288,7 @@ int W3dTexelOutline3D(Viewport3D* vp, int mx, int my, int* pts) {
     return (int)polys.size();
 }
 static void WP3DPass(Viewport3D* vp, int mx, int my) {
+    if (InteractionMode == SculptMode) { SculptStrokeMove(vp, mx, my); return; }
     if (InteractionMode != TexturePaint) WP3DPrepareOcclusion(vp, true);
     if (InteractionMode == VertexPaint)       WP3DPaintColor(vp, mx, my);
     else if (InteractionMode == TexturePaint) WP3DPaintTexture(vp, mx, my);
@@ -2297,6 +2296,7 @@ static void WP3DPass(Viewport3D* vp, int mx, int my) {
 }
 // arranca el trazo (snapshot de undo). false = no hay nada que pintar en esta malla.
 static bool WP3DStrokeStart(Mesh* m) {
+    if (InteractionMode == SculptMode) return SculptStrokeStart(m);
     if (InteractionMode == TexturePaint) return WP3DTexStrokeStart(m);
     if (InteractionMode == VertexPaint) {
         const int layer = WP3DLayerColor(m);
@@ -2323,14 +2323,27 @@ static void WP3DPendingResolve(Viewport3D* vp, int mx, int my, bool force) {
     Mesh* m = (ActiveObj && ActiveObj->getType() == ObjectType::mesh) ? (Mesh*)ActiveObj : NULL;
     if (!m || !WP3DStrokeStart(m)) return;
     g_wp3dPainting = true;
+    g_wpStrokeMode = InteractionMode;
     WP3DPass(vp, g_wpPendX, g_wpPendY);
     if (moved) WP3DPass(vp, mx, my);
 }
 static void WP3DStrokeEnd() {
-    if (InteractionMode == TexturePaint) { TexEditEndStroke(g_wpTexEd); UndoTextureConfirm(g_wpTexChange); g_wpTexEd = NULL; g_wpTexChange = false; BrushStrokeEnd(); TexEditCloneEnd(); TexEditWriteMask(NULL); return; }
-    if (InteractionMode == VertexPaint) { UndoColorConfirm(g_wpChangeColor); g_wpChangeColor = false; }
+    const int mode = g_wpStrokeMode;
+    g_wpStrokeMode = ObjectMode;
+    if (mode == SculptMode) { SculptStrokeEnd(); return; }
+    if (mode == TexturePaint) { TexEditEndStroke(g_wpTexEd); UndoTextureConfirm(g_wpTexChange); g_wpTexEd = NULL; g_wpTexChange = false; BrushStrokeEnd(); TexEditCloneEnd(); TexEditWriteMask(NULL); return; }
+    if (mode == VertexPaint) { UndoColorConfirm(g_wpChangeColor); g_wpChangeColor = false; }
     else                                  WeightPaintStrokeEnd();
 }
+
+static void WP3DSculptRelease() {
+    if (g_wpStrokeMode == SculptMode) {
+        g_wp3dPainting = false;
+        WP3DStrokeEnd();
+    }
+    g_wpPend = false;
+}
+W3D_MODE_MEMORY(W3D_MODE_BIT(SculptMode), WP3DSculptRelease);
 
 // EL STENCIL de la pintura de textura (edit/Stencil.h): la imagen semitransparente (debajo de la interfaz) o su
 // gizmo 2D (encima de todo, moviendolo). Mismo ortho 2D local que el circulo del pincel
@@ -2461,7 +2474,8 @@ static void WP3DOcclusionPass(Viewport3D* vp, Mesh* m) {
 // The face-ID buffer is valid for one viewport, camera and mesh pose.
 static bool WP3DPrepareOcclusion(Viewport3D* vp, bool forStroke) {
     if (!forStroke && vp != Viewport3DActive) return false;
-    Mesh* mesh = (WP3DPaintMode() && ActiveObj && ActiveObj->getType() == ObjectType::mesh) ? (Mesh*)ActiveObj : NULL;
+    Mesh* mesh = (WP3DPaintMode() && InteractionMode != SculptMode && ActiveObj &&
+                  ActiveObj->getType() == ObjectType::mesh) ? (Mesh*)ActiveObj : NULL;
     if (!mesh || mesh->vertexSize <= 0 || vp->width <= 0 || vp->height <= 0) {
         g_wpMapViewport = NULL;
         g_wpViewMoving = false;
@@ -2610,13 +2624,13 @@ static void WP3DDrawPreviewRadius(Viewport3D* vp, float alpha) {
     gfx::Disable(gfx::Blend);
 }
 
-// EL VELO de "solo lo seleccionado" EN 3D (pedido del duenio, 2026-11-29: el de pantalla oscurecia por ENCIMA de la cara
+// EL VELO de "solo lo seleccionado" EN 3D (el de pantalla oscurecia por ENCIMA de la cara
 // que se queria pintar -las de atras se proyectaban arriba- y de los objetos de adelante, y no tocaba el espejo). Va
 // despues de la escena y CONTRA SU PROFUNDIDAD: las caras no seleccionadas de la malla que se ve (con modificadores, la
 // GENERADA: el espejo tambien, genTriSrc dice de que cara sale cada triangulo), en negro translucido, solo donde se ven
 static std::vector<GLfloat> g_wpVeilPos;
 static void WP3DVeil3D(Viewport3D* vp) {
-    if (!WP3DPaintMode() || !WeightPaintOnlySel() || EyedropActive() ||
+    if (!WP3DPaintMode() || InteractionMode == SculptMode || !WeightPaintOnlySel() || EyedropActive() ||
         (g_wpMapViewport == vp && g_wpViewMoving)) return;
     Mesh* m = (ActiveObj && ActiveObj->getType() == ObjectType::mesh) ? (Mesh*)ActiveObj : NULL;
     if (!m || m->vertexSize <= 0) return;
@@ -2713,8 +2727,10 @@ bool WP3DEyedropTexel(Viewport3D* vp, int mx, int my, float rgba[4], unsigned st
 static void WP3DRenderBrush(Viewport3D* vp) {
     WP3DPaintTick(vp);
     if (!WP3DPaintMode()) return;
+    const bool sculpt = InteractionMode == SculptMode;
+    if (sculpt && g_viewEditMode) return;
     // CON EL CUENTAGOTAS ARMADO (Ctrl) no van las ayudas del cursor: el circulo, el texel, las marcas... las tomaba
-    // como color (pedido del duenio, 2026-11-29: "tiene en cuenta el texel, el circulo...")
+    // como color
     if (EyedropActive()) return;
     const float alphaPreview = WP3DPreviewAlphaRadius();
     namespace gfx = w3dEngine;
@@ -2730,6 +2746,10 @@ static void WP3DRenderBrush(Viewport3D* vp) {
         !PopUpActive && !LayoutMenuOpen() &&
         mx >= vp->x && mx < vp->x + vp->width && my >= vp->y && my < vp->y + vp->height &&
         !vp->OnBar(mx, my) && !vp->OnToolbar(mx, my) && !vp->OnBrushBar(mx, my);
+    int ccx = mx, ccy = my;
+    if (BrushRadiusDragActive()) BrushRadiusDragCenter(ccx, ccy);
+    SculptCursor sculptCursor;
+    if (sculpt && cursorInside) SculptCursorProject(*vp, ccx, ccy, sculptCursor);
     if (!cursorInside && BrushGet().marks == MarksOff && !WeightPaintOnlySel() && alphaPreview <= 0.0f) return; // nada que dibujar
     // la VISTA DEL TEXEL (antes del ortho: proyecta con ESTA vista). El pincel Pixel no tiene circulo: su cursor es el texel
     const bool pixelBrush = (InteractionMode == TexturePaint && BrushActive().kind == BrushKindPixel);
@@ -2742,7 +2762,7 @@ static void WP3DRenderBrush(Viewport3D* vp) {
     // bindeada -- y bindearla despues pisaria el ortho con el que se dibuja.
     Mesh* mm = (ActiveObj && ActiveObj->getType() == ObjectType::mesh) ? (Mesh*)ActiveObj : NULL;
     WP3DCtx c; bool hasCtx = false;
-    const bool hasMarks = !moving && mm && BrushGet().marks != MarksOff && mm->vertexSize > 0;
+    const bool hasMarks = InteractionMode != SculptMode && !moving && mm && BrushGet().marks != MarksOff && mm->vertexSize > 0;
     if (hasMarks) {
         c.vp = vp; c.m = mm;
         vp->BindView();
@@ -2779,9 +2799,14 @@ static void WP3DRenderBrush(Viewport3D* vp) {
         BrushDrawMarks(mm, markMode, 7.0f * (float)GlobalScale, colorRV, WP3DProject, &c);
     }
     if (cursorInside) {
-        int ccx = mx, ccy = my;
-        if (BrushRadiusDragActive()) BrushRadiusDragCenter(ccx, ccy);   // (cambiando el tamanio: donde se apreto)
-        BrushDrawCircle((float)(ccx - vp->x), (float)(ccy - vp->y), pixelBrush ? 3.0f : BrushGet().radiusPx);
+        if (sculptCursor.hasCircle) BrushDrawPolygon(sculptCursor.circle, SculptCursorSegments);
+        else BrushDrawCircle((float)(ccx - vp->x), (float)(ccy - vp->y), pixelBrush ? 3.0f : BrushGet().radiusPx);
+        if (sculptCursor.hasMarker) {
+            const float x = sculptCursor.markerX, y = sculptCursor.markerY;
+            const float d = 4.0f * GlobalScale;
+            const float marker[] = { x, y - d, x + d, y, x, y + d, x - d, y };
+            BrushDrawPolygon(marker, 4);
+        }
     }
     if (texelView) for (size_t i = 0; i < texelPolys.size(); i++) BrushDrawPolygon(&texelPolys[i][0], (int)(texelPolys[i].size() / 2));
     if (alphaPreview > 0.0f) WP3DDrawPreviewRadius(vp, alphaPreview);   // el radio que se esta ajustando, en el centro
@@ -3161,9 +3186,8 @@ void Viewport3D::Render() {
       g_w3dLightProbesOn = useLightProbes; g_w3dReflectionProbesOn = useReflectionProbes; }
     // LOCAL VIEW de ESTE viewport -> globals que lee Object::Render (mismo patron que g_showOverlays). El set
     // vive en el viewport; otro viewport sin local view lo deja en false/NULL al publicar SU estado.
-    // lo que NACE mientras dura la vista local (Separar con P, Shift+D, Aniadir, Pegar...) entra a la vista local de la
-    // Vista 3D donde se esta trabajando, como en Blender. Antes el objeto nuevo desaparecia y parecia un error (duenio,
-    // 2026-11-09). Las OTRAS Vistas 3D en vista local solo se ponen al dia (no lo suman)
+    // lo que NACE mientras dura la vista local (Separar con P, Shift+D, Aniadir, Pegar..). entra a la vista local de la
+    // Vista 3D donde se esta trabajando. Antes el objeto nuevo desaparecia y parecia un error. Las OTRAS Vistas 3D en vista local solo se ponen al dia (no lo suman)
     if (localViewActive) {
         const unsigned int spawned = W3dObjectsSpawned();
         if (spawned != lvSpawned) {
@@ -3504,8 +3528,7 @@ void Viewport3D::RenderArmaturesOnTop(Object* node){
                     std::vector<GLfloat>& PT = b.selTail ? ptsSel : pts;
                     PT.push_back(T.x); PT.push_back(T.y); PT.push_back(T.z);
                 }
-                // IK (Pose Mode): linea PUNTEADA del efector (la punta, o la cabeza sin useTail) al TARGET, como la
-                // de Blender. El target es un hueso de este armature o el mundo de un objeto que el evaluador ya
+                // IK (Pose Mode): linea PUNTEADA del efector (la punta, o la cabeza sin useTail) al TARGET. El target es un hueso de este armature o el mundo de un objeto que el evaluador ya
                 // junto (cacheT): no se recalcula nada aca.
                 if (poseMode) for (size_t k = 0; k < b.constraints.list.size(); k++){
                     const W3dConstraint* c = b.constraints.list[k];
@@ -3567,7 +3590,7 @@ void Viewport3D::RenderArmaturesOnTop(Object* node){
             // OBJETOS (RenderRelationshipsLines): la misma textura de puntos chicos
             // (relationshipLine.png repetida a lo largo, ~8 repeticiones por unidad de mundo) y
             // el mismo GRIS UI -- de OTRO color que el hueso, que con el punteado azul a mano se
-            // confundia con una linea cortada (reporte del dueno). Un draw por linea (cada una
+            // confundia con una linea cortada. Un draw por linea (cada una
             // lleva su largo en la coord V); los huesos son pocos, no pesa.
             if ((!dash.empty() || !ikDash.empty()) && (int)Textures.size() > 3 && Textures[3] && Textures[3]->iID){
                 gfx::Enable(gfx::Texture2D);
@@ -3588,7 +3611,7 @@ void Viewport3D::RenderArmaturesOnTop(Object* node){
                     gfx::TexCoordPointer2f(0, tuv);
                     gfx::DrawLines(2);
                 }
-                // la del IK: el MISMO punteado, en naranja (el color de las lineas de IK de Blender)
+                // La linea de IK usa el mismo patron punteado en naranja.
                 gfx::Color4f(1.0f, 0.62f, 0.15f, 1.0f);
                 for (size_t k = 0; k + 5 < ikDash.size(); k += 6){
                     Vector3 Aw = W * Vector3(ikDash[k],   ikDash[k+1], ikDash[k+2]);
@@ -3680,8 +3703,7 @@ void Viewport3D::RenderCamPassepartout(){
     float W = (float)width, H = (float)height;
     // afuera del marco: 4 bandas (arriba/abajo/izq/der), las MISMAS que dibuja el
     // runtime del juego (libs/Whisk3DCore/render/SceneRender.cpp). EN EL EDITOR van ATENUADAS
-    // (negro 0.5: se ve que hay afuera y se puede auditar el culling, reporte del
-    // dueno); NEGRO OPACO -lo que ve el jugador en el aparato, y lo que el juego
+    // (negro 0.5: se ve que hay afuera y se puede auditar el culling); NEGRO OPACO -lo que ve el jugador en el aparato, y lo que el juego
     // compilado dibuja siempre- solo con el toggle 'letterboxBlack' prendido
     // (preview del dispositivo; lo usan las pruebas encuadrepx).
     W3dScene3DBands(W, H, camFrameNX, camFrameNY, camViewZoom, camViewPanX, camViewPanY,
@@ -4005,7 +4027,7 @@ void Viewport3D::RunPostProcess(int glY) {
 #ifdef W3D_SYMBIAN
     // EL MBX DEL N95 dibuja en diferido (por baldosas, terminando el cuadro anterior mientras la CPU sigue): pisar la
     // textura que todavia esta leyendo dejaba baldosas con la imagen vieja y otras con la nueva -los PARPADEOS de una
-    // parte de la pantalla mientras se mueve-. Se espera a que termine (mas lento, sin parpadeos: lo pidio el dueno)
+    // parte de la pantalla mientras se mueve-. Se espera a que termine (mas lento, sin parpadeos)
     gfx::Finish();
 #endif
     gfx::UpdateRGBA(tex, 0, 0, w, h, &img[0], false);
@@ -4452,7 +4474,7 @@ void Viewport3D::RenderOverlay() {
     }
 
     // en los modos de pintura el cursor 3D no sirve para nada (no se agrega ni se transforma): se oculta
-    const bool paintCursor = (InteractionMode == WeightPaint || InteractionMode == VertexPaint || InteractionMode == TexturePaint);
+    const bool paintCursor = W3dBrushMode(InteractionMode);
     if (show3DCursor && !paintCursor) Render3Dcursor();
     if (showOverlays && !paintCursor) GizmoRender(this);   // gizmo de mover (Overlays > Gizmo)
     if (showOverlays && !paintCursor) ProportionalRender(this);   // circulo de influencia del proportional editing
@@ -4543,9 +4565,9 @@ void Viewport3D::SyncButtonContext(){
     // Edit de una CURVA: el boton abre el menu "Curve" (puntos y manijas)
     bool editCurve = (InteractionMode == EditMode && ActiveObj && ActiveObj->getType() == ObjectType::curve);
     // en los modos de PINTURA el menu Object no va (no se puede seleccionar ni transformar): oculto
-    const bool paint = (InteractionMode == WeightPaint || InteractionMode == VertexPaint || InteractionMode == TexturePaint);
+    const bool paint = W3dBrushMode(InteractionMode);
     // (en Edit Mode de una MALLA no va: sus menus Vertex / Edge / Face ya estan adentro de "Mesh", con W y con el click
-    //  derecho; su icono se confundia con el del selector de vertice / arista / cara. Pedido del duenio, 2026-11-27)
+    //  derecho; su icono se confundia con el del selector de vertice / arista / cara.)
     bObj->visible = (HasObjectsSelected() || poseM) && !paint && !inEdit;
     bObj->text.clear();
     bObj->icon = (poseM || editArm) ? (int)IconType::armature :
@@ -4834,11 +4856,12 @@ void Viewport3D::RenderUI() {
                 if (isArm && InteractionMode != EditMode && InteractionMode != PoseMode) InteractionMode = ObjectMode;
                 // una malla no tiene Pose: si venia de un armature en Pose, volver a Object
                 if (isMesh && InteractionMode == PoseMode) InteractionMode = ObjectMode;
-                bMode->text = (InteractionMode == EditMode)     ? T("Edit Mode") :
-                              (InteractionMode == PoseMode)     ? T("Pose Mode") :
-                              (InteractionMode == VertexPaint)  ? T("Vertex Paint") :
-                              (InteractionMode == WeightPaint)  ? T("Weight Paint") :
-                              (InteractionMode == TexturePaint) ? T("Texture Paint") : T("Object Mode");
+                bMode->text = (InteractionMode == EditMode)     ? T("Editing") :
+                              (InteractionMode == PoseMode)     ? T("Pose") :
+                              (InteractionMode == VertexPaint)  ? T("Colors") :
+                              (InteractionMode == WeightPaint)  ? T("Weights") :
+                              (InteractionMode == TexturePaint) ? T("Texture") :
+                              (InteractionMode == SculptMode)   ? T("Sculpt") : T("Object");
                 bMode->icon = (InteractionMode == ObjectMode) ? (int)IconType::object :
                               isArm                            ? (int)IconType::armature :
                               isCurve                          ? (int)IconType::curve :
@@ -4865,8 +4888,8 @@ void Viewport3D::RenderUI() {
             if (bAdd) bAdd->visible = (InteractionMode == ObjectMode);
             // PINTURA (pesos / color / textura): no se puede cambiar la seleccion ni transformar nada, asi
             // que los menus Select y Object, el snap, la orientacion (Global) y el pivot no tienen sentido
-            // en la barra: se ocultan (pedido del dueno).
-            const bool paint = (InteractionMode == WeightPaint || InteractionMode == VertexPaint || InteractionMode == TexturePaint);
+            // en la barra: se ocultan.
+            const bool paint = W3dBrushMode(InteractionMode);
             { Button* b;
               if ((b = BarRoleBtn(BarButtons, BR_Select))) b->visible = !paint;
               if ((b = BarRoleBtn(BarButtons, BR_Object))) b->visible = !paint; }
@@ -5236,6 +5259,7 @@ void Viewport3DPaintDown(Viewport3D* vp, int mx, int my) {
         g_redraw = true;
     } else if (m && WP3DStrokeStart(m)) {
         g_wp3dPainting = true;
+        g_wpStrokeMode = InteractionMode;
         WP3DPass(vp, mx, my);
     }
 }
@@ -5315,7 +5339,7 @@ void Viewport3D::event_mouse_motion(int mx, int my){
         else { WP3DPendingResolve(this, mx, my, false); if (g_wpPend) return; }   // sigue esperando: ni pinta ni orbita
     }
     if (g_wp3dPainting){
-        if (leftMouseDown){ WP3DPass(this, mx, my); return; }
+        if (leftMouseDown && g_wpStrokeMode == InteractionMode){ WP3DPass(this, mx, my); return; }
         g_wp3dPainting = false; WP3DStrokeEnd(); // up perdido (solto fuera del viewport): commit igual
     }
     // EDIT de ARMATURE: drag de head/tail (o grab modal de E/G) en curso -> el arrastre mueve los extremos
@@ -5450,7 +5474,7 @@ void Viewport3D::event_mouse_motion(int mx, int my){
                 // Shrink/Fatten (edit): la distancia por la normal es en MUNDO -> velocidad tipo "mover"
                 // para que se sienta pegado al dedo/mouse. Escala normal: factor chico de siempre.
                 if (edit && EditShrinkActive()) { EditXformScale(dx, dy, DragVelocityWorld()); break; }
-                // ESCALA por la DISTANCIA AL PIVOTE EN PANTALLA (como Blender): factor = distancia del puntero al
+                // ESCALA por la DISTANCIA AL PIVOTE EN PANTALLA: factor = distancia del puntero al
                 // pivote / la de cuando empezo. Es proporcional a lo que se ve: alejado con el zoom (el objeto chico),
                 // poco movimiento escala mucho; antes era un paso fijo por pixel y de lejos no avanzaba. El puntero
                 // se lleva VIRTUAL (inicio + deltas): el salto del cursor en el borde del viewport no lo rompe
@@ -5490,8 +5514,7 @@ void Viewport3D::event_mouse_motion(int mx, int my){
 
 // LAS FLECHAS DE LA VISTA 3D, iguales en la PC y en el telefono (el keypad del N95 llega por W3dNewOrbit /
 // W3dNewTransformMove; un teclado -el de la PC, uno Bluetooth en Symbian- llega aca):
-//  - navegando: IZQUIERDA / DERECHA = el cuadro anterior / siguiente (pedido del duenio: lo usan el tutorial de la
-//    pelota y prueba_candado_camara); ARRIBA / ABAJO orbitan
+//  - navegando: IZQUIERDA / DERECHA = el cuadro anterior / siguiente ; ARRIBA / ABAJO orbitan
 //  - con un transform y el IMAN prendido, moviendo: SALTAN al siguiente nivel de la geometria (SnapStepArrow); sin nada
 //    mas adelante, se quedan donde estan
 //  - si no: mueven / rotan / escalan de a un paso; la malla en Edit Mode (el objeto sigue en cada flecha)
@@ -5828,6 +5851,17 @@ void Viewport3D::event_key_down(int keyCode, bool repeat){
         if (StencilKeyActive() && (key == W3dK_RETURN || key == W3dK_KP_ENTER)) { StencilKeyConfirm(); return; }
         if (StencilKeyActive() && key == W3dK_ESCAPE) { StencilKeyCancel(); return; }
     }
+    if (repeat == 0 && InteractionMode == SculptMode && !LCtrlPressed && !LAltPressed && !LShiftPressed) {
+        if (key == W3dK_S) { SculptSelectBrush(SculptSmooth); return; }
+        if (key == W3dK_I) { SculptSelectBrush(SculptInflate); return; }
+        if (key == W3dK_G) { SculptSelectBrush(SculptGrab); return; }
+        const int role = key == W3dK_7 ? TBR_SculptBrush : key == W3dK_8 ? TBR_BrushMode :
+                         key == W3dK_9 ? TBR_SculptSettings : -1;
+        if (role >= 0) {
+            SculptToolbarMenu(this, role, -1, -1);
+            return;
+        }
+    }
     // las FLECHAS se repiten al mantenerlas (mover/orbitar continuo); el resto
     // de las teclas ignora el auto-repeat.
     bool isArrow = (key == W3dK_UP || key == W3dK_DOWN || key == W3dK_LEFT || key == W3dK_RIGHT);
@@ -5894,7 +5928,7 @@ void Viewport3D::event_key_down(int keyCode, bool repeat){
                 // LayoutMenuInsertKeyframe / InsertKeyframeContext (LayoutInput.cpp).
                 // Shift+I = insertar TODOS los canales de una, sin abrir el menu (para el que ya
                 // sabe lo que quiere y no quiere el click de mas).
-                // Edit Mode de malla: I = INSET FACES (como Blender); los keyframes de vertices siguen en el menu Animation
+                // Edit Mode de malla: I = INSET FACES; los keyframes de vertices siguen en el menu Animation
                 if (!LCtrlPressed && !LShiftPressed && InteractionMode == EditMode && g_editMesh && state == editNavigation) {
                     InsetStart(lastMouseX, lastMouseY); break;
                 }
@@ -5925,13 +5959,12 @@ void Viewport3D::event_key_down(int keyCode, bool repeat){
                     LayoutRecalcNormals();
                 break;
             case W3dK_B:
-                // Ctrl+B (Edit Mode de malla): BEVEL de las aristas; Ctrl+Shift+B: de los vertices (como Blender)
+                // Ctrl+B (Edit Mode de malla): BEVEL de las aristas; Ctrl+Shift+B: de los vertices
                 if (LCtrlPressed && InteractionMode == EditMode && g_editMesh && state == editNavigation) {
                     BevelStart(lastMouseX, lastMouseY, LShiftPressed ? 0 : 1); break;
                 }
                 // B: BOX SELECT. Anda en Object Mode y en Edit Mode. Arma la cruz guia y
-                // espera el arrastre (el paso 2). SUMA a lo que ya estaba elegido (no deselecciona nada,
-                // como en Blender). Ver edit/BoxSelect.h.
+                // espera el arrastre (el paso 2). SUMA a lo que ya estaba elegido (no deselecciona nada). Ver edit/BoxSelect.h.
                 if (state == editNavigation) { BoxSelectBuild(true); BoxSelectMove(lastMouseX, lastMouseY); }
                 break;
             case W3dK_L:
@@ -5981,7 +6014,7 @@ void Viewport3D::event_key_down(int keyCode, bool repeat){
                 ChangeVisibilityObj();
                 break; }
             case W3dK_K:
-                // EDIT MODE con malla: el CUCHILLO (como Blender). En el resto, K prende/apaga los overlays
+                // EDIT MODE con malla: el CUCHILLO. En el resto, K prende/apaga los overlays
                 if (InteractionMode == EditMode && g_editMesh && state == editNavigation && !LCtrlPressed && !LAltPressed) {
                     if (!KnifeActive()) KnifeStart(lastMouseX, lastMouseY);
                     break;
@@ -6269,10 +6302,7 @@ void Viewport3D::event_key_up(int keyCode){
     }
     switch (key) {
         case W3dK_LSHIFT:
-            // (el TAP de Shift que ciclaba la seleccion era un idioma del TELEFONO -sin mouse,
-            //  la tecla cicla- que se filtro a PC: "aprieto shift y me cambia la seleccion, eso
-            //  no va" -el dueno-. En PC/Android/WebGL Shift es SOLO modificador; el ciclado del
-            //  N95 vive en su propio handler de Symbian.)
+            // El toque de Shift cicla la seleccion solo en Symbian. En los demas backends, Shift actua como modificador.
             ShiftCount = 0;      // el gesto termino: el proximo arranca limpio (el outliner
                                  // ya lo hacia, Outliner.cpp; aca faltaba y el estado quedaba
                                  // sucio entre gestos)
@@ -6318,12 +6348,10 @@ static void GamePrepareViewportsRec(ViewportBase* v, bool turnOffOverlays) {
     if (!v) return;
     if (v->ViewportKind() == 1) {
         Viewport3D* v3 = (Viewport3D*)v;
-        // DAR PLAY YA NO APAGA LOS OVERLAYS: reporte del dueno "al darle play me quitas los overlays, eso no va".
+        // DAR PLAY YA NO APAGA LOS OVERLAYS:
         // Se respeta el showOverlays que el usuario tenga (grilla/gizmos + gate del overlay de stats fps/gl/faces).
         (void)turnOffOverlays; // (vestigial: antes forzaba v3->showOverlays=false)
-        // DAR PLAY NO TOCA LA VISTA DEL USUARIO. Reporte del dueno, textual:
-        // "cuando aprieto play no quiero que me modifiques el paneo/zoom de la
-        // camara activa". Aca se reseteaba camViewZoom/camViewPanX/camViewPanY
+        // DAR PLAY NO TOCA LA VISTA DEL USUARIO. Aca se reseteaba camViewZoom/camViewPanX/camViewPanY
         // (la INSPECCION de la vista de camara) "para que el render vuelva a su
         // marco completo": el encuadre que el usuario se armo a mano se perdia en
         // cada Play. El LOD y el Culling YA no dependen de esto -- miden desde la
@@ -6351,8 +6379,7 @@ void GamePrepareViewports(bool turnOffOverlays) {
 }
 
 // ---------------------------------------------------------------------------
-//  NO SE DA PLAY CON TEXTURAS A MEDIO CARGAR (reporte del dueno: "no se puede
-//  dar play hasta que carguen todas las texturas").
+//  NO SE DA PLAY CON TEXTURAS A MEDIO CARGAR.
 //
 //  La carga de texturas es DIFERIDA: el import encola (material, ruta) y el
 //  loop decodifica UNA por frame, asi un proyecto grande abre en el acto y las

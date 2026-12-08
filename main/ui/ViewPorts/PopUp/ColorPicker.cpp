@@ -49,6 +49,8 @@ static ColorPickerHook g_colorPickerHook;
 // desreferencia nada (el dueno se esta destruyendo): ni captura el paso de undo del color,
 // que necesitaria leer 'target'.
 void ColorPicker::ForgetOwner(){
+    onCommit = NULL;
+    onLiveColor = NULL;
     target = NULL; palRef = NULL; palObj = NULL; onPaletteChange = NULL;
     nTabs = 3; if (tab == 3) tab = 1;   // sin paleta: vuelve a HSV
     if (PopUpActive == this) PopUpActive = NULL;
@@ -116,13 +118,13 @@ ColorPicker::ColorPicker() : PopUpBase(T("Color")) {
     h = 0.0f;
     s = 0.0f;
     v = 1.0f;
-    tab = 1;                    // arranca en HSV (pedido del dueno): es como se piensa un color
+    tab = 1;                    // arranca en HSV: es como se piensa un color
     tabs[0] = new Tab("RGB");
     tabs[1] = new Tab("HSV");
     tabs[2] = new Tab("Hex");
     tabs[3] = new Tab("Pal");   // la pestania PALETA (solo con contexto: SetPalette)
     nTabs = 3;
-    palRef = NULL; palObj = NULL; onPaletteChange = NULL;
+    palRef = NULL; palObj = NULL; onPaletteChange = NULL; onCommit = NULL; onLiveColor = NULL;
     palScroll = 0; palVis = 0; palRowH = 10;
     row = 0;
     okFocus = 0; holdDir = 0; holdCount = 0; editCircle = false; editValue = false;
@@ -291,14 +293,18 @@ bool ColorPicker::RightClick(int mx, int my) {
 void ColorPicker::FromRGB() {
     if (!target) return;
     RGBaHSV(target[0], target[1], target[2], &h, &s, &v);
+    if (onLiveColor) onLiveColor(false);
 }
 
 void ColorPicker::ToRGB() {
     if (!target) return;
     HSVaRGB(h, s, v, &target[0], &target[1], &target[2]);
+    if (onLiveColor) onLiveColor(false);
 }
 
 void ColorPicker::Open(GLfloat* Target, int px, int py) {
+    onCommit = NULL;
+    onLiveColor = NULL;
     target = Target;
     if (target) {
         original[0] = target[0];
@@ -394,7 +400,16 @@ void ColorPicker::Reflow() {
 // Ctrl+Z: al cerrar (acepta O cancela), captura el cambio de color. Cancelar restaura 'original' ANTES de
 // llamar Cerrar -> target == original -> UndoCaptureColor no pushea. Aceptar deja target cambiado -> pushea.
 void ColorPicker::Close() {
-    if (target) UndoCaptureColor(target, original);
+    void (*commit)() = onCommit;
+    void (*live)(bool) = onLiveColor;
+    if (target && live) live(true);
+    onLiveColor = NULL;
+    bool changed = false;
+    if (target && !live) {
+        if (!commit) UndoCaptureColor(target, original);
+        else for (int i = 0; i < 4; ++i) changed = changed || target[i] != original[i];
+    }
+    onCommit = NULL;
     if (g_activeTextField == &hexField) g_activeTextField = NULL;   // (la caja del hex no sobrevive al popup)
     if (CPMenuOpen()) { gCPMenu->Close(); OpenMenu = NULL; }          // (ni el menu Copiar / Pegar)
     editCircle = false; editValue = false; // por si quedo editando
@@ -405,6 +420,7 @@ void ColorPicker::Close() {
     target = NULL; palRef = NULL; palObj = NULL; onPaletteChange = NULL;
     nTabs = 3; if (tab == 3) tab = 1;   // sin paleta: vuelve a HSV
     PopUpBase::Close();
+    if (changed) commit();
 }
 
 // ---------------- UV del circulo cromatico (ver ColorPicker.h) ----------------
@@ -940,12 +956,14 @@ void ColorPicker::FitRow(int delta) {
         target[row] += d;
         if (target[row] < 0.0f) target[row] = 0.0f;
         if (target[row] > 1.0f) target[row] = 1.0f;
-        if (row < 3) FromRGB(); // el alpha no toca el HSV
+        if (row < 3) FromRGB();
+        else if (onLiveColor) onLiveColor(false);
     } else {
         if (row == 3) {
             target[3] += d;
             if (target[3] < 0.0f) target[3] = 0.0f;
             if (target[3] > 1.0f) target[3] = 1.0f;
+            if (onLiveColor) onLiveColor(false);
             return;
         }
         float* p = (row == 0) ? &h : (row == 1) ? &s : &v;

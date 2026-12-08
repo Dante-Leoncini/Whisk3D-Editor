@@ -6,8 +6,8 @@ triangulos: cada poligono de n lados consume sus n-2 triangulos seguidos). Asi e
 Bongo Cat (bongo_cat/convertir_w3d) y ExportGLTF de Whisk3D.
 
   - "Poligonos", primitiva 0 (material A), w3d_polygons [4, 2, 3, 1, 5, 1]:
-      un quad cortado en ABANICO (0-1-2, 0-2-3), un quad cortado por la OTRA diagonal (0-1-3, 1-2-3, como Blender
-      cuando esa es la mas corta), un triangulo y un PENTAGONO triangulado sin abanico (1-2-3, 0-1-3, 0-3-4)
+      un quad cortado en ABANICO (0-1-2, 0-2-3), un quad cortado por la OTRA diagonal (0-1-3, 1-2-3),
+      un triangulo y un pentagono triangulado sin abanico (1-2-3, 0-1-3, 0-3-4)
     primitiva 1 (material B), w3d_polygons [4, 1]: un quad
     -> 1 triangulo, 3 quads, 1 ngon
   - "SinExtras": un quad en dos triangulos y sin extras (un glTF de cualquier programa) -> 2 triangulos

@@ -412,7 +412,7 @@ void IDE::OpenFirstScript() {
 // ---------------------------------------------------------------------------------------------------------------
 //  UTF-8. Las lineas guardan los BYTES del archivo tal cual (UTF-8), pero el cursor, el borrado, la seleccion y el
 //  dibujo trabajan por LETRA: la 'n~' o una vocal con acento son 2 bytes y una sola columna en pantalla. Antes el
-//  editor solo aceptaba ASCII ("no anda la letra n~ en el IDE", reporte del dueno). curCol / selCol siguen siendo
+//  editor solo aceptaba ASCII ("no anda la letra n~ en el IDE"). curCol / selCol siguen siendo
 //  posiciones de BYTE, siempre al principio de una letra.
 // ---------------------------------------------------------------------------------------------------------------
 static bool IdeIsCont(unsigned char c) { return (c & 0xC0) == 0x80; }   // byte de continuacion (10xxxxxx)
@@ -671,7 +671,7 @@ bool IDE::SaveInProject() {
 
 // REFRESH: TRAER el archivo. Para cuando el script se edita con OTRO editor (el archivo externo, o la entrada del .w3d
 // que cambio por otro camino): el buffer pasa a ser lo que hay en el archivo. Antes Refresh GUARDABA el buffer encima
-// del archivo y pisaba lo editado afuera (reporte del dueno); guardar es Guardar.
+// del archivo y pisaba lo editado afuera; guardar es Guardar.
 //  - con cambios locales sin guardar: pregunta antes de descartarlos (y lo de antes queda en el deshacer: Ctrl+Z)
 //  - juego CORRIENDO: ademas se recargan los objetos que usan el script (ReloadLive)
 void IDE::Refresh(bool force) {

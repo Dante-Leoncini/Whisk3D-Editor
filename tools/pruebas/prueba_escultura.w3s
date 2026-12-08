@@ -1,0 +1,37 @@
+# Escultura desde el viewport: dibujar, triangular, deshacer, restar y simplificar.
+window 1280 760
+layoutdefault
+selobj Cubo
+objpos 5 0 0
+add plane
+mode sculpt
+mouseview3d
+key 7
+menuitem Drawing
+menuitem Clay
+menuitem Draw Sharp
+key Escape
+key 8
+menuitem Add
+menuitem Subtract
+key Escape
+key 9
+menuitem Dyntopo
+menuitem Detail
+key Escape
+sculptcheck
+mode object
+
+# Dyntopo también triangula una cara más chica que el nivel de detalle.
+add plane
+objscale 0.1 0.1 0.1
+mode sculpt
+mouseview3d
+brushradius 24
+key 9
+menupick Dyntopo
+key Escape
+paint3dkeypad paint
+mode edit
+expect faces 2
+mode object

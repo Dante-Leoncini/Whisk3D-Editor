@@ -497,8 +497,7 @@ static void OpenAt(PopupMenu* m, Button* b) {
     OpenMenu = m;
 }
 static void OpenBrushMenu(Button* b);
-// EL MENU DE LOS PINCELES en el mouse: el click derecho en Pintura de Textura (3D) y en el editor UV pintando (como el
-// de Blender: elegir el pincel sin ir a la barra)
+// EL MENU DE LOS PINCELES en el mouse: el click derecho en Pintura de Textura (3D) y en el editor UV pintando
 void PaintBrushMenuAt(int x, int y) {
     static Button* at = NULL;
     if (!at) at = new Button("", -1, false);
@@ -580,8 +579,7 @@ static void PreviewsRelease() {
         if (it->second.tex) w3dEngine::DeleteTexture(it->second.tex);
     gBrushPrev.clear();
 }
-// SE SUELTAN SOLO CON POCA MEMORIA (pedido del duenio, 2026-11-29: "si el sistema tiene mas de 256 MB de RAM deja las
-// vistas previas en memoria"): son unas decenas de miniaturas de 64x64. Con poca, se sueltan un rato despues de que la
+// SE SUELTAN SOLO CON POCA MEMORIA: son unas decenas de miniaturas de 64x64. Con poca, se sueltan un rato despues de que la
 // barra deja de verse, NUNCA con un menu de pinceles abierto, y los menus olvidan las que se soltaron (antes se quedaban
 // apuntando a texturas borradas: al pasar el mouse se veian NEGRAS)
 static bool PreviewsKeep() {

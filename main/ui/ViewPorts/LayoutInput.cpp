@@ -39,6 +39,10 @@
 #include "ViewPorts/Console.h"
 #include "ViewPorts/Properties.h"
 #include "ViewPorts/UVEditor.h"
+#include "ViewPorts/UVTextureKeypad.h"
+#include "WhiskUI/Propieties/PropFloat.h"
+#include "ViewPorts/PopUp/NumPad.h"
+#include "io/Thumbnails.h"
 #include "ViewPorts/Editor2D.h"
 #include "ViewPorts/IDE.h"      // editor de texto de scripts lua (selector/Save/Refresh)
 #include "ViewPorts/Timeline.h"
@@ -192,13 +196,13 @@ ViewportBase* LayoutDefault(int w, int h, Viewport3D** vp3dOut) {
     if (g_w3dPhone) {
     // TELEFONO (Android, o el navegador de un telefono): el espacio es oro. Sin outliner (la biblioteca/escena se abre cambiando el tipo de un
     // viewport cuando hace falta) y, parado, sin timeline: solo el visor 3D arriba y las propiedades abajo.
-    //     vertical               horizontal
+    //     vertical horizontal
     //     +-------------+        +-------------------+---------+
     //     |  3D         |        |  3D               | Props   |
     //     +-------------+        +-------------------+         |
-    //     | Propiedades |        |  Timeline (chico) |         |
+    //     | Propiedades |        | Timeline (chico) |         |
     //     +-------------+        +-------------------+---------+
-    // ABAJO / A LA DERECHA, EN PESTANIAS (pedido del duenio, 2026-11-29): Timeline, Propiedades y Outliner abiertos y
+    // ABAJO / A LA DERECHA, EN PESTANIAS: Timeline, Propiedades y Outliner abiertos y
     // a mano, con Propiedades a la vista. Cada uno queda como estaba al cambiar de pestania
     std::vector<ViewportBase*> tabs;
     tabs.push_back(new Timeline()); tabs.push_back(new Properties()); tabs.push_back(new Outliner());
@@ -327,7 +331,7 @@ void LayoutCycleActiveViewport(int dir) {
     viewPortActive = leaves[next];
     if (viewPortActive->isLeaf() && viewPortActive->ViewportKind() == 1)
         Viewport3DActive = (Viewport3D*)viewPortActive;
-    // al ENTRAR (verde) a un panel de Propiedades sin mouse: SIGUE en la fila donde estaba (pedido del dueno: volver
+    // al ENTRAR (verde) a un panel de Propiedades sin mouse: SIGUE en la fila donde estaba (volver
     // a buscarla con las flechas era muy molesto) y recentra el scroll para que se vea; solo si esa fila ya no esta
     // arranca del primer grupo visible (ResumeSelection)
     if (viewPortActive->isLeaf() && viewPortActive->ViewportKind() == 3)
@@ -559,7 +563,7 @@ void LayoutTabsOpenAddMenu(ViewportTabs* t, int x, int y) {
     gMenuTabAdd->Add(T("Outliner"), 1, W3dViewportIcon(2));
     gMenuTabAdd->Add(T("Library"), 8, W3dViewportIcon(9));
     gMenuTabAdd->Add(T("Properties"), 2, W3dViewportIcon(3));
-    gMenuTabAdd->Add(T("UV Editor"), 3, W3dViewportIcon(4));
+    gMenuTabAdd->Add(T("UV/Texture Editor"), 3, W3dViewportIcon(4));
     gMenuTabAdd->Add(T("Timeline"), 4, W3dViewportIcon(5));
     gMenuTabAdd->Add(T("2D Editor"), 5, W3dViewportIcon(6));
     gMenuTabAdd->Add(T("Console"), 6, W3dViewportIcon(7));
@@ -730,7 +734,7 @@ void LayoutMaximize3DForGame() {
     if (viewPortActive && viewPortActive != rootViewport) LayoutMaximize();
 }
 
-// MODO JUEGO PURO (pedido del dueno, N95: VERDE + '0'): "para ver esto al
+// MODO JUEGO PURO (N95: VERDE + '0'): "para ver esto al
 // MAXIMO rendimiento" -- pantalla completa el viewport 3D con la vista de la
 // camara del juego y NADA del editor (ni barra de menu, ni headers, ni
 // overlays/gizmos, ni texto). Re-apretar restaura todo tal cual estaba.
@@ -795,7 +799,7 @@ static void LayoutActionType(int aId) {
     if (aId == 28) {   // el tilde "Modo pestanias"
         LayoutTabsToggle(vp);
         // (un tilde no cierra el menu: el que sigue abierto sigue siendo de ESTE viewport -antes el segundo click cambiaba
-        //  el tilde y no hacia nada, pedido del duenio, 2026-11-29-) y el tilde dice lo que quedo
+        //  el tilde y no hacia nada) y el tilde dice lo que quedo
         if (LayoutInTree(vp)) gMenuTypeOf = vp;
         gTabModeCheck = (LayoutTabsOf(vp) != NULL);
         return;
@@ -849,9 +853,7 @@ static void AfterCreateAdd(Object* newValue){
 }
 
 // ============================================================================
-//  EDICION DE CURVE (riel/path) VIA PROXY DE MALLA (pedido del dueno: "si
-//  selecciono un riel tendria que poder entrar en modo edicion... misma edicion
-//  que cualquier mesh normal. solo moves puntos... el riel no tiene caras").
+//  EDICION DE CURVE (riel/path) VIA PROXY DE MALLA.
 //
 //  Tab sobre una Curve arma una malla "<nombre> (edit)" con sus nodos + la
 //  CADENA de aristas y la pone en Edit Mode: G mueve, E extruye el proximo
@@ -867,7 +869,7 @@ static Curve* gCurveInEdit = NULL;   // la curva cuya malla INTERNA se esta edit
 
 // la malla de edicion es PARTE de la curva (Curve::edicion): no hay ningun objeto de
 // escena de por medio -- no se puede seleccionar, ni borrar, ni aparece en el outliner
-// ("adivina que pasa si ese objeto despues se borra" -el dueno-; ya no existe ese caso).
+// .
 // El viewport la dibuja explicito tras la escena para que el overlay de edit se vea.
 Object* W3dActiveCurveProxy() {
     return (gCurveInEdit && gCurveInEdit->edit) ? (Object*)gCurveInEdit->edit : NULL;
@@ -885,8 +887,7 @@ static bool ObjectInScene(Object* root, Object* o){
 static void CurveEnterEdit(Curve* cv);
 static void CurveFinishEdit();
 // ============================================================================
-//  EDICION DE SPLINES (Bezier / poly) CON MANIJAS (pedido del dueno: "falta poder editar los handlers y
-//  esas cosas al entrar en modo edicion").
+//  EDICION DE SPLINES (Bezier / poly) CON MANIJAS.
 //
 //  Mismo esquema que el path: la malla de edicion interna de la curva es el proxy, asi que seleccionar
 //  (click, B, A), mover / rotar / escalar (G/R/S, gizmo, numeros, snap, proportional) y el undo de la
@@ -896,7 +897,7 @@ static void CurveFinishEdit();
 //  color de su tipo (Curve::RenderObject).
 //
 //  CurveBezSync corre en cada cuadro (UpdateActiveEditMesh) y antes de cada operacion: compara el proxy
-//  con como lo dejo la vez anterior y le aplica a las splines las reglas de Blender:
+//  con como lo dejo la vez anterior y le aplica a las splines las reglas de edicion de splines:
 //   - elegir un punto elige sus dos manijas (y soltarlo las suelta);
 //   - mover el punto lleva las manijas que no se movieron;
 //   - una seleccion PARCIAL del trio que se mueve pasa las Auto a Aligned y la Vector movida a Free
@@ -1007,7 +1008,7 @@ static bool CurveBezSync(Curve* cv) {
     EditMesh* e = m->edit;
     if (!e || e->NumVerts() != n || (int)e->pos.size() != n * 3 || (int)e->vertSel.size() != n ||
         (int)gBezLast.size() != n * 3 || (int)gBezLastSel.size() != n) { CurveBezBuildProxy(cv); return true; }
-    // 1) SELECCION (como Blender): el punto recien elegido se lleva sus dos manijas (click, caja). Soltar SOLO el
+    // 1) SELECCION: el punto recien elegido se lleva sus dos manijas (click, caja). Soltar SOLO el
     //    punto (shift-click) suelta las manijas; si en la misma pasada cambio una manija, el usuario eligio esa
     //    (el click en una manija de un punto entero elegido deja elegida solo la manija).
     bool selChanged = false;
@@ -1381,7 +1382,7 @@ static bool CurveBezSubdivide() {
 }
 
 // V: el tipo de las manijas elegidas (las dos de un punto elegido, o la manija sola). 0 Auto, 1 Vector,
-// 2 Aligned, 3 Free, 4 = alternar Free / Aligned (como Blender)
+// 2 Aligned, 3 Free, 4 = alternar Free / Aligned
 static bool CurveBezSetHandleType(int t) {
     if (!CurveBezEditing()) return false;
     Curve* cv = gCurveInEdit;
@@ -1440,7 +1441,7 @@ static void BezReverse(CurveSpline& sp) {
     }
 }
 
-// F (Make Segment, como Blender): dos PUNTAS elegidas se unen con un tramo. De la misma spline -> se cierra;
+// F (Make Segment): dos PUNTAS elegidas se unen con un tramo. De la misma spline -> se cierra;
 // de dos splines -> quedan una sola (las del mismo tipo)
 static bool CurveBezMakeSegment() {
     if (!CurveBezEditing()) return false;
@@ -2073,7 +2074,7 @@ void AddMirror(){
 }
 void AddVertex(){
     // se crea y ya entras a EDITARLO, con el vertice elegido. Un vert suelto es lo unico que no se puede tocar
-    // desde Object Mode (ni se ve): crearlo y tener que entrar a mano cada vez era un paso al pedo.
+    // desde Object Mode (ni se ve): crearlo y tener que entrar a mano cada vez era un paso sin necesidad.
     Mesh* m = (Mesh*)NewMesh(MeshType::vertex, NULL, false);
     AfterCreateAdd(m);
     if (m){ if (InteractionMode != EditMode) LayoutToggleEditMode(); m->EditSelectAll(true); }
@@ -2095,8 +2096,7 @@ void AddPath(){
     CurveEnterEdit(cv);
 }
 // ---- Add > Curve: BEZIER y CIRCULO (curvas de splines con manijas) -------------------------------------
-// Como en Blender nacen en Modo Objeto (Tab para editarlas) y acostadas en el piso: el plano XY de Blender
-// es el XZ de aca (Y arriba). La Bezier trae las manijas Aligned de la de Blender; el circulo, 4 puntos Auto.
+// nacen en Modo Objeto (Tab para editarlas) y acostadas en el piso: el plano horizontal del motor es XZ. La Bezier usa manijas Aligned y el circulo tiene cuatro puntos Auto.
 static Curve* NewSplineCurve(const char* name) {
     Curve* cv = new Curve(NULL, cursor3D.pos);
     cv->SetNameObj(name);
@@ -2117,7 +2117,7 @@ Curve* AddBezierCurveObj() {
         q.co   = Vector3(K[i][1][0], K[i][1][1], K[i][1][2]);
         q.right = Vector3(K[i][2][0], K[i][2][1], K[i][2][2]);
         q.typeL = q.typeR = W3dHandleAligned;
-        q.sel = W3dCurveSelL | W3dCurveSelP | W3dCurveSelR;   // (como Blender: al entrar a editarla, todo elegido)
+        q.sel = W3dCurveSelL | W3dCurveSelP | W3dCurveSelR;   // (al entrar a editarla, todo elegido)
         sp.points.push_back(q);
     }
     cv->Tessellate(true);
@@ -2129,7 +2129,7 @@ Curve* AddBezierCircleObj() {
     sp.cyclic = true;
     for (int i = 0; i < 4; i++) {
         const float a = 6.2831853f * (float)i / 4.0f;
-        CurvePoint q; q.co = Vector3(cosf(a), 0.0f, -sinf(a));   // (antihorario visto desde arriba, como Blender)
+        CurvePoint q; q.co = Vector3(cosf(a), 0.0f, -sinf(a));   // (antihorario visto desde arriba)
         q.left = q.right = q.co;
         q.sel = W3dCurveSelL | W3dCurveSelP | W3dCurveSelR;
         sp.points.push_back(q);
@@ -2208,8 +2208,7 @@ bool LayoutConvertCurveToMesh() {
     return true;
 }
 
-// LA REFERENCIA (Add > Reference): un VACIO que muestra una IMAGEN (forma EmptyImage, objects/Empty.h), como el "Image
-// Empty" de Blender. Antes era un plano (una malla con su material): iba a "Mallas 3D" de la biblioteca, salia en el
+// LA REFERENCIA (Add > Reference): un VACIO que muestra una IMAGEN (forma EmptyImage, objects/Empty.h). Antes era un plano (una malla con su material): iba a "Mallas 3D" de la biblioteca, salia en el
 // render, en alambre no se veia la imagen, y nacia girado 90 grados en X para quedar parado. Ahora la imagen se dibuja
 // parada mirando al frente con el objeto SIN girar, con su proporcion, en todos los modos de vista; no sale en el render
 // ni en el juego (es para calcar). El selector de imagen ya queda abierto: imagen de referencia en un paso
@@ -2277,7 +2276,7 @@ void AddReference(){
     Empty* e = new Empty(NULL, cursor3D.pos);
     e->shape = EmptyImage;
     e->drawingSize = 2.0f;   // (el lado largo de la imagen: 2 m, como el plano de antes)
-    e->SetRotEuler(Vector3(90.0f, 0.0f, 0.0f));   // PARADA mirando al frente (la imagen va acostada en su X-Y, como Blender)
+    e->SetRotEuler(Vector3(90.0f, 0.0f, 0.0f));   // PARADA mirando al frente (la imagen va acostada en su X-Y)
     e->SetNameObj(T("Reference"));
     AfterCreateAdd(e);
     LayoutPickEmptyImage(e);
@@ -2727,9 +2726,9 @@ bool SnapFindTarget(int mx, int my, Viewport3D* vp, Vector3& outWorld, float& ou
 // (verts/aristas sueltas) es LIBRE (plano de la camara). Solo en Edit Mode.
 void LayoutExtrudeFaces() {
     if (InteractionMode != EditMode || !g_editMesh) return;
+    if (EditXformActive()) EditXformConfirm();
     // CURVA DE SPLINES: un punto nuevo en cada punta elegida, y el move libre que lo lleva (un solo undo)
     if (CurveBezEditing()) {
-        if (EditXformActive()) EditXformConfirm();
         if (!CurveBezExtrude()) return;
         state = translation; axisSelect = ViewAxis;
         EditXformSnapshot();
@@ -2748,6 +2747,11 @@ void LayoutExtrudeFaces() {
         if (!EditXformActive()) state = editNavigation;
     }
     if (EditXformActive()){ ToolbarRegisterAction(TBExtrude); g_extrudeInProgress = true; } // historial + marca extrude
+    else {
+        extern bool W3dFinishFaceExtrude(Mesh*, const Vector3&);
+        W3dFinishFaceExtrude(m, Vector3(0,0,0));
+        m->extrudeFreeFaces.clear();
+    }
 }
 
 // DUPLICATE en Edit Mode (Shift+D): copia la seleccion y arranca un move LIBRE.
@@ -2772,7 +2776,7 @@ void LayoutDuplicateEdit() {
 // seleccionada la pieza nueva (separada). No arranca move: la idea es separar -> L una mitad -> borrar.
 void LayoutRipEdit() {
     if (InteractionMode != EditMode || !g_editMesh) return;
-    if (LayoutCurveHandleMenu(lastMouseX, lastMouseY)) return;   // curva de splines: V = Set Handle Type (Blender)
+    if (LayoutCurveHandleMenu(lastMouseX, lastMouseY)) return;   // curva de splines: V = Set Handle Type
     Mesh* m = (Mesh*)g_editMesh;
     if (!m->RipSelectionEdit()) { Notify(T("Rip: the selection does not separate the mesh"), true); g_redraw = true; return; }
     Notify(T("Rip: mesh separated"), false);
@@ -2796,7 +2800,7 @@ void LayoutConnectVerticesEdit() {
 }
 
 // Separate (P en Edit Mode / menu Mesh > Separate): mueve las caras seleccionadas a un mesh NUEVO
-// (misma transform + materiales + vertex groups) y las borra del actual. Como Blender P > Selection.
+// (misma transform + materiales + vertex groups) y las borra del actual.  P > Selection.
 void LayoutSeparateEdit() {
     if (InteractionMode != EditMode || !g_editMesh) return;
     if (SeparateSelectionEdit((Mesh*)g_editMesh)) g_redraw = true;
@@ -2805,7 +2809,7 @@ void LayoutSeparateEdit() {
 // F une una región de caras o crea una cara a partir de vértices o aristas.
 void LayoutNewFaceEdit() {
     if (InteractionMode != EditMode || !g_editMesh) return;
-    if (CurveBezEditing()) { CurveBezMakeSegment(); return; }   // curva de splines: F = Make Segment (Blender)
+    if (CurveBezEditing()) { CurveBezMakeSegment(); return; }   // curva de splines: F = Make Segment
     Mesh* m = (Mesh*)g_editMesh;
     if (W3dReadOnlyMeshNotice(m, true)) return;
     if (EditSelectMode == SelFace) {
@@ -2863,6 +2867,7 @@ void LayoutMarkSharp(bool sharp) {
 
 void LayoutActionObject(int aId); // (definida mas abajo; la usa el menu UV + Parent.cpp)
 static void LayoutActionMesh(int aId);   // (def. mas abajo) accion del menu "Mesh" de Edit Mode
+static void LayoutSyncMeshAutoMerge();
 static void ActionMerge(int mode);       // (def. mas abajo) Merge de la seleccion (At Center/Cursor/Collapse/By Distance)
 
 // ===== menu UV (tecla U / "UV"): Mark/Clear Seam + proyecciones =====
@@ -3500,7 +3505,7 @@ void UpdateActiveEditMesh() {
     // SPLINES: lo que la maquinaria de malla hizo con el proxy (mover, elegir) pasa a las manijas
     if (CurveBezEditing() && InteractionMode == EditMode && g_editMesh == (Object*)gCurveInEdit->edit)
         CurveBezSync(gCurveInEdit);
-    // LO OCULTO en Edit Mode (H) SE GUARDA al dejar de editar (pedido del duenio, 2026-11-29): en Modo Objeto la malla se
+    // LO OCULTO en Edit Mode (H) SE GUARDA al dejar de editar: en Modo Objeto la malla se
     // ve entera, pero al volver a Edit Mode -o a pintarla, con el ojo cerrado- sigue oculto (W3dMeshHidesHidden)
     { static Object* sPrevEdit = NULL; static unsigned sPrevSerial = 0;
       if (sPrevEdit && sPrevEdit != g_editMesh && W3dObjectLive(sPrevEdit) && sPrevEdit->serial == sPrevSerial &&
@@ -3619,7 +3624,7 @@ static void LayoutActionMode(int aId) {
     // (lo de una libreria: solo Object, y Pose para posar un esqueleto de un proxy)
     if (aId != ObjectMode && aId != PoseMode && InteractionMode == ObjectMode && IsFromLibNotice(ActiveObj)) return;
     if (ActiveObj && ActiveObj->getType() == ObjectType::mesh) {
-        if (aId == EditMode && ((Mesh*)ActiveObj)->noEditable) {   // escenario cerrado a edicion
+        if ((aId == EditMode || aId == SculptMode) && ((Mesh*)ActiveObj)->noEditable) {
             Notify(T("Mesh not editable (Convert to editable mesh, Mesh card)"), true);
             return;
         }
@@ -3633,7 +3638,11 @@ static void LayoutActionMode(int aId) {
     }
     else
         InteractionMode = ObjectMode;
-    if (previousMode == TexturePaint && InteractionMode != TexturePaint) BrushBarReleaseFocus();
+    if (previousMode != InteractionMode && W3dBrushMode(previousMode)) BrushBarReleaseFocus();
+    if (InteractionMode == SculptMode && previousMode != SculptMode) {
+        extern bool g_viewEditMode;
+        g_viewEditMode = false;
+    }
     // al SALIR del Edit de huesos: cerrar un grab a medio hacer + preparar el skin autorado
     // (PrepareAuthoredSkin) para que el rig recien editado DEFORME la malla sin pasos extra.
     if (previousMode == EditMode && InteractionMode != EditMode &&
@@ -3667,6 +3676,7 @@ static void LayoutRebuildMenuMode() {
         MenuMode->Add(T("Vertex Paint"),  VertexPaint,  IconType::mesh);
         MenuMode->Add(T("Weight Paint"),  WeightPaint,  IconType::armature);   // (los pesos son de los huesos: el esqueleto)
         MenuMode->Add(T("Texture Paint"), TexturePaint, IconType::texture);
+        MenuMode->Add(T("Sculpt"), SculptMode, IconType::mesh);
     }
 }
 
@@ -3777,7 +3787,7 @@ void LayoutOpenMenuType(ViewportBase* aVp) {
         gMenuType->Add(T("Outliner"), 1, W3dViewportIcon(2));
         gMenuType->Add(T("Library"), 8, W3dViewportIcon(9));   // los recursos del proyecto (su propio viewport)
         gMenuType->Add(T("Properties"), 2, W3dViewportIcon(3));
-        gMenuType->Add(T("UV Editor"), 3, W3dViewportIcon(4));
+        gMenuType->Add(T("UV/Texture Editor"), 3, W3dViewportIcon(4));
         gMenuType->Add(T("Timeline"), 4, W3dViewportIcon(5));
         gMenuType->Add(T("2D Editor"), 5, W3dViewportIcon(6));
         gMenuType->Add(T("Console"), 6, W3dViewportIcon(7));
@@ -3825,6 +3835,14 @@ static bool LayoutClickButtonType(ViewportBase* aVp, int aX, int aY) {
 static PopupMenu* LayoutBuildMenuUVMip();   // (el submenu Mipmap del menu View: mas abajo)
 static PopupMenu* gMenuUV = NULL;
 static UVEditor*  gMenuUVOf = NULL;   // el editor cuyo boton View abrio el menu (para el encuadre)
+#ifndef W3D_SYMBIAN
+static void LayoutSetUVCanvasRotation(const std::string& text) {
+    float angle;
+    if (!gMenuUVOf || !W3dEvalExpr(text, angle)) return;
+    gMenuUVOf->canvasRotation = (std::max)(-180.0f, (std::min)(180.0f, angle));
+    g_redraw = true;
+}
+#endif
 // ENCUADRAR: los ids 10/11 son los unicos items con ACCION del menu View del UV (el resto son
 // checkboxes que se togglean solos). Mismo label y mismo atajo que el 3D / el Editor 2D / el
 // Timeline: "Frame Selected" (Num .) y "Frame All".
@@ -3832,6 +3850,23 @@ static void LayoutActionUVView(int id) {
     if (!gMenuUVOf) return;
     if (id == 10)      gMenuUVOf->FrameUV(false);
     else if (id == 11) gMenuUVOf->FrameUV(true);
+    else if (id == 13) {
+#ifndef W3D_SYMBIAN
+        extern bool ToolbarUsesTouch();
+        if (!ToolbarUsesTouch()) {
+            char initial[32];
+            snprintf(initial, sizeof initial, "%g", gMenuUVOf->canvasRotation);
+            OpenNamePopup(T("Canvas Rotation"), T("Accept"), initial, LayoutSetUVCanvasRotation, true);
+            return;
+        }
+#endif
+        static PropFloat angle(T("Canvas Rotation"), "\xC2\xB0");
+        angle.SetRange(-180, 180);
+        angle.value = &gMenuUVOf->canvasRotation;
+        angle.StartEditText();
+        NumPadOpen();
+    } else if (id == 14) gMenuUVOf->canvasRotation = 0;
+    g_redraw = true;
 }
 static void LayoutOpenMenuUV(UVEditor* uv, int x, int y) {
     if (!uv) return;
@@ -3842,7 +3877,7 @@ static void LayoutOpenMenuUV(UVEditor* uv, int x, int y) {
     if (!gMenuUV){ gMenuUV = new PopupMenu(); gMenuUV->title = T("View"); }
     gMenuUV->Clear();
     // los togglea el propio item (AddCheck sobre el bool* del UV editor)
-    // Sync Selection (semantica de Blender, documentada entera en UVEditor.h): OFF (DEFAULT) = el
+    // Sync Selection (ver UVEditor.h): OFF (DEFAULT) = el
     // 3D FILTRA que caras se ven y la seleccion del UV es PROPIA y POR RENDER-VERT (una copia de
     // una costura no arrastra a sus hermanas); ON = ves todo el mapa y la seleccion ESPEJA la del
     // mesh (ahi un click SI agarra las 3 copias de un vertice 3D). El cambio de estado lo detecta
@@ -3851,7 +3886,7 @@ static void LayoutOpenMenuUV(UVEditor* uv, int x, int y) {
     gMenuUV->AddCheck(T("Repeat Texture"), 1, &uv->repeatTexture);
     gMenuUV->AddCheck(T("Unfiltered Texture"), 7, &uv->unfilteredTexture);
     gMenuUV->AddCheck(T("Show Chrome UV"), 2, &uv->showChromeUV); // overlay LIVE del reflejo equirect (demo)
-    // LO QUE SE VE (pedido del duenio, 2026-11-29; viaja con el layout del .w3d): la malla (sus UV), los armatures 2D
+    // LO QUE SE VE (viaja con el layout del .w3d): la malla (sus UV), los armatures 2D
     // de la malla, el cursor 2D y el gizmo 2D
     { MenuItem* it = gMenuUV->AddCheck(T("Show Mesh UV"), 3, &uv->showUV, (int)IconType::mesh); if (it) it->lineUp = true; }
     gMenuUV->AddCheck(T("Show Armatures 2D"), 4, &uv->showArm2D, (int)IconType::armature);
@@ -3862,6 +3897,10 @@ static void LayoutOpenMenuUV(UVEditor* uv, int x, int y) {
     // ENCUADRAR (el UV era el UNICO viewport sin esto): la seleccion, o todo el mapa visible.
     gMenuUV->Add(T("Frame Selected"), 10)->shortcut = "@uv.focus";
     gMenuUV->Add(T("Frame All"), 11);
+    MenuItem* angle = gMenuUV->AddFloat(T("Canvas Rotation"), 12, &uv->canvasRotation, -180, 180);
+    angle->step = 1;
+    angle->sliderEdit = 13;
+    gMenuUV->Add(T("Reset Canvas Rotation"), 14);
     gMenuUV->action = LayoutActionUVView;
     if (OpenMenu && OpenMenu != gMenuUV) OpenMenu->Close();
     gMenuUV->Open(x, y, MenuScreenW, MenuScreenH);
@@ -3888,7 +3927,7 @@ static PopupMenu* LayoutSubmenuUVSnap(UVEditor* uv) {
     }
     return gMenuUVCursor;
 }
-// EL MENU "UV" (pedido del duenio, 2026-11-29): Mover / Rotar / Escalar (los UV editando; los huesos en Editar huesos y
+// EL MENU "UV": Mover / Rotar / Escalar (los UV editando; los huesos en Editar huesos y
 // en Pose) y el Iman (editando los UV). Con 'context' (el click derecho) suma lo del modo: Seleccionar, el menu Armature
 // en Editar huesos, Animacion
 static PopupMenu* gMenuUVMain = NULL;
@@ -4080,19 +4119,34 @@ static void LayoutOpenMenuUVSelMode(UVEditor* uv, int x, int y) {
 static UVEditor*  gUVTexTarget = NULL;
 static Mesh*      gUVTexMesh   = NULL;
 static PopupMenu* gMenuUVTex   = NULL;
+enum UVTextureMenuFocus { UVTextureMenuDirect, UVTextureMenuBar, UVTextureMenuGrid };
+static UVTextureMenuFocus gUVTexMenuFocus = UVTextureMenuDirect;
 static std::vector<std::string> gUVTexPaths;   // rutas de las opciones de proyecto (id 9001+k)
 static void LayoutActionUVTex(int id) {
     if (id == 8999) { OpenNewTexturePopupForUV(); g_redraw = true; return; }
     if (id >= 9001) {                                   // textura del PROYECTO (por ruta)
         size_t k = (size_t)(id - 9001);
-        if (k < gUVTexPaths.size()) UVSetTexProject(gUVTexPaths[k]);
+        if (k < gUVTexPaths.size()) {
+            const std::string& path = gUVTexPaths[k];
+            UVSetTexProject(path);
+            if (W3dViewRecInfo(W3D_VIEW_TEXTURES, path, NULL)) W3dResourceActivate(W3D_VIEW_TEXTURES, path);
+        }
         g_redraw = true;
         return;
     }
     UVSetTexProject(std::string());                    // parte del modelo: apaga el de proyecto
+    int view = -1;
+    if (W3dResourceActive(&view, NULL) && view == W3D_VIEW_TEXTURES) W3dResourceDeactivate();
     if (!gUVTexMesh) return;
     if (id >= 9000) UVSetTexOverride(gUVTexMesh, -1);   // "Auto": vuelve a seguir la parte activa
-    else            UVSetTexOverride(gUVTexMesh, id);   // ver a mano la parte (material) 'id'
+    else {
+        UVSetTexOverride(gUVTexMesh, id);
+        const std::vector<MaterialGroup>& parts = gUVTexMesh->materialsGroup;
+        const Material* material = id >= 0 && id < (int)parts.size() ? parts[id].material : NULL;
+        const std::string key = material ? W3dTextureKey(material->texture) : std::string();
+        if (!key.empty() && W3dViewRecInfo(W3D_VIEW_TEXTURES, key, NULL))
+            W3dResourceActivate(W3D_VIEW_TEXTURES, key);
+    }
     g_redraw = true;
 }
 // ---- menu GUARDAR del UV editor (icono diskette): la textura mostrada, que vive en memoria hasta guardarse ----
@@ -4191,12 +4245,15 @@ static void LayoutOpenMenuUVSave(UVEditor* uv, int x, int y) {
     gMenuUVSave->Open(x, y, MenuScreenW, MenuScreenH);
     OpenMenu = gMenuUVSave;
 }
-static void LayoutOpenMenuUVTex(UVEditor* uv, int x, int y) {
+static void LayoutOpenMenuUVTex(UVEditor* uv, int x, int y, bool fromBarKeys = false) {
     if (!uv) return;
+    gUVTexMenuFocus = fromBarKeys ? UVTextureMenuBar : UVTextureMenuDirect;
     Mesh* m = (ActiveObj && ActiveObj->getType() == ObjectType::mesh) ? (Mesh*)ActiveObj : NULL;
     gUVTexTarget = uv; gUVTexMesh = m;   // sin malla el menu sale igual (solo el proyecto)
     if (!gMenuUVTex) gMenuUVTex = new PopupMenu();
     gMenuUVTex->Clear();
+    gMenuUVTex->gridCols = 4;
+    gMenuUVTex->gridCell = 40 * GlobalScale;
     gMenuUVTex->Add(T("New Texture..."), 8999);   // generar una textura de prueba (liso / grilla UV / grilla de colores)
     const bool noProject = UVTexProjectPath().empty();
     gMenuUVTex->Add(T("Auto (active part)"), 9000)->green = noProject && UVTexOverridePart() < 0;
@@ -4214,41 +4271,31 @@ static void LayoutOpenMenuUVTex(UVEditor* uv, int x, int y) {
         if (!t->path.empty()){ size_t sl = t->path.find_last_of("/\\"); lbl = (sl==std::string::npos) ? t->path : t->path.substr(sl+1); }
         else lbl = buf;
         if (TexEditUnsaved(t)) lbl += "*";   // en memoria / con cambios sin guardar
-        gMenuUVTex->Add(lbl, (int)i)->green = (noProject && UVTexOverridePart() == (int)i);
+        MenuItem* item = gMenuUVTex->Add(lbl, (int)i, IconType::texture);
+        item->green = noProject && UVTexOverridePart() == (int)i;
+        item->thumb = t->iID; item->thumbW = t->width; item->thumbH = t->height;
     }
     // ...y TODAS las del PROYECTO: las texturas de los MATERIALES de la escena
     // MAS la UI del JUEGO (el cache 2D: HUD/Image2D). La UI del propio editor
-    // (skin/iconos/fuente) NO es del proyecto y queda afuera (pedido del dueno).
+    // (skin/iconos/fuente) NO es del proyecto y queda afuera.
     // Dedup por NOMBRE DE ARCHIVO: la misma textura aparece con ruta absoluta
     // (ya subida) o relativa (encolada) segun el momento, y con esto el contador
     // del titulo es SIEMPRE el mismo, haya lo que haya seleccionado.
     gUVTexPaths.clear();
     std::vector<std::string> candidate;
-    for (size_t i = 0; i < Materials.size(); i++) {
-        Material* mm = Materials[i];
-        if (!mm) continue;
-        std::string path = (mm->texture && !mm->texture->path.empty())
-                               ? mm->texture->path
-                               : PendingTextureOf(mm);   // encolada, aun sin subir
-        if (!path.empty()) candidate.push_back(path);
-    }
-    Texture2DList(candidate);                            // la UI del juego
-    // ...y las texturas CARGADAS del proyecto que ningun material tiene puesta (las generadas con "New Texture"
-    // que quedaron reemplazadas, las que se probaron y se sacaron): siguen en Textures[] despues de las de la UI
-    for (size_t i = (size_t)TexturesBase(); i < Textures.size(); i++)
-        if (Textures[i] && Textures[i]->iID && !Textures[i]->path.empty()) candidate.push_back(Textures[i]->path);
-    std::vector<std::string> seenNames;
+    std::vector<W3dResourceItem> resources;
+    W3dViewRecList(W3D_VIEW_TEXTURES, resources);
+    for (size_t i = 0; i < resources.size(); ++i) candidate.push_back(resources[i].id);
+    Texture2DList(candidate);
+    std::set<std::string> seen;
     for (size_t i = 0; i < candidate.size(); i++) {
-        const std::string& path = candidate[i];
+        const std::string path = W3dTextureKey(candidate[i]);
+        if (path.empty() || !seen.insert(path).second) continue;
         size_t sl = path.find_last_of("/\\");
         std::string lbl = (sl == std::string::npos) ? path : path.substr(sl + 1);
         { Texture* tt = TextureFind(path); if (tt && TexEditUnsaved(tt)) lbl += "*"; }   // sin guardar
-        bool dup = false;
-        for (size_t k = 0; k < seenNames.size(); k++) if (seenNames[k] == lbl) { dup = true; break; }
-        if (dup) continue;
-        seenNames.push_back(lbl);
-        MenuItem* it = gMenuUVTex->Add(lbl, (int)(9001 + gUVTexPaths.size()));
-        it->green = (!noProject && path == UVTexProjectPath());
+        MenuItem* it = gMenuUVTex->Add(lbl, (int)(9001 + gUVTexPaths.size()), IconType::texture);
+        it->green = (!noProject && path == W3dTextureKey(UVTexProjectPath()));
         gUVTexPaths.push_back(path);
     }
     { char tit[48]; sprintf(tit, "%s (%d)", T("Texture"), (int)gUVTexPaths.size());
@@ -4257,6 +4304,18 @@ static void LayoutOpenMenuUVTex(UVEditor* uv, int x, int y) {
     if (OpenMenu && OpenMenu != gMenuUVTex) OpenMenu->Close();
     gMenuUVTex->Open(x, y, MenuScreenW, MenuScreenH);
     OpenMenu = gMenuUVTex;
+}
+
+static void LayoutUVTextureThumbnails() {
+    if (!gMenuUVTex || OpenMenu != gMenuUVTex) return;
+    W3dThumbnailsFrame();
+    for (size_t i = 0; i < gMenuUVTex->items.size(); ++i) {
+        MenuItem* item = gMenuUVTex->items[i];
+        if (item->id < 9001 || item->thumb) continue;
+        const size_t index = (size_t)(item->id - 9001);
+        if (index >= gUVTexPaths.size()) continue;
+        item->thumb = W3dThumbnail(W3D_VIEW_TEXTURES, gUVTexPaths[index], &item->thumbW, &item->thumbH);
+    }
 }
 
 // menu "Mipmap" del UV editor: inspector de la piramide de la textura MOSTRADA.
@@ -4686,7 +4745,7 @@ static bool SaveProjectToDisk() {
 }
 // UN SCRIPT GUARDADO ADENTRO DEL PROYECTO: ya esta listo para usar (la biblioteca lo lista, los objetos lo cargan). En la
 // PC con el .w3d en el disco, el archivo se reescribe; en el NAVEGADOR no (ahi guardar el proyecto es DESCARGARLO, y eso
-// lo pide el usuario: guardar un script no puede bajar nada) y sin .w3d todavia el script queda en memoria. El aviso dice
+// se hace solo al guardar el proyecto explicitamente) y sin .w3d todavia el script queda en memoria. El aviso dice
 // que falta para no perderlo; el '*' del proyecto sigue hasta que se guarde (o se descargue)
 void IDESavedInProject(const std::string& name) {
 #ifdef __EMSCRIPTEN__
@@ -5058,7 +5117,7 @@ static void LayoutActionUVMode(int id) {
     gUVModeOf->uvMode = id; // UVModeObject / UVModeEdit / UVModeWeights / UVModeBones / UVModePose
     // (el selector esta a la vista fuera de Edit Mode: elegir CUALQUIER modo del UV -tambien su Modo Objeto- pone la malla
     //  en Edit Mode, que es donde el editor UV anda. Su Modo Objeto NO la saca: es el de elegir la geometria o el armature
-    //  2D y el del "+" para agregarlo -pedido del duenio, 2026-11-29: sacaba de Edit Mode y desaparecian el "+" y la
+    //  2D y el del "+" para agregarlo29: sacaba de Edit Mode y desaparecian el "+" y la
     //  seleccion-. El Modo Objeto del UV anda sin Edit Mode -elegir el objeto del UV, crear esqueletos 2D- y la pintura de
     //  textura tampoco lo necesita: esos dos no tocan el modo de la malla)
     if (id != UVModeTexture && id != UVModeObject && InteractionMode != EditMode && ActiveObj && ActiveObj->getType() == ObjectType::mesh)
@@ -5087,21 +5146,21 @@ static void LayoutOpenMenuUVMode(UVEditor* uv, int x, int y) {
     if (!gMenuUVMode) gMenuUVMode = new PopupMenu();
     gMenuUVMode->Clear(); // se rearma para marcar (verde) el modo actual de ESTE editor
     gMenuUVMode->title = T("Mode");
+    Mesh* mesh = (ActiveObj && ActiveObj->getType() == ObjectType::mesh) ? (Mesh*)ActiveObj : NULL;
     // OBJETO: el modo por defecto del UV (elegir la geometria o un armature 2D con el click)
     gMenuUVMode->Add(T("Object Mode"),  UVModeObject,  IconType::object)->green = (uv->uvMode == UVModeObject);
-    gMenuUVMode->Add(T("Edit Mode"),    UVModeEdit, IconType::mesh)->green = (uv->uvMode == UVModeEdit);
-    gMenuUVMode->Add(T("Weight Paint"), UVModeWeights,   IconType::armature)->green = (uv->uvMode == UVModeWeights);
-    // EDICION DE TEXTURA (pintar la imagen): un modo mas, en vez del viejo boton "Editar" de la barra (pedido del duenio,
-    // 2026-11-29). Con una textura a la vista (o si ya se esta en ese modo)
-    { Mesh* mt = (ActiveObj && ActiveObj->getType() == ObjectType::mesh) ? (Mesh*)ActiveObj : NULL;
-      if (UVShownTexture(mt) || uv->uvMode == UVModeTexture)
-          gMenuUVMode->Add(T("Texture Edit"), UVModeTexture, IconType::texture)->green = (uv->uvMode == UVModeTexture); }
+    if (mesh) {
+        gMenuUVMode->Add(T("Edit Mode"), UVModeEdit, IconType::mesh)->green = (uv->uvMode == UVModeEdit);
+        gMenuUVMode->Add(T("Weight Paint"), UVModeWeights, IconType::armature)->green = (uv->uvMode == UVModeWeights);
+    }
+    // EDICION DE TEXTURA (pintar la imagen): un modo mas, en vez del viejo boton "Editar" de la barra. Con una textura a la vista (o si ya se esta en ese modo)
+    if (UVShownTexture(mesh) || uv->uvMode == UVModeTexture)
+        gMenuUVMode->Add(T("Texture Edit"), UVModeTexture, IconType::texture)->green = (uv->uvMode == UVModeTexture);
     // modos del ARMATURE 2D DEL MESH: solo si la malla activa TIENE huesos 2D (se crean en Add)
-    { Mesh* mm = (ActiveObj && ActiveObj->getType() == ObjectType::mesh) ? (Mesh*)ActiveObj : NULL;
-      if (mm && !mm->Arm2DBones().empty()) {
-          gMenuUVMode->Add(T("Edit Bones"), UVModeBones, IconType::armature)->green = (uv->uvMode == UVModeBones);
-          gMenuUVMode->Add(T("Pose Mode"),  UVModePose,   IconType::armature)->green = (uv->uvMode == UVModePose);
-      } }
+    if (mesh && !mesh->Arm2DBones().empty()) {
+        gMenuUVMode->Add(T("Edit Bones"), UVModeBones, IconType::armature)->green = (uv->uvMode == UVModeBones);
+        gMenuUVMode->Add(T("Pose Mode"), UVModePose, IconType::armature)->green = (uv->uvMode == UVModePose);
+    }
     gMenuUVMode->action = LayoutActionUVMode;
     if (OpenMenu && OpenMenu != gMenuUVMode) OpenMenu->Close();
     gMenuUVMode->Open(x, y, MenuScreenW, MenuScreenH);
@@ -5394,6 +5453,7 @@ bool LayoutOpenBarMenu(ViewportBase* vp, int mx, int my) {
         // Edit Mode: menu "Mesh" (Transform/Snap/Delete), comun a vertice/borde/cara.
         target = MenuMesh; button = bMesh;
         if (!MenuMesh->action) MenuMesh->action = LayoutActionMesh;
+        LayoutSyncMeshAutoMerge();
         LayoutCtxSelectMenu();   // (Vertex / Edge / Face > Select, segun el sub-modo de ahora)
     } else if (MenuAnimation && bAnim && bAnim->visible && bAnim->Contains(mx, my)) {
         // menu "Animation": keyframes del objeto + Motion Trail. Es su PROPIO boton de la barra -> rama propia
@@ -5466,14 +5526,14 @@ bool LayoutOpenBarMenu(ViewportBase* vp, int mx, int my) {
 extern bool BrushBarHasFocus(const ViewportBase* vp);
 extern bool BrushBarEditFocused(ViewportBase* vp);
 
-static bool LayoutTexturePaintTools(const ViewportBase* vp) {
+static bool LayoutKeypadBrushTools(const ViewportBase* vp) {
     if (!vp || !vp->isLeaf() || !vp->BrushBarVisible()) return false;
-    if (vp->ViewportKind() == 1) return InteractionMode == TexturePaint;
+    if (vp->ViewportKind() == 1) return InteractionMode == TexturePaint || InteractionMode == SculptMode;
     return vp->ViewportKind() == 4 && static_cast<const UVEditor*>(vp)->uvMode == UVModeTexture;
 }
 
 bool LayoutPaintSliderFocusActive() {
-    return LayoutTexturePaintTools(viewPortActive) && BrushBarHasFocus(viewPortActive);
+    return LayoutKeypadBrushTools(viewPortActive) && BrushBarHasFocus(viewPortActive);
 }
 
 bool LayoutToolbarFocusToggle() {
@@ -5499,6 +5559,22 @@ void LayoutToolbarReleaseFocus() {
     if (LayoutPaintSliderFocusActive()) { BrushBarReleaseFocus(); g_redraw = true; }
     if (viewPortActive && viewPortActive->toolFocus >= 0) { viewPortActive->toolFocus = -1; g_redraw = true; }
 }
+
+bool UVTextureKeypadDismissControls(bool accept) {
+    ViewportBase* vp = viewPortActive;
+    if (!vp || !vp->isLeaf() || vp->ViewportKind() != 4 || ((UVEditor*)vp)->uvMode != UVModeTexture) return false;
+    const bool slider = LayoutPaintSliderFocusActive();
+    if (!slider && vp->toolFocus < 0) return false;
+    if (LayoutMenuOpen()) OpenMenu->Close();
+    if (PopUpActive) PopUpActive->Key(accept ? LayoutKey::Accept : LayoutKey::Cancel);
+    else if (slider && NumEditActive()) {
+        if (accept) NumEditCommit(); else NumEditCancel();
+    }
+    LayoutToolbarReleaseFocus();
+    g_redraw = true;
+    return true;
+}
+
 bool LayoutToolbarKey(int key) {
     ViewportBase* vp = viewPortActive;
     if (LayoutPaintSliderFocusActive()) {
@@ -5517,7 +5593,7 @@ bool LayoutToolbarKey(int key) {
         case LayoutKey::Right:  vp->ToolbarFocusMove(+1); return true;
         case LayoutKey::Enter:  vp->ToolbarFocusActivate(); return true;
         case LayoutKey::Up:
-            if (LayoutTexturePaintTools(vp)) {
+            if (LayoutKeypadBrushTools(vp)) {
                 vp->toolFocus = -1;
                 return BrushBarKey(vp, LayoutKey::Up);
             }
@@ -5701,7 +5777,7 @@ static void LayoutChangeMenuBarUV(int dir) {
         case BRUV_Pivot:     LayoutMenuPivot(mx, my);              break;
         case BRUV_Snap:      LayoutOpenMenuUVSnap(uv, mx, my);    break;
         case BRUV_UVMap:     LayoutOpenMenuUVMaps(uv, mx, my);   break;
-        case BRUV_Texture:   LayoutOpenMenuUVTex(uv, mx, my);     break;
+        case BRUV_Texture:   LayoutOpenMenuUVTex(uv, mx, my, true); break;
         case BRUV_Mipmap:    LayoutOpenMenuUVMip(uv, mx, my);     break;
         // "Edit" es ACCION DIRECTA (sin desplegable), como Stop/Play del 3D: al aterrizar se cierra el
         // menu que estuviera abierto y queda SOLO el foco -> OK la dispara (bloque kind 4 del dispatch).
@@ -5908,6 +5984,11 @@ bool LayoutMenuContextIn(int mx, int my) {
 
 void LayoutMenuContext3D(int mx, int my) {
     if (OpenMenu) OpenMenu->Close();
+    if (InteractionMode == SculptMode && Viewport3DActive) {
+        extern void SculptToolbarMenu(Viewport3D*, int, int, int);
+        SculptToolbarMenu(Viewport3DActive, TBR_SculptBrush, mx, my);
+        return;
+    }
     if (InteractionMode == EditMode) {
         if (BoneEditActive()) LayoutMenuArmEdit(mx, my);
         else                  LayoutMenuEditContext(mx, my);
@@ -5940,18 +6021,18 @@ PopupMenu* LayoutSubmenuSnap();   // (el iman, Shift+S: tambien en los menus de 
 PopupMenu* LayoutSubmenuEditFace() {
     if (!gMenuFace) {
         gMenuFace = new PopupMenu(); gMenuFace->title = T("Face"); gMenuFace->action = LayoutActionObject;
-        // (sin "Select": esta repetido, el menu Select de la vista 3D tiene lo mismo -pedido del duenio, 2026-11-29-)
+        // (sin "Select": esta repetido, el menu Select de la vista 3D tiene lo mismo)
         gMenuFace->Add(T("Extrude Faces"), 300)->shortcut = "@3d.extrude";
         gMenuFace->Add(T("Inset Faces"), 344)->shortcut = "I";   // (texto: la I del 3D es Insert Keyframe en la tabla)
         gMenuFace->Add(T("Bevel"), 345)->shortcut = "Ctrl+B";      // (los bordes de las caras elegidas)
         gMenuFace->Add(T("Loop Cut and Slide"), 340)->shortcut = "@3d.loopcut";
         gMenuFace->Add(T("Merge"), 0, -1, LayoutSubmenuMerge())->shortcut = "@3d.merge";   // (en los tres menus de la W)
-        gMenuFace->Add(T("Rip"), 341)->shortcut = "@3d.rip";
+        gMenuFace->Add(T("Rip"), 341, IconType::scissors)->shortcut = "@3d.rip";
         gMenuFace->Add(T("Snap"), 0, (int)IconType::snap, LayoutSubmenuSnap())->shortcut = "@global.menuSnap";   // (el iman, Shift+S)
         gMenuFace->Add(T("Shade Smooth"), 320);
         gMenuFace->Add(T("Shade Flat"), 321);
         gMenuFace->Add(T("Recalculate Normals"), 322);
-        gMenuFace->Add(T("Triangulate Faces"), 323)->shortcut = "@3d.triangulate";
+        gMenuFace->Add(T("Triangulate Faces"), 323, IconType::mesh)->shortcut = "@3d.triangulate";
         gMenuFace->Add(T("Join Two Triangles"), 310)->shortcut = "@3d.face";
         // (Delete se movio al menu "Mesh": es comun a vertice/borde/cara)
     }
@@ -5964,7 +6045,7 @@ PopupMenu* LayoutSubmenuEditEdge() {
         gMenuEdge->Add(T("Loop Cut and Slide"), 340)->shortcut = "@3d.loopcut";
         gMenuEdge->Add(T("Merge"), 0, -1, LayoutSubmenuMerge())->shortcut = "@3d.merge";   // (en los tres menus de la W)
         gMenuEdge->Add(T("Bevel Edges"), 345)->shortcut = "Ctrl+B";
-        gMenuEdge->Add(T("Rip"), 341)->shortcut = "@3d.rip";
+        gMenuEdge->Add(T("Rip"), 341, IconType::scissors)->shortcut = "@3d.rip";
         gMenuEdge->Add(T("Snap"), 0, (int)IconType::snap, LayoutSubmenuSnap())->shortcut = "@global.menuSnap";
         gMenuEdge->Add(T("Mark Sharp"), 330);
         gMenuEdge->Add(T("Clear Sharp"), 331);
@@ -5983,7 +6064,7 @@ PopupMenu* LayoutSubmenuEditVertex() {
         gMenuVertex->Add(T("Bevel Vertices"), 346)->shortcut = "Ctrl+Shift+B";
         gMenuVertex->Add(T("Slide Vertices"), 343)->shortcut = "@3d.slide";
         gMenuVertex->Add(T("Merge"), 0, -1, LayoutSubmenuMerge())->shortcut = "@3d.merge";   // (en los tres menus de la W)
-        gMenuVertex->Add(T("Rip"), 341)->shortcut = "@3d.rip";
+        gMenuVertex->Add(T("Rip"), 341, IconType::scissors)->shortcut = "@3d.rip";
         gMenuVertex->Add(T("Snap"), 0, (int)IconType::snap, LayoutSubmenuSnap())->shortcut = "@global.menuSnap";
         // (Delete se movio al menu "Mesh": es comun a vertice/borde/cara)
     }
@@ -6001,7 +6082,7 @@ void LayoutMenuEditContext(int mx, int my) {
 }
 
 // menu ADD en el cursor (Shift+A en Object Mode): es el MISMO MenuAdd de la barra,
-// abierto donde esta el mouse (como Blender). Reusa LayoutAccionAdd.
+// abierto donde esta el mouse. Reusa LayoutAccionAdd.
 void LayoutMenuAdd(int mx, int my) {
     if (!MenuAdd) return; // se crea en el setup de menus (1er frame)
     if (OpenMenu) OpenMenu->Close();
@@ -6202,13 +6283,13 @@ static int   gEVslideIdx = 0;                           // riel elegido con las 
 static bool  gEVslideKeyboard = false;                  // manda el teclado: el mouse no re-elige hasta que se mueva
 static std::vector<std::vector<int> > gEVslideCandK;    // el indice EDITABLE de cada vecino (paralelo a gEVslideCand)
 static std::vector<int> gEVslideDestC;                  // el riel elegido de cada vertice (en gEVslideCand[i]); -1 = ninguno
-// CORRECT UVs (pedido del duenio, 2026-11-29: "que al mover el vertice no se deforme el UV" -lo pintado-): cada esquina
+// CORRECT UVs: cada esquina
 // del vertice que desliza lleva su UV hacia el de la esquina del VECINO en la misma cara, con la misma fraccion. Asi la
 // textura queda quieta sobre la malla. [i][c] = los pares (render vert del vertice, render vert del vecino c)
 static std::vector<std::vector<std::vector<std::pair<int,int> > > > gEVslideUVPairs;
 static std::vector<int> gEVslideUVAll;      // los render verts de los vertices que deslizan (vuelven a su UV antes de aplicar)
 static std::vector<GLfloat> gEVslideUV0;    // el uv de toda la malla al empezar
-// las OPCIONES del deslizar (las del panel "Vertex Slide"; quedan para el proximo, como en Blender)
+// las OPCIONES del deslizar (las del panel "Vertex Slide"; quedan para el proximo)
 static VertexSlideOptions gEVslideOpt = { 0.0f, false, false, true, true };
 VertexSlideOptions& VertexSlideCurrentOptions() { return gEVslideOpt; }
 bool EditSlideActive(){ return gEVslide; }
@@ -6752,7 +6833,7 @@ static bool SnapNeedleActive(Vector3& out){
     out = sum*(1.0f/(float)n); return true;
 }
 
-// SNAP de ROTACION (comportamiento propio de Whisk3D, distinto a Blender): gira la seleccion alrededor del pivote
+// SNAP de ROTACION (comportamiento propio de Whisk3D): gira la seleccion alrededor del pivote
 // (gEVpivot = cursor 3d o centro de la geometria, NUNCA el activo) como una AGUJA de reloj hasta que el ELEMENTO
 // ACTIVO (vert/borde/cara) apunte al target de snap. La aguja es SIEMPRE el activo (no depende del Snap Base).
 // Ajuste MINIMO sobre lo que venia del drag. Solo con un eje definido (ViewAxis o X/Y/Z); el orbital no tiene plano.
@@ -7186,7 +7267,7 @@ void EditSlideMouse(int dx, int dy){
             if (i < gEVslideDestC.size()) gEVslideDestC[i] = picked;
             if (i == 0) gEVslideIdx = picked; }        // las flechas siguen desde donde lo dejo el mouse
       } }
-    // el factor lo manda el PRIMER vertice: todos deslizan lo mismo, cada uno por su riel (como Blender)
+    // el factor lo manda el PRIMER vertice: todos deslizan lo mismo, cada uno por su riel
     float ax, ay, bx, by;
     if (vp->ProjectPoint(gEVsnap[0].world0, ax, ay) && vp->ProjectPoint(gEVslideDest[0], bx, by)){
         const float ex = bx - ax, ey = by - ay, len2 = ex*ex + ey*ey;
@@ -7285,14 +7366,24 @@ void EditXformConfirm(){
         // CONSERVA posRep (regroupPosRep=false): un move NO cambia la topologia, y si el snap dejo 2 verts
         // INDEPENDIENTES encimados, rederivar posRep por posicion los SOLDARIA (caras y edit desincronizados).
         m->ComputeBorders(false, false);      // posRep(conserva)/centerGeom/bordes; conserva el edit
-        W3dRecalcNormalsEdited(m);            // las normales de lo que se movio; el resto queda (Mesh > Normals > Lock Normals)
-        // AUTO MERGE (opt-in, OFF por defecto): recien AHORA, si el usuario lo pidio, se sueldan los verts movidos
+        const bool moved = gEVtrans.Dot(gEVtrans) > 0.0f;
+        bool oriented = false;
+        if (g_extrudeInProgress) {
+            extern bool W3dFinishFaceExtrude(Mesh*, const Vector3&);
+            Vector3 delta = gEVrg.Inverted() * gEVtrans;
+            if (gEVsg.x != 0.0f) delta.x /= gEVsg.x;
+            if (gEVsg.y != 0.0f) delta.y /= gEVsg.y;
+            if (gEVsg.z != 0.0f) delta.z /= gEVsg.z;
+            oriented = W3dFinishFaceExtrude(m, delta);
+        }
+        if (!oriented && (!g_extrudeInProgress || moved)) W3dRecalcNormalsEdited(m);
+        // AUTO MERGE (opt-in, OFF por defecto): recien AHORA, si la fusion automatica esta activa, se sueldan los verts movidos
         // con cualquier vert a <= threshold. No-op si no hay nada cerca (MergeVertsEdit retorna sin tocar nada).
         // el extrude de una arista SUELTA: su cara nueva mira hacia la vista (no tiene vecina que le de el sentido)
         if (!m->extrudeFreeFaces.empty()) {
             std::vector<int> fl; fl.swap(m->extrudeFreeFaces);
             Matrix4 W, Wi; m->GetWorldMatrix(W);
-            if (Viewport3DActive && Matrix4::InvertAffine(W, Wi)) {
+            if (moved && Viewport3DActive && Matrix4::InvertAffine(W, Wi)) {
                 const Viewport3D::Lens L = Viewport3DActive->CurrentLens();
                 const Vector3 eye = Wi * L.pos; Vector3 fw = (Wi * (L.pos + L.fwd)) - eye; fw = fw.Normalized();
                 m->OrientFacesToward(fl, eye, fw, L.ortho);
@@ -7312,7 +7403,7 @@ void EditXformConfirm(){
     gEVslide = false; gEVslideCand.clear(); gEVslideDest.clear(); gEVslideCandK.clear(); gEVslideDestC.clear();
     gEVslideUVPairs.clear(); gEVslideUVAll.clear(); gEVslideUV0.clear();
     state = editNavigation;
-    // EL PANEL "Vertex Slide" (como Blender): el factor, Even, Flipped, Clamp y Correct UVs, rehaciendolo en vivo. No si
+    // EL PANEL "Vertex Slide": el factor, Even, Flipped, Clamp y Correct UVs, rehaciendolo en vivo. No si
     // el Auto Merge cambio la malla (los indices ya no son los mismos)
     if (gSlideRec.valid && gSlideRec.m && gSlideRec.m->vertexSize == gSlideRec.nV && gSlideRec.m->edit) {
         extern void OpenRedoVertexSlidePanel(Mesh*); OpenRedoVertexSlidePanel(gSlideRec.m);
@@ -7332,6 +7423,10 @@ void EditXformCancel(){
     UndoEditMoveCancel(); // Ctrl+Z: move cancelado -> descarta el pendiente (no deja undo no-op)
     if (gEVmesh){
         Mesh* m = gEVmesh;
+        if (g_extrudeInProgress) {
+            extern bool W3dFinishFaceExtrude(Mesh*, const Vector3&);
+            W3dFinishFaceExtrude(m, Vector3(0,0,0));
+        }
         m->extrudeFreeFaces.clear();
         for (size_t i=0;i<gEVsnap.size();i++){
             EditVtxSnap& s = gEVsnap[i];
@@ -7428,8 +7523,7 @@ static void ActionMerge(int mode) {
     m->EnsureEdit();
     const int before = m->edit ? m->edit->NumVerts() : 0;
     MergeVertsEdit(m, mode, g_mergeDist, cursorLocal);
-    // POR DISTANCIA: un cartel con cuantos se fusionaron (0 = no habia nada encimado), para saber que paso (pedido del
-    // duenio, 2026-11-27)
+    // POR DISTANCIA: un cartel con cuantos se fusionaron (0 = no habia nada encimado), para saber que paso
     if (mode == 3) {
         m->EnsureEdit();
         const int after = m->edit ? m->edit->NumVerts() : before;
@@ -7494,7 +7588,36 @@ void LayoutMenuMerge(int mx, int my) {
 
 // accion del menu "Mesh" (Edit Mode): los ids del submenu Snap (0-7) van a ActionSnap; el resto (Transform
 // 100-102, Delete 361-364) lo maneja el dispatcher comun de objeto/malla.
+static void LayoutSyncMeshAutoMerge() {
+    PopupMenu* menu = MenuMesh;
+    std::vector<MenuItem*>& items = menu->items;
+    size_t check = 0;
+    while (check < items.size() && items[check]->id != 390) ++check;
+    if (check == items.size()) return;
+    const size_t next = check + 1;
+    const bool hasThreshold = next < items.size() && items[next]->id == 391;
+    if (hasThreshold == g_autoMerge) return;
+    if (g_autoMerge) {
+        MenuItem* threshold = menu->AddFloat(T("Threshold"), 391, &g_autoMergeThreshold, 0.0f, 0.1f);
+        items.pop_back();
+        items.insert(items.begin() + next, threshold);
+        if (menu->selectIndex >= (int)next) ++menu->selectIndex;
+    } else {
+        MenuSliderDragRelease();
+        delete items[next];
+        items.erase(items.begin() + next);
+        if (menu->selectIndex >= (int)next) --menu->selectIndex;
+    }
+    if (menu->open) {
+        menu->Resize();
+        menu->x = (std::max)(0, (std::min)(menu->x, MenuScreenW - menu->width));
+        menu->y = (std::max)(0, (std::min)(menu->y, MenuScreenH - menu->height));
+        menu->EnsureVisible();
+    }
+}
+
 static void LayoutActionMesh(int aId) {
+    if (aId == 390) { LayoutSyncMeshAutoMerge(); g_redraw = true; return; }
     if (aId >= 0 && aId <= 7) { ActionSnap(aId); return; }
     LayoutActionObject(aId);
 }
@@ -7601,7 +7724,7 @@ static void ReleaseDragOutliners(ViewportBase* aNode, int mx, int my) {
 }
 
 void LayoutRelease(int mx, int my) {
-    MenuSliderDragRelease(); // fin del drag del item-slider de un menu (si habia)
+    MenuSliderDragRelease(true); // fin del drag del item-slider de un menu (si habia)
     MenuScrollDragRelease(); // ...y el de la barra de scroll de un menu
     BrushBarDragRelease();   // fin del gesto en la fila de barras del pincel; sin arrastre = tap -> editar
     // Symbian (tap-agarra / tap-suelta): el up del MISMO tap que agarro (down+up
@@ -7657,9 +7780,12 @@ static PopupMenu* MenuScrollUnderCursor(int mx, int my){
     return (t && t->MaxScroll() > 0) ? t : NULL;
 }
 // llamado en el DOWN sobre un menu SCROLLABLE: arranca un posible drag/tap (difiere la seleccion). true = diferido.
+static int MenuRow(PopupMenu* m, int my);
 bool LayoutMenuDragStart(int mx, int my){
     PopupMenu* sc = MenuScrollUnderCursor(mx, my);
     if (!sc) return false;
+    const int row = MenuRow(sc, my);
+    if (row >= 0 && row < (int)sc->items.size() && sc->items[row]->sliderEdit >= 0) return false;
     g_menuDrag = sc; g_menuDragY0 = my; g_menuDragScroll0 = sc->scroll; g_menuDragMoved = false;
     return true;
 }
@@ -8123,7 +8249,7 @@ bool LayoutPaintControlsFromHeader() {
         vp = gTabContentFocus && content && (gTabContentFocus == content || LayoutParentOf(content, gTabContentFocus))
             ? gTabContentFocus : LayoutFirstLeaf(content);
     }
-    if (!LayoutTexturePaintTools(vp)) return false;
+    if (!LayoutKeypadBrushTools(vp)) return false;
     const bool typeMenu = LayoutMenuOpen() && OpenMenu == gMenuType && gMenuTypeOf == vp;
     const bool headerMenu = LayoutMenuOpen() && (OpenMenu == gMenuOpenBar || (vp->ViewportKind() == 4 && vp->barFocusIndex >= 0));
     if (!tabsFocused && !typeMenu && !headerMenu && vp->barFocusIndex < 0) return false;
@@ -8171,6 +8297,10 @@ bool LayoutPopupRepeat(int key) {
 }
 
 bool LayoutKeyUI(int key, int mx, int my) {
+    return LayoutKeyUI(key, mx, my, false);
+}
+
+bool LayoutKeyUI(int key, int mx, int my, bool repeat) {
     if (!rootViewport) return false;
     if (key == LayoutKey::Backspace) return LayoutCloseFocusedTab();
 
@@ -8183,6 +8313,35 @@ bool LayoutKeyUI(int key, int mx, int my) {
     // mueve el valor; submenu -> abre/cierra; comun -> cambia de menu de barra).
     if (LayoutMenuOpen()) {
         PopupMenu* deep = LayoutDeepMenu();
+        if (deep && deep == gMenuUVTex) {
+            if (gUVTexMenuFocus == UVTextureMenuBar) {
+                switch (key) {
+                    case LayoutKey::Left:
+                    case LayoutKey::Right:
+                        if (gUVTexTarget) {
+                            viewPortActive = gUVTexTarget;
+                            LayoutChangeMenuBarUV(key == LayoutKey::Left ? -1 : +1);
+                            g_redraw = true;
+                        }
+                        return true;
+                    case LayoutKey::Down:
+                        gUVTexMenuFocus = UVTextureMenuGrid;
+                        deep->selectIndex = -1;
+                        deep->button_down();
+                        g_redraw = true;
+                        return true;
+                    case LayoutKey::Up:
+                    case LayoutKey::Enter:
+                        return true;
+                }
+            } else if (gUVTexMenuFocus == UVTextureMenuGrid && key == LayoutKey::Up &&
+                       deep->selectIndex < deep->GridColumns()) {
+                gUVTexMenuFocus = UVTextureMenuBar;
+                deep->selectIndex = -1;
+                g_redraw = true;
+                return true;
+            }
+        }
         MenuItem* it = deep ? deep->CurrentItem() : NULL;
         switch (key) {
             case LayoutKey::Up:
@@ -8260,8 +8419,8 @@ bool LayoutKeyUI(int key, int mx, int my) {
             case LayoutKey::Cancel: pe->Cancel();               return true;
             case LayoutKey::Up:     pe->button_up();            return true;
             case LayoutKey::Down:   pe->button_down();          return true;
-            case LayoutKey::Left:   pe->button_left();          return true;
-            case LayoutKey::Right:  pe->button_right();         return true;
+            case LayoutKey::Left:   pe->KeyHorizontal(-1, repeat); return true;
+            case LayoutKey::Right:  pe->KeyHorizontal(+1, repeat); return true;
         }
         return false;
     }
@@ -8275,8 +8434,8 @@ bool LayoutKeyUI(int key, int mx, int my) {
         switch (key) {
             case LayoutKey::Up:    p->button_up();    return true;
             case LayoutKey::Down:  p->button_down();  return true;
-            case LayoutKey::Left:  p->button_left();  return true;
-            case LayoutKey::Right: p->button_right(); return true;
+            case LayoutKey::Left:  p->KeyHorizontal(-1, repeat); return true;
+            case LayoutKey::Right: p->KeyHorizontal(+1, repeat); return true;
             case LayoutKey::Enter: p->key_down_return(); return true;
         }
         return false;
@@ -8313,6 +8472,24 @@ bool LayoutKeyUI(int key, int mx, int my) {
 // rutea una flecha/OK al viewport ACTIVO (borde verde), SIN mouse: propiedades
 // (kind 3) y outliner (kind 2). El 3D (kind 1) devuelve false: lo maneja la
 // orbita/transform. Es lo que usa Symbian con el keypad cuando no hay mouse BT.
+static Properties* LayoutActiveKeyboardProperties() {
+    if (PopUpActive || LayoutMenuOpen() || g_activeTextField || !viewPortActive ||
+        !viewPortActive->isLeaf() || viewPortActive->ViewportKind() != 3) return NULL;
+    return (Properties*)viewPortActive;
+}
+
+bool LayoutPropertyArrowRepeat(int dir) {
+    Properties* panel = LayoutActiveKeyboardProperties();
+    if (panel && panel->NumberArrowHeld()) return panel->KeyHorizontal(dir, true);
+    LayoutPropertyArrowRelease(dir);
+    return false;
+}
+
+bool LayoutPropertyKeyframeFocus() {
+    Properties* panel = LayoutActiveKeyboardProperties();
+    return panel && panel->FocusNumberKeyframe();
+}
+
 bool LayoutKeyPanelActive(int key) {
     // CUALQUIER campo de texto enfocado (PropFloat numerico O PropText de nombre/save/path): Enter CONFIRMA y sale,
     // Cancel descarta, izq/der = caret (los caracteres los mete el contenedor / T9). Va ANTES de todo asi el keypad
@@ -8573,7 +8750,7 @@ bool LayoutClickViewport(int mx, int my){
     if (!vp) return false;
     const bool view3D = vp->ViewportKind() == 1;
     // El cursor virtual utiliza el pick nativo en los demás modos del 3D.
-    if (view3D && InteractionMode != TexturePaint) return false;
+    if (view3D && InteractionMode != TexturePaint && InteractionMode != SculptMode) return false;
     viewPortActive = vp;
     g_virtualClickViewport = vp;
     lastMouseX = mx; lastMouseY = my;   // button_left() los lee: son SU idea de donde ocurrio el click
@@ -8759,7 +8936,7 @@ void LayoutTickFPS(unsigned long wallMs) {
 // Tab (PC) / tecla equivalente (Symbian BT): alterna Object <-> Edit Mode del
 // objeto ACTIVO si es una malla. Devuelve true si alterno (sino el caller hace
 // otra cosa, p.ej. ciclar el viewport). La logica va aca -> PC y Symbian la usan.
-// OCULTAR EN EDIT MODE (H / Shift+H / Alt+H y el menu Mesh, como Blender): 0 = lo elegido, 1 = lo NO elegido, 2 = mostrar
+// OCULTAR EN EDIT MODE (H / Shift+H / Alt+H y el menu Mesh): 0 = lo elegido, 1 = lo NO elegido, 2 = mostrar
 // todo (y dejarlo elegido). Es de la edicion: en Modo Objeto la malla se ve entera (UpdateActiveEditMesh lo olvida)
 bool LayoutEditHide(int what) {
     if (InteractionMode != EditMode || !g_editMesh || g_editMesh->getType() != ObjectType::mesh) return false;
@@ -8816,6 +8993,7 @@ bool LayoutToggleEditMode() {
 static void LayoutRenderDropDown(int screenW, int screenH) {
     extern void PropsUpdatePickerThumbnails();
     PropsUpdatePickerThumbnails();
+    LayoutUVTextureThumbnails();
     w3dEngine::Viewport(0, 0, screenW, screenH);
     w3dEngine::Disable(w3dEngine::ScissorTest);
     w3dEngine::MatrixMode(w3dEngine::Projection);
@@ -8882,6 +9060,7 @@ static void LayoutForgetViewport(ViewportBase* vp) {
         extern bool leftMouseDown;
         leftMouseDown = false;
     }
+    if (gUVTexTarget == vp && OpenMenu && OpenMenu == gMenuUVTex) gMenuUVTex->Close();
     UVEditor** uvs[] = { &gMenuUVOf, &gUVMainOf, &gUVSnapTarget, &gUVSelectOf, &gUVModeTarget, &gUVTexTarget,
                          &gUVModeOf, &gUVAddOf, &gUVArmOf };
     for (size_t i = 0; i < sizeof(uvs) / sizeof(uvs[0]); i++)
@@ -9012,8 +9191,7 @@ static struct RegistryShortcutsLayout {
 } sRegistryShortcutsLayout;
 
 // ====================================================================================================================
-//  EL CLICK DERECHO SOBRE EL EDITOR UV (pedido del duenio, 2026-11-29: "el click derecho me da las cosas que puedo
-//  hacer"): en el Modo Objeto, el menu Agregar (esqueletos 2D); editando los UV, Editar huesos o Pose, el menu "UV"
+//  EL CLICK DERECHO SOBRE EL EDITOR UV: en el Modo Objeto, el menu Agregar (esqueletos 2D); editando los UV, Editar huesos o Pose, el menu "UV"
 //  (Mover / Rotar / Escalar, el Iman) con lo del modo. Shift + derecho pone el cursor 2D (UVEditor::button_right).
 //  false = en ese modo no hay menu
 // ====================================================================================================================

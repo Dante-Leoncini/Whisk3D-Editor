@@ -1,5 +1,5 @@
 # ===========================================================================
-#  PINTAR LA TEXTURA EN EL ESPEJO (pedido del duenio, 2026-11-29): con modificadores (el Mirror) la pintura de textura va
+#  PINTAR LA TEXTURA EN EL ESPEJO: con modificadores (el Mirror) la pintura de textura va
 #  sobre la malla GENERADA, la que se ve. Las caras reflejadas comparten el UV con las de la malla: pintar del lado del
 #  espejo escribe esos texels. Y "solo lo seleccionado" (el boton del rectangulo punteado) tambien vale ahi: el reflejo de
 #  una cara elegida se pinta, el de una no elegida no

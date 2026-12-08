@@ -1,5 +1,5 @@
 # ===========================================================================
-#  EL CUENTAGOTAS QUE PROMEDIA y el COPIAR / PEGAR del selector de color (pedido del duenio, 2026-11-28)
+#  EL CUENTAGOTAS QUE PROMEDIA y el COPIAR / PEGAR del selector de color
 #   1) un click simple toma EL PIXEL (el punto azul pintado en el lienzo gris)
 #   2) apretar y ARRASTRAR agranda un circulo con centro donde se apreto: toma el PROMEDIO de adentro (azul + gris:
 #      ni el azul del punto ni el gris)

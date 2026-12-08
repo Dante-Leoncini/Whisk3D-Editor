@@ -130,12 +130,14 @@ bool TexEditSwapTiles(TextureEditable* te, TexEditTiles& t);
 struct TexPixels {
     const unsigned char* px; int w, h;
     unsigned char* own;
+    std::vector<unsigned char> evaluated;
     TexPixels() : px(0), w(0), h(0), own(0) {}
     ~TexPixels();
 private:
     TexPixels(const TexPixels&); TexPixels& operator=(const TexPixels&);
 };
 bool TexEditPixels(Texture* t, TexPixels& out);
+bool TexEditSourcePixels(Texture* t, TexPixels& out);
 // AL SALIR DE PINTAR: las texturas en edicion sin nada propio (sin cambios sin guardar, ya en su archivo, sin un trazo a
 // medias ni punteros afuera) sueltan sus pixeles; la proxima vez que se pinten se vuelven a leer de su archivo
 void TexEditReleaseIdle();

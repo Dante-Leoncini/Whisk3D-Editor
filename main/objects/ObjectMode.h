@@ -170,7 +170,7 @@ void CyclePlaneTransform(int axis);
 Vector3 AxisOriented(Object& obj, int a);
 void SetScale(int dx, int dy, float factor = 0.01f);
 // la escala de los objetos en curso = la de ANTES * f (en los ejes elegidos; proportional editing con su peso). La usa
-// el mouse: f = distancia del puntero al pivote / la de cuando empezo (como Blender: proporcional a lo que se ve)
+// el mouse: f = distancia del puntero al pivote / la de cuando empezo (proporcional a lo que se ve)
 void SetScaleFactor(float f);
 void BeginScale();
 void SetTranslationObjects(int dx, int dy, float factor = 1.0f);

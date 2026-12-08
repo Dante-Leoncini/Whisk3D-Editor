@@ -1,5 +1,5 @@
 # ===========================================================================
-#  EL STENCIL DE LA PINTURA (edit/Stencil.h; pedido del duenio, 2026-11-28): una imagen encima de la vista que el pincel
+#  EL STENCIL DE LA PINTURA (edit/Stencil.h): una imagen encima de la vista que el pincel
 #  activo pinta a traves (el color sale de la imagen, no del pincel), fija en la pantalla, con su MEZCLA, y que se mueve
 #  con el tilde de mover (el click la arrastra en vez de pintar). Aca, en el editor UV
 #   1) sin stencil se pinta con el color del pincel (azul)

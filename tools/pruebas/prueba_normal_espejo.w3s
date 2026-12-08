@@ -1,6 +1,5 @@
 # ==========================================================================
-#  LA VISTA NORMAL DIBUJA LOS MODIFICADORES (pedido del duenio, 2026-11-27: "en la vista normal no se esta viendo el
-#  modificador espejo"). El pase de Normal usaba siempre la malla BASE; ahora usa la GENERADA (con sus normales), como
+#  LA VISTA NORMAL DIBUJA LOS MODIFICADORES. El pase de Normal usaba siempre la malla BASE; ahora usa la GENERADA (con sus normales), como
 #  Solido, Profundidad y Alfa. El cubo con sus vertices corridos +2 en X y un Espejo: la copia queda en x -3..-1; su
 #  techo (verde en la vista Normal) no puede ser el fondo azul de esa vista. Correr DESDE ESTA CARPETA:
 #    ../../platform/linux/build/whisk3d --script prueba_normal_espejo.w3s

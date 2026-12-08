@@ -3,6 +3,7 @@
 // ============================================================================
 #include "io/W3dWeb.h"   // navegador: guardar = descargar
 #include "io/EditedTexture.h"
+#include "io/TextureModifiers.h"
 #include "io/W3dContainer.h"      // contenedor montado / entradas / externas
 #include "objects/Textures.h"
 #include "edit/W3dFalloff.h"
@@ -65,6 +66,7 @@ TextureEditable* TexEditGetPinned(Texture* t) {
     return te;
 }
 static bool PathInUse(const std::string& p) {
+    if (W3dContainerExists(p)) return true;
     for (size_t i = 0; i < Textures.size(); i++) if (Textures[i] && Textures[i]->path == p) return true;
     return TextureFind(p) != NULL;
 }
@@ -98,6 +100,8 @@ void TexEditUpload(TextureEditable* te, int x0, int y0, int x1, int y1, bool str
     if (x1 <= x0 || y1 <= y0) return;
     const int rw = x1 - x0, rh = y1 - y0;
     if (stroke) te->mipsPending = true;
+    else TexModsSourceChanged(te->tex->path);
+    if (TexModsUpdatePaint(te->tex, &te->rgba[0], te->w, te->h, stroke)) return;
 #ifdef W3D_SYMBIAN
     int gpuW, gpuH;
     if (w3dEngine::TextureSize(te->tex->iID, gpuW, gpuH) && (gpuW != te->w || gpuH != te->h)) {
@@ -124,6 +128,11 @@ void TexEditUpload(TextureEditable* te, int x0, int y0, int x1, int y1, bool str
 void TexEditEndStroke(TextureEditable* te) {
     if (!te || !te->mipsPending || !te->tex || !te->tex->iID || te->rgba.empty()) return;
     te->mipsPending = false;
+    TexModsSourceChanged(te->tex->path);
+    if (TexModsActive(te->tex->path)) {
+        TexModsUpdatePaint(te->tex, &te->rgba[0], te->w, te->h, false);
+        return;
+    }
     w3dEngine::RegenerateMips(te->tex->iID, 0, 0, &te->rgba[0]);
 }
 bool TexEditIsExternal(const Texture* t) { return t && !t->path.empty() && !W3dIsEntryName(t->path); }
@@ -168,6 +177,7 @@ bool TexEditMakeExternal(TextureEditable* te, const std::string& diskPath, std::
     if (png.empty() || !WriteDisk(diskPath, png)) { msg = "Save Texture: could not write"; return false; }
     const std::string old = te->tex->path;
     TextureRename(te->tex, diskPath);
+    TexModsRename(old, te->tex->path);
     if (UVTexProjectPath() == old) UVSetTexProject(te->tex->path);   // el UV editor la sigue mostrando
     W3dExternalRefMark(diskPath);
     te->inMemory = false; te->modified = false; te->savedPng.clear();
@@ -181,6 +191,7 @@ bool TexEditMakeInternal(TextureEditable* te, std::string& msg) {
     const size_t pt = name.rfind('.'); if (pt != std::string::npos) name = name.substr(0, pt);
     const std::string old = te->tex->path;
     TextureRename(te->tex, InternalFreeName(name));
+    TexModsRename(old, te->tex->path);
     if (UVTexProjectPath() == old) UVSetTexProject(te->tex->path);
     te->inMemory = true;
     return TexEditSave(te, msg);
@@ -203,6 +214,7 @@ bool TexEditSaveAsInternal(TextureEditable* te, const std::string& name, bool fo
     }
     const std::string old = te->tex->path;
     if (destination != old) TextureRename(te->tex, destination);
+    TexModsRename(old, te->tex->path);
     if (UVTexProjectPath() == old) UVSetTexProject(te->tex->path);
     te->inMemory = true;
     return TexEditSave(te, msg);
@@ -264,6 +276,7 @@ bool TexEditSaveModifiedExternals(std::string& msg) {
     return ok;
 }
 void TexEditClearAll() {
+    TexModsClear();
     for (size_t i = 0; i < g_tex.size(); i++) delete g_tex[i];
     g_tex.clear();
 }
@@ -347,7 +360,8 @@ bool TexEditSwapTiles(TextureEditable* te, TexEditTiles& t) {
     return true;
 }
 TexPixels::~TexPixels() { if (own) w3dEngine::FreeImage(own); }
-bool TexEditPixels(Texture* t, TexPixels& out) {
+bool TexEditSourcePixels(Texture* t, TexPixels& out) {
+    out.evaluated.clear();
     if (out.own) { w3dEngine::FreeImage(out.own); out.own = NULL; }
     out.px = NULL; out.w = out.h = 0;
     if (!t || !t->iID) return false;
@@ -360,6 +374,11 @@ bool TexEditPixels(Texture* t, TexPixels& out) {
     unsigned char* px = NULL; int w = 0, h = 0;
     if (!w3dEngine::DecodeImage(t->path.c_str(), &px, &w, &h) || !px || w <= 0 || h <= 0) { if (px) w3dEngine::FreeImage(px); return false; }
     out.own = px; out.px = px; out.w = w; out.h = h;
+    return true;
+}
+bool TexEditPixels(Texture* t, TexPixels& out) {
+    if (!TexEditSourcePixels(t, out)) return false;
+    if (TexModsEvaluate(t->path, out.px, out.w, out.h, out.evaluated)) out.px = &out.evaluated[0];
     return true;
 }
 // (al dejar de pintar texturas: edit/ModeMemory.h)

@@ -621,7 +621,7 @@ static Mesh* EditContext() {
     Mesh* a = (Mesh*)ActiveObj;
     if (!a->mesh) return NULL;   // una malla suelta no tiene a quien publicar
     if (g_editMesh == ActiveObj) return a;
-    if (InteractionMode == WeightPaint || InteractionMode == VertexPaint) return a;
+    if (InteractionMode == WeightPaint || InteractionMode == VertexPaint || InteractionMode == SculptMode) return a;
     return NULL;
 }
 

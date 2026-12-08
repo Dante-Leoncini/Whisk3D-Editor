@@ -67,6 +67,7 @@
 #include "io/ExternalLibrary.h"            // las librerias externas (vistas de solo lectura)
 #include "io/ProjectChanges.h"             // el '*' de lo no guardado
 #include "io/Thumbnails.h"                 // la cuadricula: miniaturas perezosas
+#include "ViewPorts/UVEditor.h"
 #include "undo/Undo.h"                     // borrar N partes (clips de una biblioteca) = UN Ctrl+Z
 #include "io/EditorRoots.h"                // el selector de escena/juego/prefab y el "+" de la barra
 #include "io/PrefabsEditor.h"              // "Create Prefab" / "Unpack Prefab" del menu Objeto
@@ -331,27 +332,26 @@ int Outliner::DivisorInPoint(int mx, int my) const {
 }
 int Outliner::CellSize() const { return (int)(44.0f * (float)GlobalScale * cellZoom); }
 
-// LISTA: la fila i ocupa una franja de RowHeightGS. CUADRICULA: las carpetas son franjas (con su
-// sangria, como en la lista) y los recursos de una misma carpeta fluyen en CELDAS cuadradas (miniatura +
-// nombre) de izquierda a derecha; una carpeta nueva (o el fin de la tanda) empieza otra franja.
+int Outliner::GridColumns() const {
+    const int reserve = scrollY ? GlobalScale * 9 + gapGS : 0;
+    const int stride = (std::max)(1, CellSize() + gapGS);
+    return (std::max)(1, (width - 2 * marginGS - reserve + gapGS) / stride);
+}
+
+// La lista ocupa una franja por elemento. En la cuadricula, las carpetas y los recursos usan las mismas celdas.
 // Coordenadas del PANEL sin el scroll (quien dibuja o pickea suma PosY; la cuadricula no scrollea en X).
 void Outliner::RectRow(const std::vector<OutRowRec>& rows, int i, int& rx, int& ry, int& rw, int& rh) const {
     const int top = borderGS + TopContent();
     const int height = (int)RowHeightGS;
     rx = 0; rw = width; rh = height; ry = top + i * height;
-    if (!grid) return;
+    if (!grid || i < 0 || i >= (int)rows.size()) return;
     // CUADRICULA: celdas que fluyen de izquierda a derecha. Cada una: el CUADRADO (miniatura / icono) y debajo, afuera
     // de el, el nombre y (con "Sizes") el tamanio
-    const int cell = CellSize();
-    const int cellHeight = cell + gapGS + height * (showSizes ? 2 : 1);
-    const int reserve = scrollY ? (GlobalScale * 9 + gapGS) : 0;
-    const int limit = width - marginGS - reserve;
-    int yy = top, xx = marginGS;
-    for (int k = 0; k <= i && k < (int)rows.size(); k++) {
-        if (xx + cell > limit && xx > marginGS) { xx = marginGS; yy += cellHeight + gapGS; }
-        if (k == i) { rx = xx; ry = yy; rw = cell; rh = cellHeight; return; }
-        xx += cell + gapGS;
-    }
+    const int columns = GridColumns();
+    rw = CellSize();
+    rh = rw + gapGS + height * (showSizes ? 2 : 1);
+    rx = marginGS + (i % columns) * (rw + gapGS);
+    ry = top + (i / columns) * (rh + gapGS);
 }
 int Outliner::RowInPoint(const std::vector<OutRowRec>& rows, int mx, int my) const {
     // la fila de la MEMORIA (fija, abajo) tapa lo que pasa por debajo: ahi no hay fila que elegir
@@ -376,15 +376,19 @@ int Outliner::RowInPoint(const std::vector<OutRowRec>& rows, int mx, int my) con
 //  LA SELECCION MULTIPLE
 // ============================================================================
 bool Outliner::RowInSelection(const OutRowRec& f) const {
+    if (f.back) return false;
     return f.folder ? selFolders.count(f.key) > 0 : selResources.count(f.key) > 0;
 }
 void Outliner::SelectionOnly(const OutRowRec& f) {
     selResources.clear(); selFolders.clear();
     selMarked = false;
-    if (f.folder) selFolders.insert(f.key); else selResources.insert(f.key);
+    if (!f.back) {
+        if (f.folder) selFolders.insert(f.key); else selResources.insert(f.key);
+    }
     g_redraw = true;
 }
 void Outliner::SelectionToggle(const OutRowRec& f) {
+    if (f.back) return;
     // (un click comun deja la fila sola en la seleccion: Ctrl+click en otra = las dos)
     std::set<std::string>& s = f.folder ? selFolders : selResources;
     if (s.count(f.key)) s.erase(f.key); else s.insert(f.key);
@@ -404,7 +408,7 @@ void Outliner::InvertSelectionRec() {
     std::vector<OutRowRec> rows; RowsResources(rows);
     std::set<std::string> rs, cs;
     for (size_t i = 0; i < rows.size(); i++) {
-        if (RowInSelection(rows[i])) continue;
+        if (rows[i].back || RowInSelection(rows[i])) continue;
         if (rows[i].folder) cs.insert(rows[i].key); else rs.insert(rows[i].key);
     }
     selResources.swap(rs); selFolders.swap(cs);
@@ -420,7 +424,7 @@ bool Outliner::MarkCursor() {
     if (view == OUT_VIEW_SCENE) return false;
     std::vector<OutRowRec> rows; RowsResources(rows);
     const int fc = CursorRow(rows);
-    if (fc < 0) return false;
+    if (fc < 0 || rows[(size_t)fc].back) return false;
     // la PRIMERA marca arranca la seleccion con el cursor (la que lo seguia pasa a ser propia);
     // despues, el 5 marca o desmarca la fila del cursor
     if (!selMarked) { SelectionOnly(rows[(size_t)fc]); selMarked = true; }
@@ -430,11 +434,12 @@ bool Outliner::MarkCursor() {
 void Outliner::SelectAllRec() {
     std::vector<OutRowRec> rows; RowsResources(rows);
     bool all = !rows.empty();
-    for (size_t i = 0; i < rows.size() && all; i++) all = RowInSelection(rows[i]);
+    for (size_t i = 0; i < rows.size() && all; i++) all = rows[i].back || RowInSelection(rows[i]);
     selResources.clear(); selFolders.clear();
     selMarked = !all;
     if (!all)
         for (size_t i = 0; i < rows.size(); i++) {
+            if (rows[i].back) continue;
             if (rows[i].folder) selFolders.insert(rows[i].key); else selResources.insert(rows[i].key);
         }
     g_redraw = true;
@@ -445,7 +450,7 @@ void Outliner::GetTarget(std::vector<std::string>& resources, std::vector<std::s
     std::set<std::string> rs = selResources, cs = selFolders;
     if (rs.empty() && cs.empty()) {
         const int fc = CursorRow(rows);
-        if (fc < 0) return;
+        if (fc < 0 || rows[(size_t)fc].back) return;
         if (rows[(size_t)fc].folder) cs.insert(rows[(size_t)fc].key); else rs.insert(rows[(size_t)fc].key);
     }
     if (ViewReadOnly() && toMove) return;   // (una libreria externa no se toca)
@@ -993,7 +998,7 @@ static void BuildMenuObject(Outliner* o) {
     std::vector<OutRowRec> rows;
     o->RowsResources(rows);
     const int fc = o->CursorRow(rows);
-    const OutRowRec* f = (fc >= 0) ? &rows[(size_t)fc] : NULL;
+    const OutRowRec* f = (fc >= 0 && !rows[(size_t)fc].back) ? &rows[(size_t)fc] : NULL;
     std::vector<std::string> recM, charM, rec, ch;
     o->GetTarget(recM, charM, true);
     o->GetTarget(rec, ch, false);
@@ -1010,7 +1015,7 @@ static void BuildMenuObject(Outliner* o) {
         it = WithShortcut(gMenuObject->Add(T("Move to Folder"), 0, IconType::folder), "@out.move");
         Gray(it, true);
     }
-    it = gMenuObject->Add(T("Duplicate Resource"), REC_DUPLICATE, IconType::object);
+    it = WithShortcut(gMenuObject->Add(T("Duplicate Resource"), REC_DUPLICATE, IconType::object), "@out.duplicateResource");
     Gray(it, ro || !f || f->folder || f->part);
     if (!ro && f && !f->folder && f->type == W3D_VIEW_MATERIALS)
         gMenuObject->Add(T("Refresh Preview"), REC_REFRESH_MATERIAL, IconType::reload);
@@ -1242,7 +1247,8 @@ bool Outliner::MenuContext(int mx, int my) {
             // sobre una fila de la SELECCION: el menu es de toda la seleccion; si no, queda sola
             if (!RowInSelection(rows[(size_t)row])) SelectionOnly(rows[(size_t)row]);
             PickRow(rows[(size_t)row], false);
-            gNewFolderParent = rows[(size_t)row].folder ? rows[(size_t)row].key : rows[(size_t)row].folderOf;
+            const OutRowRec& f = rows[(size_t)row];
+            gNewFolderParent = f.folder && !f.back ? f.key : f.folderOf;
         }
     }
     gMenuOf = this;
@@ -1642,9 +1648,9 @@ void Outliner::RenderResources(int glY, const std::vector<OutRowRec>& rows) {
             const bool dragged = recDragging && f.key == recDragId && f.folder == recDragFolder;
             const int side = rw;   // el cuadrado
             // el FONDO del cuadrado: elegida / en la seleccion / el destino de un arrastre / bajo el mouse / normal
-            const bool inSel = !f.back && RowInSelection(f);
+            const bool inSel = RowInSelection(f);
             if (f.folder && recDragging && (int)i == recDropRow) SetColorID(ColorID::accentDark);
-            else if (!f.back && ((int)i == fc || inSel)) SetColorID(inSel ? ColorID::accentDark : ColorID::headerColor);
+            else if ((int)i == fc || inSel) SetColorID(inSel ? ColorID::accentDark : ColorID::headerColor);
             else if ((int)i == hov) SetColorID(ColorID::headerColor);
             else SetColorID(ColorID::gray);
             SmoothRect(rx, ry, side, side);
@@ -1675,7 +1681,7 @@ void Outliner::RenderResources(int glY, const std::vector<OutRowRec>& rows) {
             if (f.external && !f.folder) ExternalMark(rx + GlobalScale, ry + side - IconSizeGS - GlobalScale, IconSizeGS);
             // LO SELECCIONADO: un borde VERDE encima del cuadrado (una miniatura cuadrada tapa todo el fondo: sin el borde no
             // se notaba que estaba elegida)
-            if (!f.back && ((int)i == fc || inSel)) {
+            if ((int)i == fc || inSel) {
                 SetColorID(inSel ? ColorID::accent : ColorID::grayUI);
                 Frame(rx, ry, side, side, 2 * GlobalScale);
             }
@@ -1836,12 +1842,15 @@ void OutlinerDragRender(int screenW, int screenH) {
 void Outliner::PickRow(const OutRowRec& f, bool openProps) {
     cursorIsFolder = f.folder;
     cursorKey = f.key;
+    const bool selectTexture = !f.folder && !f.readOnly && f.type == W3D_VIEW_TEXTURES;
+    if (selectTexture && InteractionMode != ObjectMode) LayoutModePick(ObjectMode);
     if (InteractionMode == ObjectMode && (ActiveObj || !ObjSelects.empty())) {
         DeselectAll(true);
         ActiveObj = NULL;
     }
     if (!f.folder && !f.readOnly) {
         W3dResourceActivate(f.type, f.id);
+        if (selectTexture) UVSetTexProject(f.id);
         if (openProps) PropsGoToResource();
     } else if (!f.folder && ViewReadOnly()) {
         // UNO DE UNA LIBRERIA vinculada: Propiedades lo muestra de solo lectura (que es, si este proyecto lo usa, si esta
@@ -1911,6 +1920,7 @@ void Outliner::ClickResources(int mx, int my) {
         if (from < 0) from = row;
         const int a = from < row ? from : row, b = from < row ? row : from;
         for (int i = a; i <= b; i++) {
+            if (rows[(size_t)i].back) continue;
             if (rows[(size_t)i].folder) selFolders.insert(rows[(size_t)i].key);
             else selResources.insert(rows[(size_t)i].key);
         }
@@ -2288,9 +2298,10 @@ bool Outliner::PressLong(int mx, int my) {
 // ============================================================================
 void Outliner::EnsureVisibleRow(int row) {
     if (row < 0) return;
-    const int top = TopContent();
+    const int top = borderGS + TopContent();
+    const int bottom = height - borderGS - RowHeightMemory();
     int yRow, rowHeightPx;
-    if (!grid) { rowHeightPx = (int)RowHeightGS; yRow = borderGS + PosY + top + row * rowHeightPx; }
+    if (!grid) { rowHeightPx = (int)RowHeightGS; yRow = PosY + top + row * rowHeightPx; }
     else {
         std::vector<OutRowRec> rows; RowsResources(rows);
         int rx, ry, rw, rh;
@@ -2299,7 +2310,7 @@ void Outliner::EnsureVisibleRow(int row) {
     }
     int newValue = PosY;
     if (yRow < top)                newValue = PosY + (top - yRow);
-    else if (yRow + rowHeightPx > height) newValue = PosY - (yRow + rowHeightPx - height);
+    else if (yRow + rowHeightPx > bottom) newValue = PosY - (yRow + rowHeightPx - bottom);
     if (newValue > 0) newValue = 0;
     if (newValue < MaxPosY) newValue = MaxPosY;
     if (newValue != PosY) { PosY = newValue; g_redraw = true; }
@@ -2313,8 +2324,10 @@ void Outliner::CursorToKey(const std::vector<OutRowRec>& rows, int n, int mode) 
     if (n < 0 || n >= (int)rows.size()) return;
     const OutRowRec& f = rows[(size_t)n];
     if (mode == SEL_EXTEND) {
-        if (SelectionCount() == 0) { const int fc = CursorRow(rows); if (fc >= 0) SelectionToggle(rows[(size_t)fc]); }
-        if (!RowInSelection(f)) SelectionToggle(f);
+        if (!f.back) {
+            if (SelectionCount() == 0) { const int fc = CursorRow(rows); if (fc >= 0) SelectionToggle(rows[(size_t)fc]); }
+            if (!RowInSelection(f)) SelectionToggle(f);
+        }
     } else if (mode == SEL_ONLY || !selMarked) SelectionOnly(f);
     PickRow(f, false);   // un recurso elegido con flechas ya se ve en Properties
     EnsureVisibleRow(n);
@@ -2329,7 +2342,8 @@ bool Outliner::KeyResources(int key) {
 bool Outliner::KeyResourcesPC(int key) {
 #ifndef W3D_SYMBIAN
     const bool vertical = (key == LayoutKey::Up || key == LayoutKey::Down);
-    return KeyResourcesWith(key, (vertical && LShiftPressed) ? SEL_EXTEND : SEL_ONLY);
+    const bool horizontal = (key == LayoutKey::Left || key == LayoutKey::Right);
+    return KeyResourcesWith(key, (LShiftPressed && (vertical || (grid && horizontal))) ? SEL_EXTEND : SEL_ONLY);
 #else
     return KeyResources(key);
 #endif
@@ -2352,6 +2366,27 @@ bool Outliner::KeyResourcesWith(int key, int mode) {
     RowsResources(rows);
     int fc = CursorRow(rows);
     if (rows.empty()) return key != LayoutKey::Cancel;
+    const bool vertical = key == LayoutKey::Up || key == LayoutKey::Down;
+    const bool horizontal = key == LayoutKey::Left || key == LayoutKey::Right;
+    if (grid && (vertical || horizontal)) {
+        if (fc < 0) { CursorToKey(rows, 0, mode); return true; }
+        const int count = (int)rows.size();
+        const int columns = GridColumns();
+        const int column = fc % columns;
+        const int row = fc / columns;
+        int next = fc;
+        if (vertical) {
+            const int nextRow = row + (key == LayoutKey::Down ? 1 : -1);
+            if (nextRow >= 0 && nextRow <= (count - 1) / columns)
+                next = (std::min)(nextRow * columns + column, count - 1);
+        } else if (key == LayoutKey::Left && column > 0) {
+            --next;
+        } else if (key == LayoutKey::Right && column + 1 < columns && fc + 1 < count) {
+            ++next;
+        }
+        if (next != fc) CursorToKey(rows, next, mode);
+        return true;
+    }
     std::set<std::string>& pl = CollapsedOf(this);
     switch (key) {
         case LayoutKey::Up:
@@ -2389,6 +2424,16 @@ bool Outliner::KeyResourcesWith(int key, int mode) {
             if (fc < 0) { CursorToKey(rows, 0, mode); return true; }
             const OutRowRec& f = rows[(size_t)fc];
             if (f.folder) {
+                if (grid) {
+                    const std::string previous = folderGrid;
+                    EnterFolderGrid(f.key);
+                    cursorIsFolder = true;
+                    cursorKey = previous;
+                    ResizeResources();
+                    RowsResources(rows);
+                    CursorToKey(rows, CursorRow(rows), mode);
+                    return true;
+                }
                 if (f.collapsed) pl.erase(f.key); else pl.insert(f.key);
                 lastContentRows = -1; g_redraw = true;
             } else PickRow(f, true);   // OK sobre un recurso: Properties lo muestra
@@ -2432,6 +2477,9 @@ bool Outliner::KeyPCResources(int key) {
             if (LAltPressed) { ReleaseSelection(); return true; }   // Alt+A: deseleccionar (queda el cursor)
             SelectAllRec(); return true;   // todo / nada (como la A de la escena)
         case W3dK_I:     if (LCtrlPressed) { InvertSelectionRec(); return true; } return false;
+        case W3dK_D:
+            if (LCtrlPressed && !LAltPressed && !LShiftPressed) return ActionDuplicateResource();
+            return false;
         case W3dK_G:     MoveStart(); return true;   // el modo MOVER (como en la escena)
         case W3dK_KP_PERIOD: {                       // encuadrar el cursor
             std::vector<OutRowRec> rows; RowsResources(rows);
@@ -2528,8 +2576,9 @@ bool Outliner::ActionNewFolder() {
     if (ViewReadOnly()) return false;
     std::vector<OutRowRec> rows; RowsResources(rows);
     const int fc = CursorRow(rows);
-    std::string parent;
-    if (fc >= 0) parent = rows[(size_t)fc].folder ? rows[(size_t)fc].key : rows[(size_t)fc].folderOf;
+    std::string parent = grid ? folderGrid : std::string();
+    if (fc >= 0 && !rows[(size_t)fc].back)
+        parent = rows[(size_t)fc].folder ? rows[(size_t)fc].key : rows[(size_t)fc].folderOf;
     return ActionNewFolderIn(parent);
 }
 bool Outliner::ActionNewFolderIn(const std::string& parent) {
@@ -2604,7 +2653,7 @@ bool Outliner::ActionRename() {
     if (ViewReadOnly()) { Notify(T("The library is read-only"), true); return false; }
     std::vector<OutRowRec> rows; RowsResources(rows);
     const int fc = CursorRow(rows);
-    if (fc < 0) return false;
+    if (fc < 0 || rows[(size_t)fc].back) return false;
     const OutRowRec& f = rows[(size_t)fc];
     if (!f.folder && !f.renamable) {
         Notify(T("This resource can't be renamed"), true);
@@ -2888,8 +2937,7 @@ static void CancelModesMoveRec() {
 static bool gHookUndoOk = (W3dViewRecGroupCancelHook = CancelModesMoveRec, true);
 
 // "Select Users" (el menu del outliner y el boton de la tarjeta de Properties: los dos hacen lo mismo). Los
-// usuarios quedan seleccionados en la ESCENA (el 3D los muestra); la biblioteca SIGUE SIENDO BIBLIOTECA (pedido del
-// dueno): solo los outliners que ya miraban la escena se centran en ellos. Sin OBJETOS que seleccionar se avisa.
+// usuarios quedan seleccionados en la ESCENA (el 3D los muestra); la biblioteca SIGUE SIENDO BIBLIOTECA: solo los outliners que ya miraban la escena se centran en ellos. Sin OBJETOS que seleccionar se avisa.
 int OutlinerSelectUsers(const std::vector<std::string>& keys) {
     if (keys.empty()) return 0;
     const int n = W3dBibSelectUsers(keys);   // la UNION de los usuarios

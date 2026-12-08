@@ -48,9 +48,9 @@ void OpenRedoNormalsPanel(Mesh* m);
 void OpenRedoLoopCutPanel(Mesh* m);
 void OpenRedoVertexSlidePanel(Mesh* m);   // el panel "Vertex Slide" (despues de G G / Shift+V)
 
-// abre/reemplaza el panel "Inset Faces" (Thickness, Depth y las tildes de Blender)
+// abre/reemplaza el panel "Inset Faces" (Thickness, Depth y opciones de la operacion)
 void OpenRedoInsetPanel(Mesh* m);
-// abre/reemplaza el panel "Bevel" (Affect, Width Type, Width, Segments, Profile... como el de Blender)
+// abre/reemplaza el panel "Bevel" (Affect, Width Type, Width, Segments, Profile...)
 void OpenRedoBevelPanel(Mesh* m);
 void OpenRedoTrianglesToQuadsPanel(Mesh* m);
 

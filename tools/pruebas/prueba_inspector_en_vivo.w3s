@@ -1,4 +1,4 @@
-# Prueba del "inspector" en vivo (como en Unity): con el juego andando, cambiar un valor de un script en el panel de
+# Prueba del "inspector" en vivo: con el juego andando, cambiar un valor de un script en el panel de
 # Propiedades le llega al script en ese momento. scriptval hace lo mismo que el panel (lo guarda y avisa a la sim con
 # SimReresolver). Un cubo gira a 90 grados por segundo: 1 s de juego = 90; la velocidad pasa a 360 y 1 s mas = 450.
 # Correr DESDE ESTA CARPETA:

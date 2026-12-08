@@ -1,4 +1,4 @@
-# PARAR deja todo como estaba antes del Play: lo que pasa jugando se pierde (como en Unity). Ademas de lo que ya
+# PARAR deja todo como estaba antes del Play: lo que pasa jugando se pierde. Ademas de lo que ya
 # reponia la foto (posiciones, rotaciones, visibilidad, colores, velocidades...) y de los objetos creados o destruidos,
 # lo de los SCRIPTS en el inspector: el valor de una propiedad cambiado jugando y el ojo (apagar el script) vuelven a
 # como los dejo el usuario. Antes quedaban (2026-11-11: "eso esta mal de diseno, lo que ocurre durante el gameplay se

@@ -19,7 +19,8 @@ extern bool g_viewEditMode;   // toggle "vista" tactil (ViewPort3D_Toolbar): en 
 #include "ViewPorts/TransformUI.h" // TransformUIClickBar (tap en la barra de info -> teclado numerico)
 #include "ViewPorts/IDE.h"         // IDEKeyboardCapture/IDETextText (el IDE captura el teclado)
 #include "ViewPorts/MenuText.h"    // el menu del texto (click derecho / mantener apretado)
-#include "ViewPorts/UVEditor.h"    // UVEditorTakeTab (Tab sobre el UV = entrar/salir de huesos 2D)
+#include "ViewPorts/TextureModifiersPanel.h"
+#include "ViewPorts/UVEditor.h"    // UVEditorTakeTab
 #include "ViewPorts/Outliner.h"    // el menu contextual de las vistas de recursos (click derecho)
 #include "WhiskUI/draw/glesdraw.h"        // W3dScreenHeight
 #include "WhiskUI/widgets/card.h"         // CardUV: el circulo de carga de la pulsacion larga
@@ -645,7 +646,7 @@ void FeedFingersGame() {
 
 #ifndef W3D_SYMBIAN
 // ============================================================================
-//  HOTPLUG DE CONTROLES (pedido del dueno).
+//  HOTPLUG DE CONTROLES.
 //
 //  Antes el mando se buscaba UNA sola vez, al arrancar el editor (main.cpp:
 //  SDL_GameControllerOpen(0)): si lo enchufabas despues no existia hasta cerrar
@@ -736,11 +737,20 @@ void InputUserSDL3(SDL_Event &e){
 #ifdef W3D_MCP
     if (W3dHistoryActive()) W3dHistoryEvent(e);   // ANTES de procesarlo: lo que hay debajo del click
 #endif
-    if (e.type == SDL_WINDOWEVENT && e.window.event == SDL_WINDOWEVENT_FOCUS_LOST && !gKeysGame.empty()) {
-        extern void SimKeySDL(int, bool);
-        for (std::set<int>::iterator it = gKeysGame.begin(); it != gKeysGame.end(); ++it) SimKeySDL(*it, false);
-        gKeysGame.clear();
+    if (e.type == SDL_WINDOWEVENT && e.window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
+        LayoutPropertyArrowRelease();
+        if (!gKeysGame.empty()) {
+            extern void SimKeySDL(int, bool);
+            for (std::set<int>::iterator it = gKeysGame.begin(); it != gKeysGame.end(); ++it) SimKeySDL(*it, false);
+            gKeysGame.clear();
+        }
     }
+    if (e.type == SDL_EVENT_KEY_UP) {
+        if (e.key.keysym.sym == SDLK_LEFT) LayoutPropertyArrowRelease(-1);
+        if (e.key.keysym.sym == SDLK_RIGHT) LayoutPropertyArrowRelease(+1);
+    }
+    if ((e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat) || e.type == SDL_EVENT_MOUSE_BUTTON_DOWN)
+        LayoutPropertyArrowRelease();
 #ifndef W3D_SYMBIAN
     RefreshInputControllerSDL(e);
 
@@ -792,6 +802,7 @@ void InputUserSDL3(SDL_Event &e){
                 g_tabSlide = NULL;
                 InertiaStop();
                 leftMouseDown = middleMouseDown = ViewPortClickDown = false;
+                if (g_slideNum && g_barTapView) g_barTapView->TouchSliderRelease();
                 g_barTapPending = g_contentTapPending = g_slideNum = false;
                 g_view3dTapPending = false; // 2do dedo (pan/zoom): NO seleccionar al soltar
                 WP3DPaintCancelPending(); // ...ni pintar: el trazo que esperaba era un gesto de camara
@@ -804,6 +815,12 @@ void InputUserSDL3(SDL_Event &e){
                     std::map<SDL_FingerID, Finger>::iterator it = fingers.begin();
                     Finger f1 = it->second; ++it; Finger f2 = it->second;
                     SDL_TouchFingerEvent tc = e.tfinger; tc.x = (f1.x + f2.x) * 0.5f; tc.y = (f1.y + f2.y) * 0.5f;
+                    if (viewPortActive && viewPortActive->ViewportKind() == 4) {
+                        static_cast<UVEditor*>(viewPortActive)->ResetPinchRotation();
+                        lastSepX = f2.x - f1.x; lastSepY = f2.y - f1.y;
+                        lastDistance = sqrtf(lastSepX * lastSepX + lastSepY * lastSepY);
+                        lastCentroidX = tc.x; lastCentroidY = tc.y;
+                    }
                     FingerPix(tc, g_twoFingersPx, g_twoFingersPy);
                 } else g_twoFingersTicks = 0;  // 3 dedos: no es el gesto
             }
@@ -862,6 +879,8 @@ void InputUserSDL3(SDL_Event &e){
                 float ex = f2.x - f1.x, ey = f2.y - f1.y;
                 float dist = sqrtf(ex*ex + ey*ey);                          // distancia entre dedos (pinch)
                 float cx = (f1.x + f2.x) * 0.5f, cy = (f1.y + f2.y) * 0.5f; // punto medio (paneo)
+                if (lastDistance == 0.0f && viewPortActive->ViewportKind() == 4)
+                    static_cast<UVEditor*>(viewPortActive)->ResetPinchRotation();
                 if (lastDistance != 0.0f) {
                     // dedos vienen NORMALIZADOS (0-1). Zoom: abrir dedos = acercar. Paneo: mover el
                     // punto medio (a pixeles del viewport). Solo el Viewport3D responde (los paneles no).
@@ -1116,7 +1135,7 @@ void InputUserSDL3(SDL_Event &e){
                     // ahi el arrastre de 1 dedo ES la orbita.
                     // ...pero NO en los modos de pintura: ahi el arrastre ES el trazo del pincel
                     // (y la seleccion no se puede cambiar). Este era el bug de "pinto y me arma la caja".
-                    const bool painting = (InteractionMode == WeightPaint || InteractionMode == VertexPaint || InteractionMode == TexturePaint);
+                    const bool painting = W3dBrushMode(InteractionMode);
                     if (e.motion.which != SDL_TOUCH_MOUSEID && !BoxSelectActive() && !painting) {
                         { extern void TimelineBoxForget(); TimelineBoxForget(); }   // (esta es la del 3D)
                         BoxSelectBuild();
@@ -1150,7 +1169,7 @@ void InputUserSDL3(SDL_Event &e){
             }
             if (g_tabSlide) { TabSlideIn(mx); g_fingerScrolling = true; SaveMousePos(); return; }   // (pestanias)
             if (g_slideNum) {                                        // slider numerico lockeado -> el arrastre EDITA
-                if (g_barTapView) g_barTapView->TouchSliderMove(e.motion.xrel);
+                if (g_barTapView) g_barTapView->TouchSliderMove(e.motion.xrel, e.motion.yrel);
                 g_fingerScrolling = true; g_redraw = true; return;
             }
             if (g_scrollView) {                                      // scroll lockeado (barra o contenido)
@@ -1211,11 +1230,13 @@ void InputUserSDL3(SDL_Event &e){
                     // arrastre HORIZONTAL que arranco DENTRO del value box de un campo numerico -> editar (slider).
                     // Cualquier otro (vertical, o sobre el label) -> SCROLL vertical. Asi el scroll NUNCA se rompe
                     // por tocar un campo, y solo se edita arrastrando horizontal adentro del campo.
-                    if (ddx > ddy && g_barTapView &&
-                        g_barTapView->PointInFieldNumeric(g_tapStartX, g_tapStartY) &&
+                    const bool curveHandle = g_barTapView && g_barTapView->ViewportKind() == 3 &&
+                        TextureCurveHandleAt(*static_cast<Properties*>(g_barTapView), g_tapStartX, g_tapStartY);
+                    if (g_barTapView && (curveHandle || (ddx > ddy &&
+                        g_barTapView->PointInFieldNumeric(g_tapStartX, g_tapStartY))) &&
                         g_barTapView->TouchSliderBuild(g_tapStartX, g_tapStartY)) {
                         g_slideNum = true;
-                        g_barTapView->TouchSliderMove(e.motion.xrel);
+                        g_barTapView->TouchSliderMove(mx - g_tapStartX, my - g_tapStartY);
                     } else {
                         g_scrollView = g_barTapView; g_scrollBar = false;
                         if (g_barTapView) g_barTapView->event_finger_scroll(mx, my, e.motion.xrel, e.motion.yrel);
@@ -1305,8 +1326,7 @@ void InputUserSDL3(SDL_Event &e){
         // haga nada raro). Fuera del viewport todo se comporta como siempre. La barra
         // espaciadora es DEL JUEGO (disparar, saltar...): no pausa. La pausa es ESC, que
         // sigue de largo: es la PAUSA global del juego (ver el bloque "ESC = PAUSA" en KEY_DOWN).
-        // Y con el mouse FUERA de la ventana (o sobre ningun panel) el teclado SIGUE siendo del juego: reporte del
-        // dueno, textual: "la camara se sale cuando saco el mouse de la ventana". Manejando con las flechas y el
+        // Y con el mouse FUERA de la ventana (o sobre ningun panel) el teclado SIGUE siendo del juego. Manejando con las flechas y el
         // mouse afuera, las teclas caian en el editor (las flechas navegaban la vista) y el juego no recibia el
         // SOLTAR de la flecha que tenia apretada (volante trabado). Ademas: la tecla que el juego recibio APRETADA
         // le llega SOLTADA siempre, este donde este el mouse (si no, quedaba trabada al pasar a otro panel).
@@ -1676,7 +1696,7 @@ void InputUserSDL3(SDL_Event &e){
                 // me arma la caja"). El trazo arranca en el down, en PC y en tactil por igual.
                 // ...salvo en TACTIL con el toggle "vista" (el monitor de la barra) prendido: ahi el dedo NO pinta,
                 // navega como en Object Mode (arrastrar = orbitar, dos dedos = zoom/paneo).
-                { const bool paintMode = (InteractionMode == WeightPaint || InteractionMode == VertexPaint || InteractionMode == TexturePaint);
+                { const bool paintMode = W3dBrushMode(InteractionMode);
                   if (paintMode && !(isTouch && g_viewEditMode)) es3Dnav = false; }
                 // TACTIL sobre el viewport 3D: NO seleccionar en el DOWN. Si el dedo se arrastra = orbita/
                 // panea (la seleccion NO cambia); si es un TAP simple, se pickea al SOLTAR. Antes cualquier
@@ -1687,11 +1707,13 @@ void InputUserSDL3(SDL_Event &e){
                 // pendiente de abajo: se decide recien pasada la espera anti-gesto (un 2do dedo = pinch, no gizmo).
                 // NAVEGACION CON ALT (mouse): ni gizmo, ni trazo de pintura, ni caja de seleccion. Si se suelta sin
                 // arrastrar es el click de siempre (pick al soltar; en pintura no hace nada).
-                const bool altNav = !isTouch && (SDL_GetModState() & KMOD_ALT) != 0 && leaf3d && leaf3d->isLeaf() &&
+                const bool sculptNav = InteractionMode == SculptMode && g_viewEditMode;
+                const bool altNav = !isTouch && ((SDL_GetModState() & KMOD_ALT) != 0 || sculptNav) &&
+                                    leaf3d && leaf3d->isLeaf() &&
                                     leaf3d->ViewportKind() == 1 && state == editNavigation;
                 g_altNavPend = false; g_altNavActive = false;
                 if (altNav) {
-                    const bool paintAlt = (InteractionMode == WeightPaint || InteractionMode == VertexPaint || InteractionMode == TexturePaint);
+                    const bool paintAlt = W3dBrushMode(InteractionMode);
                     g_altNavPend = true;
                     viewPortActive = leaf3d;
                     g_barTapView = leaf3d; g_tapStartX = (int)e.button.x; g_tapStartY = (int)e.button.y; g_tapStartTicks = SDL_GetTicks();
@@ -1958,7 +1980,7 @@ void InputUserSDL3(SDL_Event &e){
             g_view3dTapPending = false;
             ViewPortClickDown = false;
             ViewportBase* h = g_barTapView;
-            const bool paintTap = (InteractionMode == WeightPaint || InteractionMode == VertexPaint || InteractionMode == TexturePaint);
+            const bool paintTap = W3dBrushMode(InteractionMode);
             // TAP (dedo) sobre el GIZMO: pasa al modo siguiente (mover -> rotar -> escalar) en vez de seleccionar lo de abajo
             if (e.button.which == SDL_TOUCH_MOUSEID && h && !paintTap && GizmoTouch(h, (int)e.button.x, (int)e.button.y)) {
                 SaveMousePos();
@@ -2200,7 +2222,7 @@ void InputUserSDL3(SDL_Event &e){
         // ctrl+P / alt+P: emparentar. En EDICION DE HUESOS (3D o armature 2D del UV) operan
         // sobre HUESOS y cada uno abre SU popup de 2 opciones: Ctrl+P = Keep Offset / Connected,
         // Alt+P = Disconnect Bone / Clear Parent. Fuera de ahi, los menus de emparentar OBJETOS
-        // de siempre (antes Ctrl+P en edicion de huesos abria el popup de OBJETOS: bug del dueno).
+        // de siempre (antes Ctrl+P en edicion de huesos abria el popup de OBJETOS:).
         if (e.key.keysym.sym == SDLK_p && (LCtrlPressed || LAltPressed)) {
             if (!LayoutParentBones(LAltPressed, lastMouseX, lastMouseY))
                 LayoutMenuParent(LAltPressed, lastMouseX, lastMouseY);
@@ -2238,7 +2260,7 @@ void InputUserSDL3(SDL_Event &e){
             LayoutTriangulate();
             shortcutMenu = true;
         }
-        // Tab: si el activo es una malla, alterna Object<->Edit Mode (como Blender);
+        // Tab: si el activo es una malla, alterna Object<->Edit Mode;
         // si no, cicla el viewport activo (borde verde). La logica del toggle vive
         // en LayoutToggleEditMode (la comparte Symbian).
         // Tab cambia de modo o cicla de viewport POR ENCIMA del ruteo a los viewports. Si el timeline tiene un
@@ -2247,12 +2269,8 @@ void InputUserSDL3(SDL_Event &e){
         if (e.key.keysym.sym == SDLK_TAB && DopeXformActive()) DopeXformCancel();
         if (e.key.keysym.sym == SDLK_TAB) {
             // PRECEDENCIA del Tab (de mayor a menor):
-            //   1) Shift+Tab            -> toggle del SNAP (imantado), como Blender.
-            //   2) UV EDITOR bajo el mouse CON armature 2D -> se lo queda EL: entra/sale de la
-            //      edicion de huesos 2D. Aca NO se hace nada (shortcutMenu queda false) y la tecla
-            //      sigue su ruteo normal hasta UVEditor::event_key_down, que es el unico lugar que
-            //      togglea. El foco por hover ya dejo viewPortActive en el UV, mas arriba. Es un
-            //      modo PROPIO del viewport: NO toca el InteractionMode global del 3D.
+            //   1) Shift+Tab            -> toggle del SNAP (imantado).
+            //   2) El editor UV enfocado conmuta edicion de textura en su propio viewport.
             //   3) malla/esqueleto activo -> Object <-> Edit/Pose Mode (LayoutToggleEditMode).
             //   4) nada de eso           -> cicla el viewport activo (borde verde).
             if (LShiftPressed) { SnapToggle(); shortcutMenu = true; }
@@ -2314,7 +2332,7 @@ void InputUserSDL3(SDL_Event &e){
         if (shortcutMenu) {
             // ya manejado por el atajo de menu contextual
         }
-        else if (lk >= 0 && LayoutKeyUI(lk, hovMx, hovMy)) {
+        else if (lk >= 0 && LayoutKeyUI(lk, hovMx, hovMy, e.key.repeat != 0)) {
             // consumida por la UI compartida
         }
         else {
@@ -2335,6 +2353,7 @@ void InputUserSDL3(SDL_Event &e){
         SDL_Keycode k = e.key.keysym.sym;
         std::map<SDL_Keycode, SDL_Keycode>::iterator tr = g_translatedKeys.find(k);
         if (tr != g_translatedKeys.end()) { k = tr->second; g_translatedKeys.erase(tr); }
+        if (k == SDLK_LEFT || k == SDLK_RIGHT) LayoutPropertyArrowRelease(k == SDLK_LEFT ? -1 : +1);
         viewPortActive->event_key_up(W3dKeyFromSDL(k));
     }
     // ENTRADA NUMERICA: el texto tipeado (respeta el layout del teclado: parentesis,

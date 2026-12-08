@@ -69,6 +69,12 @@ try {
 
     $publisherXml = [Security.SecurityElement]::Escape($Publisher)
     $displayXml = [Security.SecurityElement]::Escape($PublisherDisplayName)
+    $languageDirectory = Join-Path $staging 'res/languages'
+    $languages = @('en-us') + @(Get-ChildItem -LiteralPath $languageDirectory -Filter '*.txt' -File |
+        Where-Object { $_.BaseName -cmatch '^[a-z]{2}$' -and $_.BaseName -ne 'en' } |
+        Sort-Object BaseName -Unique |
+        ForEach-Object { if ($_.BaseName -eq 'pt') { 'pt-BR' } else { $_.BaseName } })
+    $languageResources = ($languages | ForEach-Object { '    <Resource Language="{0}" />' -f $_ }) -join "`r`n"
     @"
 <?xml version="1.0" encoding="utf-8"?>
 <Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
@@ -84,7 +90,9 @@ try {
   <Dependencies>
     <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.17763.0" MaxVersionTested="10.0.26100.0" />
   </Dependencies>
-  <Resources><Resource Language="en-us" /><Resource Language="es" /></Resources>
+  <Resources>
+$languageResources
+  </Resources>
   <Applications>
     <Application Id="Whisk3D" Executable="whisk3d.exe" EntryPoint="Windows.FullTrustApplication">
       <uap:VisualElements DisplayName="Whisk3D" Description="Whisk3D"

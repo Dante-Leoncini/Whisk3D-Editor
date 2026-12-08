@@ -109,7 +109,7 @@ def icono(carpeta):
     # 512x512, PNG de 32 bits, sRGB, hasta 1024 KB; un CUADRADO LLENO (Play redondea las esquinas, radio = 30 % del lado,
     # y le pone la sombra: el archivo no lleva ni esquinas redondas ni sombra) y SIN TRANSPARENCIA (un fondo de color).
     # Un logo con forma propia, como el engranaje, no se estira a todo el cuadro: va sobre la grilla de keylines, que es
-    # el cuadro de 384 (512 x 0,75) del medio: el engranaje mide 384 (lo pidio asi el usuario). El fondo, negro.
+    # el cuadro de 384 (512 x 0,75) del medio: el engranaje mide 384. El fondo, negro.
     chico = os.path.join(tmp, "chico.png")
     render(384, chico)
     fondo = Image.new("RGBA", (512, 512), (0, 0, 0, 255))

@@ -35,7 +35,7 @@ std::string ViewportTabLabel(ViewportBase* content) {
         case 1: return T("3D Viewport");
         case 2: return T("Outliner");
         case 3: return T("Properties");
-        case 4: return T("UV Editor");
+        case 4: return T("UV/Texture Editor");
         case 5: return T("Timeline");
         case 6: return T("2D Editor");
         case 7: return T("Console");
@@ -188,7 +188,7 @@ void ViewportTabStrip::Render() {
         SetColorID(ColorID::gray);
         fondo.RenderObject(false);
     }
-    // (sin linea oscura abajo ni entre las pestanias -pedido del duenio, 2026-11-29-: lo que separa la tira del contenido
+    // (sin linea oscura abajo ni entre las pestanias: lo que separa la tira del contenido
     //  es el borde del propio contenido, y la pestania activa lo corta: queda pegada, como una carpeta)
     const float* white = ColorList[static_cast<int>(ColorID::white)];
     const float* grayUI = ColorList[static_cast<int>(ColorID::grayUI)];
@@ -307,7 +307,7 @@ void ViewportTabs::Render() {
     ViewportColumn::Render();   // la tira y el contenido de la pestania activa
     RenderJoin();
 }
-// LA PESTANIA ACTIVA PEGADA AL CONTENIDO (pedido del duenio, 2026-11-29): debajo de ella, la linea de arriba del borde del
+// LA PESTANIA ACTIVA PEGADA AL CONTENIDO: debajo de ella, la linea de arriba del borde del
 // contenido se tapa con el gris de la barra; los lados de la pestania siguen en ese borde y parecen uno solo. (Tambien
 // despues del redibujo de solo las vistas 3D al navegar, W3dViewCacheRender3D: la vista 3D vuelve a dibujar su borde)
 void ViewportTabs::RenderJoin() {

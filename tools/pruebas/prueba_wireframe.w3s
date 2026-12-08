@@ -1,0 +1,38 @@
+window 1200 800
+layoutdefault
+selobj Cubo
+wireframeui add
+menupick Wireframe
+wireframeui check 0.15 0 0 1 1 0
+wireframeui triangles 80
+wireframeui thickness 0.22
+wireframeui offset -0.3
+wireframeui replace
+wireframeui even
+wireframeui relative
+wireframeui check 0.22 -0.3 0 0 0 1
+wireframeui triangles 92
+savew3d w3d_prueba_wireframe.w3d
+openw3d w3d_prueba_wireframe.w3d
+selobj Cubo
+wireframeui check 0.22 -0.3 0 0 0 1
+wireframeui replace
+wireframeui triangles 80
+wireframeui apply
+mode edit
+expect faces 44
+expect quads 36
+expect tris3d 8
+expect verts 32
+expect edges 84
+windingcheck 0
+mode object
+add plane
+modadd wireframe
+wireframeui boundary
+wireframeui triangles 24
+wireframeui apply
+mode edit
+expect faces 12
+expect edges 24
+windingcheck 0

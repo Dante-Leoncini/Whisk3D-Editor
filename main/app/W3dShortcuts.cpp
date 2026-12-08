@@ -223,6 +223,7 @@ static const W3dShortcutDef kShortcuts[] = {
     { "out.move",            W3dATC_OUTLINER, "Move (reorder)",             "G", "1", NULL },
     { "out.rename",        W3dATC_OUTLINER, "Rename",                     "F2" },
     { "out.duplicate",         W3dATC_OUTLINER, "Duplicate",                  "Shift+D" },
+    { "out.duplicateResource", W3dATC_OUTLINER, "Duplicate Resource",         "Ctrl+D" },
     { "out.instance",        W3dATC_OUTLINER, "Duplicate Linked",           "Alt+D" },
     { "out.hide",          W3dATC_OUTLINER, "Hide / Show",                "H", "2", NULL },
     { "out.delete",           W3dATC_OUTLINER, "Delete",                     "X, Delete", "C", NULL },
@@ -463,7 +464,7 @@ const char* W3dShortcutCtxName(int ctx) {
         case W3dATC_GLOBAL:   return "General";
         case W3dATC_3D:       return "3D Viewport";
         case W3dATC_XFORM:    return "During a transform";
-        case W3dATC_UV:       return "UV Editor";
+        case W3dATC_UV:       return "UV/Texture Editor";
         case W3dATC_TIMELINE: return "Timeline";
         case W3dATC_OUTLINER: return "Outliner";
         case W3dATC_2D:       return "2D Editor";

@@ -1,6 +1,6 @@
 # ===========================================================================
 #  EL EDITOR UV EDITANDO: TODO el mapa a la vista; abajo el CUADRADO PUNTEADO (solo lo seleccionado en el 3D) y el OJO
-#  (lo oculto con H; abierto de fabrica). Su Modo Objeto no saca de Edit Mode (pedido del duenio, 2026-11-29)
+#  (lo oculto con H; abierto de fabrica). Su Modo Objeto no saca de Edit Mode
 #   1) el Modo Objeto del UV: desde Edit Mode sigue en Edit Mode, con el "+" (agregar el armature 2D); con el 3D en Modo
 #      Objeto anda igual, sin tocar el modo de la malla (ver prueba_uv_objeto)
 #   2) editando, con UNA cara elegida en el 3D: se ven las 6; con el cuadrado punteado, solo esa; apagado, las 6

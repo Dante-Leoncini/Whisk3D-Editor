@@ -1,0 +1,49 @@
+window 1280 850
+layoutdefault
+texturefilterscheck create
+savew3d prueba_filtros_textura.w3d
+openw3d prueba_filtros_textura.w3d
+texturefilterscheck loaded
+recrename textures textures/filterinput.png filterinputedit textures/filterinputedit.png
+texturefilterscheck renamed
+undo
+texturefilterscheck loaded
+outview textures
+outclick filterbase.png
+propstab 4
+texturefilterscheck selector
+drawframe
+propclick Texture
+menupick filterinput.png
+propclick Blend Mode
+menupick Multiply
+texturefilterscheck picked
+texturefilterscheck arrows
+texturefilterscheck numeric
+texturefilterscheck pixelate
+texturefilterscheck fit
+divisionof 5 0.54
+tabs toggle 5
+tabs add 5 3
+uvcanvascheck keys
+uvcanvascheck menu
+uvcanvascheck gesture
+uvcanvascheck texturekeys textures/filterinput.png
+savew3d prueba_rotacion_uv.w3d
+openw3d prueba_rotacion_uv.w3d
+uvcanvascheck saved
+texturefilterscheck fitpersist
+selobj Cubo
+matnew
+propstab 2
+propertycolumnscheck
+texturefilterscheck invertcreate
+outview textures
+outclick invert_test.png
+propstab 4
+propclick Add Modifier
+menupick Invert Colors
+texturefilterscheck inverted
+savew3d prueba_invertir_colores.w3d
+openw3d prueba_invertir_colores.w3d
+texturefilterscheck inverted

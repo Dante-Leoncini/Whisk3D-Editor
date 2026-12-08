@@ -500,9 +500,9 @@ public:
 };
 
 // VISIBILIDAD de un objeto en el EDITOR (tecla 'h'): guarda el estado PREVIO de 'visible' y hace SWAP al
-// aplicar (el mismo Apply() sirve para deshacer Y rehacer). Mismo criterio de lifetime que SelectUndo
+// aplicar (el mismo Apply sirve para deshacer Y rehacer). Mismo criterio de lifetime que SelectUndo
 // (puntero a Object; el arbol de escena no se indexa). Antes 'h' toggleaba sin registrar undo -> Ctrl+Z no lo
-// revertia (reporte del dueno). Espeja ChangeVisibilityObj (Objects.cpp): si queda oculto y es/contiene luz, la apaga.
+// revertia. Espeja ChangeVisibilityObj (Objects.cpp): si queda oculto y es/contiene luz, la apaga.
 class VisibilityUndo : public UndoCmd {
     // (un objeto que se LIBERA de verdad -el streaming descarga lo generado, una regeneracion- deja de ser de este
     //  paso: Ctrl+Z ya no lo toca, en vez de escribir sobre memoria liberada)
@@ -3230,7 +3230,7 @@ void UndoWeightsConfirm(){
 
 // ============================================================================
 //  TRANSFORM DE UVs (G/R/S del editor UV / tarjeta "Transform UV" del panel).
-//  DECISION liviano vs completo (pedido del dueno, documentada):
+//  DECISION liviano vs completo:
 //   - LIVIANO (UVMapUndo): el transform sin split guarda la capa por esquina, su buffer
 //     de render y el rest del skinning 2D.
 //   - COMPLETO (MeshGeoUndo): el transform de CARA puede hacer SPLIT de esquinas

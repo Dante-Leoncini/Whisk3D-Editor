@@ -1,4 +1,4 @@
-# CAMBIAR EL MODO DE SELECCION (el menu Vertex / Edge / Face): la seleccion PASA al modo nuevo, como en Blender.
+# CAMBIAR EL MODO DE SELECCION (el menu Vertex / Edge / Face): la seleccion PASA al modo nuevo.
 # Un quad del cubo -> sus 4 aristas -> sus 4 vertices -> de vuelta el mismo quad. Y el BEVEL desde el modo cara
 # (el menu Face): bisela los bordes de las caras elegidas.
 window 1280 720
@@ -25,7 +25,7 @@ selmode vertex ui
 selcount 2
 selmode face ui
 selcount 0
-# (como en Blender: pasar por caras sin ninguna completa deja la seleccion vacia)
+# (pasar por caras sin ninguna completa deja la seleccion vacia)
 selmode vertex ui
 selcount 0
 # todo el cubo: 8 vertices, 12 aristas, 6 caras

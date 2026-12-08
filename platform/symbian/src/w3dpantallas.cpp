@@ -20,7 +20,7 @@
 #include "w3dlog.h"
 
 // lo que dibuja la salida externa como maximo. El N95 muestra 240p por el TV-out aunque la senal sea de 480i:
-// dibujar mas grande es gastar al pedo. El N8 (ES 2.0) dibuja a la resolucion de la pantalla (480i RCA, 720p HDMI).
+// dibujar mas grande es gastar sin necesidad. El N8 (ES 2.0) dibuja a la resolucion de la pantalla (480i RCA, 720p HDMI).
 #ifndef W3D_GLES2
 static const TInt KMaxWidthExt  = 320;
 static const TInt KMaxHeightExt = 240;

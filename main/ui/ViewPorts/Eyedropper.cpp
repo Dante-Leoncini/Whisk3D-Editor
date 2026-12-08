@@ -33,7 +33,7 @@ static int   gPx = -1, gPy = -1;          // donde se apreto (el centro)
 static unsigned gStamp = 0;               // sube en cada cuadro (la proyeccion de la malla se arma una vez por cuadro)
 static bool  gLastTexel = false;          // el ultimo color salio de la TEXTURA (no de la pantalla)
 
-// EL COLOR REAL de lo que se pinta en (mx, my) de pantalla (pedido del duenio, 2026-11-29: tomaba el circulo del pincel,
+// EL COLOR REAL de lo que se pinta en (mx, my) de pantalla (tomaba el circulo del pincel,
 // el texel, la luz...): sobre la malla de la Pintura de Textura o la imagen del editor UV, el TEXEL de la textura, tal
 // cual. false = otra cosa (la interfaz, otro objeto, el fondo): se toma lo que se ve en la pantalla
 class Viewport3D;
@@ -69,8 +69,7 @@ bool EyedropPickerArmed() { return gPickTarget != NULL; }
 void EyedropArmPicker(float* target, void (*done)()) { gPickTarget = target; gPickDone = done; g_redraw = true; }
 void EyedropCancel() { gPickTarget = NULL; gPickDone = NULL; gPicking = false; gApplyPending = false; gCtrlArmed = false; gPx = gPy = -1; }
 
-// EL CURSOR NO CAMBIA (pedido del duenio: el icono del cuentagotas "esta horrible" y parpadeaba al hacer zoom con Ctrl +
-// el boton del medio). Lo que avisa que se va a tomar un color es la MUESTRA al lado del cursor (EyedropAfterRender)
+// EL CURSOR NO CAMBIA. Lo que avisa que se va a tomar un color es la MUESTRA al lado del cursor (EyedropAfterRender)
 static void CursorUpdate(bool on) { gCursorOn = on; }
 
 static void CtrlTick() {

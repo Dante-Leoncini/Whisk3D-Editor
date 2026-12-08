@@ -41,8 +41,7 @@ menuitem Rotate
 menuitem Layout
 key Escape
 # TELEFONO: un layout para cada orientacion
-# (parado, abajo van las PESTANIAS Timeline / Propiedades / Outliner, con Propiedades a la vista: pedido del duenio,
-#  2026-11-29)
+# (parado, abajo van las PESTANIAS Timeline / Propiedades / Outliner, con Propiedades a la vista:)
 layout phone 1
 layout screen 540 960
 layout structure C(3D,T(TL,PROP,OUT:1))

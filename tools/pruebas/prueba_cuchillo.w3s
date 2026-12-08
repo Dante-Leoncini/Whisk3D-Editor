@@ -1,5 +1,5 @@
 # ==========================================================================
-#  EL CUCHILLO (K en Edit Mode; pedido del duenio, 2026-11-27). Correr DESDE ESTA CARPETA:
+#  EL CUCHILLO (K en Edit Mode). Correr DESDE ESTA CARPETA:
 #    ../../platform/linux/build/whisk3d --script prueba_cuchillo.w3s
 #  `knife at x y z [vertex|edge|face]` lleva el mouse a ese punto de la malla (local) y clickea; con el tipo verifica a
 #  que engancho (vertice = recuadro verde, arista = se pinta de amarillo, cara = tambien en el medio). Sobre el cubo de

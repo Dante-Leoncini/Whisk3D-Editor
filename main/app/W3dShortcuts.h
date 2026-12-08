@@ -100,7 +100,7 @@ bool        W3dIsKeyModifier(int key);
 bool        W3dShortcutsLoad();                               // lo llama solo la primera traduccion
 bool        W3dShortcutsSave();
 std::string W3dShortcutsPath();
-void        W3dShortcutsPathSet(const std::string& path);     // harness: no tocar el archivo del usuario
+void        W3dShortcutsPathSet(const std::string& path);     // harness: no tocar el archivo local
 
 // EL TRADUCTOR. ctxs = la cadena de contextos del foco (el mas especifico primero). Entra la combinacion APRETADA
 // y sale la que entiende el codigo. false = la combinacion quedo sin funcion: no hay que mandarla a ningun lado.

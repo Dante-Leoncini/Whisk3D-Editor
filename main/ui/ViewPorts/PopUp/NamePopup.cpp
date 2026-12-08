@@ -22,12 +22,13 @@ static void NPCancel() { if (namePopup) namePopup->Close(); }
 static void NPAccept() { if (namePopup) namePopup->Accept(); }
 
 NamePopup::NamePopup(const std::string& title, const std::string& button, const std::string& initial,
-                         void (*accept)(const std::string&))
+                         void (*accept)(const std::string&), bool numeric)
     : PopUpBase(title), group(NULL), pName(NULL), pButtons(NULL), onAccept(accept) {
     group = new GroupPropertie(title);
     group->valueWidth = 0.66f;
     group->arrow = false;   // ventana flotante: sin la flecha de plegar
-    pName = new PropText(T("Name"), initial);
+    pName = new PropText(T(numeric ? "Angle" : "Name"), initial);
+    pName->field.numeric = numeric;
     group->properties.push_back(pName);
     pButtons = new PropButtonRow();
     pButtons->Add(T("Cancel"), NPCancel);
@@ -77,7 +78,7 @@ bool NamePopup::Click(int mx, int my) {
             group->selectIndex = (int)j;
             if (p == pName) {
                 pName->EditPropertie();
-                if (ToolbarUsesTouch()) KeyboardTextOpen();
+                if (!pName->field.numeric && ToolbarUsesTouch()) KeyboardTextOpen();
             } else if (p == pButtons) {
                 // las celdas por geometria (los botones no guardan su rect al dibujarse dentro del popup)
                 const int cw = pButtons->CellWidth(group->width), x0 = boxStart - group->colLabel;
@@ -145,14 +146,14 @@ void NamePopup::Close() {
 }
 
 void OpenNamePopup(const std::string& title, const std::string& button, const std::string& initial,
-                      void (*accept)(const std::string& name)) {
+                      void (*accept)(const std::string& name), bool numeric) {
     if (namePopup) { if (PopUpActive == namePopup) PopUpActive = NULL; delete namePopup; namePopup = NULL; }
-    namePopup = new NamePopup(title, button, initial, accept);
+    namePopup = new NamePopup(title, button, initial, accept, numeric);
     if (PopUpActive && PopUpActive != namePopup) PopUpActive->Close();
     PopUpActive = namePopup;
     // el campo ya enfocado: se escribe directo (todo elegido: tipear reemplaza el nombre que se propone)
     TextFieldFocus(&namePopup->pName->field);
     namePopup->pName->field.SelectAll();
-    if (ToolbarUsesTouch()) KeyboardTextOpen();
+    if (!numeric && ToolbarUsesTouch()) KeyboardTextOpen();
     g_redraw = true;
 }

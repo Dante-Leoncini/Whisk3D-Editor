@@ -11,9 +11,12 @@
 #include "WhiskUI/text/bitmapText.h"
 #include "WhiskUI/draw/icons.h"      // IconIndex / IconsUV / IconMesh
 #include "objects/Textures.h"        // el atlas de la UI (iconos + texto)
+#include <algorithm>
+#include <cstdlib>
 
 namespace gfx = w3dEngine;
 extern bool g_redraw;
+extern double W3dNowMs();
 
 FalloffEditor* falloffEditor = NULL;
 
@@ -27,10 +30,18 @@ FalloffEditor::FalloffEditor() : PopUpBase("Falloff") {
     focus = 0;
     editingPoint = false;
     drag = 0;
+    dragHandle = -1;
+    lastCanvasClick = -1000;
+    lastCanvasX = lastCanvasY = 0;
+    changed = false;
+    curveOwner = NULL;
+    curveChanged = curveClosed = NULL;
     rect = new Rec2D();
     rowCard = new Card(NULL, 10, 10);
     btnDelete = new Button("X");
     btnDelete->centered = true;
+    btnDone = new Button(T("Done"));
+    btnDone->centered = true;
     listY = rowH = 0;
     canvasX = canvasY = canvasW = canvasH = 0;
     btnY = 0;
@@ -40,6 +51,7 @@ FalloffEditor::~FalloffEditor() {
     delete rect;
     delete rowCard;
     delete btnDelete;
+    delete btnDone;
 }
 
 bool FalloffEditor::IsCustom() const { return target && target->type == FoCustom; }
@@ -49,8 +61,14 @@ void FalloffEditor::Open(W3dFalloff* Target, int px, int py) {
     if (target) original = *target;   // copia entera (tipo + puntos) para poder cancelar
     selPoint = -1;
     focus = target ? target->type : 0;
+    if (target && target->bezier) focus = FoTotal;
     editingPoint = false;
     drag = 0;
+    dragHandle = -1;
+    changed = false;
+    lastCanvasClick = -1000;
+    curveOwner = NULL;
+    curveChanged = curveClosed = NULL;
     x = px; y = py;
     Reflow();
     previous = NULL;
@@ -63,6 +81,8 @@ void FalloffEditor::ForgetOwner() {
     // cerrar. Mismo contrato que ColorPicker::ForgetOwner (ver el bloque ahi: un
     // popup no puede sobrevivir al dato que edita).
     target = NULL;
+    curveOwner = NULL;
+    curveChanged = curveClosed = NULL;
     drag = 0; editingPoint = false;
     if (PopUpActive == this) PopUpActive = NULL;
 }
@@ -97,8 +117,8 @@ void FalloffEditor::Reflow() {
     listY = borderGS + RowHeightGS + gapGS;      // bajo el titulo
     canvasX = pad;
     canvasW = w - pad * 2;
-    canvasH = 90 * GlobalScale;
-    canvasY = listY + FoTotal * rowH + gapGS;
+    canvasH = (target && target->bezier ? 112 : 90) * GlobalScale;
+    canvasY = listY + (target && target->bezier ? 0 : FoTotal * rowH) + gapGS;
     btnY = canvasY + canvasH + gapGS;
 
     int hTotal = btnY + RowHeightGS + pad;
@@ -106,6 +126,7 @@ void FalloffEditor::Reflow() {
 
     btnDelete->Resize(w - pad * 2);
     btnDelete->width = RowHeightGS * 2;
+    btnDone->Resize(w - pad * 2);
 
     if (x + w > MenuScreenW) x = MenuScreenW - w;
     if (y + hTotal > MenuScreenH) y = MenuScreenH - hTotal;
@@ -135,6 +156,150 @@ bool FalloffEditor::InCanvas(int mx, int my) const {
 // ---------------------------------------------------------------------------
 //  Render
 // ---------------------------------------------------------------------------
+void CurveGraph::ToScreen(float x, float y, int& sx, int& sy) const {
+    sx = left + (int)(x * width);
+    sy = top + height - (int)(y * height);
+}
+
+void CurveGraph::FromScreen(int sx, int sy, float& x, float& y) const {
+    x = (std::max)(0.0f, (std::min)(1.0f, (float)(sx - left) / width));
+    y = (std::max)(0.0f, (std::min)(1.0f, (float)(top + height - sy) / height));
+}
+
+int CurveGraph::NearPoint(const W3dFalloff& curve, int sx, int sy) const {
+    int best = -1, dist2 = 100 * GlobalScale * GlobalScale;
+    for (size_t i = 0; i < curve.points.size(); ++i) {
+        int px, py;
+        ToScreen(curve.points[i].x, curve.points[i].y, px, py);
+        const int d = (sx - px)*(sx - px) + (sy - py)*(sy - py);
+        if (d < dist2) { best = (int)i; dist2 = d; }
+    }
+    return best;
+}
+
+int CurveGraph::NearHandle(const W3dFalloff& curve, int point, int sx, int sy) const {
+    int best = -1, dist2 = 64 * GlobalScale * GlobalScale;
+    if (point < 0 || point >= (int)curve.points.size()) return best;
+    for (int side = 0; side < 2; ++side) {
+        if (!curve.HasHandle(point, side)) continue;
+        float x, y;
+        curve.HandlePosition(point, side, x, y);
+        int px, py; ToScreen(x, y, px, py);
+        const int d = (sx - px)*(sx - px) + (sy - py)*(sy - py);
+        if (d < dist2) { best = side; dist2 = d; }
+    }
+    return best;
+}
+
+void CurveGraph::Draw(const W3dFalloff& curve, Rec2D& shape, int selPoint, int segment, bool focusCanvas) const {
+    const CurveGraph& box = *this;
+    const W3dFalloff* target = &curve;
+    Rec2D* rect = &shape;
+    const int canvasX = left, canvasY = top, canvasW = width, canvasH = height;
+    const float* white = ColorList[static_cast<int>(ColorID::white)];
+    const float* accent = ColorList[static_cast<int>(ColorID::accent)];
+    const float* grayUI = ColorList[static_cast<int>(ColorID::grayUI)];
+    // ---- el LIENZO de la curva (las partes planas van sin textura) ----
+    gfx::Disable(gfx::Texture2D);
+    gfx::DisableArray(gfx::TexCoordArray);
+    // fondo
+    gfx::Color4f(0.10f, 0.10f, 0.10f, 1.0f);
+    rect->SetSize((GLshort)canvasX, (GLshort)canvasY, (GLshort)canvasW, (GLshort)canvasH);
+    rect->RenderObject(false);
+    // grilla: los cuartos, para poder leer alturas sin numeros
+    gfx::Color4f(1.0f, 1.0f, 1.0f, 0.10f);
+    for (int g = 1; g < 4; g++) {
+        rect->SetSize((GLshort)canvasX, (GLshort)(canvasY + canvasH * g / 4),
+                      (GLshort)canvasW, (GLshort)GlobalScale);
+        rect->RenderObject(false);
+        rect->SetSize((GLshort)(canvasX + canvasW * g / 4), (GLshort)canvasY,
+                      (GLshort)GlobalScale, (GLshort)canvasH);
+        rect->RenderObject(false);
+    }
+    // la CURVA: se muestrea el falloff REAL (el mismo Eval que usa el pincel), asi que
+    // lo que se ve es literalmente lo que se va a pintar -- presets incluidos.
+    {
+        static GLfloat pts[kSamples * 2];
+        for (int i = 0; i < kSamples; i++) {
+            const float t = (float)i / (float)(kSamples - 1);
+            int sx, sy;
+            box.ToScreen(t, target->Eval(t), sx, sy);
+            pts[i*2+0] = (GLfloat)sx;
+            pts[i*2+1] = (GLfloat)sy;
+        }
+        gfx::EnableArray(gfx::VertexArray);
+        gfx::VertexPointer2f(0, pts);
+        gfx::LineWidth(2.0f * (float)GlobalScale);
+        gfx::Color4f(accent[0], accent[1], accent[2], 1.0f);
+        gfx::DrawLineStrip(kSamples);
+        if (target->bezier && segment >= 0 && segment + 1 < (int)target->points.size()) {
+            const W3dFalloffPoint& a = target->points[segment];
+            const W3dFalloffPoint& b = target->points[segment + 1];
+            for (int i = 0; i < kSamples; ++i) {
+                const float x = a.x + (b.x - a.x) * i / (kSamples - 1);
+                const float value = target->SegmentMode(segment) == CurveSegmentConstant && i != kSamples - 1
+                    ? a.y : target->Eval(x);
+                int px, py;
+                box.ToScreen(x, value, px, py);
+                pts[i * 2] = (GLfloat)px; pts[i * 2 + 1] = (GLfloat)py;
+            }
+            gfx::Color4f(1, 0.72f, 0.32f, 1);
+            gfx::VertexPointer2f(0, pts);
+            gfx::DrawLineStrip(kSamples);
+        }
+        gfx::LineWidth(1.0f);
+    }
+    // los PUNTOS: solo en Custom (con un preset la curva es de solo lectura)
+    if (target->type == FoCustom) {
+        const int side = 5 * GlobalScale;
+        if (target->bezier && selPoint >= 0 && selPoint < (int)target->points.size()) {
+            const W3dFalloffPoint& point = target->points[selPoint];
+            int sx, sy;
+            box.ToScreen(point.x, point.y, sx, sy);
+            for (int handle = 0; handle < 2; ++handle) {
+                if (!target->HasHandle(selPoint, handle)) continue;
+                float hx, hy;
+                target->HandlePosition(selPoint, handle, hx, hy);
+                int px, py;
+                box.ToScreen(hx, hy, px, py);
+                const GLfloat line[] = {(GLfloat)sx, (GLfloat)sy, (GLfloat)px, (GLfloat)py};
+                gfx::Color4f(1.0f, 0.72f, 0.32f, 1.0f);
+                gfx::VertexPointer2f(0, line);
+                gfx::DrawLines(2);
+                rect->SetSize(px - side / 2, py - side / 2, side, side);
+                rect->RenderObject(false);
+            }
+        }
+        for (size_t i = 0; i < target->points.size(); i++) {
+            int sx, sy;
+            box.ToScreen(target->points[i].x, target->points[i].y, sx, sy);
+            gfx::Color4f(0.0f, 0.0f, 0.0f, 1.0f);   // borde negro
+            rect->SetSize((GLshort)(sx - side/2 - GlobalScale), (GLshort)(sy - side/2 - GlobalScale),
+                          (GLshort)(side + GlobalScale*2), (GLshort)(side + GlobalScale*2));
+            rect->RenderObject(false);
+            const bool sel = ((int)i == selPoint);
+            if (sel) gfx::Color4f(accent[0], accent[1], accent[2], 1.0f);
+            else     gfx::Color4f(white[0], white[1], white[2], 1.0f);
+            rect->SetSize((GLshort)(sx - side/2), (GLshort)(sy - side/2), (GLshort)side, (GLshort)side);
+            rect->RenderObject(false);
+        }
+    }
+    // marco del lienzo (accent si el teclado esta parado ahi)
+    if (focusCanvas) gfx::Color4f(accent[0], accent[1], accent[2], 1.0f);
+    else            gfx::Color4f(grayUI[0], grayUI[1], grayUI[2], 1.0f);
+    rect->SetSize((GLshort)canvasX, (GLshort)canvasY, (GLshort)canvasW, (GLshort)GlobalScale);
+    rect->RenderObject(false);
+    rect->SetSize((GLshort)canvasX, (GLshort)(canvasY + canvasH - GlobalScale), (GLshort)canvasW, (GLshort)GlobalScale);
+    rect->RenderObject(false);
+    rect->SetSize((GLshort)canvasX, (GLshort)canvasY, (GLshort)GlobalScale, (GLshort)canvasH);
+    rect->RenderObject(false);
+    rect->SetSize((GLshort)(canvasX + canvasW - GlobalScale), (GLshort)canvasY, (GLshort)GlobalScale, (GLshort)canvasH);
+    rect->RenderObject(false);
+
+    gfx::Enable(gfx::Texture2D);
+    gfx::EnableArray(gfx::TexCoordArray);
+}
+
 void FalloffEditor::Render() {
     if (!target) return;
     initView();
@@ -154,12 +319,12 @@ void FalloffEditor::Render() {
     gfx::PushMatrix();
     gfx::Translatef((GLfloat)(borderGS + gapGS), (GLfloat)borderGS, 0);
     gfx::Color4f(white[0], white[1], white[2], 1.0f);
-    RenderBitmapText(T("Falloff"), textAlign::left, popUpWindow->width - bordersGS);
+    RenderBitmapText(T(target->bezier ? "RGB Curve" : "Falloff"), textAlign::left, popUpWindow->width - bordersGS);
     gfx::PopMatrix();
 
     // ---- la LISTA de tipos ----
     const int pad = borderGS + GlobalScale * 3;
-    for (int i = 0; i < FoTotal; i++) {
+    for (int i = 0; !target->bezier && i < FoTotal; i++) {
         const int fy = listY + i * rowH;
         const bool active = (target->type == i);
         const bool focused = (focus == i);
@@ -189,70 +354,7 @@ void FalloffEditor::Render() {
         gfx::PopMatrix();
     }
 
-    // ---- el LIENZO de la curva (las partes planas van sin textura) ----
-    gfx::Disable(gfx::Texture2D);
-    gfx::DisableArray(gfx::TexCoordArray);
-    // fondo
-    gfx::Color4f(0.10f, 0.10f, 0.10f, 1.0f);
-    rect->SetSize((GLshort)canvasX, (GLshort)canvasY, (GLshort)canvasW, (GLshort)canvasH);
-    rect->RenderObject(false);
-    // grilla: los cuartos, para poder leer alturas sin numeros
-    gfx::Color4f(1.0f, 1.0f, 1.0f, 0.10f);
-    for (int g = 1; g < 4; g++) {
-        rect->SetSize((GLshort)canvasX, (GLshort)(canvasY + canvasH * g / 4),
-                      (GLshort)canvasW, (GLshort)GlobalScale);
-        rect->RenderObject(false);
-        rect->SetSize((GLshort)(canvasX + canvasW * g / 4), (GLshort)canvasY,
-                      (GLshort)GlobalScale, (GLshort)canvasH);
-        rect->RenderObject(false);
-    }
-    // la CURVA: se muestrea el falloff REAL (el mismo Eval que usa el pincel), asi que
-    // lo que se ve es literalmente lo que se va a pintar -- presets incluidos.
-    {
-        static GLfloat pts[kSamples * 2];
-        for (int i = 0; i < kSamples; i++) {
-            const float t = (float)i / (float)(kSamples - 1);
-            int sx, sy;
-            CurveToScreen(t, target->Eval(t), sx, sy);
-            pts[i*2+0] = (GLfloat)sx;
-            pts[i*2+1] = (GLfloat)sy;
-        }
-        gfx::EnableArray(gfx::VertexArray);
-        gfx::VertexPointer2f(0, pts);
-        gfx::LineWidth(2.0f * (float)GlobalScale);
-        gfx::Color4f(accent[0], accent[1], accent[2], 1.0f);
-        gfx::DrawLineStrip(kSamples);
-        gfx::LineWidth(1.0f);
-    }
-    // los PUNTOS: solo en Custom (con un preset la curva es de solo lectura)
-    if (IsCustom()) {
-        const int side = 5 * GlobalScale;
-        for (size_t i = 0; i < target->points.size(); i++) {
-            int sx, sy;
-            CurveToScreen(target->points[i].x, target->points[i].y, sx, sy);
-            gfx::Color4f(0.0f, 0.0f, 0.0f, 1.0f);   // borde negro
-            rect->SetSize((GLshort)(sx - side/2 - GlobalScale), (GLshort)(sy - side/2 - GlobalScale),
-                          (GLshort)(side + GlobalScale*2), (GLshort)(side + GlobalScale*2));
-            rect->RenderObject(false);
-            const bool sel = ((int)i == selPoint);
-            if (sel) gfx::Color4f(accent[0], accent[1], accent[2], 1.0f);
-            else     gfx::Color4f(white[0], white[1], white[2], 1.0f);
-            rect->SetSize((GLshort)(sx - side/2), (GLshort)(sy - side/2), (GLshort)side, (GLshort)side);
-            rect->RenderObject(false);
-        }
-    }
-    // marco del lienzo (accent si el teclado esta parado ahi)
-    const bool focusCanvas = (focus == FoTotal);
-    if (focusCanvas) gfx::Color4f(accent[0], accent[1], accent[2], 1.0f);
-    else            gfx::Color4f(grayUI[0], grayUI[1], grayUI[2], 1.0f);
-    rect->SetSize((GLshort)canvasX, (GLshort)canvasY, (GLshort)canvasW, (GLshort)GlobalScale);
-    rect->RenderObject(false);
-    rect->SetSize((GLshort)canvasX, (GLshort)(canvasY + canvasH - GlobalScale), (GLshort)canvasW, (GLshort)GlobalScale);
-    rect->RenderObject(false);
-    rect->SetSize((GLshort)canvasX, (GLshort)canvasY, (GLshort)GlobalScale, (GLshort)canvasH);
-    rect->RenderObject(false);
-    rect->SetSize((GLshort)(canvasX + canvasW - GlobalScale), (GLshort)canvasY, (GLshort)GlobalScale, (GLshort)canvasH);
-    rect->RenderObject(false);
+    CurveGraph(canvasX, canvasY, canvasW, canvasH).Draw(*target, *rect, selPoint, -1, focus == FoTotal);
 
     // ---- pie: con Custom, el boton de BORRAR el punto elegido; si no, la ayuda ----
     gfx::Enable(gfx::Texture2D);
@@ -267,9 +369,16 @@ void FalloffEditor::Render() {
         gfx::Translatef((GLfloat)(canvasX + btnDelete->width + gapGS),
                         (GLfloat)(btnY + (RowHeightGS - LetterHeightGS) / 2), 0);
         gfx::Color4f(grayUI[0], grayUI[1], grayUI[2], 1.0f);
-        RenderBitmapText(T("Drag the points, click to add"), textAlign::left,
-                         popUpWindow->width - canvasX - btnDelete->width - gapGS * 2);
+        if (!target->bezier)
+            RenderBitmapText(T("Drag the points, click to add"), textAlign::left,
+                             popUpWindow->width - canvasX - btnDelete->width - gapGS * 2);
         gfx::PopMatrix();
+        if (target->bezier) {
+            gfx::PushMatrix();
+            gfx::Translatef((GLfloat)(canvasX + canvasW - btnDone->width), (GLfloat)btnY, 0);
+            btnDone->Render();
+            gfx::PopMatrix();
+        }
     } else {
         gfx::PushMatrix();
         gfx::Translatef((GLfloat)canvasX, (GLfloat)(btnY + (RowHeightGS - LetterHeightGS) / 2), 0);
@@ -286,14 +395,15 @@ void FalloffEditor::Render() {
 bool FalloffEditor::Click(int mx, int my) {
     if (!target) return false;
     if (drag != 0) {  // Symbian: click empieza, click termina
-        drag = 0;
+        Release();
         return true;
     }
     if (!Contains(mx, my)) return false;   // afuera: el caller cierra
     const int lx = mx - x, ly = my - y;
 
     // lista de tipos
-    if (ly >= listY && ly < listY + FoTotal * rowH) {
+    if (target->bezier && btnDone->Contains(mx, my)) { Close(); return true; }
+    if (!target->bezier && ly >= listY && ly < listY + FoTotal * rowH) {
         const int i = (ly - listY) / rowH;
         if (i >= 0 && i < FoTotal) {
             target->type = i;
@@ -309,6 +419,8 @@ bool FalloffEditor::Click(int mx, int my) {
         if (selPoint > 0 && selPoint < (int)target->points.size() - 1) {
             target->CurveDelete(selPoint);
             selPoint = -1;
+            changed = true;
+            Publish();
             g_redraw = true;
         }
         return true;
@@ -322,9 +434,33 @@ bool FalloffEditor::Click(int mx, int my) {
         // radio de agarre generoso: con el dedo un punto de 5px no se toca nunca
         const float radius = (float)(10 * GlobalScale) / (float)(canvasW > 0 ? canvasW : 1);
         int i = target->NearCurve(cx, cy, radius);
-        if (i < 0) i = target->CurveAdd(cx, cy);   // en el vacio: punto nuevo ahi
+        dragHandle = -1;
+        if (target->bezier && selPoint >= 0 && selPoint < (int)target->points.size()) {
+            int best = (8 * GlobalScale) * (8 * GlobalScale);
+            for (int side = 0; side < 2; ++side) {
+                const int neighbor = selPoint + (side ? 1 : -1);
+                if (neighbor < 0 || neighbor >= (int)target->points.size()) continue;
+                float hx, hy;
+                target->HandlePosition(selPoint, side, hx, hy);
+                int px, py;
+                CurveToScreen(hx, hy, px, py);
+                const int distance = (lx - px)*(lx - px) + (ly - py)*(ly - py);
+                if (distance < best && i != selPoint) { best = distance; dragHandle = side; }
+            }
+            if (dragHandle >= 0) i = selPoint;
+        }
+        const double now = W3dNowMs();
+        const bool twice = now - lastCanvasClick < 400 &&
+            std::abs(lx - lastCanvasX) + std::abs(ly - lastCanvasY) < 10 * GlobalScale;
+        lastCanvasClick = twice ? -1000 : now;
+        lastCanvasX = lx; lastCanvasY = ly;
+        if (i < 0 && (!target->bezier || (twice && target->points.size() < 128))) {
+            i = target->CurveAdd(cx, cy);
+            changed = true;
+            Publish();
+        }
         selPoint = i;
-        drag     = 1;
+        drag = i >= 0 ? 1 : 0;
         g_redraw = true;
         return true;
     }
@@ -335,12 +471,19 @@ bool FalloffEditor::Motion(int mx, int my) {
     if (!target || drag != 1 || selPoint < 0) return false;
     float cx, cy;
     ScreenToCurve(mx - x, my - y, cx, cy);
-    target->CurveMove(selPoint, cx, cy);
+    if (dragHandle >= 0) target->MoveHandle(selPoint, dragHandle, cx, cy);
+    else target->CurveMove(selPoint, cx, cy);
+    changed = true;
     g_redraw = true;
     return true;
 }
 
-void FalloffEditor::Release() { drag = 0; }
+void FalloffEditor::Publish() {
+    if (!changed) return;
+    changed = false;
+    if (curveChanged) curveChanged(curveOwner);
+}
+void FalloffEditor::Release() { drag = 0; dragHandle = -1; Publish(); }
 bool FalloffEditor::Dragging() { return drag != 0; }
 
 // ---------------------------------------------------------------------------
@@ -355,16 +498,18 @@ bool FalloffEditor::Key(int key) {
                 if (selPoint >= 0) {
                     const W3dFalloffPoint& p = target->points[selPoint];
                     target->CurveMove(selPoint, p.x, p.y + 0.05f);
+                    changed = true; Publish();
                 }
-            } else { focus--; if (focus < 0) focus = nRows - 1; }
+            } else if (!target->bezier) { focus--; if (focus < 0) focus = nRows - 1; }
             g_redraw = true; return true;
         case LayoutKey::Down:
             if (editingPoint) {
                 if (selPoint >= 0) {
                     const W3dFalloffPoint& p = target->points[selPoint];
                     target->CurveMove(selPoint, p.x, p.y - 0.05f);
+                    changed = true; Publish();
                 }
-            } else { focus++; if (focus >= nRows) focus = 0; }
+            } else if (!target->bezier) { focus++; if (focus >= nRows) focus = 0; }
             g_redraw = true; return true;
         case LayoutKey::Left:
         case LayoutKey::Right: {
@@ -374,6 +519,7 @@ bool FalloffEditor::Key(int key) {
                 if (selPoint >= 0) {
                     const W3dFalloffPoint& p = target->points[selPoint];
                     target->CurveMove(selPoint, p.x + 0.05f * dir, p.y);
+                    changed = true; Publish();
                 }
             } else {   // sin OK: cambiar DE punto
                 const int n = (int)target->points.size();
@@ -395,6 +541,7 @@ bool FalloffEditor::Key(int key) {
         case LayoutKey::Cancel:
             if (editingPoint) { editingPoint = false; g_redraw = true; return true; }
             if (target) *target = original;    // C = cancelar: vuelve todo como estaba
+            changed = true;
             Close();
             return true;
     }
@@ -402,10 +549,16 @@ bool FalloffEditor::Key(int key) {
 }
 
 void FalloffEditor::Close() {
+    Publish();
+    void* owner = curveOwner;
+    void (*close)(void*) = curveClosed;
+    curveOwner = NULL;
+    curveChanged = curveClosed = NULL;
     target = NULL;          // no sobrevivir al dato que se estaba editando
     drag = 0; editingPoint = false; selPoint = -1;
     if (PopUpActive == this) PopUpActive = previous;
     previous = NULL;
+    if (close) close(owner);
     g_redraw = true;
 }
 
@@ -422,4 +575,12 @@ void FalloffEditorOpen(W3dFalloff* target, int px, int py, PopUpBase* previous) 
 bool FalloffEditorActive(const W3dFalloff* target) {
     if (!falloffEditor || PopUpActive != falloffEditor) return false;
     return target ? (falloffEditor->target == target) : true;
+}
+void FalloffEditorOpenCurve(W3dFalloff* target, int px, int py, void* owner,
+                           void (*change)(void*), void (*close)(void*)) {
+    FalloffEditorOpen(target, px, py);
+    if (!falloffEditor || !target) return;
+    falloffEditor->curveOwner = owner;
+    falloffEditor->curveChanged = change;
+    falloffEditor->curveClosed = close;
 }

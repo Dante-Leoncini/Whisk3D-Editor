@@ -3,8 +3,7 @@
 #  Correr DESDE ESTA CARPETA:
 #    ../../platform/linux/build/whisk3d --script prueba_stats_vivo.w3s
 #
-#  Pedido del dueno: "las caras tiene que mostrar exactamente cuantos poligonos
-#  con el culling se estan dibujando y cuantas hay en total" + "un contador de
+#  + "un contador de
 #  llamadas de opengl". El overlay ahora muestra lo EMITIDO de verdad por el
 #  pase de escena (indices/3, la misma fuente que el bench: g_stat* del Core),
 #  no el total de la escena dos veces. `statsvivo` lee esos mismos contadores

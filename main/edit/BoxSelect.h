@@ -17,11 +17,11 @@
 //  EL SENTIDO DEL ARRASTRE CAMBIA LA REGLA (y el color):
 //    IZQUIERDA -> DERECHA (VERDE):  entra solo lo que queda ENTERO adentro.
 //                                   Un pixel afuera y no entra.
-//    DERECHA -> IZQUIERDA (AZUL):   alcanza con ROZAR. Si la caja toca el objeto
+//    DERECHA -> IZQUIERDA (AZUL): alcanza con ROZAR. Si la caja toca el objeto
 //                                   aunque sea en un punto, entra.
 //  La diferencia solo importa para lo que TIENE EXTENSION (objetos, aristas,
 //  caras). Un VERTICE es un punto: esta adentro o no, y ahi verde y azul dan lo
-//  mismo (el propio dueno lo pidio asi).
+//  mismo.
 //
 //  C++03 (compila en Symbian). Comentarios sin acentos.
 // ============================================================================
@@ -31,7 +31,7 @@ bool BoxSelectBuilt();     // paso 1: la cruz sigue al cursor, esperando el arra
 bool BoxSelectDragging();  // paso 2: hay una caja en curso
 bool BoxSelectActive();    // armado o arrastrando (para que el viewport no orbite ni pickee)
 // B / menu Select. extend = la caja SUMA a lo que ya estaba elegido, sin deseleccionar nada (la de la tecla B y la del
-// menu, como en Blender). La que arranca sola al arrastrar en un lugar vacio REEMPLAZA (Shift: suma)
+// menu). La que arranca sola al arrastrar en un lugar vacio REEMPLAZA (Shift: suma)
 void BoxSelectBuild(bool extend = false);
 bool BoxSelectExtends();   // la caja en curso (o la que se acaba de soltar) suma
 void BoxSelectCancel();    // Esc, click derecho, cambio de modo

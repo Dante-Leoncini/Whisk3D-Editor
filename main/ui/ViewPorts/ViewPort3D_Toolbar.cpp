@@ -29,6 +29,7 @@
 #include "edit/MeshEdit.h"      // InsetOptions / BevelOptions (las opciones prendidas)
 #include "ViewPorts/UVEditor.h"    // roles TBR_Pincel*/TBR_Group (pincel de Weight Paint, compartidos con el UV)
 #include "edit/WeightPaint.h"      // estado del pincel + menus deslizables + labels de la toolbar
+#include "edit/Sculpt.h"
 #include "edit/Proportional.h"           // proportional editing: boton de la toolbar + barra de influencia
 #include "ViewPorts/PopUp/FalloffEditor.h" // el editor de falloff (popup reutilizable)
 #include "ViewPorts/PopUp/ColorPicker.h"   // el color del pincel de vertex paint
@@ -164,7 +165,7 @@ bool Viewport3D::ToolbarVisible() const {
     // el panel "ajustar la ultima operacion" ocupa su lugar mientras esta abierto
     { extern bool TransformRedoOpen(const Viewport3D*); if (TransformRedoOpen(this)) return false; }
 #ifdef W3D_SYMBIAN
-    return cfg.newUser || InteractionMode == TexturePaint;
+    return cfg.newUser || InteractionMode == TexturePaint || InteractionMode == SculptMode;
 #else
     return true; // PC/Android/Web: SIEMPRE (Undo/Redo tienen que estar; el experimentado ve solo esos)
 #endif
@@ -174,7 +175,7 @@ bool Viewport3D::ToolbarVisible() const {
 // cambiar el radio ni el valor (misma excepcion que ya tenian los controles del pincel).
 bool Viewport3D::BrushBarVisible() const {
     { extern bool SimActive(); if (AnimIsGame && SimActive()) return false; } // modo juego: pantalla limpia
-    return InteractionMode == WeightPaint || InteractionMode == VertexPaint || InteractionMode == TexturePaint;
+    return W3dBrushMode(InteractionMode);
 }
 bool Viewport3D::PropBarVisible() const {
     { extern bool SimActive(); if (AnimIsGame && SimActive()) return false; } // modo juego: pantalla limpia
@@ -192,7 +193,7 @@ bool Viewport3D::PropBarVisible() const {
 // visibilidad CONTEXTUAL + colores (el layout lo hace el compartido ToolbarUpdate).
 // Sin transform: SOLO el historial. Durante un transform: orientacion + ejes (View: sin Y,
 // que es la profundidad de la vista) + tilde/cruz SIEMPRE (mouse incluido). CAMBIO DE
-// COMPORTAMIENTO (pedido del dueno): antes tilde/cruz solo aparecian en sesion tactil;
+// COMPORTAMIENTO: antes tilde/cruz solo aparecian en sesion tactil;
 // ahora se muestran en cualquier transform, en el 3D, el UV y el 2D (paridad y
 // descubribilidad; los botones de eje y el resto siguen su regla de siempre).
 // Mismos Button de arriba.
@@ -208,7 +209,8 @@ void Viewport3D::ToolbarSync(){
     std::vector<int>& h = ToolbarHist();
     // modo WEIGHT PAINT: la toolbar muestra los CONTROLES DEL PINCEL (tam/fuerza/modo/grupo)
     // en vez del historial de acciones. Labels con el estado actual del pincel.
-    const bool brush = (InteractionMode == WeightPaint || InteractionMode == VertexPaint || InteractionMode == TexturePaint);
+    const bool brush = W3dBrushMode(InteractionMode);
+    const bool sculpt = InteractionMode == SculptMode;
     const bool color = (InteractionMode == VertexPaint);    // pintando COLOR, no pesos
     const bool texture = (InteractionMode == TexturePaint); // pintando la TEXTURA: color + curva, sin grupos ni marcas
     std::string lSize, lForce, lMode, lGroup;
@@ -278,15 +280,14 @@ void Viewport3D::ToolbarSync(){
             // modificadores tactiles: visibles con pantalla tactil, MENOS durante una edicion en curso
             // (transform/extrude/strip) -> ahi estorban. Encendidos (verde) = LShift/LCtrlPressed.
             // ...y tampoco en PINTURA (pesos / vertex color): ahi Shift/Ctrl no sirven; en su lugar va el toggle "vista"
-            const bool paintTb = (InteractionMode == WeightPaint || InteractionMode == VertexPaint || InteractionMode == TexturePaint);
-            btn->visible = touch && !transforming && !paintTb && !knife;
+            btn->visible = touch && !transforming && !brush && !knife;
             bool on = (role == TBR_Shift) ? LShiftPressed : LCtrlPressed;
             btn->tint = on ? TbGreenBg() : NULL;       // ON: fondo verde accent
             btn->textColor = on ? accent : white;    // ON: texto verde; OFF: blanco
         } else if (role == TBR_View){
             // toggle VIEW: solo en Edit Mode y con pantalla tactil (en PC el mouse orbita distinto). Verde = ON.
             // ...y en PINTURA tactil: ON = el dedo navega la camara; OFF = el dedo pinta (con la espera anti-gesto)
-            btn->visible = touch && (InteractionMode == EditMode || InteractionMode == WeightPaint || InteractionMode == VertexPaint || InteractionMode == TexturePaint);
+            btn->visible = sculpt || (touch && (InteractionMode == EditMode || brush));
 #if defined(W3D_SYMBIAN) || defined(__ANDROID__)
             if (texture) btn->visible = true;
 #endif
@@ -307,14 +308,14 @@ void Viewport3D::ToolbarSync(){
         } else if (role >= TBR_BrushSize && role <= TBR_Group){
             // PINCEL (Weight Paint): modo (+/-/=) y grupo activo. El RADIO y el VALOR ya no son
             // botones: viven en la fila de barras deslizables de arriba (RenderBrushBar).
-            btn->visible = brush && !transforming && !(texture && role == TBR_Group);   // textura: sin grupos
+            btn->visible = brush && !transforming && !((texture || sculpt) && role == TBR_Group);
             btn->tint = NULL; btn->textColor = NULL;
             if (role == TBR_BrushMode){
                 // sumar/restar/igualar es de PESOS: a un color no se le suma ni se le resta.
                 // En vertex paint el boton no va (la intensidad la da la barra "valor").
-                btn->visible = brush && !transforming && !color && !texture;
-                btn->text = lMode;                          // "+" / "-" / "="
+                btn->visible = brush && !transforming && !color && !texture && !sculpt;
                 int md = BrushGet().mode;
+                btn->text = lMode;
                 // restar: rojizo (SACA peso, como el cancelar). igualar: accent, porque no acumula
                 // nada -- PISA el peso con el valor exacto, y conviene que se note de un vistazo.
                 btn->tint      = (md == WPSubtract) ? TbRedBg() : (md == WPEqualize) ? TbGreenBg() : NULL;
@@ -325,13 +326,22 @@ void Viewport3D::ToolbarSync(){
                 // el GRUPO de pesos con el esqueleto; la CAPA de color (vertex paint) sin icono
                 if (role == TBR_Group) btn->icon = color ? -1 : (int)IconType::armature;
             }
+        } else if (role >= TBR_SculptBrush && role <= TBR_SculptSettings) {
+            btn->visible = sculpt && !transforming;
+            if (role == TBR_SculptBrush) btn->text = T(SculptBrushName(SculptCurrentBrush()));
+            if (role == TBR_SculptDyntopo) {
+                const bool on = SculptDyntopo();
+                btn->icon = on ? IconType::notifOk : IconType::plane;
+                btn->tint = on ? TbGreenBg() : NULL;
+                btn->textColor = on ? accent : white;
+            }
         } else if (role == TBR_ColorBrush){
             btn->visible = (color || texture) && !transforming;
             btn->fill = BrushGet().color;
             btn->textColor = NULL;
         } else if (role == TBR_Marks){
             // los cuadraditos por punto pintable: toggle, accent cuando esta ON
-            btn->visible = brush && !transforming && !texture;
+            btn->visible = brush && !transforming && !texture && !sculpt;
             const bool on = (BrushGet().marks != MarksOff);
             btn->tint = on ? TbGreenBg() : NULL;
             btn->textColor = on ? accent : white;
@@ -343,7 +353,7 @@ void Viewport3D::ToolbarSync(){
             btn->textColor = on ? accent : white;
         } else if (role == TBR_Falloff){
             // muestra el falloff ACTIVO (icono si ya tiene arte + nombre traducido)
-            btn->visible = brush && !texture && !transforming;
+            btn->visible = brush && !texture && !sculpt && !transforming;
             const int type = BrushGet().falloff.type;
             btn->icon = IconIndex(W3dFalloffIcon(type));
             btn->text = T(W3dFalloffName(type));
@@ -351,13 +361,13 @@ void Viewport3D::ToolbarSync(){
         } else if (role == TBR_OnlySel){
             // "editar solo lo seleccionado" (mascara de pintura): en las tres pinturas (en la de textura, solo los texels
             // de las caras elegidas). Toggle GLOBAL compartido con el UV editor; tinte accent cuando esta ON.
-            btn->visible = brush && !transforming;
+            btn->visible = brush && !sculpt && !transforming;
             bool on = WeightPaintOnlySel();
             btn->tint = on ? TbGreenBg() : NULL;
             btn->textColor = on ? accent : white;
         } else if (role == TBR_ShowHidden){
             // EL OJO: cerrado (por defecto) = lo oculto en Edit Mode no se ve ni se pinta; abierto = se ve
-            btn->visible = brush && !transforming;
+            btn->visible = brush && !sculpt && !transforming;
             const bool on = g_w3dPaintShowHidden;
             btn->icon = on ? (int)IconType::visible : (int)IconType::hidden;
             btn->tint = on ? TbGreenBg() : NULL;
@@ -377,16 +387,86 @@ void Viewport3D::ToolbarSync(){
         // puede ajustar el pincel: no hay atajos de teclado todavia). El IMAN tambien queda (en el telefono es la unica
         // forma de prenderlo sin abrir el menu).
         if (!cfg.newUser && !transforming && role != TBR_Undo && role != TBR_Redo && role != TBR_Snap && role != TBR_CameraLock &&
-            !(brush && role >= TBR_BrushSize && role <= TBR_ColorBrush)) btn->visible = false;
+            !(brush && role >= TBR_BrushSize && role <= TBR_ColorBrush) &&
+            !(sculpt && (role == TBR_View || (role >= TBR_SculptBrush && role <= TBR_SculptSettings)))) btn->visible = false;
     }
     // la BARRA DE PINTURA (pincel / texel / colores: PaintBar.h), despues del recorrido (el no la conoce y la ocultaba)
     PaintBarSync(ToolButtons, texture && !transforming);
+}
+
+static void SculptMixPick(int id) { SculptSubtract() = id == WPSubtract; g_redraw = true; }
+static void SculptBrushPick(int id) { SculptSelectBrush((SculptBrush)id); }
+static void SculptRefinePick(int id) { SculptRefinement() = (SculptRefine)id; g_redraw = true; }
+static void SculptFalloffPick() { FalloffEditorOpen(&BrushGet().falloff, (int)lastMouseX, (int)lastMouseY); }
+
+void SculptToolbarMenu(Viewport3D* vp, int role, int mx, int my) {
+    extern PopupMenu* OpenMenu;
+    static PopupMenu* menus[3] = {NULL, NULL, NULL};
+    const int index = role == TBR_BrushMode ? 0 : role == TBR_SculptBrush ? 1 : 2;
+    if (!menus[index]) menus[index] = new PopupMenu();
+    PopupMenu* menu = menus[index];
+    menu->Clear();
+    if (index == 0) {
+        menu->title = T("Brush Blend");
+        menu->action = SculptMixPick;
+        menu->Add(T("Add"), WPAdd, IconType::plus)->green = !SculptSubtract();
+        menu->Add(T("Subtract"), WPSubtract, IconType::minus)->green = SculptSubtract();
+    } else if (index == 1) {
+        menu->title = T("Brush");
+        menu->action = SculptBrushPick;
+        for (int i = 0; i < SculptBrushCount; ++i) {
+            MenuItem* item = menu->Add(T(SculptBrushName((SculptBrush)i)), i);
+            item->green = (int)SculptCurrentBrush() == i;
+            if (i == SculptSmooth) item->shortcut = "S";
+            if (i == SculptInflate) item->shortcut = "I";
+            if (i == SculptGrab) item->shortcut = "G";
+        }
+    } else {
+        menu->title = T("Brush settings");
+        menu->AddCheck("Dyntopo", 0, &SculptDyntopo());
+        MenuItem* detail = menu->AddFloat(T("Detail"), 1, &SculptDetailPixels(), 4.0f, 128.0f);
+        detail->step = 1.0f;
+        detail->integer = true;
+        detail->unit = " px";
+        static PopupMenu* refine = new PopupMenu();
+        refine->Clear();
+        refine->title = T("Refine Method");
+        refine->action = SculptRefinePick;
+        const char* labels[] = {"Subdivide Edges", "Collapse Edges", "Subdivide Collapse"};
+        for (int i = 0; i < SculptRefineCount; ++i)
+            refine->Add(T(labels[i]), i)->green = (int)SculptRefinement() == i;
+        menu->Add(T("Refine Method"), 3, -1, refine);
+        MenuItem* falloff = menu->Add(T("Falloff"), 2, IconIndex(W3dFalloffIcon(BrushGet().falloff.type)));
+        falloff->action = SculptFalloffPick;
+    }
+    menu->Resize();
+    if (mx < 0) {
+        vp->ToolbarUpdate();
+        Button* button = BarRoleBtn(vp->ToolButtons, role);
+        mx = button && button->visible ? button->sx : vp->x;
+        my = vp->y + vp->height - vp->ToolbarHeight() - menu->height;
+        if (role == TBR_BrushMode) {
+            mx = vp->x + vp->width * 2 / 3;
+            my -= vp->BrushBarHeight();
+        }
+    }
+    if (OpenMenu) OpenMenu->Close();
+    menu->Open(mx, my, MenuScreenW, MenuScreenH);
+    OpenMenu = menu;
+    g_redraw = true;
 }
 
 // accion de un boton de la toolbar (la busqueda tolerante + el consumo los hace el
 // ToolbarClick COMPARTIDO de ViewportBase; aca llega solo el ROL del boton pulsado).
 void Viewport3D::ToolbarActionRole(int role){
     if (InteractionMode == TexturePaint && PaintBarActivate(this, role)) return;
+    if (InteractionMode == SculptMode) {
+        if (role == TBR_SculptDyntopo) { SculptDyntopo() = !SculptDyntopo(); g_redraw = true; return; }
+        if (role == TBR_BrushMode || role == TBR_SculptBrush || role == TBR_SculptSettings) {
+            SculptToolbarMenu(this, role, -1, -1);
+            return;
+        }
+    }
     // EL CUCHILLO: el tilde corta (con el dedo, el punto candidato entra), "Siguiente punto" lo fija, la cruz cancela
     if (KnifeActive() && (role == TBR_Accept || role == TBR_KnifeNext || role == TBR_Cancel)) {
         extern bool g_lastDownTouch;

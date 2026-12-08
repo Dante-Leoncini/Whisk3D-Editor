@@ -43,8 +43,7 @@ scenepx 0 2 0 distintode -3 2 0 40
 
 # 3) EL DECAL NO ESCRIBE Z, Y VA AL FINAL (C, x=3): el decal magenta esta
 #    DELANTE y la tapa azul opaca DETRAS, y en el ARBOL la tapa va DESPUES.
-#    ANTES aca se veia AZUL, y eso NO era lo correcto: era el bug que reporto el
-#    dueno ("sombra de crash que se pierde pese al material decal"). Como la
+#    Si la calcomania queda oculta, el pixel de la prueba sale azul. Como la
 #    calcomania no escribe z a proposito, cualquier opaco dibujado despues la
 #    borraba -- en Toad Village, los troncos y la malla EscenarioAlpha (que van
 #    al final del .w3d) se comian la sombra de Crash.

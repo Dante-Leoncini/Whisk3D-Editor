@@ -14,6 +14,9 @@
 #include "w3dGraphics.h" // abstraccion de graficos (independencia de OpenGL)
 #include "W3dLang.h"     // T(): los textos salen en el idioma del sistema
 #include "ViewPorts/ViewPorts.h"
+#include "ViewPorts/ViewPort3D.h"
+#include "ViewPorts/UVEditor.h"  // TBR_BrushMode
+#include "edit/Sculpt.h"
 #include "variables.h"   // enum TBMove..TBDelete (ids del historial de acciones)
 #include "edit/WeightPaint.h"            // BrushGet() + WeightPaintLabels (el texto de las barras)
 #include "WhiskUI/Propieties/PropFloat.h"// edicion numerica por teclado del valor (misma que el panel)
@@ -277,8 +280,21 @@ int ViewportBase::BrushBarHeight() const {
 }
 
 // las dos celdas: mitad y mitad, con el mismo gap de la toolbar como margen y separacion
+static bool BBSculpt(const ViewportBase* vp) {
+    return vp->ViewportKind() == 1 && InteractionMode == SculptMode;
+}
+
+static bool BBBlendOn(const ViewportBase* vp) {
+    return BBSculpt(vp) || PaintBarBlendOn(vp);
+}
+
+static void BBBlendMenuAt(ViewportBase* vp, int x, int y, int h) {
+    if (BBSculpt(vp)) SculptToolbarMenu(static_cast<Viewport3D*>(vp), TBR_BrushMode, -1, -1);
+    else PaintBarBlendMenuAt(x, y, h);
+}
+
 static void BBCells(const ViewportBase* vp, int& cx0, int& cx1, int& cw){
-    const int cells = PaintBarBlendOn(vp) ? 3 : 2;
+    const int cells = BBBlendOn(vp) ? 3 : 2;
     cw = (vp->width - gapGS * (cells + 1)) / cells;
     if (cw < 1) cw = 1;
     cx0 = vp->x + gapGS;
@@ -314,9 +330,9 @@ bool ViewportBase::BrushBarClick(int mx, int my){
     if (NumEditActive()) NumEditCommit();
     int cx0, cx1, cw; BBCells(this, cx0, cx1, cw);
     const int blendX = cx1 + cw + gapGS;
-    if (PaintBarBlendOn(this) && mx >= blendX) {
+    if (BBBlendOn(this) && mx >= blendX) {
         const int h = BrushBarHeight();
-        PaintBarBlendMenuAt(blendX, y + height - BBHeightToolbar(this) - h, h);
+        BBBlendMenuAt(this, blendX, y + height - BBHeightToolbar(this) - h, h);
         return true;
     }
     gBBvp    = this;
@@ -394,11 +410,11 @@ bool BrushBarHasFocus(const ViewportBase* vp) { return vp && gBBFocusVp == vp &&
 
 bool BrushBarEditFocused(ViewportBase* vp) {
     if (!BrushBarHasFocus(vp) || !vp->BrushBarVisible()) return false;
-    if (gBBFocus == 2 && PaintBarBlendOn(vp)) {
+    if (gBBFocus == 2 && BBBlendOn(vp)) {
         int cx0, cx1, cw;
         BBCells(vp, cx0, cx1, cw);
         const int h = vp->BrushBarHeight();
-        PaintBarBlendMenuAt(cx1 + cw + gapGS, vp->y + vp->height - BBHeightToolbar(vp) - h, h);
+        BBBlendMenuAt(vp, cx1 + cw + gapGS, vp->y + vp->height - BBHeightToolbar(vp) - h, h);
         gBBedit = false;
         return true;
     }
@@ -415,7 +431,7 @@ bool BrushBarKey(ViewportBase* vp, int key){
     switch (key){
         case LayoutKey::Up:
         case LayoutKey::Down:
-            if (PaintBarBlendOn(vp)) {
+            if (BBBlendOn(vp)) {
                 const int step = key == LayoutKey::Up ? 2 : 1;
                 gBBFocus = gBBFocus < 0 ? 0 : (gBBFocus + step) % 3;
             } else gBBFocus = (gBBFocus <= 0) ? (gBBFocus < 0 ? 0 : 1) : 0;
@@ -425,7 +441,7 @@ bool BrushBarKey(ViewportBase* vp, int key){
             return true;
         case LayoutKey::Enter:
             if (gBBFocus < 0) gBBFocus = 0;   // OK sin foco: entra a la primera
-            else if (gBBFocus == 2 && PaintBarBlendOn(vp)) return BrushBarEditFocused(vp);
+            else if (gBBFocus == 2 && BBBlendOn(vp)) return BrushBarEditFocused(vp);
             else gBBedit = !gBBedit;
             gBBFocusVp = vp;
             g_redraw = true;
@@ -546,10 +562,11 @@ void ViewportBase::RenderBrushBar(){
     // RADIO: sin relleno (no tiene tope) | VALOR: relleno 0..100%
     BBrenderCell(barCard, cx0 - x, cw, h, -1.0f, txtRadius, focus && gBBFocus == 0, edR ? &gBBpfRadius->field : (edP ? &gBBpfPixel->field : NULL), barAlpha);
     BBrenderCell(barCard, cx1 - x, cw, h, BrushGet().force, txtValue, focus && gBBFocus == 1, edV ? &gBBpfValue->field : NULL, barAlpha);
-    if (PaintBarBlendOn(this)) {
+    if (BBBlendOn(this)) {
         static Button blend("", -1, false);
         blend.caretMenu = true;
-        blend.text = std::string(T("Blend")) + ": " + T(BrushBlendName(BrushActive().blend));
+        blend.text = BBSculpt(this) ? T(SculptSubtract() ? "Subtract" : "Add") :
+                     std::string(T("Blend")) + ": " + T(BrushBlendName(BrushActive().blend));
         blend.focusMenu = focus && gBBFocus == 2;
         blend.alpha = barAlpha;
         blend.Resize(cw);
@@ -615,7 +632,7 @@ bool BrushBarCellCenter(ViewportBase* vp, int idx, int& cx, int& cy) {
     int cx0, cx1, cw; BBCells(vp, cx0, cx1, cw);
     const int h = vp->BrushBarHeight();
     const int yTop = vp->y + vp->height - BBHeightToolbar(vp) - h;
-    const int cell = idx == 0 ? cx0 : (idx == 2 && PaintBarBlendOn(vp) ? cx1 + cw + gapGS : cx1);
+    const int cell = idx == 0 ? cx0 : (idx == 2 && BBBlendOn(vp) ? cx1 + cw + gapGS : cx1);
     cx = cell + cw / 2; cy = yTop + h / 2;
     return true;
 }

@@ -1,9 +1,7 @@
 # ===========================================================================
 #  ESPEJO HORIZONTAL: la LAMINA TESELADA no se rompe + el TOPE DE HUNDIMIENTO
 #
-#  Reporte del dueno (2026-08, tercera vez seguida): "salto sobre el agua y no
-#  hay reflejos. piso el agua y se rompe toda, el agua se vuelve negra y empieza
-#  a hacer cosas raras."
+#
 #
 #  Los dos agujeros que fija esta escena, y que prueba_espejo_z NO cazaba porque
 #  su lamina es UN SOLO quad, esta centrada en el origen y su target nunca esta

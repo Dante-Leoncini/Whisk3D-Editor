@@ -1,7 +1,5 @@
 # ===========================================================================
-#  EL PINCEL DE SELECCION (tecla C, edit/CircleSelect.h; pedido del duenio, 2026-11-28: "apretar C y que salga un
-#  pincel de seleccion de bordes, caras, vertices y que con la rueda lo puedas agrandar o achicar. mantenes haciendo
-#  click y seleccionando y con enter paras"). Todo con eventos de verdad (tecla, rueda y mouse por InputUserSDL3).
+#  EL PINCEL DE SELECCION (tecla C, edit/CircleSelect.h;). Todo con eventos de verdad (tecla, rueda y mouse por InputUserSDL3).
 #   1) Modo Edicion, vertices: un circulo CHICO lejos del cubo no agarra nada; agrandado con la rueda y arrastrado
 #      sobre el cubo, agarra los vertices que se ven (sin Rayos X, el de atras no)
 #   2) suma a lo que estaba (nunca deselecciona solo) y Shift + arrastrar SACA

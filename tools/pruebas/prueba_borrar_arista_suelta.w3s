@@ -1,6 +1,5 @@
 # ==========================================================================
-#  BORRAR ARISTAS se lleva tambien las aristas SUELTAS elegidas (pedido del duenio, 2026-11-27: "selecciono una
-#  arista, borrar arista y no se borra"; en gato_bruja.w3d era una arista sin cara). Antes solo borraba las caras
+#  BORRAR ARISTAS se lleva tambien las aristas SUELTAS elegidas (en gato_bruja.w3d era una arista sin cara). Antes solo borraba las caras
 #  que usaban la arista. En modo arista, la elegida; en modo vertice, la de los dos extremos elegidos.
 #    ../../platform/linux/build/whisk3d --script prueba_borrar_arista_suelta.w3s
 # ==========================================================================

@@ -11,6 +11,7 @@
 #include "WhiskUI/theme/colors.h"       // ColorList / ColorID
 #include "WhiskUI/draw/icons.h"         // IconType (botones-icono SelMode / Pivot)
 #include "io/EditedTexture.h"           // pintura de TEXTURA (UVModeTexture): pixeles en memoria + guardado
+#include "io/ProjectResources.h"
 #include "edit/BrushEngine.h"            // el motor de pinceles (MyPaint), el pincel Pixel y la vista del texel
 #include "edit/Stencil.h"                // el STENCIL de la pintura de textura
 #include "edit/TexBleed.h"               // el sangrado: lo pintado se expande afuera de las islas UV
@@ -91,25 +92,20 @@ UVEditor* UVEditorInEditModeUV() {
     return NULL;
 }
 
-// TAB sobre un viewport cualquiera: se lo queda un UV editor OPERATIVO (ViewportKind 4) cuya malla
-// ya tiene algun armature 2D, O que este en MODO OBJETO (sino no habria como salir del modo objeto;
-// ver el ciclo completo en UVEditor.h). PREDICADO puro: el toggle lo hace TabToggleBones cuando la
-// tecla llega al viewport por el ruteo normal.
 bool UVEditorTakeTab(ViewportBase* vp) {
-    if (!vp || !vp->isLeaf() || vp->ViewportKind() != 4) return false;
-    UVEditor* uv = (UVEditor*)vp;
-    if (!uv->InEditUV()) return uv->ObjectModeNow();   // (el Modo Objeto del UV sin Edit Mode: entra a editar lo elegido)
-    return ((Mesh*)ActiveObj)->HasArm2D() || uv->uvMode == UVModeObject;
+    return vp && vp->isLeaf() && vp->ViewportKind() == 4;
 }
 
 UVEditor::UVEditor() {
     zoom = 1.0f;
     panX = 0.0f; panY = 0.0f;
+    canvasRotation = 0;
+    ResetPinchRotation();
     // SYNC SELECTION OFF por DEFAULT (ver el bloque grande del header):
     // el 3D FILTRA que caras se ven en el UV y la seleccion del UV es PROPIA y POR RENDER-VERT.
     // Con sync ON un click en una copia UV agarraba TODAS las copias del mismo vertice 3D (las
     // costuras) porque el pick iba a la seleccion del 3D y volvia expandido por posRep: inusable
-    // para editar UVs (bug reportado por el dueno). El modo espejo sigue disponible en el menu View.
+    // para editar UVs. El modo espejo sigue disponible en el menu View.
     syncSelection = false;
     nextFilter = 0; filterSerial = 0; filterSync = false; // sin inicializar (el 1er frame inicializa)
     repeatTexture = false;
@@ -120,7 +116,7 @@ UVEditor::UVEditor() {
     uvSnapVerticesReady = uvSnapHit = false;
     uvSnapU = uvSnapV = 0.0f;
     showChromeUV = false; // off por defecto: no gasta CPU dibujando el overlay
-    // lo que se ve (menu View): todo a la vista; el GIZMO 2D tambien (pedido del duenio, 2026-11-29: el toque cambia
+    // lo que se ve (menu View): todo a la vista; el GIZMO 2D tambien (el toque cambia
     // entre mover, rotar y escalar, como el del timeline). Se oculta desde el menu y queda guardado en el .w3d
     showUV = true; showArm2D = true; showCursor2D = true; showGizmo = true;
     uvOnlySel = false; uvShowHidden = true;   // (editando se ve TODO el mapa, tambien lo oculto con H)
@@ -147,7 +143,7 @@ UVEditor::UVEditor() {
     Button* b;
     b = new Button(T("Edit Mode"), (int)IconType::mesh); b->role = BRUV_Mode; // selector de modo (icono = el modo, como el 3D)
         b->dropdown = true; b->visible = false; BarButtons.push_back(b); // solo operativo (Edit Mode)
-    // VERTICE / ARISTA / CARA: tres botones de UN click, como los de la Vista 3D (pedido del duenio, 2026-11-29: antes era
+    // VERTICE / ARISTA / CARA: tres botones de UN click, como los de la Vista 3D (antes era
     // un desplegable). El del modo de ahora, en verde. Solo editando UVs
     b = new Button("", (int)IconType::selVertex); b->role = BRUV_SelMode; b->square = true; b->help = "Vertex";
         b->joinNext = true; b->visible = false; BarButtons.push_back(b);
@@ -164,7 +160,7 @@ UVEditor::UVEditor() {
     b = new Button("", IconType::selection); b->role = BRUV_Select;    // All / None / Invert / Select Linked
         b->help = "Select";
         b->dropdown = true; b->visible = false; BarButtons.push_back(b);
-    // el menu "UV" (pedido del duenio, 2026-11-29): Mover / Rotar / Escalar y el Iman (las ops del cursor 2D, que antes
+    // el menu "UV": Mover / Rotar / Escalar y el Iman (las ops del cursor 2D, que antes
     // tenian su boton "Cursor"). Lo mismo sale con el click derecho sobre el editor
     b = new Button("UV"); b->role = BRUV_Snap;
         b->dropdown = true; b->visible = false; BarButtons.push_back(b);
@@ -533,10 +529,11 @@ int  UVTexOverridePart(){ return g_uvTexOverride; }     // -1 = auto (para el ti
 static std::string g_uvTexProject;
 Texture* UVTexActiveProject(){
     if (g_uvTexProject.empty()) return NULL;
-    for (size_t i = 0; i < Textures.size(); i++)
-        if (Textures[i] && Textures[i]->iID && Textures[i]->path == g_uvTexProject)
-            return Textures[i];
-    return NULL;
+    int view = -1;
+    std::string id;
+    if (W3dResourceActive(&view, &id) && view == W3D_VIEW_TEXTURES && id == W3dTextureKey(g_uvTexProject))
+        return W3dActiveResourceTexture();
+    return W3dLoadedTextureOf(g_uvTexProject);
 }
 // el ID GL de la textura de proyecto elegida: la del registro 3D (Textures) o, si
 // no esta ahi, la del cache 2D del juego (HUD/Image2D via Texture2DGet, que
@@ -571,10 +568,21 @@ unsigned int UVShownTextureId(Mesh* m){
 // aspecto de la textura activa (1,1 = cuadrada). Lo setea ParamsUV/Render segun la textura de la parte
 // activa -> la 0..1 UV se dibuja como RECTANGULO con la proporcion real (ej 32x128 = alto), no siempre cuadrada.
 static float g_uvAspU = 1.0f, g_uvAspV = 1.0f;
+static float g_uvCos = 1.0f, g_uvSin = 0.0f;
+static void UVLocalDelta(float px, float py, float& u, float& v) {
+    u = g_uvCos * px + g_uvSin * py;
+    v = -g_uvSin * px + g_uvCos * py;
+}
+static void ScreenToUV(float px, float py, float cx, float cy, float s, float& u, float& v) {
+    UVLocalDelta(px - cx, py - cy, u, v);
+    u = u / (s * g_uvAspU) + 0.5f;
+    v = v / (s * g_uvAspV) + 0.5f;
+}
 static inline void UVtoScreen(float u, float v, float cx, float cy, float s,
                               float& sx, float& sy) {
-    sx = cx + (u - 0.5f) * s * g_uvAspU;
-    sy = cy + (v - 0.5f) * s * g_uvAspV;
+    const float px = (u - 0.5f) * s * g_uvAspU, py = (v - 0.5f) * s * g_uvAspV;
+    sx = cx + px * g_uvCos - py * g_uvSin;
+    sy = cy + px * g_uvSin + py * g_uvCos;
 }
 // calcula el aspecto (g_uvAspU/V) de la textura MOSTRADA: la del override de proyecto si
 // hay, o la de la mesh part activa de m. mayor lado = 1.0.
@@ -625,7 +633,10 @@ Texture* UVShownTexture(Mesh* m) {
 }
 void UVToggleEditTexture(UVEditor* uv) {
     if (!uv) return;
-    if (uv->uvMode == UVModeTexture) uv->uvMode = uv->uvPrevModeTex;
+    if (uv->uvMode == UVModeTexture) {
+        UVTextureKeypadRelease();
+        uv->uvMode = uv->uvPrevModeTex;
+    }
     else { uv->uvPrevModeTex = uv->uvMode; uv->uvMode = UVModeTexture; }
     g_redraw = true;
 }
@@ -646,7 +657,7 @@ static bool UVTexStrokeStart(bool keypad) {
     if (!t) return false;
     // el CLONADO sin origen: primero Ctrl + click en el lugar de donde copiar
     if (BrushActive().kind == BrushKindClone && !BrushCloneHasSource()) {
-        Notify(keypad ? T("Clone: press 4 to set the source") : T("Clone: Ctrl + click where to copy from"), false);
+        Notify(keypad ? T("Clone: press 1 to set the source") : T("Clone: Ctrl + click where to copy from"), false);
         return false;
     }
     gUVTexEd = TexEditGet(t);
@@ -658,8 +669,7 @@ static bool UVTexStrokeStart(bool keypad) {
       if (WeightPaintOnlySel() && m) { TexPaintSelectionMask(m, gUVTexEd, selMask); TexEditWriteMask(&selMask); }
       else TexEditWriteMask(NULL); }
     gUVTexChange = false; gUVTexPrevX = -1e9f;
-    // (SIN el sangrado de las islas: en el editor UV se pinta la IMAGEN, en 2D, y lo que se ve es lo que queda. Pedido del
-    //  duenio: pintando en el editor "notaba un comportamiento imprevisto en los bordes del modelo 3D". El sangrado queda
+    // (SIN el sangrado de las islas: en el editor UV se pinta la IMAGEN, en 2D, y lo que se ve es lo que queda. El sangrado queda
     //  para la pintura en el 3D, que es la que deja lineas en las costuras)
     TexEditPaintColor(gUVTexEd, BrushGet().color, BrushGet().palIdx);   // (las indexadas: el indice que pinta)
     PaintColorUsed(BrushGet().color);                                   // el historial de colores de la barra
@@ -675,7 +685,7 @@ struct UVMyPaintSurface : public BrushSurface {
         UVtoScreen((x + 0.5f) / te->w, (y + 0.5f) / te->h, cx, cy, s, sx, sy);
     }
     void Box(float px, float py, float r, int& x0, int& y0, int& x1, int& y1) const {
-        const float u = 0.5f + (px - cx) / (s * g_uvAspU), v = 0.5f + (py - cy) / (s * g_uvAspV);
+        float u, v; ScreenToUV(px, py, cx, cy, s, u, v);
         const float k = s * g_uvAspU / te->w;   // px de pantalla por texel
         const float rt = r / (k > 1e-6f ? k : 1e-6f) + 1.0f;
         TexEditBrushRange(u * te->w, rt, te->w, repeat, x0, x1);
@@ -723,7 +733,7 @@ struct UVMyPaintSurface : public BrushSurface {
 // el texel debajo de (lx, ly) (coords locales del editor); false = fuera de la imagen
 static bool UVTexelAt(UVEditor* uv, float lx, float ly, int w, int h, int& tx, int& ty) {
     float cx, cy, s; uv->ParamsUV(cx, cy, s);
-    const float u = 0.5f + (lx - cx) / (s * g_uvAspU), v = 0.5f + (ly - cy) / (s * g_uvAspV);
+    float u, v; ScreenToUV(lx, ly, cx, cy, s, u, v);
     const float lo = uv->repeatTexture ? kUVRepeatMin : 0.0f;
     const float hi = uv->repeatTexture ? kUVRepeatMax : 1.0f;
     if (u < lo || v < lo || u >= hi || v >= hi) return false;
@@ -786,7 +796,7 @@ static void UVPaintTexture(UVEditor* uv) {
     if (!uv || !gUVTexEd) return;
     float cx, cy, s; uv->ParamsUV(cx, cy, s);
     const float lx = (float)(uv->lastMx - uv->x), ly = (float)(uv->lastMy - uv->y);
-    const float u = 0.5f + (lx - cx) / (s * g_uvAspU), v = 0.5f + (ly - cy) / (s * g_uvAspV);
+    float u, v; ScreenToUV(lx, ly, cx, cy, s, u, v);
     const bool repeat = uv->repeatTexture;
     if (repeat && (u < kUVRepeatMin || v < kUVRepeatMin || u >= kUVRepeatMax || v >= kUVRepeatMax)) {
         gUVTexPrevX = -1e9f;
@@ -945,8 +955,7 @@ void UVTextureKeypadMove(int dx, int dy, bool zoom, bool pan, bool resize, int s
 
 static void UVCloneSourceAtCursor(UVEditor* uv) {
     float cx, cy, s; uv->ParamsUV(cx, cy, s);
-    const float u = 0.5f + ((float)(uv->lastMx - uv->x) - cx) / (s * g_uvAspU);
-    const float v = 0.5f + ((float)(uv->lastMy - uv->y) - cy) / (s * g_uvAspV);
+    float u, v; ScreenToUV((float)(uv->lastMx - uv->x), (float)(uv->lastMy - uv->y), cx, cy, s, u, v);
     BrushCloneSetSource(u, v);
     g_redraw = true;
 }
@@ -962,7 +971,7 @@ bool UVTextureKeypadPress(int key) {
                 UVPaintTexture(uv);
             }
             return true;
-        case '4':
+        case '1':
             UVTextureKeypadRelease();
             if (UVTextureKeypadCursor(uv)) UVCloneSourceAtCursor(uv);
             return true;
@@ -999,7 +1008,7 @@ void UVPaintWeights(UVEditor* uv, Mesh* m) {
                         &EffectiveBrushFalloff())) {
         // PINTAR NO MUEVE UVs. Solo se re-evalua el skinning 2D si hay una POSE REAL que dependa
         // de los pesos que se acaban de cambiar; con la pose en identidad (o sin armature 2D) no
-        // hay nada que re-deformar y llamar al skinning seria pisar uv[] al pedo.
+        // hay nada que re-deformar y llamar al skinning seria pisar uv[] sin necesidad.
         // El rest esta en sync (invariante uv = f(uv2dRest, pose), ver Mesh.h) -> re-aplicar NO
         // pierde las ediciones de UV hechas antes de pintar.
         // El gate mira TODOS los armatures (Arm2DAnyBone), no los del ACTIVO: el skinning aplica
@@ -1017,9 +1026,7 @@ void UVPaintWeights(UVEditor* uv, Mesh* m) {
 }
 
 // ===================================================================================================
-//  ARMATURE 2D DEL MESH. CORRECCION DE SPEC (el dueño): NO es mostrar el armature de ESCENA en el
-//  UV (eso fue un malentendido y se REVIRTIO; el Edit/Pose de huesos 3D sigue viviendo SOLO en el
-//  viewport 3D). El armature 2D es un objeto que se CREA DENTRO del editor UV y VIVE DENTRO del
+//  ARMATURE 2D DEL MESH. El viewport 3D gestiona la edicion y la pose de armatures de escena. El armature 2D es un objeto que se CREA DENTRO del editor UV y VIVE DENTRO del
 //  MESH (Mesh::armatures2d, ver W3dBone2D / Armature2D en el Core): huesos-linea 2D en el espacio UV cuyo
 //  proposito es emparentar y ANIMAR los UVs. Binding POR NOMBRE contra el UV GROUP homonimo (pesos
 //  por CORNER; los vertex groups son la otra entidad, la del rig 3D -- ver Mesh.h). Los pesos se
@@ -1035,9 +1042,7 @@ static inline float DistPtSeg2(float px, float py, float ax, float ay, float bx,
 // mouse (global) -> UV, con el MISMO mapeo (y aspecto) que UVtoScreen: el drag sigue al cursor exacto
 static void UVMouseAUV(UVEditor* uv, int mx, int my, float& u, float& v) {
     float cx, cy, s; uv->ParamsUV(cx, cy, s);
-    float au = (g_uvAspU > 1e-6f) ? g_uvAspU : 1.0f, av = (g_uvAspV > 1e-6f) ? g_uvAspV : 1.0f;
-    u = ((float)(mx - uv->x) - cx) / (s * au) + 0.5f;
-    v = ((float)(my - uv->y) - cy) / (s * av) + 0.5f;
+    ScreenToUV((float)(mx - uv->x), (float)(my - uv->y), cx, cy, s, u, v);
 }
 
 // EL CUENTAGOTAS sobre la imagen que se pinta: el color del TEXEL que hay en (mx, my) de pantalla, tal cual esta (sin el
@@ -1072,8 +1077,9 @@ static void UVXformAdvanceCursor(UVEditor* uv, int mx, int my, float& curU, floa
     if (jump) return;
     float cx, cy, s; uv->ParamsUV(cx, cy, s);
     float au = (g_uvAspU > 1e-6f) ? g_uvAspU : 1.0f, av = (g_uvAspV > 1e-6f) ? g_uvAspV : 1.0f;
-    curU += (float)jx / (s * au);
-    curV += (float)jy / (s * av);
+    float du, dv; UVLocalDelta((float)jx, (float)jy, du, dv);
+    curU += du / (s * au);
+    curV += dv / (s * av);
 }
 
 // ---- estado del transform MODAL de huesos 2D (uno solo, con el editor dueño) ----
@@ -1267,9 +1273,7 @@ static const float kArm2DBlue[3] = { 0.28f, 0.55f, 1.00f };
 // dibuja los huesos 2D DEL MESH con el lenguaje visual del 3D: sin seleccionar azul, seleccionado
 // accent, activo blanco; punteada tail(padre)->head si el hueso esta emparentado con gap (MISMO
 // estilo que la relationship line de objetos: textura de puntos chicos + gris); puntos
-// (agarraderos) POR PUNTA en UVModeBones (cada punta resalta sola, como el Edit del 3D).
-//
-// PEDIDO DEL DUENO: los armatures 2D se ven SIEMPRE (no solo en Huesos/Pose) y son AZULES. Se
+// (agarraderos) POR PUNTA en UVModeBones (cada punta resalta sola, como el Edit del 3D).: los armatures 2D se ven SIEMPRE (no solo en Huesos/Pose) y son AZULES. Se
 // dibujan TODOS los de la malla:
 //   - el armature ACTIVO en azul PLENO (y mas grueso todavia si es el objeto activo del UV);
 //   - los demas en azul TENUE (para no tapar el mapa, pero visibles);
@@ -1347,7 +1351,7 @@ static void UVRenderBones2D(UVEditor* uv, Mesh* m, float cx, float cy, float s) 
     if (!bufAct.empty()) { gfx::LineWidth(3.5f); gfx::Color4f(1, 1, 1, 1); gfx::VertexPointer2f(0, &bufAct[0]); gfx::DrawLines((int)(bufAct.size()/2)); }
     // LINEA DE PARENTESCO punteada: el MISMO estilo que la relationship line de objetos
     // (Textures[3] repetida a lo largo + gris UI): puntos CHICOS (un punto+hueco cada ~8px), y
-    // de OTRO color que los huesos para que no se confundan (pedido del dueno). Un draw por
+    // de OTRO color que los huesos para que no se confundan. Un draw por
     // linea: cada una lleva su largo en la coord V de la textura.
     if (!dash.empty() && (int)Textures.size() > 3 && Textures[3] && Textures[3]->iID) {
         gfx::Enable(gfx::Texture2D);
@@ -1407,9 +1411,9 @@ void UVEditor::SyncBar() {
     // "Edit Bones" en cambio SI difiere a proposito: en el UV conviven la edicion de la GEOMETRIA
     // (Edit Mode = los UVs) y la de los HUESOS 2D en el mismo viewport, y hay que poder distinguirlas.
     if (bMode) {
-        // SIEMPRE con una malla (pedido del duenio, 2026-11-29: desaparecia al salir de Edit Mode y no habia como
+        // SIEMPRE con una malla (desaparecia al salir de Edit Mode y no habia como
         // volver). Fuera de Edit Mode dice Modo Objeto (salvo pintando la textura); elegir un modo de edicion entra
-        bMode->visible = (m != NULL);
+        bMode->visible = (m != NULL || UVTexProjectId() != 0 || uvMode == UVModeTexture);
         if (!inEditUV && uvMode != UVModeTexture) {
             bMode->text = T("Object Mode"); bMode->icon = (int)IconType::object;
         } else {
@@ -1463,11 +1467,11 @@ void UVEditor::SyncBar() {
     }
     if (bSnap) bSnap->visible = withXform; // ops del cursor 2D (pivote alternativo del transform)
     if (bAnim) bAnim->visible = withKeys;  // menu Animation: keyframes de la vertex anim / de la pose 2D
-    // Texture: SIEMPRE visible, independiente de la seleccion (pedido del dueno): el
+    // Texture: SIEMPRE visible, independiente de la seleccion: el
     // dropdown lista TODAS las texturas del proyecto ademas de las partes de la malla
     // activa. El texto = nombre de archivo de la MOSTRADA.
     if (bTex) {
-        bTex->visible = (uvMode != UVModeTexture);
+        bTex->visible = (uvMode != UVModeTexture || !m);
         bTex->icon = (int)IconType::texture;   // (el de la textura: el mapa UV va abajo con el de malla, el grupo con el esqueleto)
         std::string lbl = T("Texture");
         const std::string* path = NULL;
@@ -1561,7 +1565,7 @@ static void UVFacesFilter3D(Mesh* m, std::vector<char>& fsel) {
     m->FacesSelByMode(fsel);
 }
 
-// LO QUE EL EDITOR UV MUESTRA (pedido del duenio, 2026-11-29). Lo usan el dibujo, el relleno de los pesos, el pick, la caja,
+// LO QUE EL EDITOR UV MUESTRA. Lo usan el dibujo, el relleno de los pesos, el pick, la caja,
 // el encuadre, All / Invert / Select Linked y la seleccion con la que arranca (SyncFilter3D):
 //  - fuera de Edit Mode: todo el mapa;
 //  - en Edit Mode: TODO el mapa (el de fabrica); con el CUADRADO PUNTEADO de la barra de abajo (uvOnlySel), solo las caras
@@ -1854,7 +1858,7 @@ void UVEditor::Render() {
         }
     }
 
-    // ===== ARMATURES 2D DEL MESH: SIEMPRE visibles (pedido del dueno: "NO OCULTARSE"). Se dibujan
+    // ===== ARMATURES 2D DEL MESH: SIEMPRE visibles. Se dibujan
     // TODOS, en azul, en CUALQUIER modo del UV -- en Pose salen posados, en el resto en rest. El
     // activo va en azul pleno (mas grueso si ademas es el objeto activo) y los otros en tenue. =====
     if (m && (inEditUV || ObjectModeNow()) && showArm2D)   // (View > los armatures 2D; cada uno, con su ojo del outliner)
@@ -1946,7 +1950,7 @@ void UVEditor::Render() {
         float su, sv;
         if (uvMode == UVModeTexture && BrushActive().kind == BrushKindClone) {
             float cx, cy, s; ParamsUV(cx, cy, s);
-            const float u = 0.5f + ((float)(lastMx - x) - cx) / (s * g_uvAspU), v = 0.5f + ((float)(lastMy - y) - cy) / (s * g_uvAspV);
+            float u, v; ScreenToUV((float)(lastMx - x), (float)(lastMy - y), cx, cy, s, u, v);
             if (BrushCloneMarker(u, v, su, sv)) {
                 float qx, qy; UVtoScreen(su, sv, cx, cy, s, qx, qy);
                 const float r = BrushGet().radiusPx, k = r * 0.5f;
@@ -2055,6 +2059,12 @@ void UVEditor::event_mouse_motion(int mx, int my) {
         // paneo del Editor 2D).
         int jx = mx - lastMx, jy = my - lastMy;
         bool jump = (jx > width / 2 || jx < -width / 2 || jy > height / 2 || jy < -height / 2);
+        extern bool LShiftPressed;
+        if (LShiftPressed) {
+            if (!jump && jx) RotateCanvas(jx * 0.5f, width * 0.5f, BarTopOffset() + UVCanvasHeight(this, BarTopOffset()) * 0.5f);
+            lastMx = mx; lastMy = my;
+            return;
+        }
         extern bool LCtrlPressed;   // (el Ctrl que mantienen las dos plataformas: teclado, el de la barra tactil)
         const bool ctrlZoom = LCtrlPressed;
         if (ctrlZoom) {   // CTRL + el boton del medio (el del LAPIZ): ZOOM como la rueda, hacia el centro de la vista
@@ -2094,6 +2104,8 @@ void UVEditor::ParamsUV(float& cx, float& cy, float& s) const {
     float baseSize = (float)(width < ch ? width : ch) * 0.8f;
     s = baseSize * zoom; if (s < 1.0f) s = 1.0f;
     Mesh* m = (ActiveObj && ActiveObj->getType() == ObjectType::mesh) ? (Mesh*)ActiveObj : NULL;
+    const float angle = canvasRotation * 0.01745329252f;
+    g_uvCos = cosf(angle); g_uvSin = sinf(angle);
     CalcAspectUV(m, m ? UVEffectivePart(m) : -1); // mismo aspecto que el Render (incluido el
                                                    // override del dropdown Texture) -> el pick coincide
 }
@@ -2119,7 +2131,7 @@ static void UVFacesSel(UVEditor* uv, Mesh* m, std::vector<char>& fsel) {
 }
 
 // ===================================================================================================
-//  FIX "mover una cara arrastra a la vecina" (bug reportado por el dueño). CAUSA REAL: uv[] es POR
+//  AISLAMIENTO DE UVS AL MOVER CARAS. uv[] es POR
 //  RENDER-VERT y GenerateRender MERGEA los corners con la MISMA (pos + uv + normal + color) -> dos
 //  caras vecinas con el mismo UV en una esquina COMPARTEN el render-vert, y mover una cara movia esa
 //  esquina de la otra. FIX: al arrancar un transform en modo CARA, cada render-vert compartido entre
@@ -2306,7 +2318,7 @@ static bool UVSlideDirections(const Mesh* m, const std::vector<int>& selected,
 }
 
 // snapshot de la seleccion + pivot + mouse inicial.
-// PIVOT (correccion del dueño): la MEDIANA de la seleccion = el promedio de las posiciones UV
+// PIVOT: la MEDIANA de la seleccion = el promedio de las posiciones UV
 // UNICAS de los verts seleccionados. Antes se promediaban TODOS los render-verts seleccionados:
 // las esquinas duplicadas por splits (flat shading / costuras) contaban DOBLE y corrian el pivote.
 void UVEditor::StartXform(Mesh* m, int mode) {
@@ -2802,9 +2814,7 @@ bool UVEditor::Gizmo2DPivot(float& lx, float& ly) {
     float pu = (float)(su / (double)unique.size()), pv = (float)(sv / (double)unique.size());
     if (g_transformPivot == PivotCursor3D) { pu = uvCursorU; pv = uvCursorV; }
     float cx, cy, s; ParamsUV(cx, cy, s);
-    const float au = (g_uvAspU > 1e-6f) ? g_uvAspU : 1.0f, av = (g_uvAspV > 1e-6f) ? g_uvAspV : 1.0f;
-    lx = cx + (pu - 0.5f) * s * au;
-    ly = cy + (pv - 0.5f) * s * av;
+    UVtoScreen(pu, pv, cx, cy, s, lx, ly);
     return true;
 }
 bool UVEditor::Gizmo2DInZone(float lx, float ly) const {
@@ -2824,7 +2834,12 @@ void UVEditor::Gizmo2DApply(float dx, float dy, float ang, float f) {
     float cx, cy, s; ParamsUV(cx, cy, s);
     const float au = (g_uvAspU > 1e-6f) ? g_uvAspU : 1.0f, av = (g_uvAspV > 1e-6f) ? g_uvAspV : 1.0f;
     // (la V crece hacia ABAJO en pantalla, como la Y: el angulo de pantalla vale tal cual)
-    ApplyXformValues(m, dx / (s * au), dy / (s * av), ang, f, true);
+    float du, dv; UVLocalDelta(dx, dy, du, dv);
+    // The gizmo already constrained the movement in screen space.
+    const int axis = uvXAxis;
+    if (uvXform == 1 && canvasRotation != 0) uvXAxis = 0;
+    ApplyXformValues(m, du / (s * au), dv / (s * av), ang, f, true);
+    uvXAxis = axis;
 }
 void UVEditor::Gizmo2DConfirm() { if (uvXform) ConfirmXform(); }
 void UVEditor::Gizmo2DCancel() {
@@ -2834,6 +2849,19 @@ void UVEditor::Gizmo2DCancel() {
 
 // 2 DEDOS: paneo + zoom ANCLADO al punto medio de los dedos y proporcional a cuanto se abren (antes: pasos fijos de 5%
 // desde el centro, que el paneo de dos dedos disparaba solo)
+void UVEditor::RotateCanvas(float degrees, float localX, float localY) {
+    const int top = BarTopOffset();
+    const float centerX = width * 0.5f, centerY = top + UVCanvasHeight(this, top) * 0.5f;
+    const float dx = centerX + panX - localX, dy = centerY + panY - localY;
+    const float radians = degrees * 0.01745329252f, c = cosf(radians), s = sinf(radians);
+    panX = localX - centerX + c * dx - s * dy;
+    panY = localY - centerY + s * dx + c * dy;
+    canvasRotation = fmodf(canvasRotation + degrees + 180.0f, 360.0f);
+    if (canvasRotation < 0) canvasRotation += 360.0f;
+    canvasRotation -= 180.0f;
+    g_redraw = true;
+}
+
 bool UVEditor::event_finger_pinch(float cx, float cy, float panDx, float panDy, float sx0, float sy0, float sx1, float sy1){
     if (panDx != 0.0f || panDy != 0.0f) Pan(panDx, panDy);
     const float d0 = sqrtf(sx0*sx0 + sy0*sy0), d1 = sqrtf(sx1*sx1 + sy1*sy1);
@@ -2851,6 +2879,15 @@ bool UVEditor::event_finger_pinch(float cx, float cy, float panDx, float panDy, 
         panX += (curX - uvCx) * (1.0f - f);
         panY += (curY - uvCy) * (1.0f - f);
         zoom = nz;
+        float delta = atan2f(sx0 * sy1 - sy0 * sx1, sx0 * sx1 + sy0 * sy1) * 57.29577951f;
+        if (!pinchRotating) {
+            pinchRotation += delta;
+            if (fabsf(pinchRotation) > 15.0f) {
+                pinchRotating = true;
+                delta = pinchRotation > 0 ? pinchRotation - 15.0f : pinchRotation + 15.0f;
+            }
+        }
+        if (pinchRotating) RotateCanvas(delta, curX, curY);
     }
     g_redraw = true;
     return true;
@@ -2870,14 +2907,43 @@ void UVEditor::ZoomCenter(int dir) {
 
 // teclas del editor UV: flechas = paneo (cualquier modo); G/R/S inician mover/rotar/escalar; ESC/ENTER transform.
 extern bool LShiftPressed, LCtrlPressed, LAltPressed;
+
+static void UVRotateCanvasStep(UVEditor* uv, int dir) {
+    const float rotation = uv->canvasRotation;
+    const float rounded = rotation < 0 ? ceilf(rotation - 0.5f) : floorf(rotation + 0.5f);
+    const int top = uv->BarTopOffset();
+    uv->RotateCanvas(rounded + 15 * dir - rotation, uv->width * 0.5f, top + UVCanvasHeight(uv, top) * 0.5f);
+}
+
+bool UVObjectKeypadRotate(int dir) {
+    if (!dir || PopUpActive || LayoutMenuOpen() || !viewPortActive || !viewPortActive->isLeaf() ||
+        viewPortActive->ViewportKind() != 4) return false;
+    UVEditor* uv = (UVEditor*)viewPortActive;
+    if (uv->uvMode != UVModeObject || uv->barFocusIndex >= 0 || uv->toolFocus >= 0 ||
+        uv->XformInProgress() || StencilKeyActive()) return false;
+    UVRotateCanvasStep(uv, dir < 0 ? -1 : 1);
+    return true;
+}
+
 void UVEditor::event_key_down(int keyCode, bool repeat) {
     if (PopUpActive) return;                    // un popup modal abierto (file browser) tiene prioridad
     const int k = keyCode;
-    // TAB = entrar/salir de la EDICION DE HUESOS 2D (ciclo documentado en UVEditor.h). UNICO lugar
-    // que togglea: el Tab global (Object<->Edit Mode del 3D) no corre porque controls.cpp consulta
-    // UVEditorTakeTab ANTES y, si el UV se la queda, deja que la tecla llegue hasta aca por el
-    // ruteo normal de teclas al viewport activo (foco por hover).
-    if (k == W3dK_TAB) { TabToggleBones(); return; }
+    if (k == W3dK_TAB) {
+        if (!repeat && !XformInProgress()) UVToggleEditTexture(this);
+        return;
+    }
+    if (!LCtrlPressed && !LAltPressed && !LShiftPressed && !XformInProgress() && !StencilKeyActive()) {
+        const bool left = k == W3dK_4 || k == W3dK_KP_4;
+        const bool right = k == W3dK_6 || k == W3dK_KP_6;
+        if (left || right || k == W3dK_5 || k == W3dK_KP_5) {
+            if (left || right) UVRotateCanvasStep(this, left ? -1 : 1);
+            else {
+                canvasRotation = 0;
+                g_redraw = true;
+            }
+            return;
+        }
+    }
     // BOX SELECT armado o en curso: ESC lo cancela ANTES que cualquier otra cosa (mismo reflejo
     // que cancelar un transform).
     if ((uvBoxBuilt || uvBoxSel) && k == W3dK_ESCAPE) { BoxSelectCancel(); return; }
@@ -3000,7 +3066,7 @@ void UVEditor::event_key_down(int keyCode, bool repeat) {
     else if (k == W3dK_R) StartXform(m, 2); // R = rotar  (Symbian 2)
     else if (k == W3dK_S) StartXform(m, 3); // S = escalar (Symbian 3)
     else if (k == W3dK_I && uvMode == UVModeEdit) {
-        // I = Insert Keyframe UV en EDICION de UVs (pedido del dueno; en Pose 2D ya existia,
+        // I = Insert Keyframe UV en EDICION de UVs (en Pose 2D ya existia,
         // bloque de arriba). MISMO camino que el menu Animation de la barra: valida la vertex
         // anim activa (kind 3) y notifica si no hay. Llega aca por el foco de teclado por
         // HOVER (controls.cpp rutea al viewport bajo el mouse; el IDE y las cajas de texto
@@ -3093,7 +3159,7 @@ void UVEditor::button_left() {
     // ===== BOX SELECT ARMADO (tecla B): este press ABRE el rectangulo; el arrastre lo agranda y
     // el soltar (mouse_button_up) lo aplica. Consume el click: no pickea nada. =====
     if (uvBoxBuilt) {
-        uvBoxAdd = true;   // (la caja de la B SUMA a lo que ya estaba elegido: no deselecciona nada, como en Blender)
+        uvBoxAdd = true;   // (la caja de la B SUMA a lo que ya estaba elegido: no deselecciona nada)
         uvBoxBuilt = false; uvBoxSel = true;
         uvBoxX0 = uvBoxX1 = lastMx - x; uvBoxY0 = uvBoxY1 = lastMy - y;
         g_redraw = true;
@@ -3166,8 +3232,8 @@ void UVEditor::button_right() {
     // ARMATURE 2D del mesh: el derecho cancela el transform de huesos en curso
     if (Bone2DXformActive() && gB2D.uv == this) { XformCancel(); g_redraw = true; return; }
     if (uvXform) { XformCancel(); return; }
-    // SHIFT + derecho: el CURSOR 2D en el mouse (como Blender). El derecho solo abre el MENU de lo que se puede hacer aca
-    // (pedido del duenio, 2026-11-29)
+    // SHIFT + derecho: el CURSOR 2D en el mouse. El derecho solo abre el MENU de lo que se puede hacer aca
+    //
     if (!LShiftPressed) {
         extern bool LayoutMenuContextUV(UVEditor* uv, int mx, int my);
         if (LayoutMenuContextUV(this, lastMx, lastMy)) { g_redraw = true; return; }
@@ -3278,8 +3344,10 @@ bool UVEditor::FrameUV(bool all) {
     // dar zoom infinito: se le pone un piso chico para que quede un acercamiento razonable.
     float ew = (u1 - u0) * au; if (ew < 0.02f) ew = 0.02f;
     float eh = (v1 - v0) * av; if (eh < 0.02f) eh = 0.02f;
-    float sNew = ((float)width * 0.8f) / ew;
-    float sy   = (ch * 0.8f) / eh;
+    const float extentX = fabsf(g_uvCos) * ew + fabsf(g_uvSin) * eh;
+    const float extentY = fabsf(g_uvSin) * ew + fabsf(g_uvCos) * eh;
+    float sNew = ((float)width * 0.8f) / extentX;
+    float sy   = (ch * 0.8f) / extentY;
     if (sy < sNew) sNew = sy;
     float baseSize = (float)(width < (int)ch ? width : (int)ch) * 0.8f;
     if (baseSize < 1.0f) baseSize = 1.0f;
@@ -3290,8 +3358,9 @@ bool UVEditor::FrameUV(bool all) {
     sNew = baseSize * z; if (sNew < 1.0f) sNew = 1.0f;
     // centrar: UVtoScreen(uc) = width*0.5 -> panX = -(uc-0.5)*s*aspecto (idem en Y con el centro
     // del area de contenido, que es donde ParamsUV pone cy).
-    panX = -((u0 + u1) * 0.5f - 0.5f) * sNew * au;
-    panY = -((v0 + v1) * 0.5f - 0.5f) * sNew * av;
+    float px, py;
+    UVtoScreen((u0 + u1) * 0.5f, (v0 + v1) * 0.5f, 0, 0, sNew, px, py);
+    panX = -px; panY = -py;
     g_redraw = true;
     return true;
 }
@@ -3498,12 +3567,7 @@ void UVEditor::PickUV(Mesh* m, int lx, int ly, bool add) {
     if ((int)m->uvSelVert.size() != nV) m->uvSelVert.assign(nV, 0);
 
     // mismos parametros de transform que el Render (cx,cy,s)
-    const int top = BarTopOffset();
-    const int ch = UVCanvasHeight(this, top);
-    const float cx = width * 0.5f + panX;
-    const float cy = top + ch * 0.5f + panY;
-    float baseSize = (float)(width < ch ? width : ch) * 0.8f;
-    float s = baseSize * zoom; if (s < 1.0f) s = 1.0f;
+    float cx, cy, s; ParamsUV(cx, cy, s);
 
     // caras visibles (= las que dibuja el Render): el FILTRO del 3D. Con sync OFF solo se puede
     // pickear ADENTRO de el (lo que no se ve no se selecciona).

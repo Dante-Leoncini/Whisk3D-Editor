@@ -1,11 +1,6 @@
 # ===========================================================================
 #  EL REFLEJO NO SALE A TRAVES DEL AGUA (recorte por PLANO DE MUNDO)
 #
-#  Reporte del dueno: "el recorte del reflejo esta mal y sale a traves del
-#  agua. cuando la rana besa a [el personaje] y el queda acostado en el agua,
-#  la espalda del reflejo se ve por encima del [personaje] original en vez de
-#  ser recortado."
-#
 #  LA CAUSA: un cuerpo MEDIO SUMERGIDO. La reflexion manda Y -> 2*plano - Y, o
 #  sea que la mitad que esta BAJO el agua se refleja HACIA ARRIBA y sale al
 #  aire, por encima del cuerpo real. El recorte que habia era SOLO el estencil,
@@ -17,7 +12,7 @@
 #  pipeline fijo, GL 1.1 y GL ES 1.1) en la superficie, prendido SOLO durante el
 #  pase del reflejo, que descarta todo lo que quede del lado de arriba. Los dos
 #  recortes se reparten el trabajo: el ESTENCIL en pantalla, el PLANO en el
-#  mundo. Sin planos de recorte en el driver (PlanosRecorteMax() == 0)
+#  mundo. Sin planos de recorte en el driver (PlanosRecorteMax == 0)
 #  PlanosRecorte es un no-op y el espejo sigue andando con el estencil solo.
 #
 #  MEDIDO ANTES DEL ARREGLO en esta misma escena: los pixeles de Y = 0.8 hasta
@@ -27,7 +22,7 @@
 #
 #  Colores de la escena:
 #     agua sola sobre el fondo hondo ......... 6,127,127
-#     reflejo ROJO     bajo el agua .......... 115,121,121
+#     reflejo ROJO bajo el agua .......... 115,121,121
 #     reflejo AMARILLO bajo el agua .......... 115,225,121
 #     el poste rojo REAL, fuera del agua ..... 255,0,0
 #

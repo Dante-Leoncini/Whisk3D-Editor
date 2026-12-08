@@ -1,6 +1,5 @@
 # ===========================================================================
-#  LA CAJA DE LA TECLA B SUMA (pedido del duenio, 2026-11-28: "que el box select con b no deseleccione lo que ya
-#  estaba seleccionado"). Como en Blender: la caja armada con B (o con Select > Box Select) agrega lo que encierra
+#  LA CAJA DE LA TECLA B SUMA.: la caja armada con B (o con Select > Box Select) agrega lo que encierra
 #  y no deselecciona nada. La que arranca sola al ARRASTRAR en un lugar vacio sigue reemplazando (Shift: suma).
 #  Todo con eventos de verdad (tecla y mouse por InputUserSDL3).
 #  Correr DESDE ESTA CARPETA:

@@ -156,7 +156,7 @@ class Timeline : public ViewportBase, public WithBorder, public Scrollable, publ
         void Gizmo2DConfirm() W3D_OVERRIDE;
         void Gizmo2DCancel() W3D_OVERRIDE;
         // ===== LA VISTA DEL TIMELINE VIAJA CON EL PROYECTO =====
-        // Reporte del dueno: "falta guardar el zoom y posicion del visor en el timeline en dope sheet y curvas".
+        //
         // Los CUATRO campos de arriba (pxPerFrame/viewStartF + pxPerUnit/viewCenterV) se escriben como props de
         // la hoja "Timeline" del bloque "layout" del .w3d, al lado del 'modo' que ya viajaba ahi y por la misma
         // razon: la vista es de ESE timeline (puede haber mas de uno abierto) y colgarla de la hoja no obliga a
@@ -318,7 +318,7 @@ class Timeline : public ViewportBase, public WithBorder, public Scrollable, publ
         void SetInterpolationSel(int interp);// Interpolation Mode -> a los keyframes seleccionados
         void SetHandleTypeSel(int type);     // Handle Type ('v') -> a los keyframes seleccionados
         // Smart Euler: saca las vueltas de mas de los keyframes de ROTACION seleccionados (405 -> 45). La pose no
-        // cambia (un angulo se repite cada 360); lo que cambia es que la curva deja de dar la vuelta al pedo.
+        // cambia (un angulo se repite cada 360); lo que cambia es que la curva deja de dar la vuelta sin necesidad.
         // Devuelve cuantos keyframes corrigio.
         int  SmartEulerSel();
         // aperturas de menu COMPARTIDAS por el boton de la barra y el atajo de teclado (no pueden divergir)

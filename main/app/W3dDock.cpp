@@ -7,7 +7,7 @@
 //  de paquete) a TODO el proyecto. Con dlopen: si GIO esta, la barra se ve; si no
 //  esta, no pasa nada. Ademas asi el .deb/AppImage no arrastra glib.
 //
-//  POR QUE SE ARMA EL GVariant CON LAS FUNCIONES "NO-VARARGS": g_variant_new()
+//  POR QUE SE ARMA EL GVariant CON LAS FUNCIONES "NO-VARARGS": g_variant_new
 //  toma un format string y varargs; llamarla por puntero obliga a confiar en el
 //  ABI de los varargs. Las g_variant_new_string/double/boolean/dict_entry/array/
 //  tuple tienen firma fija y arman exactamente el mismo "(sa{sv})".

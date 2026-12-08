@@ -64,13 +64,12 @@ Material* NewMaterialInMeshPart(Mesh* mesh, int idx);
 extern bool gLoadTextureAsNormal;
 
 class Properties;
+struct PropsTexModRows;
 // el panel de propiedades con el que se INTERACTUO por ultima vez: las
 // acciones globales (menus de material/textura, rebind) operan sobre el
 extern Properties* PropsActive;
 // lleva el panel ACTIVO a la pestania "ARMATURE 2D" (tab 6, huesos 2D del mesh). La llama el editor
-// UV al ENTRAR a la edicion de huesos (Tab, menu Add > Armature 2D, selector de Modo): el dueno
-// reporto que "no veia" el panel del rig 2D porque vivia mezclado en la pestania de datos del mesh
-// y habia que ir a buscarlo. No-op sin panel activo (headless) o si el tab no corresponde.
+// UV al ENTRAR a la edicion de huesos (Tab, menu Add > Armature 2D, selector de Modo): El panel del rig 2D tiene una pestania dedicada. No-op sin panel activo (headless) o si el tab no corresponde.
 void PropsGoToArmature2D();
 // lleva el panel activo (o el primero del layout) a la pestania "RECURSO" (10): lo que se eligio en
 // una vista de recursos del outliner (material -> su tarjeta Material; textura -> vista previa + ruta;
@@ -297,7 +296,7 @@ struct PropertiesRows {
     PropFloat*  propLightSpotCut;  // spot: angulo del cono
     PropFloat*  propLightSpotExp;  // spot: concentracion del haz
     PropFloat*  propLightRTRadius; // trazado de rayos: tamano de la lampara (0 = puntual, sombra dura)
-    PropFloat*  propLightSunAngle; // el SOL: su Angulo (0..180, como Blender) = 2 x rtRadius
+    PropFloat*  propLightSunAngle; // el SOL: su Angulo (0..180) = 2 x rtRadius
     PropFloat*  propLightRTRays;   // trazado de rayos: rayos de sombra hacia esta lampara (0 = global)
     PropButton* propLightAreaShape; // la de area: la forma (cuadrado / rectangulo / disco / elipse)
     PropFloat*  propLightAreaX;     // la de area: el ancho en metros ("Size" en el cuadrado y el disco)
@@ -457,8 +456,7 @@ struct PropertiesRows {
     PropText*   propPfTarget;
     PropBool*   propPfView;
     // pestania de la Collection: orden de dibujo para transparentes
-    // pestania del objeto Mirror (pedido del dueno: "el mirror no tiene
-    // propiedades"): target por NOMBRE + ejes espejados + limites del rect
+    // pestania del objeto Mirror: target por NOMBRE + ejes espejados + limites del rect
     GroupPropertie* propMirror;
     PropText*   propMirrorTarget;   // nombre del objeto a espejar (patron LOD: sync por frame)
     PropBool*   propMirrorX;        // ejes que se niegan (X/Y/Z)
@@ -540,7 +538,7 @@ struct PropertiesRows {
     PropBool*   propProjNet;    // "Network access" (tarjeta JUEGO): el permiso de la red de este archivo (W3dNetPermissions.h)
     GroupPropertie* propRender;  // pestania RENDER: tarjeta "Render" (output)
     GroupPropertie* propAnimation; // pestania ANIMACION (9): tarjeta "Animation" (selector + New/Delete)
-    // ===== pestania ANIMACION (9): el MIX de animaciones (capas estilo Maya) =====
+    // ===== pestania ANIMACION (9): el MIX de animaciones (capas) =====
     GroupPropertie* propMix;          // tarjeta "Mix": rango + el arbol objetos/escenas -> capas + Add/Remove/Up/Down
     PropListMeshParts* propListMix;   // el arbol (PropListMeshParts modo 13)
     PropButtonRow* propRowMix;        // Agregar | Quitar
@@ -663,6 +661,12 @@ struct PropertiesRows {
     PropBool* propDecSymmetry; PropBool* propDecTriangulate; PropBool* propDecInvert;
     PropBool* propDecPlanar[6];
     PropLabel* propDecFaces;
+    PropFloat* propWireThickness; PropFloat* propWireOffset;
+    PropBool* propWireBoundary; PropBool* propWireReplace; PropBool* propWireEven; PropBool* propWireRelative;
+    PropButton* propDisplaceTexture; PropButton* propDisplaceCoords; PropButton* propDisplaceDirection;
+    PropButton* propDisplaceGroup;
+    PropFloat* propDisplaceStrength; PropFloat* propDisplaceMidlevel;
+    PropBool* propDisplaceInvert;
     // Screw: angle, screw(height), steps viewport/render, eje (dropdown X/Y/Z), stretch U/V
     PropFloat* propScrewAngle; PropFloat* propScrewHeight; PropFloat* propScrewSteps; PropFloat* propScrewRender;
     PropButton* propScrewAxis; PropBool* propScrewStretchU; PropBool* propScrewStretchV;
@@ -909,9 +913,17 @@ class Properties : public ViewportBase, public WithBorder, public Scrollable, pu
         // nombres pisan a los viejos globales a proposito: los metodos
         // siguen compilando igual.
         std::vector<GroupPropertie*> GroupProperties;
+        PropsTexModRows* texModRows;
         std::vector<PropText*> propRecData;    // los DATOS del tipo, una fila cada uno (Resolucion | 256 x 256), de solo lectura
 
         void BuildGroups(); // arma los grupos (en el constructor)
+        void BuildRenderGroups();
+        void BuildExportGroup();
+        void SyncRenderOptions();
+        void SyncExportSelection();
+        void SyncExportFormat();
+        void BuildMeshModifierGroups();
+        void UpdateMeshModifierGroups(bool modsTab);
         void Rebind();      // re-bindea el material del part activo
 
         int activeTab;     // 0 = Render/Archivo, 1 = Objeto (transforms), 2 = contextual
@@ -967,6 +979,9 @@ class Properties : public ViewportBase, public WithBorder, public Scrollable, pu
 
         void button_left() W3D_OVERRIDE;
         void button_right() W3D_OVERRIDE;
+        bool KeyHorizontal(int dir, bool repeat);
+        bool NumberArrowHeld() const;
+        bool FocusNumberKeyframe();
         void button_up() W3D_OVERRIDE;
         void button_down() W3D_OVERRIDE;
         void Cancel();
@@ -1014,7 +1029,7 @@ class Properties : public ViewportBase, public WithBorder, public Scrollable, pu
         // en el label / otras filas el arrastre SCROLLEA. Lo usa el ruteo tactil en controls.cpp.
         bool PointInFieldNumeric(int mx, int my) W3D_OVERRIDE;
         bool TouchSliderBuild(int mx, int my) W3D_OVERRIDE;
-        void TouchSliderMove(int dx) W3D_OVERRIDE;
+        void TouchSliderMove(int dx, int dy) W3D_OVERRIDE;
         void TouchSliderRelease() W3D_OVERRIDE;
         // PropFloat cuyo value box cae bajo (mx,my), o NULL (recorrido de filas comun a lo de arriba)
         PropFloat* PropFloatInValueBox(int mx, int my);

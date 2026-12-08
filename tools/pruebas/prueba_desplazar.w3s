@@ -1,0 +1,63 @@
+window 1200 800
+layoutdefault
+add plane
+modadd subsurf
+modsubsurf 2 simple
+displaceui add
+menupick Displace
+displaceui texture
+menupick Load Texture
+displaceui acceptfile
+displaceui thumbnail
+key Escape
+displaceui strength 0.4
+displaceui relief -0.2 0.2
+displaceui group
+menupick Mascara QA
+displaceui relief -0.025 0.2
+displaceui invert
+displaceui relief -0.2 0.025
+displaceui coords
+menupick UV
+displaceui direction
+menupick Z
+displaceui midlevel 0.35
+savew3d prueba_desplazar.w3d
+openw3d prueba_desplazar.w3d
+selobj Plano
+displaceui packed
+displaceui actions
+menupick Apply Modifier
+displaceui baked 1 1
+undo
+selobj Plano
+displaceui packed
+
+# El selector también encuentra una textura cargada exclusivamente desde Material.
+add cube
+modadd displace
+displaceui material
+menupick mapa_altura_material_qa.png
+displaceui coords
+menupick UV
+displaceui changed
+mode edit
+selmode face
+select all
+uvpreserve shade
+displaceui changed
+triangulate
+shadesel smooth
+displaceui changed
+mode object
+shade smooth
+displaceui changed
+displaceui coords
+menupick UV
+displaceui changed
+displaceui thumbnail
+key Escape
+modadd subsurf
+modsubsurf 1 simple
+uvpreserve subdivision
+displaceui changed

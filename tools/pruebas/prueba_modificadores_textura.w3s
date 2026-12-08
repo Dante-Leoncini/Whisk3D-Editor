@@ -1,0 +1,71 @@
+window 1280 850
+layoutdefault
+divisionof 5 0.54
+tabs toggle 5
+tabs add 5 3
+texturemodscheck create
+outview textures
+outclick modsource.png
+mouse move 1040 90
+mod ctrl
+key d
+mod
+recactive textures textures/modsource_2.png
+selobj Cubo
+outclick modsource_2.png
+texturemodscheck only
+uvui bar mode 1
+texturemodscheck paintmode
+menupick Texture Edit
+uvopt uvmodeis texture
+uvui bar texture 1
+uvopt mode object
+propstab 4
+propclick Add Modifier
+menupick Grayscale
+selobj Cubo
+texturemodscheck dropdown
+menupick modsource_2.png*
+texturemodscheck combined
+texturemodscheck evaluate
+savew3d prueba_modificadores_textura.w3d
+openw3d prueba_modificadores_textura.w3d
+texturemodscheck loaded
+outview textures
+outclick modsource_2.png
+propstab 4
+texturemodscheck stackmenu
+menupick Duplicate Modifier
+texturemodscheck count 7
+texturemodscheck stackmenu
+menupick Remove Modifier
+texturemodscheck count 6
+texturemodscheck bake
+texturemodscheck beginramp
+drawframe
+propclick Interpolation
+menupick Ease
+texturemodscheck ramp
+propclick Color
+texturemodscheck rampcolor
+window 1440 1120
+texturemodscheck begincurve
+drawframe
+texturemodscheck curve
+savew3d prueba_curva_textura.w3d
+openw3d prueba_curva_textura.w3d
+texturemodscheck curvepersist
+outview textures
+outclick modsource_2.png
+propstab 4
+texturemodscheck beginnormal
+drawframe
+propclick Method
+menupick Prewitt
+texturemodscheck method
+texturemodscheck heightmap
+add plane
+modadd displace
+displaceui texture
+menupick modheightmemory.png
+displaceui changed

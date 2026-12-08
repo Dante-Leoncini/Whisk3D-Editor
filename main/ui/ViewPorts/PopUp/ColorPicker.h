@@ -31,6 +31,8 @@ class ColorPicker : public PopUpBase {
         int* palRef;         // el campo indice pal* del elemento (-1 = propio)
         Object* palObj;      // el elemento dueno (su paleta efectiva y su seleccion)
         void (*onPaletteChange)();   // aviso al panel (re-bind + redraw)
+        void (*onCommit)();
+        void (*onLiveColor)(bool finished);
         int palScroll;       // primera LINEA visible de la lista (si no entra toda)
         int palVis;          // cuantas lineas entran
         int palRowH;         // alto de una linea de la lista

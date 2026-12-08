@@ -1,6 +1,5 @@
 # ==========================================================================
-#  LAS SOMBRAS DEL SOL + LA INDIRECTA HORNEADAS, CON LA LUZ DE TIEMPO REAL (TexLayer::shadowmask, como el modo
-#  "Shadowmask" de Unity con la indirecta horneada). Correr DESDE ESTA CARPETA, con el backend de shaders (la capa la usa
+#  LAS SOMBRAS DEL SOL + LA INDIRECTA HORNEADAS, CON LA LUZ DE TIEMPO REAL (TexLayer::shadowmask). Correr DESDE ESTA CARPETA, con el backend de shaders (la capa la usa
 #  la luz por pixel; con OpenGL la prueba termina en 'pixelshading'):
 #    ../../platform/linux/build/whisk3d --backend es2 --script prueba_shadowmask.w3s
 #

@@ -2,6 +2,23 @@ cmake_minimum_required(VERSION 3.10)
 
 project(Whisk3D)
 
+option(W3D_WINDOWS_XP "Build for Windows XP SP3 with x86 MinGW" OFF)
+if(W3D_WINDOWS_XP)
+    if(NOT MINGW OR NOT CMAKE_SIZEOF_VOID_P EQUAL 4)
+        message(FATAL_ERROR "W3D_WINDOWS_XP requires a 32-bit MinGW toolchain")
+    endif()
+    foreach(_lang C CXX)
+        if(NOT CMAKE_${_lang}_FLAGS MATCHES "_WIN32_WINNT=0x0501")
+            string(APPEND CMAKE_${_lang}_FLAGS " -D_WIN32_WINNT=0x0501 -DWINVER=0x0501")
+        endif()
+    endforeach()
+    if(NOT CMAKE_EXE_LINKER_FLAGS MATCHES "windows:5\\.01")
+        string(APPEND CMAKE_EXE_LINKER_FLAGS " -static -Wl,--subsystem,windows:5.01")
+    endif()
+    set(SDL_WASAPI OFF CACHE BOOL "Enable WASAPI" FORCE)
+    set(SDL_RENDER_D3D OFF CACHE BOOL "Enable the Direct3D renderer" FORCE)
+endif()
+
 # ---------------------------------------------------
 # C++
 # ---------------------------------------------------
@@ -67,7 +84,7 @@ file(GLOB_RECURSE SRC_FILES
 )
 
 list(APPEND SRC_FILES
-    # scripts LUA del Core (estilo Unity: un .lua por objeto)
+    # scripts LUA del Core (un .lua por objeto)
     ${CMAKE_SOURCE_DIR}/libs/Whisk3DCore/script/W3dScript.cpp
     # fisica minima del Core (velocidad + rebotes AABB) que usan los scripts lua. Va SIEMPRE
     # junto a W3dScript.cpp: es el que registra sus binds (sin este .cpp el link falla).
@@ -201,6 +218,12 @@ endif()
 # ---------------------------------------------------
 
 add_executable(whisk3d ${SRC_FILES})
+if(W3D_WINDOWS_XP)
+    target_sources(whisk3d PRIVATE platform/windows/W3dWindowsXp.cpp)
+    target_link_libraries(whisk3d PRIVATE psapi)
+    set_source_files_properties(main/ui/ViewPorts/OutlinerResources.cpp PROPERTIES COMPILE_DEFINITIONS "PSAPI_VERSION=1")
+    set_source_files_properties(main/test/W3dScript.cpp PROPERTIES COMPILE_FLAGS "-O0")
+endif()
 if(WIN32)
     set_target_properties(whisk3d PROPERTIES WIN32_EXECUTABLE TRUE)
 endif()
@@ -511,7 +534,9 @@ endif()
 if(WIN32)
     # el exe + los recursos van JUNTOS: GetResDir() busca ./res al lado del exe
     install(TARGETS whisk3d RUNTIME DESTINATION .)
-    if(CMAKE_SIZEOF_VOID_P EQUAL 8)
+    if(W3D_WINDOWS_XP)
+        set(_w3d_ffmpeg_arch x86-xp)
+    elseif(CMAKE_SIZEOF_VOID_P EQUAL 8)
         set(_w3d_ffmpeg_arch x64)
     else()
         set(_w3d_ffmpeg_arch x86)

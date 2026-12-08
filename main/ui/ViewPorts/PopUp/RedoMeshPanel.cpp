@@ -66,11 +66,10 @@ static void RedoOnChange(){
     gRedoMesh->Regenerate(); // reposiciona (tamano) o recrea (vertices) en vivo
 }
 
-// Recalculate Normals: al togglear "Inside" re-corre el recalculo. Es determinista
-// (orienta segun el centro), asi que togglear da vuelta limpio las caras objetivo.
+// Las caras ya son coherentes. Cambiar Inside invierte ese resultado, también en superficies abiertas.
 static void RedoNormalsOnChange(){
     if (!gRedoMesh) return;
-    gRedoMesh->RecalculateOrientationEdit(gRedoInside);
+    gRedoMesh->FlipNormalsEdit();
 }
 
 // Loop Cut: cambiar cortes o factor -> re-corta desde el snapshot (en el modulo de loop cut)
@@ -145,7 +144,7 @@ RedoMeshPanel::RedoMeshPanel(Mesh* m, int mode)
         return;
     }
 
-    if (mode == 5) { // VERTEX SLIDE (G G / Shift+V), como el de Blender: cada cambio rehace el deslizar desde como estaba
+    if (mode == 5) { // VERTEX SLIDE (G G / Shift+V),: cada cambio rehace el deslizar desde como estaba
         VertexSlideOptions& o = VertexSlideCurrentOptions();
         group = new GroupPropertie(T("Vertex Slide"));
         group->valueWidth = 0.5f;
@@ -166,7 +165,7 @@ RedoMeshPanel::RedoMeshPanel(Mesh* m, int mode)
         return;
     }
 
-    if (mode == 4) { // Bevel: lo mismo que el panel de Blender. Cada cambio re-bisela desde la malla de antes
+    if (mode == 4) { // Bevel: Cada cambio re-bisela desde la malla de antes
         BevelOptions& o = BevelCurrentOptions();
         gBvF[0] = (float)o.affects; gBvF[1] = (float)o.widthType; gBvF[2] = (float)o.segments; gBvF[3] = (float)o.material;
         gBvF[4] = (float)o.miterOutside; gBvF[5] = (float)o.miterInside; gBvF[6] = (float)o.intersection;
@@ -215,7 +214,7 @@ RedoMeshPanel::RedoMeshPanel(Mesh* m, int mode)
         return;
     }
 
-    if (mode == 3) { // Inset Faces: lo mismo que el panel de Blender. Cada cambio re-inseta desde la malla de antes
+    if (mode == 3) { // Inset Faces: Cada cambio re-inseta desde la malla de antes
         InsetOptions& o = InsetCurrentOptions();
         group = new GroupPropertie(T("Inset Faces"));
         group->valueWidth = 0.5f;

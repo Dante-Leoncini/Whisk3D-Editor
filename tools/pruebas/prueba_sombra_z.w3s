@@ -1,9 +1,7 @@
 # ===========================================================================
 #  LA SOMBRA (material `decal`) CONTRA EL Z-FIGHTING
 #
-#  Reporte del dueno (2026-08): "sombra de crash que se pierde por z-fighting
-#  pese al material decal [...] probalo con la sombra sobre terreno inclinado y
-#  sobre los troncos".
+#
 #
 #  prueba_sombras.w3s ya cubre las sombras REALES de Toad Village sobre piso
 #  llano. Esta cubre los dos casos que se pierden:

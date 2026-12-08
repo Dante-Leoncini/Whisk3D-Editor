@@ -1,7 +1,7 @@
 #ifndef W3D_VIEWPORT_TABS_H
 #define W3D_VIEWPORT_TABS_H
 // ============================================================================
-//  ViewportTabs.h - EL MODO PESTANIAS de un viewport (pedido del duenio, 2026-11-29).
+//  ViewportTabs.h - EL MODO PESTANIAS de un viewport.
 //
 //  Un lugar del layout con VARIAS pestanias: arriba la tira (el color de la barra de menu, las pestanias pegadas al
 //  contenido como las de Propiedades: el icono del tipo de viewport, su nombre si entra y la cruz para cerrarla, y un

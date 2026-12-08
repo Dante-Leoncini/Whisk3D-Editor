@@ -4,6 +4,7 @@
 // ============================================================================
 #include "edit/W3dFalloff.h"
 #include <math.h>   // sqrtf
+#include <algorithm>
 
 // nombres EN EL ORDEN del enum (claves de traduccion; T() les da el idioma)
 static const char* kNames[FoTotal] = {
@@ -36,7 +37,7 @@ const char* W3dFalloffIcon(int type) {
     return (type >= 0 && type < FoTotal) ? kIcons[type] : "";
 }
 
-W3dFalloff::W3dFalloff() {
+W3dFalloff::W3dFalloff() : defaultSegment(CurveSegmentBezier), bezier(false) {
     type = FoSmooth;   // el que tenia clavado el pincel antes de que esto existiera
     CurveDefault();
 }
@@ -104,10 +105,134 @@ static float EvalCurve(const std::vector<W3dFalloffPoint>& p, float x) {
     return y;
 }
 
+static float Clamp(float v, float lo, float hi) { return (std::max)(lo, (std::min)(hi, v)); }
+
+int W3dFalloff::SegmentMode(int i) const {
+    return points[i].segment < 0 ? defaultSegment : points[i].segment;
+}
+
+bool W3dFalloff::HasHandle(int i, int side) const {
+    const int seg = i - (side == 0 ? 1 : 0);
+    return bezier && seg >= 0 && seg + 1 < (int)points.size() && SegmentMode(seg) == CurveSegmentBezier;
+}
+
+void W3dFalloff::SetHandleMode(int i, int mode) {
+    W3dFalloffPoint& p = points[i];
+    if (mode == p.handleMode) return;
+    for (int side = 0; side < 2; ++side) {
+        float x, y;
+        HandlePosition(i, side, x, y);
+        p.handles[side].dx = x - p.x;
+        p.handles[side].dy = y - p.y;
+        p.handles[side].manual = mode == CurveHandleFree || mode == CurveHandleAligned;
+    }
+    p.handleMode = mode;
+    if (mode == CurveHandleAligned) {
+        const int side = HasHandle(i, 1) ? 1 : 0;
+        MoveHandle(i, side, p.x + p.handles[side].dx, p.y + p.handles[side].dy);
+    }
+}
+
+void W3dFalloff::HandlePosition(int i, int side, float& x, float& y) const {
+    const W3dFalloffPoint& p = points[i];
+    const int next = i + (side == 0 ? -1 : 1);
+    x = p.x;
+    y = p.y;
+    if (next < 0 || next >= (int)points.size()) return;
+    const W3dFalloffPoint& q = points[next];
+    const float lo = (std::min)(p.x, q.x), hi = (std::max)(p.x, q.x);
+    const W3dCurveHandle& handle = p.handles[side];
+    if (handle.manual) {
+        x = Clamp(p.x + handle.dx, lo, hi);
+        y = Clamp(p.y + handle.dy, 0, 1);
+        return;
+    }
+    const float dx = (q.x - p.x) / 3.0f;
+    float slope = q.x != p.x ? (q.y - p.y) / (q.x - p.x) : 0.0f;
+    if (p.handleMode != CurveHandleVector && i > 0 && i + 1 < (int)points.size()) {
+        const W3dFalloffPoint& l = points[i - 1];
+        const W3dFalloffPoint& r = points[i + 1];
+        const float left = p.x - l.x, right = r.x - p.x;
+        slope = 0.0f;
+        if (left > 0 && right > 0) {
+            const float a = (p.y - l.y) / left, b = (r.y - p.y) / right;
+            const float w1 = 2 * right + left, w2 = right + 2 * left;
+            if (a * b > 0) slope = (w1 + w2) / (w1 / a + w2 / b);
+        }
+    }
+    x = p.x + dx;
+    y = Clamp(p.y + dx * slope, 0, 1);
+}
+
+void W3dFalloff::MoveHandle(int i, int side, float x, float y) {
+    W3dFalloffPoint& p = points[i];
+    const int next = i + (side == 0 ? -1 : 1);
+    if (next < 0 || next >= (int)points.size()) return;
+    const float other = points[next].x;
+    W3dCurveHandle& handle = p.handles[side];
+    handle.dx = Clamp(x, (std::min)(p.x, other), (std::max)(p.x, other)) - p.x;
+    handle.dy = Clamp(y, 0, 1) - p.y;
+    handle.manual = true;
+    if (p.handleMode == CurveHandleAligned && HasHandle(i, 1 - side)) {
+        W3dCurveHandle& opposite = p.handles[1 - side];
+        const float length = sqrtf(handle.dx * handle.dx + handle.dy * handle.dy);
+        if (length > 1e-6f) {
+            const float scale = sqrtf(opposite.dx * opposite.dx + opposite.dy * opposite.dy) / length;
+            opposite.dx = -handle.dx * scale;
+            opposite.dy = -handle.dy * scale;
+            opposite.manual = true;
+        }
+    } else if (p.handleMode != CurveHandleAligned) p.handleMode = CurveHandleFree;
+}
+
+static float Cubic(float a, float b, float c, float d, float t) {
+    const float s = 1 - t;
+    return s*s*(s*a + 3*t*b) + t*t*(3*s*c + t*d);
+}
+
+static float EvalBezier(const W3dFalloff& curve, float x) {
+    const std::vector<W3dFalloffPoint>& points = curve.points;
+    if (points.empty()) return x;
+    if (x <= points.front().x) return points.front().y;
+    if (x >= points.back().x) return points.back().y;
+    size_t i = 0;
+    while (i + 2 < points.size() && x >= points[i + 1].x) ++i;
+    const W3dFalloffPoint& a = points[i];
+    const W3dFalloffPoint& b = points[i + 1];
+    if (b.x <= a.x) return b.y;
+    const float linear = (x - a.x) / (b.x - a.x);
+    const int mode = curve.SegmentMode((int)i);
+    if (mode == CurveSegmentConstant) return a.y;
+    if (mode == CurveSegmentLinear) return a.y + (b.y - a.y) * linear;
+    if (mode == CurveSegmentCardinal || mode == CurveSegmentBSpline) {
+        const float p = i ? points[i - 1].y : a.y;
+        const float q = i + 2 < points.size() ? points[i + 2].y : b.y;
+        const float t = linear, t2 = t * t, t3 = t2 * t;
+        if (mode == CurveSegmentCardinal)
+            return a.y + (b.y - a.y) * (3*t2 - 2*t3) +
+                0.5f * ((b.y - p) * (t3 - 2*t2 + t) + (q - a.y) * (t3 - t2));
+        return ((i ? p : 2*a.y - b.y) * (1 - 3*t + 3*t2 - t3) + a.y * (4 - 6*t2 + 3*t3) +
+                b.y * (1 + 3*t + 3*t2 - 3*t3) + (i + 2 < points.size() ? q : 2*b.y - a.y) * t3) / 6;
+    }
+    float ax, ay, bx, by;
+    curve.HandlePosition((int)i, 1, ax, ay);
+    curve.HandlePosition((int)i + 1, 0, bx, by);
+    float t = linear;
+    if (a.handles[1].manual || b.handles[0].manual) {
+        // Invert the Bezier's X coordinate. Both controls stay inside the interval.
+        float lo = 0.0f, hi = 1.0f;
+        for (int k = 0; k < 16; ++k) {
+            t = (lo + hi) * 0.5f;
+            if (Cubic(a.x, ax, bx, b.x, t) < x) lo = t; else hi = t;
+        }
+    }
+    return Cubic(a.y, ay, by, b.y, t);
+}
+
 float W3dFalloff::Eval(float t) const {
     if (t < 0.0f) t = 0.0f;
     if (t > 1.0f) t = 1.0f;
-    float f = (type == FoCustom) ? EvalCurve(points, t) : EvalPreset(type, t);
+    float f = bezier ? EvalBezier(*this, t) : (type == FoCustom) ? EvalCurve(points, t) : EvalPreset(type, t);
     // el hermite puede pasarse de 0..1 entre puntos muy verticales: se clampea aca
     // (una sola vez) para que NINGUN caller tenga que desconfiar del resultado.
     if (f < 0.0f) f = 0.0f;
@@ -124,7 +249,9 @@ int W3dFalloff::CurveAdd(float x, float y) {
     x = Clamp01(x); y = Clamp01(y);
     size_t i = 0;
     while (i < points.size() && points[i].x < x) i++;
-    points.insert(points.begin() + i, W3dFalloffPoint(x, y));
+    W3dFalloffPoint point(x, y);
+    if (i && i < points.size()) point.segment = points[i - 1].segment;
+    points.insert(points.begin() + i, point);
     return (int)i;
 }
 
@@ -145,10 +272,9 @@ void W3dFalloff::CurveMove(int i, float x, float y) {
     if (i == 0) x = 0.0f;
     else if (i == (int)points.size() - 1) x = 1.0f;
     else {
-        const float minX = points[i-1].x + 0.001f;
-        const float maxX = points[i+1].x - 0.001f;
-        if (x < minX) x = minX;
-        if (x > maxX) x = maxX;
+        const float lo = points[i-1].x, hi = points[i+1].x;
+        const float pad = (std::min)(0.001f, (hi - lo) * 0.5f);
+        x = Clamp(x, lo + pad, hi - pad);
     }
     points[i].x = x;
     points[i].y = y;

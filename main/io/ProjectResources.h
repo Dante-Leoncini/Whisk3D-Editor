@@ -193,6 +193,7 @@ bool        W3dBibByKey(const std::string& key, int* type, std::string* id);
 // ACTUALIZAR TEXTURA: vuelve a leer la imagen 'clave' (su id en la biblioteca) del archivo de disco del que salio y la
 // sube de nuevo (se edito afuera). false si no se pudo: 'motivo' en INGLES (la UI lo pasa por T()) y 'detalle' la ruta
 bool W3dTextureUpdate(const std::string& key, std::string* reason, std::string* detail = NULL);
+void W3dTextureGeometryChanged(const std::string& key);
 // lo mismo desde la UI: actualiza cada una y avisa como salio (una notificacion)
 void W3dTexturesUpdateNotifying(const std::vector<std::string>& keys);
 // la clave de biblioteca de una textura cargada ("" = ninguna)
@@ -252,7 +253,7 @@ void W3dBibOrderSet(const std::vector<std::string>& siblings); // estas claves q
 // ---------------------------------------------------------------------------
 bool W3dViewRecMove(int view, const std::string& id, const std::string& folder);
 bool W3dViewRecRename(int view, const std::string& id, const std::string& newValue, std::string* final);
-// borra UN huerfano (sin undo: el "Purge" de Blender). false + motivo (ingles).
+// borra UN huerfano (sin undo:). false + motivo (ingles).
 bool W3dViewRecDelete(int view, const std::string& id, std::string* reason);
 // borra un recurso EN USO dejando a sus usuarios sin el (con undo si el tipo lo tiene). Para un
 // huerfano es lo mismo que W3dViewRecDelete.

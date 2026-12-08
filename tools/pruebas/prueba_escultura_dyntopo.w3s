@@ -1,0 +1,9 @@
+# Trazo fuerte y descentrado sobre un plano grande. Mide triángulos y conectividad.
+window 1280 760
+layoutdefault
+selobj Cubo
+objpos 10 0 0
+add plane
+objscale 3 3 3
+mode sculpt
+sculptdyntopocheck

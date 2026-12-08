@@ -567,6 +567,7 @@ void CWhisk3DContainer::ConstructL(const TRect& /*aRect*/){
 // para que orbitar/mover/rotar/escalar con el teclado sea FLUIDO. El auto-
 // repeat del telefono es lentisimo (se sentia a 1fps), por eso no se usa.
 static TBool gHeldUp = EFalse, gHeldDown = EFalse, gHeldLeft = EFalse, gHeldRight = EFalse;
+static int gPropertyArrow = 0;
 // tecla VERDE mantenida: + flechas = agrandar/achicar el viewport activo.
 // gUsedGreen = se uso como modificador (entonces al soltar NO cicla viewport).
 static TBool gGreenHeld = EFalse, gUsedGreen = EFalse;
@@ -639,9 +640,9 @@ extern bool mouseVisible;
 extern GLshort mouseX, mouseY; // pos del cursor virtual a nivel de archivo (el OK del loop cut la usa)
 void W3dMouseMoveArrows(int aDx, int aDy);
 extern bool g_viewEditMode;
-bool W3dNewTexturePaintActive();
-bool W3dNewTexturePaintCursor(int dx, int dy, bool press);
-bool W3dNewTexturePaintShortcut(int key);
+bool W3dNewBrushActive();
+bool W3dNewBrushCursor(int dx, int dy, bool press);
+bool W3dNewBrushShortcut(int key);
 void LayoutToolbarReleaseFocus();
 bool LayoutPaintControlsFromHeader();
 bool StencilKeypadStart(int mode);
@@ -782,12 +783,12 @@ static TBool gHashHeld = EFalse, gHashArrowUsed = EFalse; // # + flecha = vista 
 static TBool gUVKeypadOk = EFalse;
 static TUint gPaintArrowTick = 0;
 
-static bool TexturePaint3DKeypadActive() {
-	return W3dNewTexturePaintActive() && !g_viewEditMode;
+static bool Brush3DKeypadActive() {
+	return W3dNewBrushActive() && !g_viewEditMode;
 }
 
 static bool PaintKeypadArrowsActive() {
-	return StencilKeypadActive() || UVTextureKeypadActive() || (gHashHeld && TexturePaint3DKeypadActive());
+	return StencilKeypadActive() || UVTextureKeypadActive() || (gHashHeld && Brush3DKeypadActive());
 }
 
 static void PaintKeypadArrows(TInt dx, TInt dy, TInt speed) {
@@ -811,6 +812,7 @@ extern void LayoutLoopCutFromActive();      // 8 = Loop Cut sobre el elemento AC
 static void ApplyArrows3D(){
 	static TInt gMouseAccel = 0; // rampa del mouse virtual (arranca lento, acelera al mantener)
 	static TInt gIDEAccel = 0;   // rampa del cursor del IDE (idem: delay inicial + aceleracion)
+	if (gPropertyArrow && !LayoutPropertyArrowRepeat(gPropertyArrow)) gPropertyArrow = 0;
 	TInt dx = 0, dy = 0;
 	if (gHeldLeft) dx -= 1;
 	if (gHeldRight) dx += 1;
@@ -911,7 +913,7 @@ static void ApplyArrows3D(){
 		}
 		return;
 	}
-	if (W3dNewTexturePaintActive()) {
+	if (W3dNewBrushActive()) {
 		if (g0Held) {
 			if (dy) W3dNewZoom(-dy);
 			g0ArrowUsed = ETrue;
@@ -921,12 +923,12 @@ static void ApplyArrows3D(){
 			W3dNewOrbit(dx * 8, dy * 8);
 		} else {
 			const TInt speed = gMouseAccel++ < 8 ? 2 : 5;
-			W3dNewTexturePaintCursor(dx * speed, dy * speed, false);
+			W3dNewBrushCursor(dx * speed, dy * speed, false);
 		}
 		return;
 	}
 	// MOUSE VIRTUAL visible: las flechas mueven el CURSOR como un mouse (no la camara).
-	// TAMBIEN durante un transform 3D/de malla (pedido Dante): se mantiene el softkey derecho para que salga el cursor
+	// TAMBIEN durante un transform 3D/de malla: se mantiene el softkey derecho para que salga el cursor
 	// y las flechas lo llevan hasta que aparece el cuadrado del IMAN debajo (el transform sigue al cursor, como el mouse
 	// en la PC, y el iman busca bajo el); OK confirma. Sin el cursor, las flechas mueven la seleccion (mas abajo). El de
 	// KEYFRAMES lo maneja el CURSOR igual (event_mouse_motion -> DopeMoveApply, el mismo camino que arrastrar con el
@@ -1047,17 +1049,21 @@ TKeyResponse CWhisk3DContainer::OfferKeyEventL( const TKeyEvent& aKeyEvent,TEven
 		case EEventKeyDown:
 			{
 			// teclas del TELEFONO (el teclado BT entra por hidsrv, asi que
-			// NO pasa por aca: 1/2/3 del BT quedan libres, como pidio Dante)
+			// NO pasa por aca: 1/2/3 del BT quedan libres)
 			// 1/2/3 = mover/rotar/escalar (G/R/S de PC) - 0 = modo de vista
 			TInt sc = aKeyEvent.iScanCode;
+			if (gPropertyArrow && sc != EStdKeyLeftArrow && sc != EStdKeyRightArrow) {
+				LayoutPropertyArrowRelease(gPropertyArrow);
+				gPropertyArrow = 0;
+			}
 			{ static TInt sLog = 0; if (sLog < 30) { sLog++; w3dLogf("[teclas] telefono: scancode %d", sc); } }
-			// TAB (teclado Bluetooth que el sistema entrega como tecla normal): como en la PC, con una malla activa
-			// entra/sale del modo edicion; si no, cicla el viewport activo
+			// Tab is local to the UV editor when it has focus.
 			if (sc == EStdKeyTab){
+				if (W3dLayoutActiveUV() && W3dLayoutKeyDirectViewport(W3dK_TAB)) return EKeyWasConsumed;
 				if (!LayoutToggleEditMode()) LayoutCycleActiveViewport(+1);
 				return EKeyWasConsumed;
 			}
-			// VERDE + '0' = MODO JUEGO PURO (pedido del dueno): el 3D del juego a
+			// VERDE + '0' = MODO JUEGO PURO: el 3D del juego a
 			// pantalla completa y CERO editor (menu/headers/overlays/estadisticas),
 			// para medir el rendimiento REAL. Re-apretar restaura todo. gUsedGreen
 			// evita que al soltar la VERDE se cicle el viewport (mismo patron que
@@ -1079,7 +1085,7 @@ TKeyResponse CWhisk3DContainer::OfferKeyEventL( const TKeyEvent& aKeyEvent,TEven
 					if (sc == EStdKeyDevice3 || sc == EStdKeyEnter) W3dScriptKey("space", true); // select cuenta como enter Y espacio
 					return EKeyWasConsumed;
 				}
-				// 7/8/9/0/*/# SON DEL JUEGO mientras corre (pedido del dueno: el 8
+				// 7/8/9/0/*/# SON DEL JUEGO mientras corre (el 8
 				// cambiaba camara<->viewport en pleno gameplay). Van a los scripts
 				// por nombre y el editor NO los ve; en PAUSA vuelven a ser los
 				// atajos de siempre (extrude/tecla8/orbital/zoom/paneo/vistas).
@@ -1090,6 +1096,11 @@ TKeyResponse CWhisk3DContainer::OfferKeyEventL( const TKeyEvent& aKeyEvent,TEven
 					W3dScriptKey(jnom, true);
 					return EKeyWasConsumed;
 				}
+			}
+			if (!gGreenHeld && (sc == 164 || sc == 165) && UVTextureKeypadDismissControls(sc == 165)) {
+				W3dT9Reset();
+				UVTextureKeypadRelease();
+				return EKeyWasConsumed;
 			}
 			// popup modal (File browser) o barra de menu abierta: se quedan con
 			// TODO el keypad (flechas mueven el foco/menu, OK selecciona, soft
@@ -1105,7 +1116,7 @@ TKeyResponse CWhisk3DContainer::OfferKeyEventL( const TKeyEvent& aKeyEvent,TEven
 			// son de el) y otro softkey derecho lo vuelve a plegar. Plegado, CUALQUIER OTRA tecla (OK, flechas para orbitar,
 			// el 0 del zoom, el softkey izquierdo del menu...) lo ACEPTA y lo CIERRA, y la tecla sigue su camino de siempre:
 			// antes quedaba a la vista orbitando / haciendo zoom, el OK lo abria y el softkey izq abria el menu CON la
-			// tarjeta. (Pedido Dante.) Con el dedo o el mouse, un toque en el panel, como siempre
+			// tarjeta. Con el dedo o el mouse, un toque en el panel, como siempre
 			{ extern TBool W3dLayoutPopupSemimodal(); extern TBool W3dLayoutCollapsedPopup(); extern TBool W3dLayoutPopupCollapseToggle();
 			  extern void W3dLayoutPopupContinue();
 			  if (W3dLayoutPopupSemimodal() && !W3dT9Active() && !W3dLayoutOpenMenu()){
@@ -1118,7 +1129,7 @@ TKeyResponse CWhisk3DContainer::OfferKeyEventL( const TKeyEvent& aKeyEvent,TEven
 			if ((W3dLayoutActivePopup() && !freePanel && (!W3dT9Active() || SymbolsActive())) || W3dLayoutOpenMenu()){
 				extern GLshort mouseX; extern GLshort mouseY;
 				// soft DER (165) sobre un MENU desplegable (no un popup modal) -> lo CIERRA, igual que el soft
-				// IZQ. (En un popup -ej color picker- 165 sigue siendo Aceptar/OK.) Pedido Dante.
+				// IZQ. En un popup modal, 165 sigue siendo Aceptar/OK.
 				if (sc == 165 && W3dLayoutOpenMenu() && !W3dLayoutActivePopup()){
 					if (LayoutPaintControlsFromHeader()) return EKeyWasConsumed;
 					W3dLayoutKey(164, mouseX, mouseY); // 164 = Cancel = cierra el menu
@@ -1221,8 +1232,14 @@ TKeyResponse CWhisk3DContainer::OfferKeyEventL( const TKeyEvent& aKeyEvent,TEven
 			if (sc == 164 || sc == 165 || sc == EStdKeyYes || sc == EStdKeyBackspace)
 				UVTextureKeypadRelease();
 			const bool uvPaint = UVTextureKeypadActive();
-			const bool paint3D = TexturePaint3DKeypadActive();
+			const bool paint3D = Brush3DKeypadActive();
+			if (!gGreenHeld && !gHashHeld && !gPencilHeld && W3dLayoutActiveUV() &&
+			    sc >= '4' && sc <= '6' && W3dLayoutKeyViewport(sc)) {
+				UVTextureKeypadRelease();
+				return EKeyWasConsumed;
+			}
 			if (!gGreenHeld && (uvPaint || paint3D)){
+				if (uvPaint && sc == '1' && UVTextureKeypadPress(sc)) return EKeyWasConsumed;
 				if (uvPaint && (sc == EStdKeyDevice3 || sc == EStdKeyEnter)){
 					if (!gUVKeypadOk && !g0Held && !gStarHeld && !gHashHeld)
 						UVTextureKeypadPress(LayoutKey::Enter);
@@ -1237,10 +1254,10 @@ TKeyResponse CWhisk3DContainer::OfferKeyEventL( const TKeyEvent& aKeyEvent,TEven
 					return EKeyWasConsumed;
 				}
 				if (sc == '4' || sc == '7' || sc == '8' || sc == '9'){
-					if (uvPaint && UVTextureKeypadPress(sc)) return EKeyWasConsumed;
+					if (uvPaint && sc != '4' && UVTextureKeypadPress(sc)) return EKeyWasConsumed;
 					if (paint3D){
 						LayoutToolbarReleaseFocus();
-						if (W3dNewTexturePaintShortcut(sc)) return EKeyWasConsumed;
+						if (W3dNewBrushShortcut(sc)) return EKeyWasConsumed;
 					}
 				}
 			}
@@ -1251,7 +1268,7 @@ TKeyResponse CWhisk3DContainer::OfferKeyEventL( const TKeyEvent& aKeyEvent,TEven
 				if (gGreenHeld){
 					gUsedGreen = ETrue;   // que soltar el verde NO cicle el viewport
 					// verde + izquierda = PLAY/PAUSA toggle (pausar Y reanudar con el mismo combo). En JUEGO y tambien
-					// en ANIMACION normal (pedido del usuario): togglea PlayAnimation en los dos; solo suelta las
+					// en ANIMACION normal: togglea PlayAnimation en los dos; solo suelta las
 					// teclas del juego si es juego (en animacion no hay input de juego que soltar).
 					if (PlayAnimation){
 						if (AnimIsGame){ extern void W3dScriptReleaseKeys(); W3dScriptReleaseKeys(); }
@@ -1351,6 +1368,7 @@ TKeyResponse CWhisk3DContainer::OfferKeyEventL( const TKeyEvent& aKeyEvent,TEven
 				// mouse virtual, ahi si las flechas navegan la seleccion (todo/nada/siguiente/anterior).
 				if (gPencilHeld && !mouseVisible){
 					gPencilArrowUsed = ETrue;
+					if (sc == EStdKeyRightArrow && LayoutPropertyKeyframeFocus()) return EKeyWasConsumed;
 					// TIMELINE activo: el lapiz navega KEYFRAMES, no la seleccion de objetos (cambiar de objeto
 					// mientras trabajas la animacion es lo ultimo que queres). DopeNavKey devuelve false si el
 					// timeline no esta activo -> sigue el camino de siempre.
@@ -1382,6 +1400,7 @@ TKeyResponse CWhisk3DContainer::OfferKeyEventL( const TKeyEvent& aKeyEvent,TEven
 				if (gHashHeld){
 					gHashArrowUsed = ETrue;   // hubo flecha: soltar el # ya no togglea la perspectiva
 					const TInt vdx = (sc == EStdKeyRightArrow) ? 1 : (sc == EStdKeyLeftArrow) ? -1 : 0;
+					if (!gGreenHeld && UVObjectKeypadRotate(vdx)) return EKeyWasConsumed;
 					const TInt vdy = (sc == EStdKeyDownArrow)  ? 1 : (sc == EStdKeyUpArrow)   ? -1 : 0;
 					W3dQuadrantViewNav(vdx, vdy);
 					return EKeyWasConsumed;
@@ -1424,13 +1443,15 @@ TKeyResponse CWhisk3DContainer::OfferKeyEventL( const TKeyEvent& aKeyEvent,TEven
 					else                              gHeldDown = ETrue;
 					return EKeyWasConsumed;
 				}
-				// sin verde ni 3D activo: la flecha va al PANEL activo (propiedades/
-				// outliner) por teclado, sin mouse. Single-press (no se mantiene).
-				if (W3dLayoutKeyPanel(sc)) return EKeyWasConsumed;
+				if (W3dLayoutKeyPanel(sc)) {
+					if (sc == EStdKeyLeftArrow) gPropertyArrow = -1;
+					if (sc == EStdKeyRightArrow) gPropertyArrow = +1;
+					return EKeyWasConsumed;
+				}
 			}
 			// LAPIZ + TECLADO durante un transform: el valor EXACTO, como tipear en la PC ("mover 1.5 metros", "rotar 90").
 			// Con el lapiz mantenido los numeros se ESCRIBEN; sin el, el 1/2/3 siguen eligiendo el eje y el 0 lo de siempre.
-			// * = punto decimal, # = cambia el signo, C = borra. OK confirma, como siempre. (Pedido Dante.)
+			// * = punto decimal, # = cambia el signo, C = borra. OK confirma, como siempre.
 			// Tambien como INTERRUPTOR: un toque corto del lapiz durante el transform prende el modo "escribir" (sale el
 			// "[|]" en la barra) y los numeros escriben sin mantener nada; otro toque lo apaga y vuelve lo de siempre
 			// (1/2/3 = ejes). Mantener el lapiz y apretar numeros sigue andando igual.
@@ -1504,7 +1525,7 @@ TKeyResponse CWhisk3DContainer::OfferKeyEventL( const TKeyEvent& aKeyEvent,TEven
 			}
 			if (sc == '0'){
 				// 0 = MODIFICADOR: registrar (NO enfoca en el down). tap (sin flecha) al soltar = enfocar;
-				// mantener + flecha arriba/abajo = ZOOM (la unica forma de zoom en el N95). Pedido Dante.
+				// mantener + flecha arriba/abajo = ZOOM (la unica forma de zoom en el N95).
 				g0Held = ETrue; g0ArrowUsed = EFalse;
 				return EKeyWasConsumed;
 			}
@@ -1563,10 +1584,10 @@ TKeyResponse CWhisk3DContainer::OfferKeyEventL( const TKeyEvent& aKeyEvent,TEven
 					W3dNewTransformEnd(EFalse);
 					return EKeyWasConsumed;
 				}
-				if (W3dNewTexturePaintActive()) {
+				if (W3dNewBrushActive()) {
 					gOkWaiting = gOkLongDone = EFalse;
 					if (!g_viewEditMode && !gOkPointerDown)
-						gOkPointerDown = W3dNewTexturePaintCursor(0, 0, true);
+						gOkPointerDown = W3dNewBrushCursor(0, 0, true);
 					return EKeyWasConsumed;
 				}
 				// MOUSE VIRTUAL visible: OK = click izquierdo -> selecciona el vert/edge/face/objeto bajo el cursor
@@ -1577,7 +1598,7 @@ TKeyResponse CWhisk3DContainer::OfferKeyEventL( const TKeyEvent& aKeyEvent,TEven
 					if (gOkPointerDown) return EKeyWasConsumed;
 					gOkWaiting = gOkLongDone = EFalse;
 					// PRIMERO la UI bajo el cursor (menus/barras/paneles/popups/'x' de notificaciones), igual que el
-					// BT mouse y PC. Antes el OK virtual hacia SIEMPRE pick 3D -> la cruz de cerrar no respondia (Dante).
+					// BT mouse y PC. Antes el OK virtual hacia SIEMPRE pick 3D -> la cruz de cerrar no respondia.
 					if (W3dLayoutClickUI(mouseX, mouseY)){
 						extern bool leftMouseDown;
 						leftMouseDown = true;
@@ -1652,6 +1673,11 @@ TKeyResponse CWhisk3DContainer::OfferKeyEventL( const TKeyEvent& aKeyEvent,TEven
 			{
 			// soltar una flecha: deja de aplicarse en el loop de frame
 			TInt usc = aKeyEvent.iScanCode;
+			if (usc == EStdKeyLeftArrow || usc == EStdKeyRightArrow) {
+				const int dir = usc == EStdKeyLeftArrow ? -1 : +1;
+				LayoutPropertyArrowRelease(dir);
+				if (gPropertyArrow == dir) gPropertyArrow = 0;
+			}
 			if (gTabOkConsumed && (usc == EStdKeyDevice3 || usc == EStdKeyEnter)) {
 				gTabOkConsumed = EFalse;
 				return EKeyWasConsumed;
@@ -1721,7 +1747,7 @@ TKeyResponse CWhisk3DContainer::OfferKeyEventL( const TKeyEvent& aKeyEvent,TEven
 				return EKeyWasConsumed;
 			}
 			if (usc == EStdKeyHash){ // soltada SIN haber tocado una flecha = TAP -> ortografica <-> perspectiva
-				if (gHashHeld && !gHashArrowUsed && !TexturePaint3DKeypadActive() &&
+				if (gHashHeld && !gHashArrowUsed && !Brush3DKeypadActive() &&
 				    !UVTextureKeypadActive() && !(W3dLayout3DActive() && W3dNewArView())) W3dPerspectiveViewToggle();
 				gHashHeld = EFalse;
 				return EKeyWasConsumed;
@@ -2270,6 +2296,8 @@ void CWhisk3DContainer::SetFirstPlane( TBool aFirstPlane )
             W3dLayoutReleaseViewport(mouseX, mouseY);
         }
         UVTextureKeypadRelease();
+        LayoutPropertyArrowRelease();
+        gPropertyArrow = 0;
         if (gUVKeypadOk) {
             gUVKeypadOk = EFalse;
             gHeldLeft = gHeldRight = gHeldUp = gHeldDown = EFalse;

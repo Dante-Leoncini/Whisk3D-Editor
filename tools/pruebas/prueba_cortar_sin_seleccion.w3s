@@ -1,6 +1,5 @@
 # ===========================================================================
-#  EL CUCHILLO Y EL LOOP CUT ARRANCAN SIN NADA ELEGIDO (pedido del duenio, 2026-11-29: "asi se puede ver mas claro que
-#  se esta cortando"). Lo elegido se guarda: si se cancela, vuelve tal cual
+#  EL CUCHILLO Y EL LOOP CUT ARRANCAN SIN NADA ELEGIDO. Lo elegido se guarda: si se cancela, vuelve tal cual
 #   1) el cuchillo: con todo elegido, al arrancar no queda nada; al cancelarlo vuelve todo
 #   2) el loop cut (desde la arista activa): al arrancar no queda nada elegido; al cancelarlo vuelve la arista
 #  Correr DESDE ESTA CARPETA:

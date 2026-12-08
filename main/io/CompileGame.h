@@ -77,7 +77,7 @@ bool CompileGame(UI* u, int platform, int windowMode, int orientation,
 //  El "Compilar juego" de Linux corria "cmake --build out -j" con el -j PELADO, o sea
 //  PARALELISMO ILIMITADO: ~75 unidades (40 .cpp del Core/UI + ~35 .c de lua) arrancando
 //  a la vez, a -std=c++17. En una maquina de 15 GB eso dispara el OOM killer y le cierra
-//  TODO al usuario (paso tres veces en la maquina del dueno). Android hacia lo mismo con
+//  TODO al usuario (paso tres veces en un equipo de pruebas). Android hacia lo mismo con
 //  ndk-build -j$(nproc), y ademas por CADA ABI.
 //
 //  Regla: la MITAD de los nucleos, minimo 1, tope 8. La mitad porque un g++ con estos

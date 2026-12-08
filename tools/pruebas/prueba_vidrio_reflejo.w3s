@@ -6,7 +6,7 @@
 #  Dos esferas de metal liso sobre un fondo negro, adentro de una sonda de reflejo con una imagen gris clara (200): la
 #  de la derecha opaca, la de la izquierda un VIDRIO (transparente, alfa 0.1). El reflejo y el brillo PBR se sumaban al
 #  color pero la mezcla los multiplicaba por el alfa: el vidrio reflejaba el 10% (20 en vez de 200) y el casco del gato
-#  de Marte casi no se veia (con el trazado de rayos, si). Ahora, como el "Transparent + Glossy" de Blender, lo que
+#  de Marte casi no se veia (con el trazado de rayos, si). Ahora,, lo que
 #  refleja se suma entero (el alfa sube ahi): el vidrio refleja como el metal opaco y el fondo sigue negro
 # ==========================================================================
 openw3d prueba_vidrio_reflejo.w3d

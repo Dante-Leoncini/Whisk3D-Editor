@@ -154,11 +154,11 @@ Vector3 AxisOriented(Object& obj, int a){
 // cicla eje/orientacion DURANTE un transform (tecla X/Y/Z en PC, 1/2/3 en
 // Symbian). Primer toque de un eje: lo constriñe en GLOBAL. Re-apretar el
 // MISMO eje: cicla Global -> Local -> View -> LIBRE (3 ejes). Se restaura el
-// estado guardado para re-aplicar con el nuevo eje (como Blender).
+// estado guardado para re-aplicar con el nuevo eje.
 void CycleAxisTransform(int axis){
 	if (state == editNavigation) return;
 	// si el transform venia constrenido a la NORMAL (extrude o orientacion Normal) y se aprieta
-	// X/Y/Z, el usuario quiere el EJE (no la normal): se sale a GLOBAL + ese eje (= comportamiento
+	// X/Y/Z selecciona el eje global correspondiente (= comportamiento
 	// de "mover"). Unifica el extrude con el operador normal: nada de codigo aparte.
 	if (gEVuseCustom){
 		gEVuseCustom = false;
@@ -1225,7 +1225,7 @@ void ProportionalObjectsUpdate(){
 }
 
 // un PADRE suyo ya entra en el transform? Entonces este objeto NO se transforma por su cuenta: ya lo lleva el padre.
-// (Como en Blender. Bug del duenio, 2026-11-09: con la puerta y su manija HIJA elegidas, R giraba la puerta, la manija
+// (: con la puerta y su manija HIJA elegidas, R giraba la puerta, la manija
 // la acompaniaba Y ADEMAS giraba sola: quedaba girada dos veces y el picaporte se desarmaba.)
 static bool ParentInElTransform(Object* obj){
     for (Object* p = obj->Parent; p; p = p->Parent)
@@ -1588,8 +1588,7 @@ Object* W3dDuplicateOne(Object* src, bool linked) {
         Armature* sa = (Armature*)src;
         Armature* d = new Armature(src->Parent, src->pos);
         d->bones = sa->bones;
-        // los constraints de HUESO que apuntaban a un hueso del ORIGINAL apuntan al de la copia (como
-        // Blender): sin esto el IK de la copia seguiria al controlador del original
+        // los constraints de HUESO que apuntaban a un hueso del ORIGINAL apuntan al de la copia: sin esto el IK de la copia seguiria al controlador del original
         for (size_t b = 0; b < d->bones.size(); b++)
             for (size_t k = 0; k < d->bones[b].constraints.list.size(); k++) {
                 W3dConstraint* c = d->bones[b].constraints.list[k];
@@ -1736,7 +1735,7 @@ Object* W3dDuplicateOne(Object* src, bool linked) {
         // cartel billboard, y duplicar algo que copia la posicion de "Guia" sigue
         // copiando la de "Guia".
         W3dCopyConstraints(newValue, src);
-        // LOS SCRIPTS LUA (estilo Unity), tambien en el bloque COMUN: duplicar una
+        // LOS SCRIPTS LUA, tambien en el bloque COMUN: duplicar una
         // fruta con fruta.lua da otra fruta con el MISMO .lua y los MISMOS valores
         // configurados (refs/opciones/val_): despues se le cambia el val_id y listo.
         // W3dScriptData son structs de strings planos -> el copy-ctor ya es deep
@@ -1849,7 +1848,7 @@ void DuplicatedObject(){
     std::vector<Object*> duplicate;
     for (size_t i = 0; i < selected.size(); i++) {
         // una malla que usa un RECURSO: la copia es otra malla con SU recurso (copia del
-        // original, con nombre libre: "Arbol" -> "Arbol.001"), como Shift+D en Blender
+        // original, con nombre libre: "Arbol" -> "Arbol.001"),
         Object* s0 = selected[i];
         Object* d = (s0->getType() == ObjectType::mesh && ((Mesh*)s0)->mesh)
                     ? (Object*)W3dMeshDuplicateWithOwnResource((Mesh*)s0) : W3dDuplicateOne(s0);
@@ -1861,8 +1860,7 @@ void DuplicatedObject(){
     LinkDuplicate(selected, duplicate, roots);
     if (roots.empty()) return;
 
-    // dejar seleccionadas SOLO las copias RAIZ y entrar en modo mover (como Blender:
-    // Shift+D duplica y agarra; sino la copia queda justo encima y "no anda").
+    // dejar seleccionadas SOLO las copias RAIZ y entrar en modo mover (Shift+D duplica y agarra; sino la copia queda justo encima y "no anda").
     // Es lo mismo que hace NewInstance, que ya funciona.
     DeselectAll();
     for (size_t i = 0; i < roots.size(); i++) roots[i]->Select();
@@ -1874,7 +1872,7 @@ void DuplicatedObject(){
 
 // ====================== SEPARATE (Edit Mode: P / menu Mesh > Separate) ======================
 // Mueve las caras SELECCIONADAS a un mesh NUEVO (misma pos/rot/escala, materiales, vertex groups, modificadores)
-// y las borra del mesh actual. Como Blender (P > Selection). Seguimos editando el original. true si separo algo.
+// y las borra del mesh actual.  (P > Selection). Seguimos editando el original. true si separo algo.
 bool SeparateSelectionEdit(Mesh* m) {
     if (!m) return false;
     m->EnsureEdit();
@@ -2058,7 +2056,7 @@ void ApplyTransform(int what){
 
     Quaternion idRot = Quaternion::FromEulerXYZ(0.0f,0.0f,0.0f); // identidad
     // el transform es del OBJETO: hornearlo en una malla que usan OTROS objetos (un recurso
-    // compartido) los deformaria a todos. Esas se hacen UNICAS antes (como Blender, que no deja
+    // compartido) los deformaria a todos. Esas se hacen UNICAS antes (que no deja
     // aplicar sobre datos multi-usuario). Todo en un solo Ctrl+Z.
     UndoGroupStart();
     for (size_t i=0;i<meshes.size();i++) if (W3dMeshShared((Mesh*)meshes[i])) W3dMeshMakeUnique((Mesh*)meshes[i]);
@@ -2458,7 +2456,7 @@ void NewInstance(){
         if (!obj) continue;
         origs.push_back(obj);
         // UNA MALLA: el duplicado VINCULADO es otra malla que usa el MISMO recurso (misma
-        // geometria en memoria y en la GPU; editar una edita las dos, como Alt+D en Blender)
+        // geometria en memoria y en la GPU; editar una edita las dos)
         if (obj->getType() == ObjectType::mesh) {
             newValue.push_back(W3dMeshDuplicateLinked((Mesh*)obj));
             continue;
@@ -2943,7 +2941,7 @@ static void SnapFitObjScale(){
     g_snapHit=true; g_snapSx=sx; g_snapSy=sy;
 }
 
-// redondea a la unidad de grilla mas cercana (1.0, como Blender por defecto)
+// redondea a la unidad de grilla mas cercana (1.0)
 static float RoundGrid(float v) {
     return (float)((int)(v + (v >= 0.0f ? 0.5f : -0.5f)));
 }

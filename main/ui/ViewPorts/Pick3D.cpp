@@ -853,7 +853,7 @@ void LayoutSelectLinked(int mx, int my, bool deselect) {
     int vx = Viewport3DActive->x, vy = Viewport3DActive->y;
     int vw = Viewport3DActive->width, vh = Viewport3DActive->height;
     int k = EditPickIndex(EditSelectMode, mx, my, vx, vy, vw, vh, W3dScreenHeight);
-    // SUMA a lo que ya estaba elegido (pedido del duenio, 2026-11-27: "no deselecciones lo que ya este seleccionado")
+    // SUMA a lo que ya estaba elegido
     if (k >= 0) {
         UndoCaptureSelectionEdit(m);
         m->edit->SelectLinked(k, EditSelectMode, false, !deselect);
@@ -973,7 +973,7 @@ static bool PickPathClick(int mx,int my,int vx,int vy,int vw,int vh,int screenH)
 //  BOX SELECT aplicado al viewport 3D. La caja y sus predicados son compartidos
 //  (edit/BoxSelect.h); aca se decide QUE entra, que es lo unico propio del 3D.
 //
-//  LA REGLA, por tipo de elemento (pedido del dueno):
+//  LA REGLA, por tipo de elemento:
 //    VERDE (left->right): entra lo que esta ENTERO adentro. Un pixel afuera y no entra.
 //    AZUL  (right->left): alcanza con ROZAR.
 //  Un VERTICE es un punto: esta o no esta, y ahi los dos colores dan lo mismo.
@@ -1500,7 +1500,7 @@ static void LoopCutHint(){
     else                    NotifyHint(T("Loop Cut: scroll = number of cuts, Enter to confirm"));
 }
 
-// EL CUCHILLO Y EL LOOP CUT arrancan SIN NADA ELEGIDO (pedido del duenio, 2026-11-29: asi se ve claro lo que se corta).
+// EL CUCHILLO Y EL LOOP CUT arrancan SIN NADA ELEGIDO (asi se ve claro lo que se corta).
 // Lo elegido se guarda: si se cancela vuelve tal cual; si se corta, queda lo que deja el corte
 struct CutSelSave {
     bool has; Mesh* m; int active;
@@ -1906,8 +1906,7 @@ bool ScenePick3D(int mx, int my, int vx, int vy, int vw, int vh, int screenH) {
                     bool onlyThis = !LShiftPressed;
                     if (EditSelectMode == SelFace)      m->edit->SelectLoopFace(eg, onlyThis);
                     else if (EditSelectMode == SelEdge) m->edit->SelectLoopEdge(eg, onlyThis);
-                    // VERTICE: igual que en borde, Shift AGREGA el loop a los verts que ya estaban (varios loops seguidos,
-                    // como en Blender). Antes reemplazaba y cada Shift+Alt+Click borraba lo anterior. El edgeSel intermedio
+                    // VERTICE: igual que en borde, Shift AGREGA el loop a los verts que ya estaban (varios loops seguidos). Antes reemplazaba y cada Shift+Alt+Click borraba lo anterior. El edgeSel intermedio
                     // igual arranca limpio en cada llamada (SelectLoopEdgeVerts): no se acumulan loops viejos
                     else                                m->edit->SelectLoopEdgeVerts(eg, onlyThis);
                 }
@@ -2039,7 +2038,7 @@ bool ScenePick3D(int mx, int my, int vx, int vy, int vw, int vh, int screenH) {
 
 // ============================================================================
 //  INSET FACES: el MODAL (I en Edit Mode / menu Face) y el panel redo. La op de malla es Mesh::InsetEdit
-//  (edit/MeshEdit.cpp). Como Blender: acercar el mouse al centro de la seleccion = mas grosor; con Ctrl el
+//  (edit/MeshEdit.cpp).: acercar el mouse al centro de la seleccion = mas grosor; con Ctrl el
 //  mouse maneja la profundidad; I = Individual, B = Boundary, O = Outset; click / Enter confirma, click
 //  derecho / Esc cancela. En vivo: cada movimiento vuelve a la malla de ANTES (el snapshot) y re-inseta.
 //  Al confirmar recien se toma el undo (de la malla de antes) y se abre el panel "Inset Faces".
@@ -2258,7 +2257,7 @@ bool InsetKey(int key) {
 
 // ============================================================================
 //  BEVEL: el MODAL (Ctrl+B en Edit Mode / menus Edge y Vertex) y el panel redo. La op de malla es Mesh::BevelEdit
-//  (edit/MeshEdit.cpp). Como Blender: ALEJAR el mouse del centro de la seleccion = mas ancho; la rueda (o arriba /
+//  (edit/MeshEdit.cpp).: ALEJAR el mouse del centro de la seleccion = mas ancho; la rueda (o arriba /
 //  abajo, Re Pag / Av Pag) = mas o menos segmentos; V = vertices / aristas; click / Enter confirma, click derecho /
 //  Esc cancela. En vivo: cada cambio vuelve a la malla de ANTES (el mismo snapshot del inset) y re-bisela. Al
 //  confirmar se toma el undo (de la malla de antes) y se abre el panel "Bevel".

@@ -96,6 +96,7 @@ enum ToolbarRole3D {
     TBR_BevelSegLess, TBR_BevelSegMore, TBR_BevelVertices,                           // segmentos - / + y V
     TBR_KnifeNext = 135, // el CUCHILLO con el dedo: fija el punto candidato y prepara el siguiente
     TBR_CameraLock = 136,
+    TBR_SculptBrush, TBR_SculptDyntopo, TBR_SculptSettings,
     TBR_Hist = 110 // .. TBR_Hist+7
 };
 // (BarRoleBtn / BarRoleIdx se declaran en ViewPorts.h: los usan todas las barras, no solo la del 3D)
@@ -118,9 +119,7 @@ class Viewport3D : public ViewportBase, public WithBorder {
         // LETTERBOX DURO (encuadre declarado + juego corriendo): el marco ocupa el
         // viewport sin aire y muestra EXACTAMENTE el frustum declarado (ver
         // Camera::aspecto). Las bandas de afuera, EN EL EDITOR, son ATENUADAS
-        // (mismo oscurecido 0.5 del passepartout): reporte del dueno, textual:
-        // "ahora alrededor de la camara se ve completamente negro y ya no tengo
-        // forma de saber si el culling se esta haciendo bien". El negro OPACO del
+        // (mismo oscurecido 0.5 del passepartout): El negro OPACO del
         // dispositivo queda para el runtime compilado (que dibuja sus barras por
         // su cuenta) o detras del toggle 'letterboxBlack' (menu Overlays /
         // comando letterboxnegro del harness), que es lo que usan las pruebas de

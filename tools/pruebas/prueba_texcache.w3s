@@ -1,10 +1,7 @@
 # ===========================================================================
 #  CACHE DE TEXTURAS POR RUTA + PIXELADO GLOBAL
 #
-#  Reporte del dueno (2026-08): "las texturas las estas cargando multiples
-#  veces. ese es un error de whisk3d editor. tenes que guardar el path de una
-#  textura y si esa textura ya se cargo, ya se cargo! no la cargues en memoria
-#  multiples veces".
+#
 #
 #  La escena tiene 6 objetos con 6 MATERIALES DISTINTOS que declaran el MISMO
 #  `map_Kd texturas/cuadrantes.png` (64x64), mas uno con texturas/rojo.png
@@ -14,7 +11,7 @@
 #    cuadrantes 64x64 = 16 384 B; con la piramide de mipmaps = 21 845 B
 #    rojo        8x8  =    256 B; con mipmaps                =    341 B
 #    -> con cache y mipmaps: 21 845 + 341 = 22 186 B
-#    -> SIN cache          : 6*21 845 + 341 = 131 411 B  (5,9x mas)
+#    -> SIN cache: 6*21 845 + 341 = 131 411 B  (5,9x mas)
 #    -> con cache y PIXELADO (sin mipmaps): 16 384 + 256 = 16 640 B
 #
 #  Correr DESDE ESTA CARPETA:

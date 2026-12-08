@@ -990,7 +990,7 @@ void Editor2D::button_right() {
 
 // NAVEGACION CONGELADA en VISTA DE JUEGO: el encuadre lo manda el rect del viewport, asi que
 // panear/zoomear se IGNORA (no se pisan zoom/panX/panY: al salir vuelve el encuadre exacto que
-// habia). Las acciones EXPLICITAS de vista (zoom 1:1, encuadrar) SI salen del modo, como Blender
+// habia). Las acciones EXPLICITAS de vista (zoom 1:1, encuadrar) SI salen del modo,
 // abandona la vista de camara al orbitar.
 void Editor2D::Pan(float dx, float dy) {
     if (gameView) return;
@@ -1166,7 +1166,7 @@ void Editor2D::event_key_down(int keyCode, bool repeat) {
         if (keyCode == W3dK_Y) { XformToggleAxis(2); return; }
         return;
     }
-    // VISTA DE JUEGO: numpad 0, igual que la vista de camara del 3D (y de Blender). Va DESPUES
+    // VISTA DE JUEGO: numpad 0, igual que la vista de camara del 3D. Va DESPUES
     // del bloque de xform para no romper un G/R/S en curso. Esc tambien sale (sin xform activo:
     // ese caso ya se atendio arriba), asi el modo nunca se siente "atrapado".
     if (keyCode == W3dK_KP_0) { Editor2DGameView(this, !gameView); return; }
@@ -1250,7 +1250,7 @@ void Editor2DFrameSelection(Editor2D* ed) {
         has = true;
     }
     if (!has || ed->lastEsc <= 0.0001f) return;
-    // encuadrar es una accion EXPLICITA de vista: sale de la vista de juego (como Blender
+    // encuadrar es una accion EXPLICITA de vista: sale de la vista de juego (
     // abandona la vista de camara). Los lastFx/lastEsc del ultimo render siguen siendo los
     // buenos para leer las posiciones de ESTE frame, asi que se convierte antes de cambiar.
     Editor2DGameView(ed, false);
@@ -1309,7 +1309,7 @@ void Editor2DDuplicateSelection(Editor2D* ed) {
     if (copies.empty()) return;
     DeselectAll();
     for (size_t i = 0; i < copies.size(); i++) copies[i]->Select();
-    // como Blender: la copia queda AGARRADA para moverla (click/Enter aceptan;
+    // la copia queda AGARRADA para moverla (click/Enter aceptan;
     // click derecho/Esc/Backspace cancelan y queda donde estaba el original).
     // El mover arranca en el PROXIMO render: recien ahi las copias tienen posicion resuelta.
     if (ed) ed->moveAfterDuplicate = true;

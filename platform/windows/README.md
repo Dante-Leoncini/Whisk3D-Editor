@@ -91,6 +91,17 @@ cmake --build platform/windows/build_win32 --config Release
 cpack --config platform/windows/build_win32/CPackConfig.cmake -C Release -G NSIS -B ../Whisk3D-publicacion
 ```
 
+### Windows XP SP3 de 32 bits
+
+Desde una consola MINGW32 con GCC, Git, CMake, Ninja y NSIS, usá un directorio de compilación separado:
+
+```sh
+bash platform/windows/build_ffmpeg.sh x86-xp
+cmake -S . -B platform/windows/build_xp -G Ninja -DCMAKE_BUILD_TYPE=Release -DW3D_WINDOWS_XP=ON -DW3D_VULKAN=OFF
+cmake --build platform/windows/build_xp
+cpack --config platform/windows/build_xp/CPackConfig.cmake -G NSIS -C Release -B ../Whisk3D-publicacion-xp
+```
+
 ## Correr
 
 ```bat

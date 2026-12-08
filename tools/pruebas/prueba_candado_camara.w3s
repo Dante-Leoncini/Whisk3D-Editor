@@ -1,4 +1,4 @@
-# EL CANDADO DE LA VISTA DE CAMARA y las FLECHAS del viewport 3D (pedido del dueno):
+# EL CANDADO DE LA VISTA DE CAMARA y las FLECHAS del viewport 3D:
 #  - mirando por la camara activa, abajo al centro hay un CANDADO: abierto (rojo) de fabrica. Abierto, orbitar te SACA
 #    de la vista de camara (la orbita sigue desde donde estaba la camara) y la camara no se mueve; el paneo es de
 #    inspeccion (la camara tampoco se mueve).

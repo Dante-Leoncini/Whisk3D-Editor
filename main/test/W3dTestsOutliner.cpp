@@ -610,7 +610,7 @@ static bool CmdOutKeyPC(std::istringstream& ss, std::string& err) {
     else if (t == "shiftup") k = W3dK_UP; else if (t == "shiftdown") k = W3dK_DOWN;
     // los ATAJOS que anuncian los menus Objeto / Seleccion (con su modificador apretado)
     else if (t == "alta") k = W3dK_A; else if (t == "ctrli") k = W3dK_I;
-    else if (t == "shiftd" || t == "altd") k = W3dK_D;
+    else if (t == "shiftd" || t == "altd" || t == "ctrld") k = W3dK_D;
     if (k < 0) { err = "outkeypc: tecla desconocida '" + t + "'"; return false; }
     // LA PUERTA DEL TECLADO REAL (controls.cpp): las flechas, el Enter y el Esc van PRIMERO a la UI
     // compartida (LayoutKeyUI) con el mouse SOBRE el outliner (el panel bajo el mouse recibe el
@@ -624,7 +624,7 @@ static bool CmdOutKeyPC(std::istringstream& ss, std::string& err) {
     const int cx = o->x + o->width / 2, cy = o->y + o->height / 2;
     LShiftPressed = (t == "shiftup" || t == "shiftdown" || t == "shiftd");
     LAltPressed = (t == "alta" || t == "altd");
-    LCtrlPressed = (t == "ctrli");
+    LCtrlPressed = (t == "ctrli" || t == "ctrld");
     const bool byUI = (lk >= 0 && LayoutKeyUI(lk, cx, cy));
     if (!byUI) o->event_key_down(k, false);
     LShiftPressed = LAltPressed = LCtrlPressed = false;

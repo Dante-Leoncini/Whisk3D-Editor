@@ -16,10 +16,9 @@
 //  adentro: escenas, scripts, texturas, icono), asi que copiar el archivo ES
 //  copiar la version completa.
 //
-//  CAMBIO DELIBERADO de conducta (pedido del dueno, textual: "y si quiero que
-//  hagas la carpeta versiones y adentro metas el test1_v01.w3d"): antes los
+//  CAMBIO DELIBERADO de conducta : antes los
 //  _vNN.w3d quedaban SUELTOS al lado del proyecto. NO es la vuelta a la carpeta
-//  versions/vN/ con assets.zip adentro, que el dueno rechazo: cada version
+//  versions/vN/ con assets.zip adentro: cada version
 //  sigue siendo UN archivo autocontenido con su sufijo _vNN, lo unico que cambio
 //  es la carpeta donde vive (y de donde sale la numeracion).
 //

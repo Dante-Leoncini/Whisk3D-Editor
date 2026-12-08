@@ -5,6 +5,7 @@
 //  una FIRMA (si el recurso cambio, se rehace).
 // ============================================================================
 #include "io/Thumbnails.h"
+#include "io/TextureModifiers.h"
 #include "W3dLang.h"   // T(): el aviso de que no hay memoria para las vistas previas
 #include "io/ProjectResources.h"
 #include "io/ProjectChanges.h"         // la version de lo editado (una escena se rehace si se toco)
@@ -494,15 +495,27 @@ bool W3dThumbnailPixels(int type, const std::string& id, std::vector<unsigned ch
         case W3D_VIEW_SCENES:
         case W3D_VIEW_PREFABS:    ok = PixelsRoot(type, id, L); break;
         case W3D_VIEW_TEXTURES: {
-#ifndef W3D_SYMBIAN
             unsigned char* p = NULL; int tw = 0, th = 0;
+            if (TexModsActive(id) && w3dEngine::DecodeImage(id.c_str(), &p, &tw, &th) && p) {
+                std::vector<unsigned char> finalPixels;
+                TexModsEvaluate(id, p, tw, th, finalPixels);
+                w3dEngine::FreeImage(p);
+                const int longest = (std::max)(tw, th);
+                w = (std::max)(1, tw * W3D_THUMBNAIL_SIDE / longest);
+                h = (std::max)(1, th * W3D_THUMBNAIL_SIDE / longest);
+                rgba.resize((size_t)w * h * 4);
+                for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x) {
+                    const size_t sample = ((size_t)(y * th / h) * tw + x * tw / w) * 4;
+                    std::copy(&finalPixels[sample], &finalPixels[sample + 4], &rgba[((size_t)y * w + x) * 4]);
+                }
+                return true;
+            }
             if (w3dEngine::DecodeThumbnail(id.c_str(), W3D_THUMBNAIL_SIDE, &p, &tw, &th) && p) {
                 rgba.assign(p, p + (size_t)tw * th * 4);
                 w3dEngine::FreeImage(p);
                 w = tw; h = th;
                 return true;
             }
-#endif
             return false;
         }
         default: return false;

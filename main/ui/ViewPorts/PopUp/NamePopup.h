@@ -13,7 +13,7 @@ class GroupPropertie; class PropText; class PropButtonRow;
 class NamePopup : public PopUpBase {
     public:
         NamePopup(const std::string& title, const std::string& button, const std::string& initial,
-                    void (*accept)(const std::string& name));
+                    void (*accept)(const std::string& name), bool numeric = false);
         ~NamePopup();
         void Render() W3D_OVERRIDE;
         bool Click(int mx, int my) W3D_OVERRIDE;
@@ -28,7 +28,7 @@ class NamePopup : public PopUpBase {
         void Relocate();
 };
 void OpenNamePopup(const std::string& title, const std::string& button, const std::string& initial,
-                      void (*accept)(const std::string& name));
+                      void (*accept)(const std::string& name), bool numeric = false);
 extern NamePopup* namePopup;   // (harness) el abierto, o NULL
 
 #endif // NAME_POPUP_H

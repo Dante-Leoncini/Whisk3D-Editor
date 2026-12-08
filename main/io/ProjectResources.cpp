@@ -5,6 +5,7 @@
 //  el recurso activo, los datos por tipo, dentro/fuera del .w3d y el guardado.
 // ============================================================================
 #include "io/ProjectResources.h"
+#include "io/TextureModifiers.h"
 #include "objects/ReflectionProbe.h"     // la sonda de reflejo: usuaria de su imagen 360
 #include "objects/Empty.h"               // la REFERENCIA (un Vacio con imagen): usuaria de su imagen
 #include "render/RenderOptions.h"        // g_renderBgTexs: el fondo es usuario de sus texturas
@@ -25,6 +26,7 @@
 #include "objects/MeshResource.h"
 #include "objects/Materials.h"
 #include "objects/Textures.h"
+#include "edit/Modifier.h"
 #include "objects/Armature.h"
 #include "objects/Particles.h"
 #include "WhiskUI/objects/Image2D.h"
@@ -823,6 +825,9 @@ static std::string FontSibling(const std::string& key) {
     return std::string();
 }
 static void UsersTextures(std::map<std::string, TexUse>& use, bool withObjects) {
+    std::vector<std::string> mixInputs;
+    TexModsListInputs(mixInputs);
+    for (size_t i = 0; i < mixInputs.size(); ++i) ++use[KeyTexture(mixInputs[i])].users;
     // materiales -> que claves usan
     std::map<const Material*, std::set<std::string> > byMat;
     for (size_t i = 0; i < Materials.size(); i++) {
@@ -904,17 +909,27 @@ static void UsersTextures(std::map<std::string, TexUse>& use, bool withObjects) 
                     if (withObjects) ui.objects.push_back(o);
                 }
                 break;
-            case ObjectType::mesh:
+            case ObjectType::mesh: {
+                const Mesh* mesh = static_cast<Mesh*>(o);
+                std::set<std::string> keys;
+                for (size_t m = 0; m < mesh->modifiers.size(); ++m) {
+                    const Modifier* mod = mesh->modifiers[m];
+                    if (!mod || mod->type != ModifierType::Displace) continue;
+                    const std::string& path = W3dDisplaceTexturePath(*mod);
+                    if (path.empty()) continue;
+                    const std::string key = KeyTexture(path);
+                    if (keys.insert(key).second) ++use[key].users;
+                }
                 if (withObjects) {
-                    const Mesh* m = (const Mesh*)o;
-                    std::set<std::string> ks;
-                    for (size_t g = 0; g < m->materialsGroup.size(); g++) {
-                        std::map<const Material*, std::set<std::string> >::iterator pm = byMat.find(m->materialsGroup[g].material);
-                        if (pm != byMat.end()) ks.insert(pm->second.begin(), pm->second.end());
+                    for (size_t g = 0; g < mesh->materialsGroup.size(); ++g) {
+                        std::map<const Material*, std::set<std::string> >::const_iterator pm = byMat.find(mesh->materialsGroup[g].material);
+                        if (pm != byMat.end()) keys.insert(pm->second.begin(), pm->second.end());
                     }
-                    for (std::set<std::string>::iterator k = ks.begin(); k != ks.end(); ++k) use[*k].objects.push_back(o);
+                    for (std::set<std::string>::const_iterator key = keys.begin(); key != keys.end(); ++key)
+                        use[*key].objects.push_back(o);
                 }
                 break;
+            }
             default: break;
         }
         if (r.empty()) continue;
@@ -1000,6 +1015,14 @@ static void RenamePathsObjects(Object* o, const std::string& old, const std::str
         Object* h = o->Childrens[i];
         if (!h) continue;
         switch (h->getType().v) {
+            case ObjectType::mesh: {
+                Mesh* mesh = static_cast<Mesh*>(h);
+                for (size_t m = 0; m < mesh->modifiers.size(); ++m) {
+                    Modifier* mod = mesh->modifiers[m];
+                    if (mod && mod->type == ModifierType::Displace) RenamePath(mod->displace.texture, old, newValue);
+                }
+                break;
+            }
             case ObjectType::particles: RenamePath(((Particles*)h)->texture, old, newValue); break;
             case ObjectType::image2d:   RenamePath(((Image2D*)h)->texture, old, newValue); break;
             case ObjectType::slice9:     RenamePath(((Slice9*)h)->texture, old, newValue); break;
@@ -1068,6 +1091,7 @@ static std::string MoveSourceJson(const std::string& oldPng, const std::string& 
 // objetos 2D / particulas / la fuente bitmap de un texto 2D y los flipbooks; y su carpeta cosmetica la sigue.
 // Lo usan el rename (una entrada que se muda) y el pase adentro/afuera del .w3d (entrada <-> archivo de disco).
 static void ChangeTexturePath(Texture* t, const std::string& old, const std::string& newValue) {
+    TexModsRename(old, newValue);
     if (t) TextureRename(t, newValue);
     for (size_t i = 0; i < Materials.size(); i++) {
         std::string* p = Materials[i] ? PendingTextureRefOf(Materials[i]) : NULL;
@@ -1111,11 +1135,29 @@ bool W3dTextureUpdate(const std::string& key, std::string* reason, std::string* 
     }
     Texture* t = LoadedTextureOf(key);
     if (t && !TextureReread(t)) { if (reason) *reason = "Could not read the image"; return false; }
+    TexModsSourceChanged(key);
+    W3dTextureGeometryChanged(key);
     ReleasePreviewViewOf(key);   // (la vista previa de la biblioteca y lo leido del archivo se rehacen)
     gInfoArch = InfoFile();
     { extern void RTInvalidate(); RTInvalidate(); }   // (el trazado de rayos la vuelve a leer)
     { extern bool g_redraw; g_redraw = true; }
     return true;
+}
+void W3dTextureGeometryChanged(const std::string& key) {
+    std::vector<Object*> objects;
+    ObjectsScene(objects);
+    for (size_t i = 0; i < objects.size(); ++i) {
+        if (objects[i]->getType() != ObjectType::mesh) continue;
+        Mesh* mesh = static_cast<Mesh*>(objects[i]);
+        bool changed = false;
+        for (size_t m = 0; m < mesh->modifiers.size(); ++m) {
+            Modifier* mod = mesh->modifiers[m];
+            if (!mod || mod->type != ModifierType::Displace || KeyTexture(W3dDisplaceTexturePath(*mod)) != key) continue;
+            mod->displaceImage.path.clear();
+            changed = true;
+        }
+        if (changed) mesh->GenerateMeshModified();
+    }
 }
 
 // la clave de biblioteca de una textura cargada ("" = ninguna)
@@ -1795,6 +1837,10 @@ public:
         // las de AFUERA de la biblioteca aunque nadie las use (se pasaron afuera siendo huerfanas)
         for (std::set<std::string>::iterator e = gExternalTexBib.begin(); e != gExternalTexBib.end(); ++e)
             if (!out.count(*e) && ExternalMarked(*e)) out[*e] = NULL;
+        std::vector<std::string> modPaths;
+        TexModsListPaths(modPaths);
+        for (size_t i = 0; i < modPaths.size(); ++i)
+            if (!out.count(modPaths[i]) && modPaths[i].compare(0, 4, "lib:") != 0) out[modPaths[i]] = NULL;
         for (std::set<std::string>::iterator p = gPurgedTex.begin(); p != gPurgedTex.end(); ++p) {
             std::map<std::string, TexUse>::iterator u = use.find(*p);
             if (u == use.end() || u->second.users == 0) out.erase(*p);
@@ -1831,6 +1877,41 @@ public:
     }
     bool SetFolder(const std::string& id, const std::string& folder) {
         if (folder.empty()) gFolderTex.erase(id); else gFolderTex[id] = folder;
+        return true;
+    }
+    bool Duplicate(const std::string& id, std::string* idNew, std::string* reason) {
+        Texture* source = LoadedTextureOf(id);
+        Texture* held = source ? NULL : TextureTake(id);
+        if (!source) source = held;
+        TexPixels pixels;
+        Texture* copy = NULL;
+        if (TexEditSourcePixels(source, pixels)) {
+            const size_t bytes = (size_t)pixels.w * pixels.h * 4;
+            std::vector<unsigned char> rgba(pixels.px, pixels.px + bytes);
+            bool alpha = false;
+            for (size_t i = 3; i < bytes && !alpha; i += 4) alpha = rgba[i] != 255;
+            std::string name = BaseFromPath(id);
+            const size_t dot = name.find_last_of('.');
+            if (dot != std::string::npos) name.erase(dot);
+            copy = TexEditCreate(name, rgba, pixels.w, pixels.h, alpha);
+            if (copy) {
+                const TextureEditable* original = TexEditFind(source);
+                if (original && !original->index.empty()) {
+                    TextureEditable* edit = TexEditFind(copy);
+                    edit->index = original->index;
+                    edit->palette = original->palette;
+                }
+                const TextureModifierStack stack = TexModsGet(id);
+                if (!stack.empty() && !TexModsSet(copy, stack, false)) {
+                    TexturePurge(copy);
+                    TexEditFind(copy);
+                    copy = NULL;
+                }
+            }
+        }
+        if (held) TextureRelease(held);
+        if (!copy) { if (reason) *reason = "Could not duplicate texture"; return false; }
+        if (idNew) *idNew = KeyTexture(copy->path);
         return true;
     }
     bool Delete(const std::string& id, std::string* reason) {
@@ -1925,6 +2006,13 @@ public:
     bool KnowsDeleteInUse() const { return true; }
     bool DeleteInUse(const std::string& id, std::string* reason) {
         if (ProbeNotLeaves(id, reason)) return false;
+        std::vector<std::string> mixInputs;
+        TexModsListInputs(mixInputs);
+        for (size_t i = 0; i < mixInputs.size(); ++i)
+            if (KeyTexture(mixInputs[i]) == id) {
+                if (reason) *reason = "A texture mix uses it";
+                return false;
+            }
         for (size_t i = 0; i < SceneFlipbooks.size(); i++)
             if (SceneFlipbooks[i] && !SceneFlipbooks[i]->atlas.empty() && KeyTexture(SceneFlipbooks[i]->atlas) == id) {
                 if (reason) *reason = "A flipbook uses it";
@@ -2819,7 +2907,7 @@ bool W3dViewRecRename(int view, const std::string& id, const std::string& newVal
     // confirman al perder el foco, y el Esc solo devuelve el campo al texto de antes: sin esto, un
     // nombre que no esta en la forma que pide su tipo (una textura "textures/Piso_A.png", que como
     // entrada pediria "piso_a.png"; un material con blancos en los bordes) se renombraba solo, con
-    // su paso de undo, justo cuando el usuario pidio cancelar.
+    // su paso de undo, al cancelar la operacion.
     if (newValue == it.name) { if (final) *final = id; return true; }
     std::string remained;
     NoRoot sr;   // (el nombre de un recurso es de la biblioteca: la raiz activa no se edito)
@@ -3163,7 +3251,10 @@ static void JsonTextList(std::string& s, const std::vector<std::string>& v) {
     s += "]";
 }
 
+static bool TextureDiscardedForSave(const std::string& key) { return gPurgedTex.count(key) != 0; }
+
 void W3dResourcesViewSaveJson(std::string& s, W3dContainerWriter* esc) {
+    if (esc) TexModsWriteJson(s, *esc, TextureDiscardedForSave);
     // LA CARPETA SIGUE A SU TEXTURA: la ingesta del guardado cambio la ruta de disco por el
     // nombre de entrada ("/home/.../piso.png" -> "textures/piso.png")
     for (size_t i = 0; i < gTexPrev.size(); i++) {
@@ -3324,7 +3415,10 @@ void W3dResourcesSavedView() {
     // lo purgado ya no esta en el archivo nuevo; el listado del contenedor cambio. Lo purgado de AFUERA
     // tampoco se escribio ("externos"): deja de ser de la biblioteca (lo que todavia nombra un objeto sigue
     // marcado y vuelve por su usuario)
-    for (std::set<std::string>::iterator it = gPurgedTex.begin(); it != gPurgedTex.end(); ++it) gExternalTexBib.erase(*it);
+    for (std::set<std::string>::iterator it = gPurgedTex.begin(); it != gPurgedTex.end(); ++it) {
+        gExternalTexBib.erase(*it);
+        TexModsErase(*it);
+    }
     for (std::set<std::string>::iterator it = gPurgedArch.begin(); it != gPurgedArch.end(); ++it) {
         const int type = FileTypeFromPath(*it);
         if (type < 0 || LocationFromPath(*it) != 1) continue;

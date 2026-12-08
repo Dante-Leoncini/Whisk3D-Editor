@@ -2,7 +2,7 @@
 #  LOD "Render con el primero" (main/objects/LOD.h: renderFirst)
 #
 #  El render final (Render Image / Animation, el trazado de rayos, las sondas) dibuja el PRIMER hijo del LOD -el
-#  detallado- y el viewport el que toque por distancia. Es el "Simplificar" de Blender: el personaje o el escenario
+#  detallado- y el viewport el que toque por distancia. el personaje o el escenario
 #  completo para la foto y uno liviano (decimado, con la luz horneada) para animar en un telefono en tiempo real
 #  (el Bongo Cat en el Galaxy Ace: la version completa a 3 fps, la liviana a 20).
 #

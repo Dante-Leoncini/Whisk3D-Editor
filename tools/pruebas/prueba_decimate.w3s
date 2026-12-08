@@ -66,9 +66,9 @@ modadd array
 gentris 24
 decimateui select 1
 decimateui apply
-decimateui stack 1
+decimateui stack 2
 expect quads 6
-gentris 24
+gentris 96
 undo
 decimateui stack 3
 gentris 24

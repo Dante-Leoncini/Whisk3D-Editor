@@ -197,7 +197,7 @@ class ViewportBase {
         // SLIDER TACTIL: arrastre horizontal dentro de un campo numerico edita su valor (independiente del
         // gFloatDrag de mouse). Armar guarda el campo bajo (mx,my); Mover suma dx*dragStep; Soltar limpia.
         virtual bool TouchSliderBuild(int mx, int my) { return false; }
-        virtual void TouchSliderMove(int dx) {}
+        virtual void TouchSliderMove(int dx, int dy) {}
         virtual void TouchSliderRelease() {}
 
         virtual void Render() = 0;

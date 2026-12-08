@@ -175,8 +175,7 @@ void ToolbarCreateTransform2D(std::vector<Button*>& B){
 
 // visibilidad + colores durante un G/R/S propio de un editor 2D. Mismas reglas que el 3D:
 // los EJES se ven durante el transform; tilde/cruz se muestran SIEMPRE durante el transform
-// (mouse incluido; antes solo en sesion tactil y el dueño no los veia en PC -> ahora son
-// descubribles ademas de Enter/Esc/click). axisLock = -1 oculta los ejes (transform sin
+// (tambien con mouse y teclado). axisLock = -1 oculta los ejes (transform sin
 // lock, ej: huesos 2D).
 void ToolbarSyncTransform2D(std::vector<Button*>& B, bool transforming, int axisLock){
     const float* accent = ColorList[static_cast<int>(ColorID::accent)];

@@ -4,7 +4,7 @@
 #    cd <motor>/tools/pruebas
 #    ../../platform/linux/build/whisk3d --script prueba_ui_estado.w3s
 #
-#  Reporte del dueno (con captura): jugando, los botones de Play/Pausa de la
+#  caso de regresion (con captura): jugando, los botones de Play/Pausa de la
 #  barra del viewport salian con BORDES NEGROS en vez de transparentes.
 #  Causa: el HUD del juego termina dibujando una imagen SIN canal alpha
 #  (UIOverlay::DibujarImagenRect APAGA Blend para las opacas) y el bloque que

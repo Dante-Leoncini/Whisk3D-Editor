@@ -1,0 +1,71 @@
+# Navegacion espacial con el teclado de PC y el keypad de Symbian.
+window 1550 720
+scale 3
+layoutdefault
+scenedefault
+vpkind 2 8
+outgrid 1
+foldernew - A0
+foldernew - A1
+foldernew - A2
+foldernew - A3
+foldernew A0 B0
+foldernew A0 B1
+foldernew A0 B2
+foldernew A0 B3
+foldernew A0 B4
+foldernew A0 B5
+outrow A0 row 0
+outrow A1 row 1
+outrow A2 row 2
+outrow A3 row 3
+
+outclick A0 ctrl
+outkey down
+outrow A2 cursor 1
+outkey right
+outrow A3 cursor 1
+outkey right
+outrow A3 cursor 1
+outkeypc up
+outrow A1 cursor 1
+outkeypc left
+outrow A0 cursor 1
+outkeypc left
+outrow A0 cursor 1
+
+# OK abre la carpeta. La celda de retroceso recibe el foco sin entrar en la seleccion.
+outkey ok
+outrows n 7
+outrow back cursor 1
+outsel n 0
+outkey 5
+outsel n 0
+outkeypc right
+outrow B0 cursor 1
+outkeypc shiftdown
+outrow B2 cursor 1
+outsel n 2 has B0 has B2
+outkeypc down
+outrow B4 cursor 1
+outkeypc down
+outrow B5 cursor 1
+outkeypc down
+outkeypc right
+outrow B5 cursor 1
+outkey up 3
+outrow back cursor 1
+outkeypc enter
+outrow A0 cursor 1
+
+# El salto vertical se ajusta al ancho actual del panel.
+window 1900 800
+outkeypc down
+outrow A3 cursor 1
+outkeypc up
+outrow A0 cursor 1
+window 900 720
+outkey right
+outrow A0 cursor 1
+outkey down
+outrow A1 cursor 1

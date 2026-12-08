@@ -322,6 +322,7 @@ Branches	Ramas
 Branches: %d (all)	Ramas: %d (todas)
 Branches: %d/%d	Ramas: %d/%d
 Brush	Pincel
+Brush Blend	Mezcla
 Build game	Compilar juego
 Build: Symbian packs the saved project: save it first (File > Save)	Compilar: Symbian empaqueta el proyecto guardado: guardalo primero (Archivo > Guardar)
 Build: a build is already running	Compilar: ya hay una compilación en curso
@@ -419,7 +420,7 @@ Clips	Clips
 Clone	Clonar
 Clone screen	Clonar pantalla
 Clone: Ctrl + click where to copy from	Clonar: Ctrl + click donde copiar
-Clone: press 4 to set the source	Clonar: pulsá 4 para fijar el origen
+Clone: press 1 to set the source	Clonar: pulsá 1 para fijar el origen
 Clone: copying from here	Clonar: se copia desde aca
 Close	Cerrar
 Close Viewport	Cerrar viewport
@@ -628,6 +629,9 @@ Downloads	Descargas
 Drag (speed kept per second)	Arrastre (velocidad que queda por segundo)
 Drag the points, click to add	Arrastrá los puntos, click para agregar
 Draw	Dibujar
+Drawing	Dibujo
+Clay	Arcilla
+Draw Sharp	Dibujo afilado
 Draw children	Dibujar hijos
 Draw custom background	Dibujar fondo personalizado
 Draw elements	Dibujar elementos
@@ -967,6 +971,7 @@ Intersection Type	Tipo de intersección
 Invalid size	Tamaño inválido
 Inverse Square	Cuadrado inverso
 Invert	Invertir
+Invert Colors	Invertir colores
 Invert Selection	Invertir selección
 Invert X	Invertir X
 Invert Y	Invertir Y
@@ -1988,6 +1993,12 @@ Storage	Ubicación
 Stored	Guardado
 Streaming preview	Vista previa del streaming
 Strength	Fuerza
+Displace	Desplazar
+Coordinates	Coordenadas
+Direction	Dirección
+Midlevel	Nivel medio
+Could not read displacement texture	No se pudo leer la textura de desplazamiento
+Could not apply modifier	No se pudo aplicar el modificador
 Stretch	Estirar
 Stretch (seconds of velocity)	Estiramiento (segundos de velocidad)
 Stretch U	Estirar U
@@ -2106,6 +2117,9 @@ There is no script editor (IDE) in the layout	No hay un editor de scripts (IDE) 
 There is no such prefab	No existe ese prefab
 There is no such scene	No existe esa escena
 Thickness	Grosor
+Even Thickness	Grosor uniforme
+Relative Thickness	Grosor relativo
+Replace Original	Reemplazar original
 This animation has no keyframes in that layer	Esta animación no tiene keyframes en esa capa
 This animation has no normals layer	Esta animación no tiene capa de normales
 This browser cannot encode MP4 video	Este navegador no puede codificar video MP4
@@ -2297,6 +2311,7 @@ Warning	Aviso
 Warnings and errors	Avisos y errores
 Waveform	Forma de onda
 Weight	Peso
+Weights	Pesos
 Weight Paint	Pintura de Pesos
 Whole word	Palabra completa
 Width	Ancho
@@ -2524,6 +2539,17 @@ Brush texture	Textura del pincel
 Single dab	Toque
 Pressure stroke	Trazo con presi?n
 Brush settings	Ajustes del pincel
+Detail	Detalle
+Sculpt	Escultura
+Sculpt needs a mesh without active deformation	Escultura requiere una malla sin deformación activa
+Inflate	Inflar
+Flatten	Aplanar
+Fill Cavity	Rellenar
+Grab	Agarrar
+Refine Method	Método de refinamiento
+Subdivide Edges	Subdividir aristas
+Collapse Edges	Colapsar aristas
+Subdivide Collapse	Subdividir y colapsar
 Save brush	Guardar pincel
 Import brush...	Importar pincel?
 Export brush...	Exportar pincel?
@@ -2546,3 +2572,48 @@ Lock alpha	Bloquear alfa
 No texture	Sin textura
 Anti-aliasing	Suavizado de bordes
 Eraser	Goma
+UV/Texture Editor	Editor UV/texturas
+Texture Modifiers	Modificadores de textura
+Add Texture Modifier	Agregar modificador de textura
+Could not update texture	No se pudo actualizar la textura
+Could not duplicate texture	No se pudo duplicar la textura
+Grayscale	Escala de grises
+Color Ramp	Rampa de color
+RGB Curve	Curva RGB
+Brightness / Contrast	Brillo y contraste
+Hue / Saturation / Value	Tono, saturaci?n y valor
+Height to Normal Map	Altura a mapa de normales
+Horizontal Radius	Radio horizontal
+Vertical Radius	Radio vertical
+Control Points	Puntos de control
+Add Point	Agregar punto
+Delete Point	Borrar punto
+Combined	Combinado
+Contrast	Contraste
+Channel	Canal
+Brightness	Brillo
+Remove Modifier	Quitar modificador
+Duplicate Modifier	Duplicar modificador
+Apply All Modifiers	Aplicar toda la pila
+Control Point	Punto de control
+Edit Curve	Editar curva
+Ease	Suavizada
+Cardinal	Cardinal
+B-Spline	B-spline
+Gaussian Blur	Desenfoque gaussiano
+Sharpen	Aguzar
+Pixelate	Pixelar
+Block Size	Tamaño del bloque
+Blend Mode	Modo de mezcla
+Soft Light	Luz suave
+Hard Light	Luz fuerte
+Exclusion	Exclusión
+This texture would create a mix cycle	Esa textura crearía un ciclo de mezcla
+A texture mix uses it	La usa un modificador Mix
+Canvas Rotation	Rotación del lienzo
+Set Canvas Rotation	Escribir rotación del lienzo
+Reset Canvas Rotation	Restablecer rotación
+Image Fit	Ajuste de imagen
+Original Size	Tamaño original
+Scale Down	Reducir si hace falta
+Wrap Texture Edges	Desenfocar con repetición

@@ -1,5 +1,5 @@
 # ==========================================================================
-#  OCULTAR EN EDIT MODE (H / Shift+H / Alt+H y Mesh > Show/Hide, como Blender: EditMesh::Hide / Reveal). Correr DESDE
+#  OCULTAR EN EDIT MODE (H / Shift+H / Alt+H y Mesh > Show/Hide: EditMesh::Hide / Reveal). Correr DESDE
 #  ESTA CARPETA:
 #    ../../platform/linux/build/whisk3d --script prueba_ocultar_edicion.w3s
 #
@@ -42,8 +42,7 @@ select face 1
 editdelete
 edithidden 0 0 1
 expect faces 5
-# ---- 6) Modo Objeto: la malla se ve entera, pero al VOLVER a Edit Mode lo oculto SIGUE oculto (pedido del duenio,
-#      2026-11-29: ocultar lo que estorba y que no vuelva a aparecer cada vez); Alt+H lo muestra ----
+# ---- 6) Modo Objeto: la malla se ve entera, pero al VOLVER a Edit Mode lo oculto SIGUE oculto (ocultar lo que estorba y que no vuelva a aparecer cada vez); Alt+H lo muestra ----
 mode object
 mode edit
 edithidden 0 0 1

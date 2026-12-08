@@ -163,7 +163,7 @@ float BrushDabMask(const BrushDab& d, float px, float py, const BrushStamp* text
 // ---- EL CLONADO (el pincel "Clonar") ----
 // Copia la textura desde OTRO lugar de la misma textura. El ORIGEN se elige con Ctrl + click (en el editor UV, o sobre la
 // malla en el 3D: el lugar de la textura que esta debajo). El primer trazo despues de elegirlo fija la DISTANCIA entre el
-// origen y el pincel y los siguientes la mantienen (alineado, como en GIMP o Photoshop). Todo en el espacio de la TEXTURA
+// origen y el pincel y los siguientes la mantienen (alineado). Todo en el espacio de la TEXTURA
 // (u, v de 0 a 1): pintando en el 3D tambien se clona de la imagen, no de lo que se ve en la pantalla
 void BrushCloneSetSource(float u, float v);
 bool BrushCloneHasSource();

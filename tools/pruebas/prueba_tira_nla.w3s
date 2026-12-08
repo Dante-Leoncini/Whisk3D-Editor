@@ -1,12 +1,12 @@
 # ==========================================================================
-#  LAS TIRAS DE ESQUELETO SON COMO LAS TIRAS NLA DE BLENDER (2026-11-28: la Scene_7 de Bongo Cat con los marcianos como
+#  LAS TIRAS DE ESQUELETO SON  (2026-11-28: la Scene_7 de Bongo Cat con los marcianos como
 #  PROXIES del asset: cada uno toca su accion en una tira con escala 0.77 y repetida 5 veces). Correr DESDE ESTA CARPETA:
 #    ../../platform/linux/build/whisk3d --script prueba_tira_nla.w3s
 #
 #  La tira (animations.scenes[].armatures del .w3d) tiene, ademas del clip y el cuadro donde empieza:
-#    scale   = cuantos cuadros de escena dura cada cuadro del clip (2 = a media velocidad, 0.5 = al doble)
+#    scale = cuantos cuadros de escena dura cada cuadro del clip (2 = a media velocidad, 0.5 = al doble)
 #    repeat  = cuantas veces se toca seguido (2.5 = dos veces y media); cada repeticion vuelve al principio
-#    clipStart / clipEnd = el pedazo del clip que toca (el "Action Clip" de Blender); sin ellos, el clip entero
+#    clipStart / clipEnd = el pedazo del clip que toca ; sin ellos, el clip entero
 #  Antes de la tira, la primera pose; despues, la ultima (la de donde termino la ultima repeticion).
 #  trackframe <armature> <cuadro de escena> <cuadro del clip> mira la cuenta Y la pose (contra el clip tocado directo
 #  en ese cuadro, interpolando entre cuadros: con escala cae entre dos).

@@ -738,7 +738,9 @@ std::string RealPath(const std::string& r) {
 }
 // pone (o saca, con v NULL) una variable de entorno del proceso
 void SetEnvironment(const char* k, const char* v) {
-#ifdef _WIN32
+#if defined(__MINGW32__) && _WIN32_WINNT <= 0x0501
+    _putenv((std::string(k) + "=" + (v ? v : "")).c_str());
+#elif defined(_WIN32)
     _putenv_s(k, v ? v : "");
 #else
     if (v) setenv(k, v, 1); else unsetenv(k);

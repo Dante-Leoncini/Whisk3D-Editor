@@ -1,5 +1,5 @@
 # ===========================================================================
-#  EL MODO OBJETO DEL EDITOR UV SIN EDIT MODE, sus botones y sus menus (pedido del duenio, 2026-11-29)
+#  EL MODO OBJETO DEL EDITOR UV SIN EDIT MODE, sus botones y sus menus
 #   1) con la malla elegida en el Modo Objeto del 3D: el editor UV en Modo Objeto tiene el "+" y la Vista 3D sigue en
 #      Modo Objeto
 #   2) el "+" crea un esqueleto 2D y se editan sus huesos (la malla pasa a Edit Mode)
@@ -38,7 +38,7 @@ uvopt objarm 1
 uvopt click 0.02 0.98
 uvopt objarm 0
 # --- 4)
-uvopt tab
+uvopt bonestoggle
 uvopt modeis edit
 uvopt uvmodeis edit
 # --- 5)

@@ -1,7 +1,7 @@
 #ifndef CIRCLESELECT_H
 #define CIRCLESELECT_H
 // ============================================================================
-//  CircleSelect.h - EL PINCEL DE SELECCION (tecla C, como el Circle Select de Blender). Pedido del duenio
+//  CircleSelect.h - EL PINCEL DE SELECCION (tecla C).
 //  (2026-11-28): "apretar C y que salga un pincel de seleccion de bordes, caras, vertices y que con la rueda lo puedas
 //  agrandar o achicar. mantenes haciendo click y seleccionando y con enter paras".
 //

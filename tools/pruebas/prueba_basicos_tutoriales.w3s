@@ -1,6 +1,4 @@
-# LO BASICO QUE NO SE PUEDE VOLVER A ROMPER. Los errores que encontro el duenio el 2026-11-09 al modelar el picaporte
-# del tutorial ("la gente tiene que poder hacer estos tutoriales en cualquier sistema y en todos conseguir el mismo
-# resultado"). Cada uno se hace por la MISMA puerta que usa la persona: las teclas, los clicks, el dedo. Los controles
+# REGRESIONES DE LOS FLUJOS DE MODELADO DEL TUTORIAL DEL PICAPORTE. Cada uno se hace por la MISMA puerta que usa la persona: las teclas, los clicks, el dedo. Los controles
 # (topologia, volumen, cajamundo, propclic, renombrarfila, dedogizmo...) estan en main/test/W3dCapturas.cpp.
 
 # ---- 1) EXTRUIR UN PLANO SUELTO: queda CERRADO, como una caja (se perdia la cara de abajo) ----

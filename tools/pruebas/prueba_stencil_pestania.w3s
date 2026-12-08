@@ -1,5 +1,5 @@
 # ===========================================================================
-#  EL STENCIL CON EL DEDO Y SU PESTANIA EN PROPIEDADES (pedido del duenio, 2026-11-29)
+#  EL STENCIL CON EL DEDO Y SU PESTANIA EN PROPIEDADES
 #   1) la pestania Stencil (la 10) aparece solo pintando la textura; sin stencil, solo la fila de la imagen
 #   2) con un stencil, la tarjeta sigue a la transformacion (posicion, giro en grados, tamanio, mezcla, mover)
 #   3) con el tilde de MOVER, el dedo arrastra el stencil (libre y por las manijas del gizmo) sin orbitar la camara

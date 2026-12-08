@@ -7,6 +7,7 @@
 #include "io/ExternalLibrary.h"
 #include "io/W3dContainer.h"
 #include "io/EditedTexture.h"
+#include "io/TextureModifiers.h"
 #include "io/SaveAnimSets.h"
 #include "importers/import_obj.h"   // PendingTextureOf: la textura base que todavia espera en la cola
 #include "W3dRoots.h"
@@ -39,6 +40,44 @@ bool g_w3dChangesNoDialog = false;
 // ============================================================================
 static void Num(std::string& s, double v) { char b[40]; snprintf(b, sizeof(b), "%.6g;", v); s += b; }
 static void Col(std::string& s, const float* c) { for (int k = 0; k < 4; k++) Num(s, c[k]); }
+
+static std::map<std::string, std::string> gTextureModifiers;
+static std::string SignatureTextureModifiers(const std::string& path) {
+    std::string signature;
+    const TextureModifierStack& stack = TexModsGet(path);
+    for (size_t i = 0; i < stack.size(); ++i) {
+        const TextureModifier& m = stack[i];
+        const float values[] = {(float)m.type, (float)m.enabled, m.factor, m.brightness, m.contrast,
+            m.hue, m.saturation, m.value, m.strength, m.radiusX, m.radiusY, (float)m.method,
+            (float)m.interpolation, (float)m.invertX, (float)m.invertY, (float)m.invertZ,
+            (float)m.blockSize, (float)m.blend, m.mixX, m.mixY, m.mixScaleX, m.mixScaleY,
+            m.mixRotation, (float)m.mixFit, (float)m.mixRepeat, (float)m.blurRepeat};
+        for (size_t v = 0; v < sizeof(values) / sizeof(values[0]); ++v) Num(signature, values[v]);
+        if (m.type == TextureMix) {
+            Num(signature, (double)m.mixSource.size());
+            signature += m.mixSource;
+        }
+        for (int channel = 0; channel < 4; ++channel) {
+            signature += '[';
+            for (size_t p = 0; p < m.points[channel].size(); ++p) {
+                Num(signature, m.points[channel][p].x);
+                Col(signature, m.points[channel][p].rgba);
+                if (m.type == TextureRGBCurve) {
+                    Num(signature, m.points[channel][p].segment);
+                    Num(signature, m.points[channel][p].handleMode);
+                    for (int side = 0; side < 2; ++side) {
+                        const W3dCurveHandle& h = m.points[channel][p].handles[side];
+                        Num(signature, h.manual);
+                        Num(signature, h.dx);
+                        Num(signature, h.dy);
+                    }
+                }
+            }
+            signature += ']';
+        }
+    }
+    return signature;
+}
 static std::string Path(const Texture* t) { return t ? W3dTextureKey(t->path) : std::string(); }
 // la textura BASE de un material: la cargada o, si todavia no esta, la que espera en la cola diferida (o
 // dormida). Al abrir, las texturas llegan de a una por cuadro DESPUES de la foto: con solo el puntero un
@@ -140,6 +179,7 @@ static std::string SignatureMesh(const MeshResource* r) {
 }
 
 void W3dChangesSnapshot() {
+    gTextureModifiers.clear();
     gMeshes.clear(); gMats.clear(); gKeys.clear(); gNames.clear(); gIcons.clear(); gAnims.clear();
     gRoots.clear(); gRootsNames.clear(); gTouched.clear();
     const std::vector<MeshResource*>& reg = W3dMeshesRegistry();
@@ -153,6 +193,8 @@ void W3dChangesSnapshot() {
         gKeys.insert(k);
         gNames[k] = its[i].name;
         gIcons[k] = its[i].icon;
+        if (its[i].type == W3D_VIEW_TEXTURES && !TexModsGet(its[i].id).empty())
+            gTextureModifiers[its[i].id] = SignatureTextureModifiers(its[i].id);
         if (its[i].type == W3D_VIEW_ANIMATIONS && its[i].parent.empty()) gAnims[its[i].id] = SignatureAnimSet(its[i].id);
     }
     const std::vector<W3dRootRow>& fs = W3dRoots();
@@ -211,6 +253,9 @@ bool W3dChangesResourceDirty(int type, const std::string& id) {
         case W3D_VIEW_TEXTURES: {
             if (!gKeys.count(k)) return true;
             if (W3dContainerEntryEdited(id)) return true;
+            const std::map<std::string, std::string>::const_iterator saved = gTextureModifiers.find(id);
+            if (saved == gTextureModifiers.end() ? !TexModsGet(id).empty() : saved->second != SignatureTextureModifiers(id))
+                return true;
             Texture* t = W3dLoadedTextureOf(id);
             return t && TexEditUnsaved(t);
         }
@@ -352,8 +397,7 @@ extern void ChangesPopupOpen(int action);   // ui/ViewPorts/PopUp/ChangesPopup.c
 #define W3D_CHANGES_NO_DIALOG 1
 #endif
 // En PC, la web y Android el cartel ESTA: salir, abrir otro proyecto, empezar uno nuevo ("Nuevo proyecto" de la tarjeta
-// Archivo) o cerrar una escena con algo sin guardar preguntan primero. (Estuvo apagado unas horas el 2026-11-15 y el dueno
-// lo pidio de vuelta: "Nuevo proyecto" con el cubo movido borraba todo de una.) false lo apaga en todos lados; no es
+// Archivo) o cerrar una escena con algo sin guardar preguntan primero. false lo apaga en todos lados; no es
 // g_w3dChangesNoDialog: ese es el "sin preguntas" del harness, que tambien saltea el permiso de la red.
 bool g_w3dChangesDialogActive = true;
 void (*W3dChangesCloseSceneHook)(const std::string& name) = 0;

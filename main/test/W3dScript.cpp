@@ -189,7 +189,7 @@ static Mesh* ScriptActiveMesh() {
 // tienen que recorrer el ARBOL ENTERO y no el top level de Scene Collection: en la escena
 // POR DEFECTO lo que se importa/crea cuelga de CollectionActive, que es la "Coleccion"
 // hija de Scene Collection. Mirar solo el top level es la suposicion que hizo que un test
-// pasara en verde sobre una forma de escena que el dueno nunca tiene (ver w3dmf2).
+// pasara en verde sobre una estructura distinta de la escena predeterminada (ver w3dmf2).
 static void W3dAllObjects(Object* o, std::vector<Object*>& out) {
     if (!o) return;
     out.push_back(o);
@@ -2917,9 +2917,8 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
         printf("      [curvfit] OK (vertex anim + objeto + sin seleccion + un solo key)\n");
         delete tl; return true;
     }
-    // ---- curvhand : EL ENCUADRE DE CURVAS TIENE QUE INCLUIR LOS HANDLES.
-    //      Reporte del dueno: "el auto encuadre de las curvas enfoca bien la curva, pero no enfoca
-    //      bien los handlers que quedan fuera de la vista". El rango salia de los KEYFRAMES, asi que
+    // ---- curvhand: EL ENCUADRE DE CURVAS TIENE QUE INCLUIR LOS HANDLES.
+    //      El rango salia de los KEYFRAMES, asi que
     //      la curva entraba pero sus manijas -lo unico que el usuario va a agarrar- se cortaban.
     //      El encuadre mide ahora los handles EFECTIVOS (AnimProperty::EffectiveHandle, el mismo del
     //      core que usan la evaluacion y el dibujo) y solo los que SE DIBUJAN: keyframe seleccionado
@@ -3182,10 +3181,10 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
         printf("      [vpfocus] %s (fin de transform libera el foco del viewport)\n", ok?"OK":"FALLO");
         return ok;
     }
-    // ---- uvsync : MODELO DE SELECCION del editor UV.
+    // ---- uvsync: MODELO DE SELECCION del editor UV.
     //      1) VertsSelByMode refleja la seleccion 3D por RENDER-vert (la base del modo ESPEJO:
     //         Sync Selection ON) y EXPANDE por posRep (todas las copias de la costura).
-    //      2) CASO EXACTO DEL DUENO (el default, Sync Selection OFF): con una costura donde UN
+    //      2) CASO DE REGRESION (el default, Sync Selection OFF): con una costura donde UN
     //         vertice 3D tiene 3 copias UV, seleccionar una cara en el 3D FILTRA lo que se ve, y
     //         un click en UNA copia deja seleccionada EXACTAMENTE esa (las otras 2 no); moverla
     //         mueve solo esa copia. Con sync ON vuelve el espejo (las 3). ----
@@ -3217,9 +3216,7 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
         printf("      [uvsync] sin sel=%d %s (VertsSelPorModo refleja la seleccion 3D)\n", nSel3, ok?"OK":"FALLO");
 
         // ============================================================================
-        //  CASO EXACTO DEL DUENO: "selecciono una cara en el 3D, en el UV quiero
-        //  seleccionar UN vertice y termino seleccionando 3, porque son vertices en
-        //  distintas partes del uv". Eso es el modo ESPEJO (sync ON). El default ahora
+        //  Eso es el modo ESPEJO (sync ON). El default ahora
         //  es sync OFF: el 3D FILTRA que caras se ven y la seleccion del UV es PROPIA y
         //  POR RENDER-VERT (una copia de la costura NO contagia a sus hermanas).
         // ============================================================================
@@ -3249,7 +3246,7 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
             for (int j = 0; j < nV; j++) if ((hasRep ? m->posRep[j] : j) == repObj) copies.push_back(j);
             // 2) LAYOUT UV determinista: 1 posicion UNICA por render-vert, en una grilla bien
             //    separada -> el pick no tiene ambiguedad y las 3 copias caen en 3 partes
-            //    DISTINTAS del mapa (que es justo de lo que se queja el dueno).
+            //    DISTINTAS del mapa UV.
             std::vector<float> uvOrig(m->uv, m->uv + nV * 2);
             int side = 1; while (side * side < nV) side++;
             const float step = 1.0f / (float)side;
@@ -3273,7 +3270,7 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
         uv->uvMode = UVModeEdit; // el default es MODO OBJETO: este test edita UVs
             uv->uvMode = UVModeEdit; // el default es MODO OBJETO: este test edita UVs
             uv->x = 0; uv->y = 0; uv->Resize(900, 600);
-            bool defOff = !uv->syncSelection;      // DEFAULT del editor UV = sync OFF (Blender)
+            bool defOff = !uv->syncSelection;      // DEFAULT del editor UV = sync OFF
             uv->uvSelMode = SelVertex;
             // el frame del UV: inicializa la seleccion propia con lo VISIBLE (las esquinas de la
             // cara del filtro). Lo que no pasa el filtro no queda seleccionado.
@@ -4076,11 +4073,11 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
                100.0f*diagMidPost/(diagKf>0.01f?diagKf:1), diagMidPre, diagMidPost);
         return true;
     }
-    // ---- vatest : COHERENCIA vertex anim vs EDICION DE TOPOLOGIA (bug "el cubo se rompe").
+    // ---- vatest: COHERENCIA vertex anim vs EDICION DE TOPOLOGIA (bug "el cubo se rompe").
     //      Anim sintetica de 2 keyframes: f1 = pose base del cubo, f10 = TODO x2. Invariante:
     //      tras CUALQUIER cambio de topologia, cada vert de los frames cumple f10 == 2*f1
     //      (siguio la anim: los verts de un corte son lerp(A,B,t) con el MISMO t en ambos
-    //      keyframes) o f10 == f1 (vert nuevo ESTATICO: extrude/duplicar, regla del dueno).
+    //      keyframes) o f10 == f1 (vert nuevo ESTATICO: extrude/duplicar).
     //      Y anim.vcount == vertexSize SIEMPRE (frames paralelos a la malla, jamas colgados).
     //      OJO: la regla "estatico" es de las POSICIONES; el canal UV del duplicado/extruido
     //      SI copia el de su vert de origen en todos los frames (receta onlyUV, paso 7).
@@ -4269,7 +4266,7 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
         if (!VA::EvalMiddle(m,"delete")) { err="eval intermedio roto tras borrar"; return false; }
         printf("      [vatest] borrar vertice: %d -> %d verts, eliminado de todos los frames OK\n", vc2, vc3);
 
-        // ---- 4) EXTRUDE una cara: los verts nuevos quedan ESTATICOS (regla del dueno) ----
+        // ---- 4) EXTRUDE una cara: los verts nuevos quedan ESTATICOS ----
         EvalVertexAnim(*an, m, 1.0f);   // extruir en pose base: los estaticos capturan ESTA pose
         EditSelectMode = SelFace;
         m->EnsureEdit(); if(!m->edit || m->edit->faceSel.empty()){ err="sin caras para extruir"; return false; }
@@ -4329,7 +4326,7 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
                    vc4,vc3,vc2,vc1, vc2,vc3,vc4,vc5);
         }
 
-        // ---- 7) DUPLICAR conserva la ANIMACION UV (pedido del dueno): el vert duplicado
+        // ---- 7) DUPLICAR conserva la ANIMACION UV: el vert duplicado
         //         copia el canal uv de su vert de ORIGEN (mismo split de costura) en TODOS
         //         los frames (receta onlyUV, ver DuplicateSelectionEdit + RemapVertexAnims);
         //         sus POSICIONES siguen ESTATICAS (regla previa intacta). ----
@@ -5749,13 +5746,13 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
         printf("      [%s] frame=%d\n", cmd.c_str(), SimCurrentFrame());
         return true;
     }
-    // ---- cullactive <culling> [on|off] : el CHECKBOX "Active" del objeto Culling (la
+    // ---- cullactive <culling> [on|off]: el CHECKBOX "Active" del objeto Culling (la
     //      MISMA propiedad que bindea el panel). Sin argumento solo informa. Es lo que
-    //      pide la demo del dueno: apagarlo y ver TODO el escenario, prenderlo y ver
+    //      la escena de prueba: apagarlo y ver TODO el escenario, prenderlo y ver
     //      desaparecer lo que queda fuera del marco 4:3 de la camara del juego. Ademas
     //      DIBUJA un frame y reporta cuantos hijos pasaron el cull, asi el A/B queda
     //      medido en el mismo comando (el total lo confirma `bench`). ----
-    // ---- bspinfo <culling> [archivo <ruta>] : el metodo Bsp del Culling: carga el dato (o lo cambia), dibuja un
+    // ---- bspinfo <culling> [archivo <ruta>]: el metodo Bsp del Culling: carga el dato (o lo cambia), dibuja un
     //      frame y reporta el cluster de la camara y cuantos hijos pasaron el PVS. Es el assert de prueba_bsp.w3s.
     if (cmd == "bspinfo") {
         std::string name, sub; ss >> name >> sub;
@@ -5836,16 +5833,15 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
         }
         return true;
     }
-    // ---- vpstate [guardar|comparar] : la VISTA del viewport 3D activo (orbita: pivot,
+    // ---- vpstate [guardar|comparar]: la VISTA del viewport 3D activo (orbita: pivot,
     //      rotacion, distancia = zoom; e inspeccion de la vista de camara: camViewZoom /
     //      camViewPanX / camViewPanY). Sin argumento solo la imprime.
     //        vpestado guardar   -> se acuerda del estado actual
     //        vpestado comparar  -> ERROR si algo cambio desde el 'guardar'
-    //      Es la prueba de la regresion que reporto el dueno: "cuando aprieto play no
-    //      quiero que me modifiques el paneo/zoom de la camara activa". Se guarda, se
+    //      Es la prueba de la regresion que Se guarda, se
     //      juega (juego on + simplay N + juego off) y se compara: tiene que dar igual. ----
-    // ---- green [n] : la tecla VERDE del N95 (tap): cicla el viewport activo n veces (LayoutCycleActiveViewport) ----
-    // ---- propsrow g p | propsfila espera g p : elige la fila p del grupo g del panel de Propiedades (como las
+    // ---- green [n]: la tecla VERDE del N95 (tap): cicla el viewport activo n veces (LayoutCycleActiveViewport) ----
+    // ---- propsrow g p | propsfila espera g p: elige la fila p del grupo g del panel de Propiedades (como las
     //      flechas; p = -1 la cabecera) / ERROR si la seleccion no es esa ----
     if (cmd == "green") {
         int n = 1; ss >> n;
@@ -6098,16 +6094,16 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
         printf("      [vppx] assert OK\n");
         return true;
     }
-    // ---- pad <sub> ... : el MANDO del juego, por script (no hay joystick en el CI).
-    //        pad dpad <arriba|abajo|izquierda|derecha> <on|off>   la CRUCETA del control
-    //        pad boton <a|b|x|y> <on|off>                         un boton
-    //        pad stick <x> <y>                                    el analogico izquierdo
+    // ---- pad <sub> ...: el MANDO del juego, por script (no hay joystick en el CI).
+    //        pad dpad <arriba|abajo|izquierda|derecha> <on|off> la CRUCETA del control
+    //        pad boton <a|b|x|y> <on|off> un boton
+    //        pad stick <x> <y> el analogico izquierdo
     //        pad flecha <arriba|abajo|izquierda|derecha> <on|off> una flecha del TECLADO
-    //        pad ejes [x y [tol]]                                 lee (y aserta) lo que ve el
+    //        pad ejes [x y [tol]] lee (y aserta) lo que ve el
     //                                                             script en stick("izq")
-    //        pad soltar                                           suelta todo
+    //        pad soltar suelta todo
     //      Los inputs se aplican en el tick, asi que entre setear y leer va un `simplay 1`.
-    //      Pedido del dueno: "dejame jugar con las flechas del control y no solo el analogico". ----
+    //      ----
     if (cmd == "pad") {
         std::string sub; ss >> sub;
         extern void SimKeySDL(int, bool);
@@ -6189,13 +6185,11 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
         err = "pad: uso: pad dpad|boton|stick|flecha|ejes|soltar ...";
         return false;
     }
-    // ---- vastate <malla> [playFrame [tol]] : el REPRODUCTOR de vertex animation de
+    // ---- vastate <malla> [playFrame [tol]]: el REPRODUCTOR de vertex animation de
     //      una malla (playFrame = la cabeza lectora en cuadros, clip actual, clip
-    //      pedido por animate()) + el primer vertice de la malla, que es LA POSE que
+    //      pedido por animate) + el primer vertice de la malla, que es LA POSE que
     //      se ve. Con playFrame ASERTA (tol default 0.01).
-    //      Es la prueba del pedido del dueno: "el timeline la captura de estados del
-    //      whisk3d editor no tiene en cuenta la animacion del vertex animation de
-    //      del personaje y los enemigos" -> al hacer scrub el playFrame (y la pose) tienen que
+    //      Es la prueba del -> al hacer scrub el playFrame (y la pose) tienen que
     //      volver a los del frame al que se viajo. ----
     if (cmd == "vastate") {
         std::string name; ss >> name;
@@ -8042,7 +8036,7 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
     // ======================================================================
     //  CURVAS BEZIER / POLY (objects/Curve.h; la edicion con manijas en LayoutInput.cpp). Todo el bloque:
     //    beztess                     la teselacion contra la Bezier cubica ANALITICA + Evaluate/Length +
-    //                                las manijas Auto / Vector / Aligned (los numeros de Blender)
+    //                                las manijas Auto / Vector / Aligned (los valores de referencia)
     //    bezadd <bezier|circle|path> Add > Curve > ... (la misma funcion del menu, con su undo)
     //    bezinfo                     imprime las splines de la curva activa (puntos, manijas, tipos, seleccion)
     //    bezsel <s> <p> <left|point|right> [add]   elige un vertice del proxy de edicion, como el click
@@ -8054,7 +8048,7 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
     //    bezsnap                     guarda las splines de la curva activa (para 'bezexpect same|differs')
     //    bezexpect <selcount n | points s n | splines n | cyclic s 0|1 | type s p left|right auto|vector|aligned|free |
     //               aligned s p | pos s p left|point|right x y z [tol] | same | differs | menu "<titulo>">   ASSERTS
-    //    bezedit / bezops / bezsave / bezmesh / bezrail : escenarios completos (asserts adentro)
+    //    bezedit / bezops / bezsave / bezmesh / bezrail: escenarios completos (asserts adentro)
     // ======================================================================
     if (cmd == "beztess" || cmd == "bezadd" || cmd == "bezinfo" || cmd == "bezsel" || cmd == "bezop" || cmd == "bezshape" ||
         cmd == "bezclick" || cmd == "bezdrag" || cmd == "bezsnap" || cmd == "bezexpect" ||
@@ -8317,7 +8311,7 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
               const bool good = rel < 0.002f && BZ::Near(p0, a.co, 1e-5f) && BZ::Near(p1, b.co, 1e-4f) && fabsf(side - got * 0.5f) < 1e-3f;
               printf("      [beztess] Length %.5f vs integral %.5f (rel %.2g), EvaluateAtLength 0/L/L2 -> %s\n", got, (float)L, rel, good ? "OK" : "MAL");
               if (!good) ok = false; }
-            // (4) AUTO: tres puntos en linea a 1 m -> manijas a 1/2.5614 = 0.39041 m (la constante de Blender), las
+            // (4) AUTO: tres puntos en linea a 1 m -> manijas a 1/2.5614 = 0.39041 m (el factor de las manijas automaticas), las
             //     puntas reflejadas igual; y una esquina en angulo recto
             { CurveSpline s2; s2.points.push_back(BZ::P(0,0,0, W3dHandleAuto, W3dHandleAuto)); s2.points.push_back(BZ::P(1,0,0, W3dHandleAuto, W3dHandleAuto));
               s2.points.push_back(BZ::P(2,0,0, W3dHandleAuto, W3dHandleAuto));
@@ -9337,7 +9331,7 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
         printf("      [skindatos] %d mallas -> %s\n", n, path.c_str());
         return true;
     }
-    // ---- skinexport <frame> <archivo> : busca la 1er malla con skinArmature, la skinnea en <frame> y vuelca
+    // ---- skinexport <frame> <archivo>: busca la 1er malla con skinArmature, la skinnea en <frame> y vuelca
     //      TODOS los vertices skinneados (x y z por linea) a <archivo>. Para Procrustes vs Blender (ground truth). ----
     if (cmd == "skinexport") {
         int f=1; std::string path; ss>>f>>path;
@@ -9477,7 +9471,7 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
             if (InteractionMode != EditMode) { err = "no se pudo entrar a Edit Mode (hay una malla activa?)"; return false; }
         } else if (md == "object") {
             // desde un modo de pintura se vuelve por la MISMA puerta que el menu Mode
-            if (InteractionMode == WeightPaint || InteractionMode == VertexPaint || InteractionMode == TexturePaint) LayoutModePick(ObjectMode);
+            if (W3dBrushMode(InteractionMode)) LayoutModePick(ObjectMode);
             if (InteractionMode == EditMode) LayoutToggleEditMode();
             if (InteractionMode == EditMode) { err = "no se pudo salir de Edit Mode"; return false; }
         } else if (md == "weight" || md == "weights") {
@@ -9490,7 +9484,10 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
         } else if (md == "texture" || md == "texture") {
             LayoutModePick(TexturePaint);  // pintura de textura (proyeccion desde el 3D)
             if (InteractionMode != TexturePaint) { err = "no se pudo entrar a Texture Paint (hay una malla activa?)"; return false; }
-        } else { err = "modemenu desconocido: '" + md + "' (object|edit|weight|vertex)"; return false; }
+        } else if (md == "sculpt") {
+            LayoutModePick(SculptMode);
+            if (InteractionMode != SculptMode) { err = "no se pudo entrar a Escultura"; return false; }
+        } else { err = "modemenu desconocido: '" + md + "' (object|edit|weight|vertex|texture|sculpt)"; return false; }
         return true;
     }
 
@@ -10415,12 +10412,13 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
         printf("      %s\n", b);
         return true;
     }
-    // ---- modadd <screw|mirror|array|subsurf|boolean> : agrega un modificador al stack de la malla activa ----
+    // ---- modadd <screw|mirror|array|subsurf|boolean|wireframe> : agrega un modificador al stack de la malla activa ----
     if (cmd == "modadd") {
         Mesh* m = ScriptActiveMesh(); if (!m) { err = "no hay malla activa"; return false; }
         std::string t; ss >> t;
         int type = (t=="screw")?0:(t=="mirror")?1:(t=="array")?2:(t=="subsurf")?3:(t=="boolean")?4:(t=="cullingtri")?(int)ModifierType::CullingTri:
-                   (t=="scatter")?(int)ModifierType::Scatter:-1;
+                   (t=="scatter")?(int)ModifierType::Scatter:(t=="wireframe")?(int)ModifierType::Wireframe:
+                   (t=="displace")?(int)ModifierType::Displace:-1;
         if (type < 0) { err = "tipo de modificador desconocido: '" + t + "'"; return false; }
         UndoModAdd(m, type); m->GenerateMeshModified(); return true; // la MISMA puerta que el boton Add (deja paso de undo)
     }
@@ -11175,13 +11173,13 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
         printf("      [pose2dtest] OK (grab/rotate/scale 2D en el plano UV, Z fijo)\n");
         return true;
     }
-    // ---- armsave [prefijo] : ROUND-TRIP del .w3d con ARMATURE (Fase 3). Escena sintetica: armature
+    // ---- armsave [prefijo]: ROUND-TRIP del .w3d con ARMATURE (Fase 3). Escena sintetica: armature
     //      autorado (3 huesos: cadena conectada + 1 suelto) + clip con keyframes + cubo con vertex
     //      groups y modificador Armature. Guarda -> reabre -> verifica TODO -> re-guarda -> compara
     //      BYTE A BYTE los dos .w3d. Retrocompat: un .w3d sin armature abre igual (no se testea aca:
     //      lo cubren los proyectos existentes). ----
-    // ---- quadsave [prefijo] : LA GEOMETRIA EN EL FLUJO REAL DEL USUARIO (guardar el .w3d y
-    //      reabrirlo). El requisito del dueno es modelar con poligonos, guardar y que al reabrir
+    // ---- quadsave [prefijo]: PERSISTENCIA DE LA GEOMETRIA (guardar el .w3d y
+    //      reabrirlo). El resultado esperado es modelar con poligonos, guardar y que al reabrir
     //      la geometria siga teniendo LOS MISMOS poligonos... y ahora tambien las capas UV, los
     //      colores, las costuras, los bordes marcados y la geometria suelta.
     //      Desde la etapa 3 la geometria viaja en meshes/*.w3dm (los poligonos son NATIVOS) y el
@@ -11435,8 +11433,7 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
         }
 
         // ============== 7) LA MALLA CON TODO, POR EL FLUJO REAL DEL EDITOR (T3.1) ==============
-        //  'w3dm' ya prueba que el FORMATO va y vuelve exacto. Esto prueba lo que el dueno va a
-        //  hacer de verdad: guardar el proyecto y reabrirlo. La comparacion es el .w3dm de la
+        //  'w3dm' ya prueba que el FORMATO va y vuelve exacto. Esta prueba guarda el proyecto completo y lo vuelve a abrir. La comparacion es el .w3dm de la
         //  malla ANTES de guardar contra el de la malla RECARGADA: si algo se perdio en el camino
         //  (el guardado, el zip, el lector, el cierre del editor) los bytes no dan.
         {
@@ -11649,8 +11646,7 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
         return true;
     }
     // =======================================================================
-    //  LAS CURVAS DE ANIMACION DE OBJETO (lo que el dueno reporto: "no vi que
-    //  se guarde la animacion que hice con curvas")
+    //  LAS CURVAS DE ANIMACION DE OBJETO (lo que)
     //
     //  NO ERA UNA REGRESION: "AnimationObjects" y "SceneAnimations" no aparecian
     //  NI UNA VEZ en el guardado, y el lector solo las LIMPIABA. O sea que el
@@ -11988,8 +11984,8 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
         return true;
     }
 
-    // ---- animrest [prefijo] : EL OBJETO SE GUARDA EN REPOSO, NO EN LA POSE DEL PLAYHEAD.
-    //      Segunda mitad del reporte del dueno: ademas de perder las curvas, el .w3d
+    // ---- animrest [prefijo]: EL OBJETO SE GUARDA EN REPOSO, NO EN LA POSE DEL PLAYHEAD.
+    //      Segunda mitad del: ademas de perder las curvas, el .w3d
     //      guardaba {"pos": [...]} con la posicion en la que lo habia dejado el scrub. El
     //      playhead es estado de la SESION: guardar en el frame 50 tiene que dar el MISMO
     //      archivo que guardar sin haber movido el cursor (es lo mismo que ya hacia
@@ -12070,16 +12066,16 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
         return true;
     }
 
-    // ---- animkind [prefijo] : EL PLAYHEAD NO SE HORNEA, ESTE DONDE ESTE EL TIMELINE.
+    // ---- animkind [prefijo]: EL PLAYHEAD NO SE HORNEA, ESTE DONDE ESTE EL TIMELINE.
     //      El guard del guardado (RestAnimObjects) cubria SOLO el kind 0 (animacion de
     //      escena) y el 3 (anim propia de la malla activa): con el timeline parado en un
     //      CLIP DE ARMATURE (kind 1), en "Es un juego" (kind 2), en un CLIP DE ARMATURE 2D
     //      (kind 4) o en la anim propia de OTRA malla (kind 3), se iba con un return y la
-    //      pose del scrub se escribia al archivo. En silencio. El repro del dueno era
+    //      pose del scrub se escribia al archivo. En silencio. El caso de regresion era
     //      "objkeyroty 90 / timeline goto 20 / objanimnew / guardarw3d" -> "rot": [0, 89.98, 0].
     //      La pose NO se borra al cambiar de kind (nadie la deshace), asi que el archivo
     //      tiene que salir igual guarde con el timeline donde guarde.
-    // ---- sceneactive <nombre> : deja ACTIVA esa animacion de escena en el timeline (kind 0), como elegirla en
+    // ---- sceneactive <nombre>: deja ACTIVA esa animacion de escena en el timeline (kind 0), como elegirla en
     //      el dropdown de la tarjeta Animation. ----
     if (cmd == "sceneactive") {
         std::string n; ss >> n;
@@ -12356,8 +12352,8 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
         return true;
     }
 
-    // ---- viewsave [prefijo] : LA VISTA DE CADA VIEWPORT 3D VIAJA CON EL PROYECTO.
-    //      Reporte del dueno: "no se esta guardando la posicion del viewport3d". El bloque
+    // ---- viewsave [prefijo]: LA VISTA DE CADA VIEWPORT 3D VIAJA CON EL PROYECTO.
+    //      El bloque
     //      "layout" guardaba la ESTRUCTURA pero nada del estado de camara (pivot,
     //      orbitDistance, rotacion), asi que al reabrir la vista volvia al default. Con dos
     //      viewports 3D en el layout, cada uno tiene que traer LA SUYA. Ademas: un layout
@@ -12454,9 +12450,8 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
         return true;
     }
 
-    // ---- tlview [prefijo] : LA VISTA DEL TIMELINE VIAJA CON EL PROYECTO.
-    //      Reporte del dueno: "falta guardar el zoom y posicion del visor en el timeline en dope
-    //      sheet y curvas". El zoom/desplazamiento se perdian al reabrir en LOS DOS modos. Ahora
+    // ---- tlview [prefijo]: LA VISTA DEL TIMELINE VIAJA CON EL PROYECTO.
+    //      El zoom/desplazamiento se perdian al reabrir en LOS DOS modos. Ahora
     //      van como props de la hoja "Timeline" del bloque "layout", al lado del 'modemenu' que ya
     //      viajaba ahi (ver LayoutWriteNode en SaveW3D.cpp: por que la hoja y no "sesion").
     //      Con DOS timelines en el layout, uno en dope y otro en curvas, se comprueba:
@@ -12569,10 +12564,10 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
         return true;
     }
 
-    // ---- versionsave <proyecto origen> <carpeta scratch> : GUARDADO POR VERSIONES.
+    // ---- versionsave <proyecto origen> <carpeta scratch>: GUARDADO POR VERSIONES.
     //      UNA VERSION ES UNA COPIA DEL ARCHIVO, AGRUPADA EN versions/:
     //          whiskpaddle.w3d
-    //          versions/whiskpaddle_v01.w3d   versions/whiskpaddle_v02.w3d
+    //          versions/whiskpaddle_v01.w3d versions/whiskpaddle_v02.w3d
     //      Copia el proyecto v3 (estructura content/) a una carpeta scratch, lo abre
     //      y guarda DOS versiones. Verifica: el LABEL dice v1 ANTES del primer click
     //      (con o sin .w3d previo); el primer click MIGRA el proyecto a contenedor v4 y
@@ -12589,8 +12584,7 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
     //          "adivina que string es un asset" (que perdia en silencio las texturas
     //          con ruta absoluta) no tiene razon de existir.
     //      (2) los _vNN.w3d dejaron de quedar SUELTOS al lado del proyecto y pasaron a
-    //          agruparse en versions/. Lo pidio el dueno, textual: "y si quiero que
-    //          hagas la carpeta versiones y adentro metas el test1_v01.w3d". OJO: NO es
+    //          agruparse en versions/. OJO: NO es
     //          la vuelta al (1) -- no hay carpeta por version ni assets.zip: sigue
     //          siendo UN archivo autocontenido con su sufijo _vNN, solo que en su
     //          carpeta. La numeracion sale de mirar ADENTRO de versions/.
@@ -12651,7 +12645,7 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
                    loose, exact ? "OK" : "MAL");
             if (!exact) ok = false;
         }
-        // NO puede quedar un assets.zip al lado: eso es exactamente lo que el dueno reporto
+        // NO puede quedar un assets.zip al lado: eso es exactamente lo
         {
             int zips = 0;
             for (const auto& it : std::filesystem::directory_iterator(dst, ec))
@@ -15111,7 +15105,7 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
         return true;
     }
 
-    // ---- namesmatgltf : el import de .glb reusaba el material HOMONIMO a ciegas. Dos .glb con un
+    // ---- namesmatgltf: el import de .glb reusaba el material HOMONIMO a ciegas. Dos .glb con un
     //      material "Material" (el default de Blender) colapsaban: el segundo se quedaba con el
     //      color del primero, en silencio. Ahora se reusa SOLO si el contenido es el mismo. ----
     if (cmd == "namesmatgltf") {
@@ -15201,7 +15195,7 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
         printf("      [nombresproy] animaciones de escena x%d unicas (rename a '%s' -> '%s') %s\n",
                (int)SceneAnimations.size(), prim.c_str(), SceneAnimations[ActiveSceneAnim]->name.c_str(), esc ? "OK" : "MAL");
         if (!esc) ok = false;
-        // PALETAS: antes RECHAZABAN el nombre tomado; ahora sufijan (pedido del dueno)
+        // PALETAS: antes RECHAZABAN el nombre tomado; ahora sufijan
         int p1 = W3dNewPalette("Tema", 0);
         int p2 = W3dNewPalette("Tema", 0);
         bool pal = (p1 >= 0 && p2 >= 0 && W3dPalettes()[p1].name != W3dPalettes()[p2].name);
@@ -15818,22 +15812,22 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
     }
 
     // ============================================================================
-    //  reparentundo : MUDAR UN OBJETO ES UN PASO DE UNDO (fallo A de la ronda 14)
+    //  reparentundo: MUDAR UN OBJETO ES UN PASO DE UNDO (fallo A de la ronda 14)
     //
     //  EL BUG, EN UNA LINEA: un comando parado en el stack de REDO guarda POSICIONES DEL
     //  ARBOL y las replaya al rehacer; mientras reparentar no empujaba ningun paso, el redo
-    //  NO se vaciaba y el usuario podia mover esos objetos en el medio. El repro del dueno,
-    //  cinco teclas: "add cube ; selobj Cubo ; delete ; undo ; parent Cubo Cubo.001 ; redo"
+    //  La seleccion retenia objetos de la escena anterior y permitia moverlos. El caso de regresion,
+    //  cinco teclas: "add cube; selobj Cubo; delete; undo; parent Cubo Cubo.001; redo"
     //  (Supr, Ctrl+Z, Ctrl+P, Ctrl+Y). El Ctrl+Y buscaba la raiz borrada SOLO en
     //  e.parent->Childrens, no la encontraba, no la sacaba de ningun lado... y aun asi ponia
     //  inScene=false: el comando pasaba a creerse DUENO de un objeto que seguia VIVO y
     //  colgado en la escena. De ahi salian los cuatro sintomas: Ctrl+Y mudo, el MISMO
-    //  Object* en dos listas de hijos, .w3d corrupto con el nombre repetido, y SEGV cuando
+    //  Object* en dos listas de hijos.w3d corrupto con el nombre repetido, y SEGV cuando
     //  el historial desalojaba al comando (110 renombres despues).
     //  La ronda 13 blindo el HIJO PRESERVADO (test 'delreparent'); la RAIZ seguia abierta.
     //
     //  QUE PRUEBA ESTE TEST (y por que en este orden):
-    //   A. el repro del dueno por las CUATRO puertas de usuario y con RAIZ Y con HIJO: mover
+    //   A. el caso de regresion por las CUATRO puertas de usuario y con RAIZ Y con HIJO: mover
     //      VACIA el stack de redo, asi que no queda ningun comando esperando un arbol viejo.
     //   B. ciclos delete/reparent/undo/redo en varios ordenes: ningun alias, nunca.
     //   C. Ctrl+Z deshace un Ctrl+P: vuelve el PADRE, el ORDEN entre hermanos y el TRANSFORM
@@ -15890,7 +15884,7 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
         };
         Outliner ol; ol.x = 0; ol.y = 0; ol.Resize(320, 600);
 
-        // ---------- A: el repro del dueno, por las CUATRO puertas, con RAIZ y con HIJO ----------
+        // ---------- A: el caso de regresion, por las CUATRO puertas, con RAIZ y con HIJO ----------
         for (int door = 0; door < 4 && ok; door++) {
             for (int withChild = 0; withChild < 2 && ok; withChild++) {
                 RestartScene();
@@ -16231,7 +16225,7 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
         return true;
     }
 
-    // ---- dockprog : barra de progreso en el ICONO del dock (com.canonical.Unity.LauncherEntry).
+    // ---- dockprog: barra de progreso en el ICONO del dock (com.canonical.Unity.LauncherEntry).
     // Lo que se prueba es lo que NO se puede mirar a ojo: 1) sin la libreria de D-Bus todo es
     // no-op silencioso y el editor sigue vivo; 2) la barra se APAGA en el camino de error (una
     // operacion que arranca y sale por un return de fallo no puede dejar el icono a medias);
@@ -16464,7 +16458,7 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
         RestartScene();
         InteractionMode = ObjectMode; state = editNavigation; PlayAnimation = false;
         UndoClear();
-        // el que SOBREVIVE al borrado es una COLECCION: es la forma del repro del usuario
+        // el que SOBREVIVE al borrado es una COLECCION: es la forma del caso de regresion
         // ("add cube / parent / delete" en la escena default, donde el cubo cuelga de
         // 'Coleccion') y ademas el guardado escribe los hijos de una coleccion, asi que la
         // resurreccion se ve EN EL ARCHIVO y no solo en memoria.
@@ -17932,7 +17926,7 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
     }
 
     // ============================================================================
-    //  consedit : EL G/R/S DE EDIT MODE MIDE Y ESCRIBE EN EL MISMO ESPACIO.
+    //  consedit: EL G/R/S DE EDIT MODE MIDE Y ESCRIBE EN EL MISMO ESPACIO.
     //
     //  El transform de sub-elementos toma el arrastre de la CAMARA (camRight/camUp), lo suma a
     //  la posicion de MUNDO de cada vertice y lo baja de vuelta a local para escribirlo. Si la
@@ -17953,9 +17947,9 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
     //  camara, la ida y vuelta se cancelaria sola y el test no probaria nada.
     // ============================================================================
     // ============================================================================
-    //  recalcnorm : RECALCULATE NORMALS (Shift+N) Y SU TILDE "INSIDE".
+    //  recalcnorm: RECALCULATE NORMALS (Shift+N) Y SU TILDE "INSIDE".
     //
-    //  Lo reporto el dueno probando el .deb: "recalcular normales le pongo shift+n y nada
+    //  probando el .deb: "recalcular normales le pongo shift+n y nada
     //  ocurre. le tildo interior y nada ocurre". Este test separa las dos mitades del camino
     //  para que la proxima vez no haya que adivinar cual fallo:
     //    A) la OPERACION del Core (Mesh::RecalculateOrientationEdit): con las caras dadas
@@ -19509,7 +19503,7 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
 
 
     // ============================================================================
-    //  conssave : EL STACK VA Y VUELVE DEL .w3d ENTERO.
+    //  conssave: EL STACK VA Y VUELVE DEL .w3d ENTERO.
     //
     //  Un constraint que no se guarda no es un constraint: el usuario arma el billboard,
     //  cierra el proyecto y al reabrirlo no esta. Lo que se chequea es el ROUND-TRIP campo
@@ -19523,9 +19517,7 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
     //     los usa tiene que salir BYTE A BYTE igual que antes de que esto existiera.
     // ============================================================================
     // ============================================================================
-    //  consvered : "VER EN MODO EDICION" (lo pidio el dueno: "si el constraint tiene tildado
-    //  ver en modo edicion se ve en modo edicion. sino, dejame editarlo en su posicion,
-    //  rotacion, escala real porque sino se hace muy dificil").
+    //  consvered: "VER EN MODO EDICION".
     //  Con la tilde APAGADA -que es el default- el objeto EN EDICION tiene que dibujarse y
     //  editarse con su transform REAL, y con la tilde PRENDIDA con la del constraint. Y solo
     //  le pasa AL QUE SE EDITA: los demas objetos siguen constrenidos.
@@ -20003,7 +19995,7 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
             ObjSelects.clear(); ObjSelects.push_back(orig);
             std::vector<Object*> before; W3dAllObjects(SceneCollection, before);
             DuplicatedObject();
-            state = editNavigation;   // Shift+D deja un MOVE agarrado (como Blender): se suelta
+            state = editNavigation;   // Shift+D deja un MOVE agarrado: se suelta
             Object* cp = NULL;
             { std::vector<Object*> now; W3dAllObjects(SceneCollection, now);
               for (size_t i = 0; i < now.size() && !cp; i++) {
@@ -20475,7 +20467,7 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
     }
 
     // ============================================================================
-    //  constipos : QUE MUESTRA LA TARJETA "Constraint" SEGUN EL TIPO.
+    //  constipos: QUE MUESTRA LA TARJETA "Constraint" SEGUN EL TIPO.
     //
     //  Copy Location y Copy Rotation tienen fuente y ejes; el Billboard tiene modo y ninguna
     //  de las dos cosas. Lo que NO aplica se OCULTA (value = NULL en PropBool/PropFloat,
@@ -20485,12 +20477,11 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
     //
     //  Y el texto del boton "Source" se refresca POR FRAME: cuando borran el objeto fuente, la
     //  puerta de refs deja el puntero en NULL y el boton tiene que pasar a decir "None" solo.
-    //  ESE es el lugar donde el dueno ve que el vinculo se corto.
     // ============================================================================
     // ============================================================================
-    //  consejes : LOS CHECKBOX Copy X/Y/Z APUNTAN AL EJE QUE DICE EL PANEL, NO AL INTERNO.
+    //  consejes: LOS CHECKBOX Copy X/Y/Z APUNTAN AL EJE QUE DICE EL PANEL, NO AL INTERNO.
     //
-    //  Lo reporto el dueno probando el .deb: "el copiar X, Y y Z estan al revez. apreto
+    //  probando el .deb: "el copiar X, Y y Z estan al revez. apreto
     //  copiar Z y copia el Y. y el Y es el Z".
     //  La causa: el panel muestra la POSICION en Z-ARRIBA (el campo "Y" de la tarjeta
     //  Transform apunta a pos.z y el "Z" a pos.y; ver BuildGroups), y desde el 2026-11-11
@@ -20642,7 +20633,7 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
                    pr->propConstraintSource->button->text.c_str(), withObj?"OK":"MAL");
             if (!withObj) ok = false;
 
-            // --- LO QUE PIDIO EL DUENO: borrar el objeto fuente. La puerta de refs deja el
+            // --- borrar el objeto fuente. La puerta de refs deja el
             //     puntero (y el nombre) en NULL y el boton pasa a decir "None" SOLO, por frame.
             DtDelete(guide);
             W3dConstraintPanel::Stop(pr, seg, 7);
@@ -21168,12 +21159,12 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
     }
 
     // ============================================================================
-    //  consmigrasintarget : SIN TARGET EL CONSTRAINT VIEJO NO HACIA NADA.
+    //  consmigrasintarget: SIN TARGET EL CONSTRAINT VIEJO NO HACIA NADA.
     //
     //  RenderObject arrancaba con "if (!target) return". O sea que un nodo con el
     //  target vacio, o con un nombre que no esta en la escena, era decorado. La
     //  tentacion es inventarle algo (un billboard "suelto", o apuntar al padre): eso
-    //  agrega un efecto que el archivo del usuario NUNCA tuvo. Se avisa y no se migra
+    //  agrega un efecto que el archivo local NUNCA tuvo. Se avisa y no se migra
     //  nada; el subarbol, eso si, no se toca.
     // ============================================================================
     if (cmd == "consmigratenotarget") {
@@ -21407,14 +21398,14 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
     }
 
     // ============================================================================
-    //  consreal <ruta.w3d> : LA MIGRACION CONTRA UN ARCHIVO DE VERDAD.
+    //  consreal <ruta.w3d>: LA MIGRACION CONTRA UN ARCHIVO DE VERDAD.
     //
     //  Los consmigra* prueban la migracion con .w3d que fabrica el propio test: cuatro
     //  nodos pelados, sin mallas, sin materiales, sin instancias, sin espejos. Los
-    //  archivos del dueno tienen 300 objetos, Instances que apuntan por nombre, un
+    //  los proyectos de prueba tienen 300 objetos, Instances que apuntan por nombre, un
     //  Mirror sobre una Coleccion entera y assets en disco: son el unico lugar donde se
     //  puede ver si la migracion, ademas de mover las propiedades bien, NO SE LLEVA
-    //  PUESTO NADA. Este test se corre con una COPIA (los archivos del dueno son solo
+    //  PUESTO NADA. Este test se corre con una COPIA (los proyectos de prueba son solo
     //  lectura) y no depende de conocer el contenido: todo lo que espera lo saca del
     //  propio archivo.
     //
@@ -25700,7 +25691,7 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
         //    *** CAMBIO DELIBERADO ***: hasta la ronda 13 este paso fijaba TEXTUALMENTE lo
         //    contrario ("reparentar en si NO es undoable... con el objeto ya de vuelta en su
         //    escena, si vuelve el nombre") y hacia UN solo UndoUndo esperando que volviera
-        //    el NOMBRE. El dueno pidio hacer el reparentado deshacible -es la RAIZ del fallo A,
+        //    el NOMBRE. El reparentado se puede deshacer -es la RAIZ del fallo A,
         //    ver el test 'reparentundo'-, asi que ahora ese Ctrl+Z deshace la MUDANZA... y como
         //    el paso del arbol y el de la renumeracion viajan FUNDIDOS en un solo comando (y en
         //    ese orden: primero el arbol, despues los nombres), el objeto vuelve a su escena Y
@@ -27224,8 +27215,7 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
         Button* bAnim = BarRoleBtn(uv->BarButtons, BRUV_Animation);
         Button* bMode = BarRoleBtn(uv->BarButtons, BRUV_Mode);
         if (!bAnim || !bMode){ err="uvbar: faltan los botones Animation/Modo en la barra"; delete uv; return false; }
-        // (el MODO si se ve con una malla elegida, aunque no este en Edit Mode: pedido del duenio, 2026-11-29 -desaparecia
-        //  y no habia como volver-)
+        // El selector de modo sigue visible en Object Mode si hay una malla seleccionada.
         printf("      [uvbar] barra UV por rol: Animation(rol=%d) Modo(rol=%d) | en Object Mode visibles=%d/%d (esperado 0/1)\n",
                bAnim->role, bMode->role, bAnim->visible?1:0, bMode->visible?1:0);
         if (bAnim->visible || !bMode->visible) ok = false;
@@ -27446,7 +27436,7 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
         // (ViewPort3D.cpp). Se compara la SECUENCIA de roles del UV, salteando el boton [0]
         // (el icono de getType/split, que es del framework de viewports, no de la barra).
         // (vertice / arista / cara: tres botones de un click como el 3D; el menu "UV" -Mover/Rotar/Escalar/Iman, antes
-        //  el boton "Cursor"- va despues de Select, como en Blender. Pedido del duenio, 2026-11-29)
+        //  el boton "Cursor"- va despues de Select.)
         const int expectedOrder[9] = { BRUV_Mode, BRUV_SelMode, BRUV_SelEdge, BRUV_SelFace, BRUV_Pivot,
                                        BRUV_View, BRUV_Select, BRUV_Snap, BRUV_Add };
         bool orderOk = (uv->BarButtons.size() >= 10);
@@ -27527,7 +27517,7 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
         // transform en curso) y el pivote "3D Cursor" era decorativo. Aca se verifica el mapeo:
         // moverse dx px a la derecha corre el cursor exactamente dx/s en U (la malla no tiene
         // textura -> aspecto 1:1) y no toca V.
-        // (desde 2026-11-29 es SHIFT + derecho, como Blender: el derecho solo abre el menu de lo que se puede hacer)
+        // (desde 2026-11-29 es SHIFT + derecho: el derecho solo abre el menu de lo que se puede hacer)
         float pcx, pcy, ps; uv->ParamsUV(pcx, pcy, ps);
         const bool shiftPrev = LShiftPressed;
         LShiftPressed = true;
@@ -28570,31 +28560,29 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
                 // 1) desde OBJETO con la GEOMETRIA activa -> edicion de UVs, y vuelve a Objeto
                 uv->uvMode = UVModeObject; uv->uvObjArm = false;
                 bool take = UVEditorTakeTab(uv);                  // el Tab global NO va a correr
-                LayoutKeyViewport(W3dK_TAB, false);               // Objeto -> Edicion de UVs
+                uv->TabToggleBones();               // Objeto -> Edicion de UVs
                 bool aUVs = (uv->uvMode == UVModeEdit);
-                LayoutKeyViewport(W3dK_TAB, false);               // Edicion -> Objeto
+                uv->TabToggleBones();               // Edicion -> Objeto
                 bool returnsObj = (uv->uvMode == UVModeObject);
                 // 2) desde OBJETO con el ARMATURE activo -> Edit Bones, y vuelve a Objeto
                 uv->uvObjArm = true;
-                LayoutKeyViewport(W3dK_TAB, false);
+                uv->TabToggleBones();
                 bool enters = (uv->uvMode == UVModeBones);
-                LayoutKeyViewport(W3dK_TAB, false);
+                uv->TabToggleBones();
                 bool sale  = (uv->uvMode == UVModeObject);
                 // 3) desde POSE: Tab entra a Huesos y el siguiente Tab DEVUELVE a Pose
                 uv->uvMode = UVModePose;
-                LayoutKeyViewport(W3dK_TAB, false);
+                uv->TabToggleBones();
                 bool poseToBones = (uv->uvMode == UVModeBones);
-                LayoutKeyViewport(W3dK_TAB, false);
+                uv->TabToggleBones();
                 bool returnsToPose = (uv->uvMode == UVModePose);
                 bool im3dIntact    = (InteractionMode == imPrev);    // el Tab del UV no toca el 3D
-                // 4) SIN armatures 2D y FUERA del modo objeto el Tab NO es del UV: cae al
-                //    comportamiento global de siempre (una malla sin rig 2D editando UVs anda
-                //    exactamente como antes de que existiera el modo objeto)
+                // 4) Sin armature, el cambio de modo de huesos deja la edicion de UVs.
                 uv->uvMode = UVModeEdit; uv->uvPreviousMode = UVModeEdit;
                 std::vector<Armature2D*> guardTab; guardTab.swap(m->armatures2d);
                 int actTab = m->armature2dActive; m->armature2dActive = -1;
-                LayoutKeyViewport(W3dK_TAB, false);
-                bool noArm = !UVEditorTakeTab(uv) && uv->uvMode == UVModeEdit;
+                uv->TabToggleBones();
+                bool noArm = uv->uvMode == UVModeEdit;
                 m->armatures2d.swap(guardTab); m->armature2dActive = actTab;
                 // y en cualquier otro viewport el predicado tampoco lo reclama
                 Outliner* olTab = new Outliner();
@@ -28602,7 +28590,7 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
                 delete olTab;
                 viewPortActive = vpPrev;
                 uv->uvMode = UVModeBones; uv->uvObjArm = true;
-                printf("      [uvarm2d] Tab en el UV: lo reclama=%s objeto->UVs=%s UVs->objeto=%s | objeto(armature)->huesos=%s huesos->objeto=%s | pose->huesos=%s vuelve a pose=%s | InteractionMode intacto=%s | sin armature 2D no lo toma=%s | otro viewport tampoco=%s\n",
+                printf("      [uvarm2d] Tab en el UV: lo reclama=%s objeto->UVs=%s UVs->objeto=%s | objeto(armature)->huesos=%s huesos->objeto=%s | pose->huesos=%s vuelve a pose=%s | InteractionMode intacto=%s | sin armature 2D conserva el modo=%s | otro viewport tampoco=%s\n",
                        take?"OK":"MAL", aUVs?"OK":"MAL", returnsObj?"OK":"MAL", enters?"OK":"MAL",
                        sale?"OK":"MAL", poseToBones?"OK":"MAL",
                        returnsToPose?"OK":"MAL", im3dIntact?"OK":"MAL", noArm?"OK":"MAL", otherVp?"OK":"MAL");
@@ -29221,8 +29209,7 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
 
         // 3) TOOLBAR del UV durante el transform (sesion de MOUSE, sin tactil): Confirmar/
         //    Cancelar/X/Y visibles (roles del 3D), historial/undo ocultos, y el dispatch REAL
-        //    por rol. Tilde/cruz se muestran SIEMPRE durante un transform (pedido del dueno:
-        //    antes solo en sesion tactil y en PC no se veian) -> esto lo pinnea con ticks=0.
+        //    por rol. Tilde/cruz se muestran SIEMPRE durante un transform (antes solo en sesion tactil y en PC no se veian) -> esto lo pinnea con ticks=0.
         Uint32 prevTicks = g_lastFingerTicks; g_lastFingerTicks = 0;
         uv->StartXform(m, 1);
         uv->ToolbarSync();
@@ -29860,7 +29847,7 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
                    quads, ngons, tris, (quads >= 1)?"OK":"MAL");
             if (quads < 1) ok = false;
         }
-        // EL CASO DEL DUENO: un prisma angosto y alto atraviesa el cubo -> la tapa y el fondo quedan
+        // EL: un prisma angosto y alto atraviesa el cubo -> la tapa y el fondo quedan
         // con agujero (si o si hay que cortarlas), pero las 4 PAREDES no las toca nada y tienen que
         // salir INTACTAS: quads, sin un solo vertice de mas. Es lo que rompia el BSP con planos
         // infinitos (el lado del prisma partia las paredes que ni tocaba).
@@ -29948,7 +29935,7 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
                    still?"OK":"MAL", byMove?"OK":"MAL", byEdit?"OK":"MAL");
             if (!still || !byMove || !byEdit) ok = false;
         }
-        // EDIT MODE y APPLY (lo que vio el dueno: "la boolean no se veia en modo edicion" y "al aplicar
+        // EDIT MODE y APPLY (lo que y "al aplicar
         // quedo mal"). Escena fresca por comandos del harness: cubo menos prisma (0.5, 2, 0.5).
         {
             const int n0 = SceneCollection ? (int)SceneCollection->Childrens.size() : 0;
@@ -30371,9 +30358,9 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
         if (!ok) { err = "vcollayer: ver los MAL de arriba"; return false; }
         return true;
     }
-    // ---- loopcutpaint : despues de un LOOP CUT, la pintura de pesos sigue siendo POR VERTICE (todas
+    // ---- loopcutpaint: despues de un LOOP CUT, la pintura de pesos sigue siendo POR VERTICE (todas
     //      las copias de una posicion comparten control-point) y la de color POR CORNER puede pintar
-    //      cualquier corner (un render-vert por corner mientras se pinta). Los dos bugs que vio el dueno. ----
+    //      cualquier corner (un render-vert por corner mientras se pinta). ----
     if (cmd == "loopcutpaint") {
         bool ok = true; std::string e2;
         Object* o = NewMesh(MeshType(MeshType::cube), NULL, false);
@@ -32396,7 +32383,7 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
             if (!maskOk) ok = false;
         }
 
-        // 8) UV GROUPS (pesos por CORNER / render-vert): el caso EXACTO del dueno. Pintar UNA cara
+        // 8) UV GROUPS (pesos por CORNER / render-vert): el. Pintar UNA cara
         //    del cubo en el EDITOR UV pesa SOLO sus 4 corners del UV GROUP; las caras vecinas que
         //    comparten esos vertices 3D quedan en 0 (por control-point se arrastraban 12
         //    render-verts de 3 caras). Los VERTEX GROUPS quedan INTACTOS (otra entidad) y el
@@ -32772,7 +32759,7 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
             if (!sOk) ok = false;
         }
 
-        // 10) BUG DE PERDIDA DE DATOS (repro del dueno): mover UNA cara en el UV y despues PINTAR
+        // 10) BUG DE PERDIDA DE DATOS: mover UNA cara en el UV y despues PINTAR
         //     pesos no puede resetear el mapeo. La causa era el invariante roto uv = f(uv2dRest,
         //     pose): con una pose 2D puesta, editar los UV no re-derivaba el rest, y el primer
         //     Armature2DApply del pintado devolvia todo al rest VIEJO ("se pone todo en el mismo
@@ -32797,7 +32784,7 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
             std::vector<char> inFace((size_t)mr->vertexSize, 0);
             { const std::vector<int>& idc = mr->faces3d[0].idx;
               for (size_t k = 0; k < idc.size(); k++) if (idc[k] >= 0 && idc[k] < mr->vertexSize) inFace[idc[k]] = 1; }
-            // MOVER la cara 2 unidades en X (el repro del dueno). En el cubo cada cara ya tiene sus
+            // MOVER la cara 2 unidades en X (el). En el cubo cada cara ya tiene sus
             // 4 render-verts propios (normales partidas), asi que el transform no necesita split:
             // es el MISMO delta sobre uv[] + el cierre del editor (Armature2DRestFromUV, que hace
             // ConfirmXform). Antes ese cierre solo limpiaba el rest con la pose en identidad.
@@ -32829,7 +32816,7 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
             printf("      [uvnoreset] pose identidad: pinta=%d despinta=%d | uv movidos por pintar=%d (esp 0) | corners de la cara en +2 = %d (esp 4)\n",
                    paintedA?1:0, removedA?1:0, moved, farFace);
             if (!paintedA || !removedA || moved != 0 || farFace != 4) rOk = false;
-            // (b) EL REPRO EXACTO DEL DUENO (el que perdia datos): PRIMERO se posa el hueso (eso
+            // (b) CASO DE PERDIDA DE DATOS: PRIMERO se posa el hueso (eso
             //     CAPTURA el rest), DESPUES se mueve la cara 2 en X, y RECIEN AHI se pinta. Con la
             //     regla vieja ("solo redefinir el rest si la pose esta en identidad") el rest
             //     quedaba VIEJO y el Armature2DApply del pintado devolvia el mapeo al rest: la
@@ -33453,10 +33440,10 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
             err="symbkeys: las teclas del timeline en symbian no andan"; return false; }
         return true;
     }
-    // ---- addrefimage <imagen> [ancho alto] : Add > Reference DE VERDAD: el explorador que abre va a la carpeta de la
+    // ---- addrefimage <imagen> [ancho alto]: Add > Reference DE VERDAD: el explorador que abre va a la carpeta de la
     //      imagen y la elige (doble click). La referencia es un VACIO con imagen (forma Imagen, objects/Empty.h): imprime
     //      el cuadro de la imagen (ancho x alto, el lado largo = el tamanio del dibujo) y el giro del objeto; con ancho y
-    //      alto, los verifica. El objeto nace girado 90 en X (la imagen va acostada en su X-Y, como Blender) y en el MUNDO
+    //      alto, los verifica. El objeto nace girado 90 en X (la imagen va acostada en su X-Y) y en el MUNDO
     //      queda parada mirando al frente: el lado de abajo a lo ancho de X (sin espejar) y el izquierdo para arriba ----
     if (cmd == "addrefimage") {
         std::string img; float ew = -1, eh = -1; ss >> img >> ew >> eh;
@@ -33509,7 +33496,7 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
         DialogLoadTexture = H::Open; gRequest = NULL;
 
         // ---- Reference: un VACIO con imagen (no una malla: no va a "Mallas 3D" ni al render), girado 90 en X (la imagen
-        //      va acostada en su X-Y, como Blender: asi queda parada), con el selector de imagen abierto (el puente: un
+        //      va acostada en su X-Y: asi queda parada), con el selector de imagen abierto (el puente: un
         //      material que NO entra a la lista) ----
         const size_t matsBefore = Materials.size();
         AddReference();
@@ -33778,8 +33765,7 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
         }
 
         // ---- LA PESTANIA "Constraints" ENTERA, en espaniol y en portugues ----
-        // Es lo primero que ve el dueno al abrir la pestania, y una cadena que falta no rompe
-        // nada: sale en ingles y punto. Por eso van CLAVADAS aca las que dibuja el panel (los
+        // El panel cae a ingles si falta una traduccion. Por eso van CLAVADAS aca las que dibuja el panel (los
         // T() de Properties.cpp) y no un "hay N entradas". Lo que se pide es que cada una este
         // en la tabla Y traducida en los DOS idiomas, no que diga tal cosa: la traduccion se
         // contrasta contra la propia tabla, que es la unica fuente (ver el bloque de 'Add').
@@ -35538,20 +35524,20 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
         printf("      [texinfo] assert OK (%s = %ld)\n", sub.c_str(), real);
         return true;
     }
-    // ---- childof <objeto> [clip frame] : el objeto con Child Of a un HUESO, en el clip/frame dados. Verifica que su
+    // ---- childof <objeto> [clip frame]: el objeto con Child Of a un HUESO, en el clip/frame dados. Verifica que su
     //      mundo sea exactamente world(armature) * poseWorld(hueso) * inversa * local, e imprime su posicion de mundo
-    //      (para compararla con otro evaluador, ej. Blender). ----
-    // ---- frame N : pone el playhead en N (el editor evalua la pose / las curvas en ese frame al dibujar) ----
-    // ---- sound <sub> : el OBJETO SONIDO (objects/Sound.h). Subcomandos (los que comprueban ASERTAN):
-    //        sonido nuevo <archivo> [x y z]   crea uno (activo y seleccionado)
-    //        sonido set <campo> <valor>       inicio clipStart clipEnd volumen tono reverb paneo radio alcance
+    //      (para comparar evaluadores). ----
+    // ---- frame N: pone el playhead en N (el editor evalua la pose / las curvas en ese frame al dibujar) ----
+    // ---- sound <sub>: el OBJETO SONIDO (objects/Sound.h). Subcomandos (los que comprueban ASERTAN):
+    //        sonido nuevo <archivo> [x y z] crea uno (activo y seleccionado)
+    //        sonido set <campo> <valor> inicio clipStart clipEnd volumen tono reverb paneo radio alcance
     //                                         (numeros) | bucle posicional activo (0/1) | archivo <ruta>
-    //        sonido tick                      corre el tick del editor (el del main loop)
-    //        sonido suena <0|1>               ASERTA que su voz suena (1) o no (0)
-    //        sonido pos <seg> [tol]           ASERTA la posicion de su voz (segundos del archivo; tol 0.05)
-    //        sonido dur <seg> [tol]           ASERTA la duracion del tramo en la escena
-    //        sonido onda                      ASERTA que hay forma de onda (la textura del timeline)
-    //        sonido info                      informa
+    //        sonido tick corre el tick del editor (el del main loop)
+    //        sonido suena <0|1> ASERTA que su voz suena (1) o no (0)
+    //        sonido pos <seg> [tol] ASERTA la posicion de su voz (segundos del archivo; tol 0.05)
+    //        sonido dur <seg> [tol] ASERTA la duracion del tramo en la escena
+    //        sonido onda ASERTA que hay forma de onda (la textura del timeline)
+    //        sonido info informa
     if (cmd == "sound") {
         std::string sub; ss >> sub;
         if (sub == "new") {
@@ -36235,7 +36221,7 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
     // ---- import <ruta.obj|.fbx|.gltf|.glb> ----
     //  POR LA PUERTA UNICA (ImportModelByExtension), igual que el menu Add > Import:
     //  llamando a ImportOBJ/ImportFBX directo el harness se salteaba la marca de
-    //  Mesh::origen, o sea probaba un camino que el dueno no tiene.
+    //  Mesh::origen, que si se asigna al importar desde el menu.
     if (cmd == "import") {
         std::string path; ss >> path;
         if (path.empty()) { err = "falta la ruta del import"; return false; }
@@ -40543,7 +40529,7 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
                    pk?"OK":"MAL", nameOk?"OK":"MAL", mt.c_str(), signature?"OK":"MAL",
                    store?"OK":"MAL", (int)mt.size(), (int)end, exact?"OK":"MAL");
             if (!pk || !nameOk || !signature || !store || !exact) ok = false;
-            // el README.txt esta y describe el arbol (es lo que ve el dueno al abrirlo)
+            // el README.txt esta y describe el arbol
             std::vector<W3dZipEntry> z; W3dZipRead(p1, &z);
             std::string readme;
             for (size_t i = 0; i < z.size(); i++)
@@ -40805,7 +40791,7 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
     }
 
     // ========================================================================
-    //  migrar <carpeta ui de Whisk3D-Examples> <scratch> : LOS 4 PROYECTOS DEL
+    //  migrar <carpeta ui de Whisk3D-Examples> <scratch>: LOS 4 PROYECTOS DEL
     //  DUENO abren, se guardan como contenedor y REABREN IGUALES.
     //
     //  Sobre COPIAS (nunca se toca el repo). Por cada proyecto:
@@ -40863,7 +40849,7 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
                 if (it.is_regular_file()) afterLoose++;
             bool footprintOk = (h1 == h2) && !h1.empty();
             bool stable      = (g1 == g2) && !g1.empty();
-            // ESTILO ODF sobre los proyectos REALES del dueno: mimetype primero y
+            // ESTILO ODF sobre los proyectos de prueba: mimetype primero y
             // con la firma en el offset 38 (es lo que mira el escritorio), LEEME
             // adentro y ninguna entrada suelta en la raiz que no sea de servicio
             bool orderOdf = z.size() > 1 && z[0].name == "mimetype" &&
@@ -41385,23 +41371,19 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
         return true;
     }
 
-    // ---- w3dm : EL FORMATO DE GEOMETRIA PROPIO (.w3dm). Etapa 1 del pedido del dueno:
-    //      "que sea todo lo mas claro y ordenado posible... un formato eficiente y pensado
-    //      para Whisk3D, en formato texto... que si manana le agregamos capas de colores,
-    //      despues normales o lo que sea, sea solo AGREGAR cosas y mantener la
-    //      retrocompatibilidad".
+    // ---- w3dm: EL FORMATO DE GEOMETRIA PROPIO (.w3dm). Etapa 1 del
     //
     //      Lo que este test PRUEBA, una cosa por vez y con asserts concretos:
-    //        T1.1  los float vuelven BIT A BIT (si no, las costuras se pierden en silencio)
-    //        T1.2  una malla con TODO adentro va y vuelve EXACTA, campo por campo
-    //        T1.3  round-trip BYTE A BYTE del .w3dm
-    //        T1.4  un bloque INVENTADO (de una version futura) SOBREVIVE el round-trip
-    //        T1.5  el gemelo negativo: si cambia la topologia, ese bloque se DESCARTA
+    //        T1.1 los float vuelven BIT A BIT (si no, las costuras se pierden en silencio)
+    //        T1.2 una malla con TODO adentro va y vuelve EXACTA, campo por campo
+    //        T1.3 round-trip BYTE A BYTE del .w3dm
+    //        T1.4 un bloque INVENTADO (de una version futura) SOBREVIVE el round-trip
+    //        T1.5 el gemelo negativo: si cambia la topologia, ese bloque se DESCARTA
     //              Y SALE EL AVISO (la perdida silenciosa tambien es un bug)
-    //        T1.6  archivos corruptos / truncados / adversariales: fallan LIMPIO y RAPIDO
-    //        T1.7  costuras (seam) y bordes marcados (sharp) byte a byte
-    //        T1.8  vertex anims: RVMAP ancla los indices de render
-    // ---- simulatenocorpus 1 | 0 [salteadas N] : el corpus de oro "no esta" (como en un clon
+    //        T1.6 archivos corruptos / truncados / adversariales: fallan LIMPIO y RAPIDO
+    //        T1.7 costuras (seam) y bordes marcados (sharp) byte a byte
+    //        T1.8 vertex anims: RVMAP ancla los indices de render
+    // ---- simulatenocorpus 1 | 0 [salteadas N]: el corpus de oro "no esta" (como en un clon
     //      limpio) aunque la carpeta exista. Con 0 vuelve a la normalidad y, con 'salteadas N',
     //      asserta cuantas partes se saltearon mientras estuvo simulado (que se salteen de verdad,
     //      no que corran igual contra el corpus real). ----
@@ -42017,8 +41999,7 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
         }
 
         // =====================================================================
-        //  F4 - LA GEOMETRIA SUELTA NO SE SUELDA SOLA
-        //  Repro del usuario: agregar un vertice, Shift+D, Esc -> hay DOS vertices
+        //  F4 - LA GEOMETRIA SUELTA NO SE SUELDA SOLA: agregar un vertice, Shift+D, Esc -> hay DOS vertices
         //  sueltos, uno encima del otro. Guardar y reabrir devolvia UNO. Idem dos
         //  aristas sueltas con los extremos en el mismo lugar.
         // =====================================================================
@@ -42287,13 +42268,12 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
 
     // ========================================================================
     //  LOS SIETE FALLOS DE LA REVISION ADVERSARIAL DEL .w3dm, UNO POR TEST.
-    //  Cada uno reproduce el camino EXACTO por el que el dueno lo encontraria y
+    //  Cada caso reproduce el fallo a traves del flujo normal y
     //  falla si se saca el arreglo (verificado saboteando cada fix, compilando y
     //  corriendo). No comparten estado: cada uno reinicia la escena.
     // ========================================================================
 
-    // ---- w3dmf1: una capa de color Per-Vertex NO se borra al editar topologia ----
-    //  Repro del dueno: capa "Mascara" con por=vertice -> extrude -> guardar.
+    // ---- w3dmf1: una capa de color Per-Vertex NO se borra al editar topologia ----: capa "Mascara" con por=vertice -> extrude -> guardar.
     //  Las otras capas crecian con la topologia y la Per-Vertex se quedaba con la
     //  cantidad de corners VIEJA, asi que el escritor la tiraba entera (una linea
     //  en el log) y esa capa no volvia nunca mas.
@@ -42377,10 +42357,10 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
     //  "el archivo de origen no esta" no se podia disparar nunca.
     //
     //  SOBRE LA ESCENA POR DEFECTO, A PROPOSITO. Antes este test llamaba
-    //  RestartScene() primero, y en ESA escena CollectionActive queda ==
+    //  RestartScene primero, y en ESA escena CollectionActive queda ==
     //  SceneCollection: o sea compartia la MISMA suposicion equivocada que el fix
     //  que probaba (que lo importado cuelga de la raiz) y pasaba en verde sobre una
-    //  forma de escena que el dueno NUNCA tiene. En la escena por defecto
+    //  estructura distinta de la escena predeterminada. En la escena por defecto
     //  CollectionActive es la "Coleccion" HIJA de Scene Collection, que es de donde
     //  cuelgan los tres importadores: por eso se busca en el ARBOL ENTERO.
     if (cmd == "w3dmf2") {
@@ -42777,7 +42757,7 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
         if (!W3dRunCommand("mode object", e2))   { err = "w3dmf8: " + e2; return false; }
 
         bool ok = true;
-        // --- A) APPLY SCALE (el repro del dueno) --------------------------------
+        // --- A) APPLY SCALE (el) --------------------------------
         if (!W3dRunCommand("objscale 2", e2))     { err = "w3dmf8: " + e2; return false; }
         if (!W3dRunCommand("apply scale", e2))    { err = "w3dmf8: " + e2; return false; }
         {
@@ -43073,7 +43053,7 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
     //  escritor no salta porque las marcas directamente no existen en la copia-,
     //  y duplicar una malla con vertex animation devolvia la copia muerta.
     //  Escena POR DEFECTO (nada de RestartScene: en la reiniciada la copia
-    //  cuelga de otro lado y el test perderia el flujo del dueno).
+    //  cuelga de otro lado y el test perderia el flujo de trabajo habitual).
     // ========================================================================
     if (cmd == "dupmarks") {
         PlayAnimation = false;
@@ -43110,7 +43090,7 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
         std::vector<Object*> before; W3dAllObjects(SceneCollection, before);
         extern void DuplicatedObject();
         DuplicatedObject();
-        state = editNavigation;   // Shift+D deja un MOVE agarrado (como Blender): se suelta
+        state = editNavigation;   // Shift+D deja un MOVE agarrado: se suelta
         Mesh* cp = NULL;
         { std::vector<Object*> now; W3dAllObjects(SceneCollection, now);
           for (size_t i = 0; i < now.size() && !cp; i++) {
@@ -43280,8 +43260,7 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
     // ------------------------------------------------------------------------
     //  Delete en Edit Mode es la operacion MAS frecuente y era la que nadie
     //  podaba: DeleteSelectionEdit reconstruye faces3d/looseEdges/looseVerts y
-    //  nunca tiraba las sharp/seam que se quedaron sin arista. El sintoma que
-    //  vio el dueno: marcar una arista, borrar un extremo y el escritor tirando
+    //  nunca tiraba las sharp/seam que se quedaron sin arista. Caso de regresion: marcar una arista, borrar un extremo y el escritor tirando
     //  "no pude guardar N border(s) SHARP" EN CADA GUARDADO, para siempre.
     //  Ahora la poda vive en ComputeBorders (el unico lugar donde se recalculan
     //  las aristas), asi que Delete la hereda por donde entre.
@@ -43932,7 +43911,7 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
     //  region no tiene contorno: se mueven LOS 8 VERTICES del cubo, ninguna
     //  clave (por POSICION) matchea y la poda de ComputeBorders se llevaba
     //  puestas las 12 sharp + 12 seam aunque la topologia quedara IDENTICA
-    //  (8 verts / 6 caras / 12 aristas). Repro del dueno, con "extrude 0.5" y
+    //  (8 verts / 6 caras / 12 aristas). caso de regresion, con "extrude 0.5" y
     //  con "extrude 0" (o sea SIN mover nada de nada).
     //  Cubre tambien el extrude PARCIAL, que es donde el re-anclaje tiene que
     //  ser fino: solo se sigue lo que se movio, y una marca que va del interior
@@ -43986,7 +43965,7 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
             }
         };
 
-        // --- A) TODA la malla en modo CARA, con desplazamiento (el repro del dueno) ---
+        // --- A) TODA la malla en modo CARA, con desplazamiento (el) ---
         {
             Mesh* m = EM::Cube12(e2); if (!m) { err = "extmarks: A no pude marcar las 12 aristas: " + e2; return false; }
             const std::set<std::string> before = m->sharpEdges;
@@ -44094,7 +44073,7 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
     //  la malla en REPOSO: re-anclarlas por cuadro las destruiria). Entonces, con
     //  la malla POSADA, cualquier edicion dispara ComputeBorders -> la poda busca
     //  las aristas en las posiciones de reposo, no encuentra NINGUNA y se lleva
-    //  todo. Repro del dueno: marcar, animar, y editar con la malla posada.
+    //  todo.: marcar, animar, y editar con la malla posada.
     //  El invariante que se comprueba aca: POSADA la poda NO DECIDE NADA (igual
     //  que con un W3dMoveVerts abierto), y al volver a REPOSO decide lo mismo
     //  que hubiera decidido una malla SIN animacion.
@@ -44165,7 +44144,7 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
             if (!W3dRunCommand("mode object", e2)) { err = "vamarcas: " + e2; return false; }
         }
 
-        // --- B) LA SECUENCIA DEL DUENO: editar la topologia con la malla POSADA
+        // --- B) CASO DE REGRESION: editar la topologia con la malla POSADA
         //     (loop cut) y despues volver a reposo. Referencia = el MISMO corte en
         //     un cubo SIN animacion: el resultado final tiene que ser IDENTICO.
         std::set<std::string> refSharp, refSeam;
@@ -44183,7 +44162,7 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
         {
             Mesh* m = VM::Cube12(e2); if (!m) { err = "vamarks: B animada: " + e2; return false; }
             VertexAnimation* an = VM::Animate(m);
-            EvalVertexAnim(*an, m, 10.0f);                       // POSADA, como cuando el dueno le da play
+            EvalVertexAnim(*an, m, 10.0f);                       // Pose evaluada durante la animacion
             if (!m->LoopCutEdit(0, 1, 0.0f)) { err = "vamarks: B el loop cut sobre la malla posada fallo"; return false; }
             const int shPos = (int)m->sharpEdges.size(), sePos = (int)m->seamEdges.size();
             printf("      [vamarcas] B loop cut con la malla POSADA: sharp=%d seam=%d (esperado 12/12: posada no se decide nada) %s\n",
@@ -44214,7 +44193,7 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
     // ========================================================================
     //  vaguardado: GUARDAR CON EL PLAYHEAD FUERA DEL CUADRO BASE
     // ------------------------------------------------------------------------
-    //  El reporte original del dueno, por la puerta del GUARDADO: marcar, mover
+    //  El caso de regresion, por la puerta del GUARDADO: marcar, mover
     //  el playhead, Ctrl+S -> el archivo sale SIN NINGUNA MARCA y ademas con la
     //  POSE HORNEADA COMO GEOMETRIA. Son las dos puntas del mismo dato:
     //   - el .w3dm se escribia con la malla POSADA (SaveW3D no la devolvia al
@@ -44678,7 +44657,7 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
             DeselectAll(); ActiveObj = m; m->Select();
             ObjSelects.clear(); ObjSelects.push_back(m);
             DuplicatedObject();
-            state = editNavigation;   // Shift+D deja un MOVE agarrado (como Blender): se suelta
+            state = editNavigation;   // Shift+D deja un MOVE agarrado: se suelta
             Mesh* cp = VP::Appeared(before);
             if (!cp) { err = "vadup: Shift+D no dejo ninguna malla nueva"; return false; }
             const std::string nameCopy = cp->name;

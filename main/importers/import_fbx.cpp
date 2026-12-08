@@ -394,7 +394,7 @@ static Mesh* MeshFromGeometry(const FNode& geo, const std::string& name, const s
 // metros). rotar = -90° en X para pasar de Z-up (geometria del mesh) a Y-up (Whisk3D). OJO: la GEOMETRIA del mesh
 // viene Z-up (necesita el -90°), pero los HUESOS del esqueleto YA vienen Y-up (matrices TransformLink en el espacio
 // de escena del FBX) -> la armature NO se rota, solo se escala; el -90° va en la malla. Si no hay esqueleto, la malla
-// lleva ambos. Es lo mismo que Blender: el esqueleto queda con escala 0.01 y la malla parada.
+// lleva ambos. el esqueleto queda con escala 0.01 y la malla parada.
 static void ApplyTransformFBX(Object* o, double scale, bool rotate, bool doScale) {
     if (!o) return;
     if (doScale && scale > 0.0 && scale != 1.0) o->scale = Vector3((float)scale, (float)scale, (float)scale);

@@ -19,6 +19,7 @@ class NumPad : public PopUpBase {
 
         void Render() W3D_OVERRIDE;
         bool Click(int mx, int my) W3D_OVERRIDE;
+        bool KeyInText(bool enter) W3D_OVERRIDE { if (enter) Accept(); else Cancel(); return true; }
         bool Key(int key) W3D_OVERRIDE; // Enter fisico = Aceptar, Esc = Cancelar
         void Close() W3D_OVERRIDE;      // click AFUERA = commit (float) / deja el transform (transform)
         bool IsKeyboard() const W3D_OVERRIDE { return true; }

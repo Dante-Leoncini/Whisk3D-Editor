@@ -1,5 +1,5 @@
 # ==========================================================================
-#  LA LUZ DE AREA (Light.h: tipo 3, la "Area" de Blender): una superficie que alumbra de UN lado hacia su -Z local.
+#  LA LUZ DE AREA (Light.h, tipo 3): una superficie que alumbra de UN lado hacia su -Z local.
 #  Escena: un piso blanco de 12 x 12 y una lampara de area a 2 m, mirando para abajo, sin las luces ni el cubo de la
 #  escena inicial (lo que se ve es solo la de area).
 #    A) TRAZADO DE RAYOS (CPU). La cuenta de la superficie, en las unidades de una puntual de caida 1 / d^2: debajo de un

@@ -583,7 +583,7 @@ extern bool W3dEvalExpr(const std::string& s, float& out); // LayoutInput.cpp (m
 struct DopeMovProp { std::string ownerKey; int propId, compId; std::vector<keyFrame> orig; std::vector<int> selFrames;
                      std::vector<char> still; };   // quieto[k]: orig[k] es un PISADO (ver g_dopeOverwritten): nunca se mueve
 static std::vector<DopeMovProp> g_dopeMovSnap;
-// LO QUE DUPLICAR Y PEGAR TAPAN AL NACER (pedido del duenio, 2026-11-09). La copia nace en un cuadro donde puede haber
+// LO QUE DUPLICAR Y PEGAR TAPAN AL NACER. La copia nace en un cuadro donde puede haber
 // otro keyframe y enseguida se agarra para moverla. Antes ese keyframe se BORRABA en el acto: al correr la copia ya no
 // volvia ("muevo lo duplicado por arriba del keyframe 2 y se borra"). Ahora se saca pero se anota aca, y al arrancar el
 // movimiento vuelve a la foto como un keyframe QUIETO: mientras la copia esta encima no se ve, si la copia se va vuelve,
@@ -2027,7 +2027,7 @@ int Timeline::CurveStroke(const AnimProperty* ap, float w){
 
     // --- con MODIFICADORES DE CURVA prendidos (Animation.h): lo que corre ya no son los tramos entre keyframes sino
     //     la curva modificada (ruido, escalones, ciclos...). Se muestrea EvalF cada ~2 px en toda la vista: es
-    //     exactamente lo que va a correr (los keyframes quedan donde estan, como en Blender) ---
+    //     exactamente lo que va a correr (los keyframes quedan donde estan) ---
     { bool hasMods = false;
       for (size_t m = 0; m < ap->mods.size() && !hasMods; m++) hasMods = ap->mods[m].active;
       if (hasMods){
@@ -3895,8 +3895,7 @@ bool Timeline::DopeSelectionRange(int& mn, int& mx) const {
 //      ellas, asi que el encuadre no encontraba ni un keyframe y se iba sin hacer nada (por eso "no funcionaba"
 //      justo en las curvas de vertex anim, que son las filas nuevas);
 //   2) sin NADA seleccionado no habia rango y tampoco pasaba nada.
-//   3) los HANDLES bezier quedaban afuera (reporte del dueno: "el auto encuadre de las curvas enfoca bien la
-//      curva, pero no enfoca bien los handlers que quedan fuera de la vista"). El rango salia de los KEYFRAMES,
+//   3) los HANDLES bezier quedaban afuera. El rango salia de los KEYFRAMES,
 //      asi que la curva entraba pero sus manijas -que es JUSTO lo que el usuario va a agarrar- se cortaban.
 //      Que handle entra al rango: EL QUE SE DIBUJA, ni uno mas. Y eso son dos condiciones, las mismas dos que
 //      manda RenderCurves: el keyframe tiene que estar SELECCIONADO (solo del seleccionado se dibujan handles)
@@ -3973,7 +3972,7 @@ bool Timeline::CurveViewRange(bool onlySel, float& fmn, float& fmx, float& vmn, 
     //    puede mas que quintuplicarse): asi a la curva siempre le queda como minimo un quinto de la vista, y
     //    del handle descomunal se ve por donde ARRANCA. El factor no es mas chico porque un handle NORMAL ya
     //    se pasa del rango de la curva: el sobrepico de una bezier ronda el 45% del brazo de la manija, asi
-    //    que con un tope de "una vez" un handle comun quedaria cortado al pedo.
+    //    que con un tope de "una vez" un handle comun quedaria cortado sin necesidad.
     //    RANGO BASE DEGENERADO (un solo keyframe elegido, o una curva chata: todos los valores iguales) -> NO
     //    hay tope: no queda ninguna curva por aplastar y el handle es lo unico que hay para mostrar. Es el caso
     //    tipico de "elijo UN keyframe y aprieto punto para agarrarle las manijas".
@@ -4376,8 +4375,7 @@ void Timeline::TogglePlay(int dir){
     bool starts = !(PlayAnimation && AnimPlayDir==dir);
     if (starts && AnimIsGame && dir > 0) {
         // NO SE JUEGA CON TEXTURAS A MEDIO CARGAR: si la cola diferida tiene algo,
-        // se vacia ACA (bloqueando, con cartel) antes de arrancar. Reporte del
-        // dueno: "no se puede dar play hasta que carguen todas las texturas".
+        // se vacia ACA (bloqueando, con cartel) antes de arrancar.
         extern bool GameWaitTextures();
         if (!GameWaitTextures()) { g_redraw = true; return; }
         // dar PLAY al juego: overlays off SOLO al INICIAR (sim aun no cargada) y

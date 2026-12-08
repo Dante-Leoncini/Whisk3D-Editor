@@ -16,7 +16,7 @@ bool running = false;
 
 // LA ESCENA POR DEFECTO (arrancar sin archivo, Archivo > Nuevo): una coleccion hija de la raiz (la del usuario:
 // CollectionActive != SceneCollection), camara, luz blanca, el cubo APOYADO en el piso (su centro a 1 m) y abajo el PISO,
-// un plano de 8 x 8 m (pedido del duenio: "ese es el inicio de Whisk3D por defecto"). La camara, la luz y la vista
+// un plano de 8 x 8 m. La camara, la luz y la vista
 // (W3dDefaultSceneView) suben con el cubo. UNA sola definicion: la usa el arranque, Archivo > Nuevo y el comando
 // `escenadefecto` del harness.
 // LAS PRUEBAS (--script, g_w3dTestScene) arrancan con la escena de siempre -el cubo en el origen, sin piso-: cientos de

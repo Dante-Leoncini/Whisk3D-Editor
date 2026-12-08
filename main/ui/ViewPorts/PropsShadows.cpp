@@ -1,7 +1,6 @@
 // ============================================================================
 //  PropsShadows.cpp — la tarjeta "Real-time shadows" de la pestania Render, debajo de la tarjeta Render
-//  (render/RealTimeShadows.h). Apagada de fabrica: con el tilde aparecen las opciones, como el panel de sombras de
-//  Unity: la distancia maxima, las cascadas y sus cortes, el borde donde se desvanecen, el desenfoque de las lejanas, la
+//  (render/RealTimeShadows.h). Apagada de fabrica: con el tilde aparecen las opciones, incluidas la distancia maxima, las cascadas y sus cortes, el borde donde se desvanecen, el desenfoque de las lejanas, la
 //  resolucion, bordes suaves, la intensidad y el sesgo. Abajo, un aviso si no hay luz solar o si las hace la CPU.
 //  Como PropsSondaLuz: el panel la ARMA (PropsShadowsBuild) y le pide el bindeo por frame (PropsShadowsUpdate).
 // ============================================================================

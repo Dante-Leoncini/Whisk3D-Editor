@@ -16,9 +16,13 @@
 #include "graphics/w3dBackend.h"
 #include "ViewPorts/Pick3D.h"          // el cuchillo (Knife*)
 #include "edit/Modifier.h"           // Modifier (modeje)
+#include "edit/MeshEdit.h"
+#include "edit/PolyMesh.h"
+#include "io/ProjectResources.h"
 #include "edit/MeshParts.h"
 #include "objects/Empty.h"           // el dibujo del Vacio (vaciodibujo)
 #include "objects/Textures.h"        // la imagen de la referencia (emptyimage)
+#include "objects/Materials.h"
 #include "animation/Animation.h"     // las curvas de los keyframes (keyinterp)
 #include "script/W3dScript.h"        // W3dScriptData / W3dScriptEntry (scriptval: los valores de un script)
 #include "physics/W3dRigid.h"        // W3dRigidDef (objfisica)
@@ -49,7 +53,12 @@ Button* PropsHelpIn(Properties* p, int mx, int my);   // el cartelito de ayuda d
 #include "ViewPorts/PaintBar.h"
 #include "edit/BrushEngine.h"
 #include "edit/WeightPaint.h"
+#include "edit/Sculpt.h"
 #include "io/EditedTexture.h"
+#include "io/TextureModifiers.h"
+#include "ViewPorts/TextureModifiersPanel.h"
+#include "ViewPorts/PopUp/FalloffEditor.h"
+#include "ViewPorts/PopUp/ColorPicker.h"
 #include "ViewPorts/PopUp/RedoMeshPanel.h"   // slideuv: el panel Vertex Slide
 #include "test/W3dScript.h"   // slideuv: W3dRunCommand
 #include "WhiskUI/widgets/Tab.h"
@@ -389,9 +398,7 @@ namespace {
 }
 
 // ============================================================================================================
-//  CONTROLES de las pruebas de regresion de lo BASICO (tools/pruebas/prueba_basicos_tutoriales.w3s). El duenio,
-//  2026-11-09: "sobre estos errores basicos... espero que se hagan pruebas automaticas para que nunca mas ocurran;
-//  la gente tiene que poder hacer estos tutoriales en cualquier sistema y en todos conseguir el mismo resultado".
+//  CONTROLES de las pruebas de regresion de lo BASICO (tools/pruebas/prueba_basicos_tutoriales.w3s). Se comprueba el mismo resultado al ejecutar los flujos de los tutoriales en cada plataforma.
 //  Cada error se prueba por la MISMA puerta que usa la persona (clicks, teclas, dedos), no por la funcion de adentro.
 // ============================================================================================================
 namespace {
@@ -1451,6 +1458,22 @@ bool W3dCapturesCmd(const std::string& cmd, std::istringstream& ss, std::string&
         e->activeIdx = -1; e->Recolor(); g_redraw = true;
         return true;
     }
+    if (cmd == "selfaces") {
+        Mesh* m = ActiveObj && ActiveObj->getType() == ObjectType::mesh ? (Mesh*)ActiveObj : NULL;
+        if (!m || InteractionMode != EditMode) { err = "selfaces: hace falta una malla en Edit Mode"; return false; }
+        m->EnsureEdit();
+        EditMesh* e = m->edit;
+        if (!e) { err = "selfaces: sin jaula"; return false; }
+        EditSelectMode = SelFace;
+        e->SelectAll(false);
+        int face;
+        while (ss >> face) {
+            if (face < 0 || face >= e->NumFaces()) { err = "selfaces: cara fuera de rango"; return false; }
+            e->faceSel[face] = 1;
+        }
+        e->Recolor();
+        return true;
+    }
     // 'windingcheck [n]': cuantas aristas compartidas por DOS caras las recorren las dos en el MISMO sentido (una de las
     // dos caras quedo dada vuelta respecto de su vecina). Falla si no son n (0 por defecto: todo coherente)
     if (cmd == "windingcheck") {
@@ -1618,6 +1641,306 @@ bool W3dCapturesCmd(const std::string& cmd, std::istringstream& ss, std::string&
         if (want >= 0 && n != want) { err = "facecam: no son esas"; return false; }
         return true;
     }
+    if (cmd == "uvpreserve") {
+        std::string operation; ss >> operation;
+        Mesh* mesh = ActiveObj && ActiveObj->getType() == ObjectType::mesh ? (Mesh*)ActiveObj : NULL;
+        if (!mesh || !mesh->uv || mesh->faces3d.empty()) { err = "uvpreserve: falta una malla con UV"; return false; }
+        if (operation == "shade") {
+            // Use a fresh primitive here. Opening the UV editor or triangulating first
+            // would populate corner layers and hide the render-only UV regression.
+            if (!mesh->uvMaps.empty()) { err = "uvpreserve: el cubo ya tiene capas UV editables"; return false; }
+            mesh->uvExtra.resize(2);
+            mesh->uvExtra[1].resize((size_t)mesh->vertexSize * 2);
+            for (int v = 0; v < mesh->vertexSize; ++v) {
+                mesh->uvExtra[1][v*2] = 0.01f * v;
+                mesh->uvExtra[1][v*2+1] = mesh->uv[v*2+1];
+            }
+            const auto capture = [](const Mesh& m) {
+                std::vector<float> uv;
+                for (size_t f = 0; f < m.faces3d.size(); ++f)
+                    for (size_t c = 0; c < m.faces3d[f].idx.size(); ++c) {
+                        const int v = m.faces3d[f].idx[c];
+                        uv.insert(uv.end(), m.uv + v*2, m.uv + v*2+2);
+                        uv.insert(uv.end(), m.uvExtra[1].begin() + v*2, m.uvExtra[1].begin() + v*2+2);
+                    }
+                return uv;
+            };
+            const std::vector<float> before = capture(*mesh);
+            PolyMesh displacedBefore;
+            W3dMeshPolyEvaluated(mesh, displacedBefore);
+            extern void LayoutShade(bool);
+            LayoutShade(true);
+            if (mesh->uvExtra.size() < 2 || mesh->uvExtra[1].size() != (size_t)mesh->vertexSize * 2 ||
+                before != capture(*mesh)) { err = "uvpreserve: Sombreado suave cambió las coordenadas UV"; return false; }
+            PolyMesh displacedAfter;
+            W3dMeshPolyEvaluated(mesh, displacedAfter);
+            if (!mesh->genValid || displacedBefore.Fuv != displacedAfter.Fuv ||
+                displacedBefore.F.size() != displacedAfter.F.size() || displacedBefore.F.size() != mesh->faces3d.size()) {
+                err = "uvpreserve: el mapa UV del modificador cambió con el sombreado"; return false;
+            }
+            for (size_t f = 0; f < displacedBefore.F.size(); ++f) {
+                if (mesh->faces3d[f].smooth != 1) { err = "uvpreserve: no se suavizó el cubo"; return false; }
+                for (size_t c = 0; c < displacedBefore.F[f].size(); ++c)
+                    if ((displacedBefore.P[displacedBefore.F[f][c]] - displacedAfter.P[displacedAfter.F[f][c]]).LengthSq() > 1e-8f) {
+                        err = "uvpreserve: el relieve se deformó con el sombreado"; return false;
+                    }
+            }
+            return true;
+        }
+        if (operation == "subdivision") {
+            DuplicateActiveUVMap(mesh);
+            if (mesh->uvMaps.size() < 2) { err = "uvpreserve: no se pudieron preparar las dos capas"; return false; }
+            for (size_t i = 0; i < mesh->uvMaps[0]->uv.size(); i += 2)
+                mesh->uvMaps[0]->uv[i] = mesh->uvMaps[0]->uv[i] * 0.5f + 0.04f * (i / 2);
+            std::vector<UVMap> expected;
+            for (size_t k = 0; k < mesh->uvMaps.size(); ++k) {
+                const UVMap& source = *mesh->uvMaps[k];
+                expected.push_back(UVMap(source.name));
+                std::vector<float>& result = expected.back().uv;
+                size_t offset = 0;
+                for (size_t f = 0; f < mesh->faces3d.size(); ++f) {
+                    const size_t n = mesh->faces3d[f].idx.size();
+                    for (size_t c = 0; c < n; ++c) {
+                        float quad[8];
+                        for (int axis = 0; axis < 2; ++axis) {
+                            const float center = source.uv[offset + c*2 + axis];
+                            float sum = 0.0f;
+                            for (size_t i = 0; i < n; ++i) sum += source.uv[offset + i*2 + axis];
+                            quad[axis] = center;
+                            quad[2+axis] = 0.5f * (center + source.uv[offset + ((c+1)%n)*2 + axis]);
+                            quad[4+axis] = sum / n;
+                            quad[6+axis] = 0.5f * (center + source.uv[offset + ((c+n-1)%n)*2 + axis]);
+                        }
+                        result.insert(result.end(), quad, quad + 8);
+                    }
+                    offset += n*2;
+                }
+            }
+            const int active = mesh->uvActiveMap;
+            mesh->ApplyActiveModifier();
+            if (mesh->uvActiveMap != active || mesh->uvMaps.size() != expected.size()) {
+                err = "uvpreserve: Aplicar Subdivisión perdió una capa o cambió la capa activa"; return false;
+            }
+            for (size_t k = 0; k < expected.size(); ++k) {
+                const UVMap& actual = *mesh->uvMaps[k];
+                if (expected[k].name != actual.name || expected[k].uv.size() != actual.uv.size()) {
+                    err = "uvpreserve: cambió el nombre o el tamaño de una capa"; return false;
+                }
+                if ((int)k != active &&
+                    (k >= mesh->uvExtra.size() || mesh->uvExtra[k].size() != (size_t)mesh->vertexSize * 2)) {
+                    err = "uvpreserve: falta una capa secundaria en la vista previa"; return false;
+                }
+                size_t corner = 0;
+                for (size_t f = 0; f < mesh->faces3d.size(); ++f)
+                    for (size_t c = 0; c < mesh->faces3d[f].idx.size(); ++c, ++corner) {
+                        const int v = mesh->faces3d[f].idx[c];
+                        const float* visible = (int)k == active ? mesh->uv + v*2 : &mesh->uvExtra[k][v*2];
+                        for (int axis = 0; axis < 2; ++axis)
+                            if (fabsf(expected[k].uv[corner*2+axis] - actual.uv[corner*2+axis]) > 1e-6f ||
+                                visible[axis] != actual.uv[corner*2+axis]) {
+                                err = "uvpreserve: Subdivisión alteró una isla UV o la soldó con otra"; return false;
+                            }
+                    }
+            }
+            return true;
+        }
+        err = "uvpreserve: falta shade o subdivision";
+        return false;
+    }
+    if (cmd == "displaceui") {
+        std::string action; ss >> action;
+        Properties* panel = (Properties*)TypeLeaf(rootViewport, 3);
+        Mesh* mesh = ActiveObj && ActiveObj->getType() == ObjectType::mesh ? (Mesh*)ActiveObj : NULL;
+        if (!panel || !mesh) { err = "displaceui: faltan Propiedades y una malla"; return false; }
+        PropsActive = panel;
+        panel->activeTab = 4;
+        panel->UpdateTabs();
+        Frame();
+        if (action == "add") { panel->propRowMod->actions[0](); return true; }
+        if (action == "baked") {
+            int faces, remaining;
+            if (ss >> faces >> remaining && mesh->faces3d.size() == (size_t)faces &&
+                mesh->modifiers.size() == (size_t)remaining) return true;
+            err = "displaceui: Aplicar modificó otros elementos de la pila"; return false;
+        }
+        const int active = mesh->activeModifier;
+        Modifier* mod = active >= 0 && active < (int)mesh->modifiers.size() ? mesh->modifiers[active] : NULL;
+        if (!mod || mod->type != ModifierType::Displace) { err = "displaceui: falta Desplazar"; return false; }
+        if (action == "apply") { panel->propBtnApplyMod->EditPropertie(); return true; }
+        if (action == "actions") {
+            PropListMeshParts* list = panel->propListModifiers;
+            panel->propModifiers->open = true;
+            panel->PosY = 0;
+            extern void PropsLayoutDirty();
+            PropsLayoutDirty();
+            Frame();
+            if (list->sideButtonsLeft || list->SideButtonX(list->sideBtn[2]->width) < list->width) {
+                err = "displaceui: los botones deberían estar a la derecha"; return false;
+            }
+            for (int y = panel->y; y < panel->y + panel->height; ++y) {
+                int top = 0;
+                if (panel->ListIn(y, &top, NULL, NULL) != list) continue;
+                const Button* options = list->sideBtn[2];
+                const int x = panel->x + panel->PosX + borderGS * 2 + list->SideButtonX(options->width) + options->width / 2;
+                const int optionY = top - GlobalScale + 2 * (list->sideBtn[0]->height + gapGS) + options->height / 2;
+                panel->ClickIn(x, optionY);
+                if (OpenMenu) return true;
+                break;
+            }
+            err = "displaceui: no se abrió el menú de la lista"; return false;
+        }
+        if (action == "texture" || action == "material") {
+            const unsigned char pixels[] = {0,0,0,255, 255,255,255,255, 0,0,0,255, 255,255,255,255};
+            const char* path = action == "material" ? "mapa_altura_material_qa.png" : "mapa_altura_desplazar_qa.png";
+            if (!w3dEngine::SavePNG(path, pixels, 2, 2, false)) {
+                err = "displaceui: no se pudo preparar el mapa de altura"; return false;
+            }
+            if (action == "material") {
+                Texture* loaded = TextureTake(path);
+                if (!loaded || mesh->materialsGroup.empty() || !mesh->materialsGroup[0].material) {
+                    TextureRelease(loaded);
+                    err = "displaceui: no se pudo cargar la imagen desde material"; return false;
+                }
+                TextureSetIn(mesh->materialsGroup[0].material->texture, loaded);
+                TextureRelease(loaded);
+            }
+            panel->propDisplaceTexture->EditPropertie();
+            return true;
+        }
+        if (action == "acceptfile") {
+            FileBrowser* browser = static_cast<FileBrowser*>(PopUpActive);
+            if (!browser) { err = "displaceui: falta el explorador de texturas"; return false; }
+            browser->Navigate(".", true);
+            const std::string file = "mapa_altura_desplazar_qa.png";
+            for (size_t i = 0; i < browser->entries.size(); ++i) {
+                if (browser->entries[i].isDir || browser->entries[i].name != file) continue;
+                browser->selected = (int)i;
+                browser->AcceptNow();
+                const std::string key = W3dTextureKey(W3dDisplaceTexturePath(*mod));
+                W3dResourceItem resource;
+                if (W3dViewRecInfo(W3D_VIEW_TEXTURES, key, &resource) && resource.loaded && resource.users > 0)
+                    return true;
+                err = "displaceui: Cargar no registró la imagen en la biblioteca"; return false;
+            }
+            err = "displaceui: el explorador no encontró el mapa de prueba"; return false;
+        }
+        if (action == "thumbnail") {
+            panel->propDisplaceTexture->EditPropertie();
+            extern void PropsUpdatePickerThumbnails();
+            Frame();
+            PropsUpdatePickerThumbnails();
+            if (OpenMenu)
+                for (size_t i = 0; i < OpenMenu->items.size(); ++i) {
+                    const MenuItem* item = OpenMenu->items[i];
+                    if (item->id >= 2 && item->green && item->thumb) return true;
+                }
+            err = "displaceui: falta la miniatura de la textura elegida"; return false;
+        }
+        if (action == "changed") {
+            if (!mesh->genValid || !mod->displaceImage.source) {
+                err = "displaceui: faltan textura o preview"; return false;
+            }
+            PolyMesh displaced, flat;
+            W3dMeshPolyEvaluated(mesh, displaced);
+            const bool shown = mod->showViewport;
+            mod->showViewport = false;
+            W3dMeshPolyEvaluated(mesh, flat);
+            mod->showViewport = shown;
+            if (flat.P.size() == displaced.P.size())
+                for (size_t i = 0; i < flat.P.size(); ++i)
+                    if ((flat.P[i] - displaced.P[i]).LengthSq() > 0.00001f) return true;
+            err = "displaceui: el relieve desapareció tras editar la malla"; return false;
+        }
+        if (action == "coords") { panel->propDisplaceCoords->EditPropertie(); return true; }
+        if (action == "direction") { panel->propDisplaceDirection->EditPropertie(); return true; }
+        if (action == "strength") {
+            float value;
+            if (ss >> value && panel->propDisplaceStrength->value) { panel->propDisplaceStrength->Set(value); return true; }
+        }
+        if (action == "midlevel") {
+            float value;
+            if (ss >> value && panel->propDisplaceMidlevel->value) { panel->propDisplaceMidlevel->Set(value); return true; }
+        }
+        if (action == "group") {
+            VertexGroup* group = new VertexGroup("Mascara QA");
+            std::set<int> controls;
+            for (int v = 0; v < mesh->vertexSize; ++v) {
+                if (mesh->vertex[3*v] <= 0.0f) continue;
+                const int cp = mesh->vertCtrlPoint.size() == (size_t)mesh->vertexSize ? mesh->vertCtrlPoint[v] :
+                    mesh->posRep.size() == (size_t)mesh->vertexSize ? mesh->posRep[v] : v;
+                if (controls.insert(cp).second) { group->verts.push_back(cp); group->weights.push_back(1.0f); }
+            }
+            mesh->vertexGroups.push_back(group);
+            panel->propDisplaceGroup->EditPropertie();
+            return true;
+        }
+        if (action == "invert" && panel->propDisplaceInvert->value) {
+            panel->propDisplaceInvert->EditPropertie();
+            return true;
+        }
+        if (action == "packed") {
+            const DisplaceOptions& d = mod->displace;
+            if (d.coordinates == DisplaceOptions::UV && d.direction == DisplaceOptions::Z &&
+                fabsf(d.strength - 0.4f) < 0.0001f && fabsf(d.midlevel - 0.35f) < 0.0001f &&
+                d.texture.find("textures/") == 0 && d.group == "Mascara QA" && d.invertGroup &&
+                !mod->displaceImage.heightmap.empty()) return true;
+            err = "displaceui: la textura integrada o los parámetros no se recuperaron"; return false;
+        }
+        if (action == "relief") {
+            float expectedMin, expectedMax;
+            if (ss >> expectedMin >> expectedMax && mesh->genValid && mesh->faces3d.size() == 1) {
+                float low = 0.0f, high = 0.0f;
+                for (int v = 0; v < mesh->genVertexSize; ++v) {
+                    low = (std::min)(low, mesh->genVertex[v * 3 + 1]);
+                    high = (std::max)(high, mesh->genVertex[v * 3 + 1]);
+                }
+                printf("      [displaceui] relieve %.4f a %.4f\n", low, high);
+                if (fabsf(low - expectedMin) < 0.001f && fabsf(high - expectedMax) < 0.001f &&
+                    mesh->genFacesSize == 96) return true;
+            }
+            err = "displaceui: relieve o subdivisión distintos de lo esperado"; return false;
+        }
+        err = "displaceui: control no disponible"; return false;
+    }
+    if (cmd == "wireframeui") {
+        std::string action; ss >> action;
+        Properties* panel = (Properties*)TypeLeaf(rootViewport, 3);
+        Mesh* mesh = ActiveObj && ActiveObj->getType() == ObjectType::mesh ? (Mesh*)ActiveObj : NULL;
+        if (!panel || !mesh) { err = "wireframeui: faltan Propiedades y una malla"; return false; }
+        PropsActive = panel;
+        panel->activeTab = 4;
+        panel->UpdateTabs();
+        Frame();
+        if (action == "add") { panel->propRowMod->actions[0](); return true; }
+        if (action == "apply") { panel->propBtnApplyMod->EditPropertie(); return true; }
+        const int index = mesh->activeModifier;
+        Modifier* mod = index >= 0 && index < (int)mesh->modifiers.size() ? mesh->modifiers[index] : NULL;
+        if (!mod || mod->type != ModifierType::Wireframe) { err = "wireframeui: falta Wireframe"; return false; }
+        if (action == "triangles") {
+            int count;
+            if (ss >> count && mesh->genValid && mesh->genFacesSize == count * 3) return true;
+            err = "wireframeui: triángulos generados = " + std::to_string(mesh->genFacesSize / 3);
+            return false;
+        }
+        if (action == "check") {
+            float thickness, offset;
+            int boundary, replace, even, relative;
+            const WireframeOptions& wire = mod->wireframe;
+            if (ss >> thickness >> offset >> boundary >> replace >> even >> relative) {
+                if (fabsf(wire.thickness - thickness) < 1e-5f && fabsf(wire.offset - offset) < 1e-5f &&
+                    wire.boundary == (boundary != 0) && wire.replace == (replace != 0) &&
+                    wire.even == (even != 0) && wire.relative == (relative != 0)) return true;
+            }
+            err = "wireframeui: parámetros distintos"; return false;
+        }
+        PropFloat* value = action == "thickness" ? panel->propWireThickness : action == "offset" ? panel->propWireOffset : NULL;
+        float number;
+        if (value && value->value && ss >> number) { value->Set(number); return true; }
+        PropBool* flag = action == "boundary" ? panel->propWireBoundary : action == "replace" ? panel->propWireReplace :
+            action == "even" ? panel->propWireEven : action == "relative" ? panel->propWireRelative : NULL;
+        if (flag && flag->value) { flag->EditPropertie(); return true; }
+        err = "wireframeui: control no disponible"; return false;
+    }
     if (cmd == "decimateui") {
         std::string action; ss >> action;
         Properties* panel = (Properties*)TypeLeaf(rootViewport, 3);
@@ -1664,6 +1987,1121 @@ bool W3dCapturesCmd(const std::string& cmd, std::istringstream& ss, std::string&
             action == "boundaries" ? panel->propDecPlanar[5] : NULL;
         if (flag && flag->value) { flag->EditPropertie(); return true; }
         err = "decimateui: el control no está visible"; return false;
+    }
+    if (cmd == "propertycolumnscheck") {
+        Frame();
+        Properties* props = (Properties*)TypeLeaf(rootViewport, 3);
+        if (!props) { err = "propertycolumnscheck: falta Propiedades"; return false; }
+        GroupPropertie* card = props->propMaterial;
+        PropButton* color = props->propBtnTexture;
+        const std::vector<GroupPropertie*>::iterator group =
+            std::find(props->GroupProperties.begin(), props->GroupProperties.end(), card);
+        const std::vector<PropertieBase*>::iterator row =
+            std::find(card->properties.begin(), card->properties.end(), color);
+        if (group == props->GroupProperties.end() || row == card->properties.end() || !card->visible ||
+            !card->open || !color->Selectable()) {
+            err = "propertycolumnscheck: falta la fila de color del material";
+            return false;
+        }
+        viewPortActive = props;
+        props->focusInTabs = false;
+        props->selectIndex = (int)(group - props->GroupProperties.begin());
+        card->selectIndex = (int)(row - card->properties.begin());
+        color->focusKb = -1;
+        LayoutKeyPanelActive(LayoutKey::Right);
+        const bool right = color->focusKb == 0;
+        LayoutKeyPanelActive(LayoutKey::Left);
+        const bool left = color->focusKb == -1;
+        LayoutKeyPanelActive(LayoutKey::Left);
+        const bool ok = right && left && card->open && card->selectIndex >= 0;
+        if (!ok) err = "propertycolumnscheck: las flechas no recorren las columnas o cierran la tarjeta";
+        return ok;
+    }
+    if (cmd == "texturefilterscheck") {
+        std::string action;
+        ss >> action;
+        if (action == "invertcreate") {
+            const unsigned char sample[] = {65, 127, 241, 177};
+            std::vector<unsigned char> pixels;
+            for (int i = 0; i < 4; ++i) pixels.insert(pixels.end(), sample, sample + 4);
+            if (TexEditCreate("invert_test", pixels, 2, 2, true)) return true;
+            err = "texturefilterscheck: falta la textura de prueba de Invertir colores";
+            return false;
+        }
+        if (action == "inverted") {
+            const std::string path = "textures/invert_test.png";
+            Texture* texture = TextureTake(path);
+            const TextureModifierStack& stack = TexModsGet(path);
+            TexPixels source, result;
+            const unsigned char original[] = {65, 127, 241, 177};
+            const unsigned char inverse[] = {190, 128, 14, 177};
+            const bool ok = texture && stack.size() == 1 && stack[0].type == TextureInvertColors &&
+                TexEditSourcePixels(texture, source) && std::equal(original, original + 4, source.px) &&
+                TexEditPixels(texture, result) && std::equal(inverse, inverse + 4, result.px);
+            if (texture) TextureRelease(texture);
+            if (!ok) err = "texturefilterscheck: RGB invertido, alfa, original o pila incorrectos";
+            return ok;
+        }
+        const std::string basePath = "textures/filterbase.png";
+        const std::string inputPath = "textures/filterinput.png";
+        const size_t center = (2 * 7 + 3) * 4;
+        if (action == "create") {
+            std::vector<unsigned char> source(7 * 5 * 4, 64);
+            for (size_t i = 3; i < source.size(); i += 4) source[i] = 255;
+            for (int c = 0; c < 3; ++c) source[center + c] = 120;
+            std::vector<unsigned char> input(2 * 2 * 4, 128);
+            for (size_t i = 3; i < input.size(); i += 4) input[i] = 255;
+            Texture* base = TexEditCreate("filterbase", source, 7, 5, false);
+            Texture* over = TexEditCreate("filterinput", input, 2, 2, false);
+            if (!base || !over) { err = "texturefilterscheck: no se crearon las texturas"; return false; }
+            const TextureModifierType types[] = {TextureBlur, TextureGaussianBlur, TextureSharpen, TexturePixelate};
+            for (size_t i = 0; i < sizeof(types) / sizeof(types[0]); ++i) {
+                TextureModifier filter(types[i]);
+                filter.radiusX = i == 0 ? 1 : 2;
+                filter.radiusY = 0;
+                filter.blockSize = 3;
+                TexPixels preview;
+                if (!TexModsSet(base, TextureModifierStack(1, filter), false) || !TexEditPixels(base, preview)) {
+                    err = "texturefilterscheck: no se evaluó el filtro";
+                    return false;
+                }
+                bool ok;
+                if (types[i] == TexturePixelate) {
+                    int gpuW = 0, gpuH = 0;
+                    TexPixels original;
+                    ok = preview.w == 2 && preview.h == 2 && preview.px[0] == 66 && preview.px[3] == 255 &&
+                        w3dEngine::TextureSize(base->iID, gpuW, gpuH) && gpuW == 2 && gpuH == 2 &&
+                        w3dEngine::TexUsesNearest(base->iID) && TexEditSourcePixels(base, original) &&
+                        original.w == 7 && original.h == 5 && original.px[center] == 120;
+                } else {
+                    const unsigned char* p = preview.px + center;
+                    const unsigned char* adjacent = p - 4;
+                    ok = p[3] == 255;
+                    if (i == 0) ok = ok && p[0] == 83 && adjacent[0] == 83 && p[7 * 4] == 64;
+                    if (i == 1) ok = ok && p[0] > adjacent[0] && adjacent[0] > p[-8] && p[-8] > 64;
+                    if (i == 2) ok = ok && p[0] == 176 && adjacent[0] == 50;
+                }
+                if (!ok) {
+                    err = std::string("texturefilterscheck: resultado inesperado de ") + TexModName(types[i]);
+                    return false;
+                }
+            }
+            TextureModifier mix(TextureMix);
+            mix.mixSource = inputPath;
+            mix.factor = 0.5f;
+            const int expected[] = {96, 128, 32, 48, 112, 64, 96};
+            for (int mode = 0; mode < 7; ++mode) {
+                mix.blend = mode;
+                TexPixels preview;
+                if (!TexModsSet(base, TextureModifierStack(1, mix), false) || !TexEditPixels(base, preview) ||
+                    abs(preview.px[0] - expected[mode]) > 1) {
+                    err = std::string("texturefilterscheck: mezcla incorrecta en ") + TexModBlendName(mode);
+                    return false;
+                }
+            }
+            mix.blend = 3;
+            mix.factor = 0;
+            TexPixels factorZero;
+            if (!TexModsSet(base, TextureModifierStack(1, mix), false) ||
+                !TexEditPixels(base, factorZero) || !std::equal(source.begin(), source.end(), factorZero.px)) {
+                err = "texturefilterscheck: factor cero cambió el original";
+                return false;
+            }
+            mix.factor = 0.5f;
+            if (!TexModsSet(base, TextureModifierStack(1, mix), false) ||
+                TexModsCanMix(inputPath, basePath) || TexModsCanMix(basePath, basePath)) {
+                err = "texturefilterscheck: se permitió el ciclo de texturas";
+                return false;
+            }
+            TextureModifier loop(TextureMix);
+            loop.mixSource = basePath;
+            if (TexModsSet(over, TextureModifierStack(1, loop), false)) {
+                err = "texturefilterscheck: se pudo guardar un ciclo indirecto";
+                return false;
+            }
+            TextureModifier brighter(TextureBrightnessContrast);
+            brighter.brightness = 0.25f;
+            const unsigned previous = base->iID;
+            TexPixels preview;
+            if (!TexModsSet(over, TextureModifierStack(1, brighter), false) ||
+                previous == base->iID || !TexEditPixels(base, preview) || abs(preview.px[0] - 56) > 1) {
+                err = "texturefilterscheck: el cambio de entrada no llegó a la vista previa";
+                return false;
+            }
+            return true;
+        }
+        Texture* base = TextureTake(basePath);
+        if (!base) { err = "texturefilterscheck: no existe la textura del filtro"; return false; }
+        const TextureModifierStack& stack = TexModsGet(basePath);
+        const std::string expectedSource = action == "renamed" ? "textures/filterinputedit.png" : inputPath;
+        if (action == "pixelate") {
+            const TextureModifierStack before = stack;
+            TextureModifier pixelate(TexturePixelate);
+            pixelate.blockSize = 3;
+            TextureModifier bright(TextureBrightnessContrast);
+            bright.brightness = 0.25f;
+            TextureModifierStack reduced(1, pixelate);
+            reduced.push_back(bright);
+            TexPixels original, preview, baked, restored;
+            bool ok = TexModsSet(base, reduced, false) && TexEditPixels(base, preview) &&
+                      preview.w == 2 && preview.h == 2 && preview.px[0] == 130 &&
+                      TexModsBake(base, -1) && TexEditSourcePixels(base, baked) && baked.w == 2 &&
+                      baked.h == 2 && baked.px[0] == 130;
+            if (ok) {
+                UndoUndo();
+                ok = TexEditSourcePixels(base, original) && original.w == 7 && original.h == 5 &&
+                     TexEditPixels(base, restored) && restored.w == 2 && restored.h == 2 &&
+                     restored.px[0] == 130;
+            }
+            if (ok) ok = TexModsSet(base, before, false);
+            TextureRelease(base);
+            if (!ok) err = "texturefilterscheck: Pixelar no propago o no restauro las dimensiones";
+            return ok;
+        }
+        if (action == "fit") {
+            TextureModifier mix(TextureMix);
+            mix.mixSource = inputPath;
+            mix.mixFit = TextureContain;
+            TexPixels contain, cover, repeated, moved, wrapped, clamped;
+            bool ok = TexModsSet(base, TextureModifierStack(1, mix), false) && TexEditPixels(base, contain) &&
+                      contain.px[0] == 64 && contain.px[center] >= 191;
+            mix.mixFit = TextureCover;
+            ok = ok && TexModsSet(base, TextureModifierStack(1, mix), false) && TexEditPixels(base, cover) &&
+                cover.px[0] >= 191;
+            mix.mixScaleX = mix.mixScaleY = 0.4f;
+            mix.mixRotation = 90;
+            mix.mixX = mix.mixY = 0.2f;
+            ok = ok && TexModsSet(base, TextureModifierStack(1, mix), false) && TexEditPixels(base, moved) &&
+                moved.px[0] == 64 && moved.px[(3 * 7 + 5) * 4] >= 191;
+            mix.mixRepeat = true;
+            ok = ok && TexModsSet(base, TextureModifierStack(1, mix), false) && TexEditPixels(base, repeated) &&
+                repeated.px[0] >= 191;
+            for (int i = 0; i < 2 && ok; ++i) {
+                TextureModifier blur(i ? TextureGaussianBlur : TextureBlur);
+                blur.radiusX = 4; blur.radiusY = 0;
+                ok = TexModsSet(base, TextureModifierStack(1, blur), false) &&
+                     TexEditPixels(base, clamped);
+                blur.blurRepeat = true;
+                ok = ok && TexModsSet(base, TextureModifierStack(1, blur), false) &&
+                    TexEditPixels(base, wrapped) && wrapped.px[2 * 7 * 4] > clamped.px[2 * 7 * 4];
+            }
+            TextureModifier blur(TextureBlur);
+            blur.blurRepeat = true;
+            TextureModifierStack stack;
+            stack.push_back(blur);
+            stack.push_back(mix);
+            ok = ok && TexModsSet(base, stack, false);
+            TextureRelease(base);
+            if (!ok) err = "texturefilterscheck: ajuste de imagen, transformacion o bordes repetidos incorrectos";
+            return ok;
+        }
+        if (action == "fitpersist") {
+            TexPixels preview;
+            const bool ok = stack.size() == 2 && stack[0].blurRepeat &&
+                stack[1].mixFit == TextureCover && stack[1].mixRepeat && stack[1].mixSource == inputPath &&
+                stack[1].mixRotation == 90 && fabsf(stack[1].mixScaleY - 0.4f) < 0.001f &&
+                fabsf(stack[1].mixX - 0.2f) < 0.001f && TexEditPixels(base, preview) && preview.px[0] >= 191;
+            TextureRelease(base);
+            if (!ok) err = "texturefilterscheck: no se guardaron los ajustes";
+            return ok;
+        }
+        if (action == "arrows") {
+            Frame();
+            Properties* props = (Properties*)TypeLeaf(rootViewport, 3);
+            PropertieBase* factor = NULL;
+            int x = 0, y = 0;
+            const bool visible = RowProperties(T("Factor"), x, y, &factor);
+            GroupPropertie* card = NULL;
+            int row = -1;
+            if (props && visible) {
+                for (size_t i = 0; i < props->GroupProperties.size(); ++i) {
+                    GroupPropertie* candidate = props->GroupProperties[i];
+                    const std::vector<PropertieBase*>::iterator found =
+                        std::find(candidate->properties.begin(), candidate->properties.end(), factor);
+                    if (found == candidate->properties.end()) continue;
+                    props->selectIndex = (int)i;
+                    card = candidate;
+                    row = (int)(found - card->properties.begin());
+                    break;
+                }
+            }
+            if (!card || stack.size() != 1 || stack[0].factor != 1) {
+                TextureRelease(base);
+                err = "texturefilterscheck: falta el factor de mezcla";
+                return false;
+            }
+            props->focusInTabs = false;
+            card->selectIndex = row;
+            viewPortActive = props;
+            TexPixels original;
+            const bool haveOriginal = TexEditPixels(base, original);
+            LayoutKeyUI(LayoutKey::Left, x, y, false);
+            LayoutKeyUI(LayoutKey::Left, x, y, true);
+            const float tap = TexModsGet(basePath)[0].factor;
+            SDL_Delay(1000);
+            const bool held = LayoutPropertyArrowRepeat(-1);
+            const float afterHold = TexModsGet(basePath)[0].factor;
+            TexPixels live;
+            const bool preview = haveOriginal && TexEditPixels(base, live) && live.px[0] > original.px[0];
+            LayoutPropertyArrowRelease(-1);
+            const bool adjusted = card->open && preview && held && fabsf(tap - 0.99f) < 0.001f && afterHold < tap - 0.02f;
+            UndoUndo();
+            const bool undone = TexModsGet(basePath)[0].factor == 1;
+
+            Frame();
+            viewPortActive = props;
+            card->selectIndex = row;
+            LayoutKeyPanelActive(LayoutKey::Left);
+            const bool keypadTap = fabsf(TexModsGet(basePath)[0].factor - 0.99f) < 0.001f;
+            LayoutPropertyArrowRelease(-1);
+            LayoutKeyPanelActive(LayoutKey::Right);
+            LayoutPropertyArrowRelease(+1);
+            const bool keypad = keypadTap && TexModsGet(basePath)[0].factor == 1 && card->open;
+
+            card->selectIndex = -1;
+            LayoutKeyPanelActive(LayoutKey::Left);
+            const bool closed = !card->open;
+            LayoutKeyPanelActive(LayoutKey::Right);
+            const bool ok = adjusted && undone && keypad && closed && card->open;
+            TextureRelease(base);
+            if (!ok) {
+                std::ostringstream detail;
+                detail << "texturefilterscheck: paso " << tap << ", mantenida " << afterHold
+                       << ", repeticion " << held << ", vista previa " << preview << ", deshacer " << undone
+                       << ", teclado " << keypad << ", cierre " << closed << ", apertura " << card->open;
+                err = detail.str();
+            }
+            return ok;
+        }
+        if (action == "numeric") {
+            int x, y;
+            if (!RowProperties(T("Factor"), x, y, NULL)) return false;
+            ClickIn(x, y, 1);
+            const bool live = TextFieldInputChar('0') && TextFieldInputChar('.') && TextFieldInputChar('3') &&
+                g_propFloatEditing && fabsf(TexModsGet(basePath)[0].factor - 0.3f) < 0.001f;
+            NumEditCancel();
+            const bool ok = live && TexModsGet(basePath)[0].factor == 1;
+            TextureRelease(base);
+            if (!ok) err = "texturefilterscheck: el valor no se previsualizo o no se pudo cancelar";
+            return ok;
+        }
+        if (action == "selector") {
+            TextureModifier mix(TextureMix);
+            const bool ok = TexModsSet(base, TextureModifierStack(1, mix), false);
+            TextureRelease(base);
+            return ok;
+        }
+        TexPixels original, preview;
+        const int expected = action == "picked" ? 48 : 56;
+        const bool ok = stack.size() == 1 && stack[0].type == TextureMix && stack[0].blend == 3 &&
+            stack[0].mixSource == expectedSource && TexEditSourcePixels(base, original) &&
+            TexEditPixels(base, preview) && original.px[0] == 64 && abs(preview.px[0] - expected) <= 1;
+        TextureRelease(base);
+        if (!ok) err = "texturefilterscheck: la referencia o el resultado de la mezcla no se conservaron";
+        return ok;
+    }
+    if (cmd == "uvcanvascheck") {
+        UVEditor* uv = (UVEditor*)TypeLeaf(rootViewport, 4);
+        if (!uv) { err = "uvcanvascheck: falta el editor UV"; return false; }
+        std::string action;
+        ss >> action;
+        if (action == "saved") return fabsf(uv->canvasRotation - 30) < 0.01f;
+        if (action == "texturekeys") {
+            std::string texture;
+            ss >> texture;
+            Frame();
+            const int button = BarRoleIdx(uv->BarButtons, BRUV_Texture);
+            viewPortActive = uv;
+            LayoutToggleBarActiveViewport();
+            if (!LayoutMenuOpen()) LayoutKeyUI(LayoutKey::Down, 0, 0);
+            for (size_t i = 0; i < uv->BarButtons.size() && uv->barFocusIndex != button; ++i)
+                LayoutKeyUI(LayoutKey::Right, 0, 0);
+            PopupMenu* grid = OpenMenu;
+            if (button < 0 || uv->barFocusIndex != button || !grid || grid->gridCell <= 0 || grid->selectIndex != -1) {
+                err = "uvcanvascheck: falta el selector de texturas en la barra";
+                return false;
+            }
+            LayoutKeyUI(LayoutKey::Right, 0, 0);
+            const bool toRight = OpenMenu != grid && uv->barFocusIndex != button;
+            LayoutKeyUI(LayoutKey::Left, 0, 0);
+            const bool back = OpenMenu == grid && grid->selectIndex == -1;
+            LayoutKeyUI(LayoutKey::Left, 0, 0);
+            const bool toLeft = OpenMenu != grid && uv->barFocusIndex != button;
+            LayoutKeyUI(LayoutKey::Right, 0, 0);
+            LayoutKeyUI(LayoutKey::Down, 0, 0);
+            const bool entered = OpenMenu == grid && grid->selectIndex == 0;
+            LayoutKeyUI(LayoutKey::Right, 0, 0);
+            const bool inGrid = OpenMenu == grid && grid->selectIndex == 1;
+            LayoutKeyUI(LayoutKey::Up, 0, 0);
+            const bool toBar = OpenMenu == grid && grid->selectIndex == -1;
+            LayoutKeyUI(LayoutKey::Down, 0, 0);
+            const size_t slash = texture.find_last_of("/\\");
+            const std::string name = slash == std::string::npos ? texture : texture.substr(slash + 1);
+            int pos = -1;
+            for (size_t i = 0; i < grid->items.size(); ++i)
+                if (grid->items[i]->text == name || grid->items[i]->text == name + "*") { pos = (int)i; break; }
+            for (int i = 0; i < pos; ++i) LayoutKeyUI(LayoutKey::Right, 0, 0);
+            const bool picked = pos >= 0 && OpenMenu == grid && grid->selectIndex == pos;
+            if (picked) LayoutKeyUI(LayoutKey::Enter, 0, 0);
+            const bool ok = toRight && back && toLeft && entered && inGrid && toBar && picked &&
+                            !LayoutMenuOpen() && UVTexProjectPath() == texture;
+            if (!ok) err = "uvcanvascheck: no se pudo recorrer la barra y elegir una textura con las flechas";
+            return ok;
+        }
+        if (action == "keys") {
+            viewPortActive = uv;
+            const int mode = uv->uvMode;
+            const int interaction = InteractionMode;
+            uv->canvasRotation = 7.5f;
+            LayoutKeyViewport(W3dK_6, false);
+            bool ok = uv->canvasRotation == 23;
+            LayoutKeyViewport(W3dK_KP_4, false);
+            ok = ok && uv->canvasRotation == 8;
+            LayoutKeyViewport(W3dK_5, false);
+            ok = ok && uv->canvasRotation == 0;
+            ok = ok && UVObjectKeypadRotate(+1) && uv->canvasRotation == 15;
+            ok = ok && UVObjectKeypadRotate(-1) && uv->canvasRotation == 0;
+            LayoutKeyViewport(W3dK_TAB, false);
+            ok = ok && uv->uvMode == UVModeTexture && InteractionMode == interaction;
+            ok = ok && !UVObjectKeypadRotate(+1);
+            LayoutKeyViewport(W3dK_TAB, false);
+            if (!(ok && uv->uvMode == mode)) err = "uvcanvascheck: rotacion por teclas, numeral o Tab incorrectos";
+            return ok && uv->uvMode == mode;
+        }
+        if (action == "menu") {
+            Frame();
+            uv->canvasRotation = 30;
+            Button* view = BarRoleBtn(uv->BarButtons, BRUV_View);
+            if (!view || !view->visible) { err = "uvcanvascheck: falta Vista"; return false; }
+            ClickIn(view->sx + view->width / 2, view->sy + view->height / 2, 1);
+            if (!OpenMenu || !OpenMenu->open) { err = "uvcanvascheck: Vista no abrio"; return false; }
+            PopupMenu* menu = OpenMenu;
+            for (size_t i = 0; i < menu->items.size(); ++i) {
+                if (menu->items[i]->text != T("Canvas Rotation")) continue;
+                menu->selectIndex = (int)i;
+                menu->EnsureVisible();
+                const int x = menu->x + menu->width - borderGS - RowHeightGS - gapGS - 40 * GlobalScale;
+                const int y = menu->y + borderGS + (menu->title.empty() ? 0 : RowHeightGS + gapGS) +
+                    ((int)i - menu->scroll) * (RowHeightGS + gapGS) + RowHeightGS / 2;
+                ClickIn(x, y, 1);
+                if (NumEditActive() || !PopUpActive || !g_activeTextField || !g_activeTextField->numeric ||
+                    !TextFieldInputChar('0')) break;
+                PopUpActive->KeyInText(true);
+                if (uv->canvasRotation == 0 && !NumEditActive()) return true;
+                break;
+            }
+            err = "uvcanvascheck: un clic no permitio escribir cero";
+            return false;
+        }
+        const float cx = uv->x + uv->width * 0.5f, cy = uv->y + 0.5f * (uv->height + uv->BarTopOffset());
+        uv->ResetPinchRotation();
+        uv->canvasRotation = 0;
+        uv->event_finger_pinch(cx, cy, 0, 0, 100, 0, 98.4808f, 17.3648f);
+        if (uv->canvasRotation != 0) { err = "uvcanvascheck: roto antes del umbral"; return false; }
+        uv->event_finger_pinch(cx, cy, 0, 0, 98.4808f, 17.3648f, 70.7107f, 70.7107f);
+        if (fabsf(uv->canvasRotation - 30) > 0.01f) { err = "uvcanvascheck: falta giro libre del lienzo"; return false; }
+        int centerX, centerY, u, v;
+        UVScreenOfUV(uv, 0.5f, 0.5f, centerX, centerY);
+        UVScreenOfUV(uv, 1, 0.5f, u, v);
+        if (u <= centerX || v <= centerY) { err = "uvcanvascheck: no giro la proyeccion UV"; return false; }
+        return true;
+    }
+    if (cmd == "texturemodscheck") {
+        std::string action;
+        ss >> action;
+        const std::string original = "textures/modsource.png", duplicate = "textures/modsource_2.png";
+        std::vector<unsigned char> source(8 * 8 * 4);
+        for (int y = 0; y < 8; ++y) for (int x = 0; x < 8; ++x) {
+            unsigned char* px = &source[(y * 8 + x) * 4];
+            px[0] = (unsigned char)(16 + x * 26);
+            px[1] = (unsigned char)(32 + y * 22);
+            px[2] = 64;
+            px[3] = 177;
+        }
+        if (action == "create") {
+            Texture* tex = TexEditCreate("modsource", source, 8, 8, true);
+            if (tex && tex->path == original) return true;
+            err = "texturemodscheck: no se creó el original";
+            return false;
+        }
+        if (action == "heightmap") {
+            Texture* height = TexEditCreate("modheightmemory", source, 8, 8, true);
+            TextureModifier modifier(TextureBrightnessContrast);
+            modifier.brightness = 0.25f;
+            if (!height || !TexModsSet(height, TextureModifierStack(1, modifier), false)) {
+                err = "texturemodscheck: no se creó el mapa de altura en memoria";
+                return false;
+            }
+            TexPixels pixels;
+            if (!TexEditPixels(height, pixels)) { err = "texturemodscheck: sin píxeles evaluados"; return false; }
+            Modifier displace(ModifierType::Displace, "Displace");
+            const int luminance = (54 * pixels.px[0] + 183 * pixels.px[1] + 19 * pixels.px[2] + 128) >> 8;
+            if (!W3dDisplaceSetTexture(displace, height->path) ||
+                displace.displaceImage.width != 8 || displace.displaceImage.height != 8 ||
+                displace.displaceImage.heightmap[0] != luminance) {
+                err = "texturemodscheck: Desplazar no leyó el mapa evaluado que todavía está en memoria";
+                return false;
+            }
+            return true;
+        }
+        if (action == "only" || action == "combined") {
+            int view = -1;
+            std::string id;
+            Properties* props = (Properties*)TypeLeaf(rootViewport, 3);
+            if (props) props->UpdateTabs();
+            const bool selected = W3dResourceActive(&view, &id) && view == W3D_VIEW_TEXTURES && id == duplicate;
+            const bool only = action == "only";
+            if (selected && (only ? (!ActiveObj && ObjSelects.empty()) : ActiveObj != NULL) &&
+                UVTexProjectPath() == duplicate && UVShownTextureId(NULL) && props && props->BarTabs[4]->visible)
+                return true;
+            err = "texturemodscheck: selección, editor UV o pestaña de modificadores incorrecta";
+            return false;
+        }
+        if (action == "count") {
+            size_t expected = 0;
+            ss >> expected;
+            if (TexModsGet(duplicate).size() == expected) return true;
+            err = "texturemodscheck: cantidad de modificadores incorrecta";
+            return false;
+        }
+        if (action == "stackmenu") {
+            Frame();
+            Properties* props = (Properties*)TypeLeaf(rootViewport, 3);
+            if (props) {
+                const int x = props->x + props->width / 2;
+                for (int y = props->y; y < props->y + props->height; ++y) {
+                    PropertieBase* row = props->PropInPoint(x, y);
+                    if (!row || row->GetType() != PropertyType::List ||
+                        row->name != T("Texture Modifiers")) continue;
+                    if (props->MenuContext(x, y + borderGS + RowHeightGS / 2)) return true;
+                    break;
+                }
+            }
+            err = "texturemodscheck: no abrió el menú de la pila";
+            return false;
+        }
+        if (action == "dropdown" || action == "paintmode") {
+            Frame();
+            UVEditor* uv = (UVEditor*)TypeLeaf(rootViewport, 4);
+            const bool paintMode = action == "paintmode";
+            Button* button = uv ? BarRoleBtn(uv->BarButtons, paintMode ? BRUV_Mode : BRUV_Texture) : NULL;
+            if (button) {
+                ClickIn(button->sx + button->width / 2, button->sy + button->height / 2, 1);
+                Frame();
+                if (paintMode && LayoutMenuOpen()) return true;
+                if (OpenMenu) for (size_t i = 0; i < OpenMenu->items.size(); ++i) {
+                    MenuItem* item = OpenMenu->items[i];
+                    if (item->id >= 9001 && item->thumb && item->thumbW == 8 && item->thumbH == 8) return true;
+                }
+            }
+            err = paintMode ? "texturemodscheck: falta el menú de modo de la textura" :
+                              "texturemodscheck: no aparece la vista previa en el desplegable";
+            return false;
+        }
+        Texture* a = TextureTake(original);
+        Texture* b = TextureTake(duplicate);
+        TexPixels aPixels, base, evaluated;
+        if (!a || !b || a == b || !TexEditSourcePixels(a, aPixels) || !TexEditSourcePixels(b, base) ||
+            aPixels.w != 8 || aPixels.h != 8 || base.w != 8 || base.h != 8 ||
+            !std::equal(source.begin(), source.end(), aPixels.px) ||
+            !std::equal(source.begin(), source.end(), base.px) || TexModsActive(a->path)) {
+            err = "texturemodscheck: la copia o el original cambiaron sus píxeles base";
+            return false;
+        }
+        if (action == "beginramp" || action == "begincurve" || action == "beginnormal") {
+            const TextureModifierType type = action == "beginramp" ? TextureColorRamp :
+                                             action == "begincurve" ? TextureRGBCurve : TextureHeightToNormal;
+            const bool ok = TexModsSet(b, TextureModifierStack(1, TextureModifier(type)), false);
+            TextureRelease(a); TextureRelease(b);
+            if (!ok) err = "texturemodscheck: no se pudo preparar el modificador";
+            return ok;
+        }
+        if (action == "ramp") {
+            Frame();
+            Properties* props = (Properties*)TypeLeaf(rootViewport, 3);
+            if (!props) { err = "texturemodscheck: no hay Propiedades"; return false; }
+            const int x = props->x + props->width / 2;
+            int top = -1;
+            for (int y = props->y; y < props->y + props->height; ++y)
+                if (TextureRampRow(*props, props->PropInPoint(x, y))) { top = y; break; }
+            if (top < 0 || !LayoutDoubleClickUI(x, top + GlobalScale * 4)) {
+                err = "texturemodscheck: el doble clic no agregó un punto en la rampa";
+                return false;
+            }
+            const TextureModifierStack& stack = TexModsGet(duplicate);
+            if (stack[0].points[0].size() != 3) { err = "texturemodscheck: cantidad de puntos incorrecta"; return false; }
+            const float before = stack[0].points[0][1].x;
+            ClickIn(x, top + GlobalScale * 15, 1);
+            props->button_right();
+            props->key_down_return();
+            props->button_left();
+            props->key_down_return();
+            if (stack[0].points[0][1].x != before || stack[0].points[0][2].x >= 1.0f) {
+                err = "texturemodscheck: no se pudo elegir y mover un punto con las flechas";
+                return false;
+            }
+            if (!props->TouchSliderBuild(x, top + GlobalScale * 15)) {
+                err = "texturemodscheck: el punto no respondió al arrastre táctil";
+                return false;
+            }
+            props->TouchSliderMove(props->width, 0);
+            if (stack[0].points[0][2].x != 1.0f || stack[0].points[0][1].x < 0.98f ||
+                !TexEditPixels(b, evaluated) || evaluated.px[48] == source[48]) {
+                err = "texturemodscheck: la rampa no reorden? o actualiz? antes de soltar";
+                return false;
+            }
+            props->TouchSliderRelease();
+            TextureRelease(a); TextureRelease(b);
+            if (stack[0].points[0][1].x <= before) { err = "texturemodscheck: el punto no se movió"; return false; }
+            return true;
+        }
+        if (action == "curve") {
+            Frame();
+            Properties* props = (Properties*)TypeLeaf(rootViewport, 3);
+            if (!props) return false;
+            int top = -1, span = 0;
+            int center = props->x + props->width / 2;
+            for (int y = props->y; y < props->y + props->height; ++y) {
+                PropertieBase* row = props->PropInPoint(center, y);
+                if (TextureCurveRow(*props, row)) { top = y; span = row->width; break; }
+            }
+            if (top < 0 || FalloffEditorActive()) { err = "texturemodscheck: falta la curva en Propiedades"; return false; }
+            const int pad = 7 * GlobalScale;
+            span -= bordersGS + 2 * pad;
+            CurveGraph box(props->x + props->PosX + 2 * borderGS + pad, top + pad, span,
+                           (std::max)(76 * GlobalScale, (std::min)(128 * GlobalScale, span)));
+            int x, y; box.ToScreen(0, 0, x, y);
+            props->ClickIn(x, y);
+            props->event_mouse_motion(x, y - box.height * 2 / 3);
+            if (!TexEditPixels(b, evaluated) || evaluated.px[0] <= source[0] + 30) {
+                err = "texturemodscheck: la curva no cambia la textura en vivo";
+                return false;
+            }
+            TextureCurveRelease(*props);
+            UndoUndo();
+            TexPixels restored;
+            if (!TexEditPixels(b, restored) || !std::equal(source.begin(), source.end(), restored.px)) {
+                err = "texturemodscheck: Deshacer no restaur? la curva";
+                return false;
+            }
+            UndoRedo();
+            Frame();
+            float hx, hy;
+            TexModCurve(TexModsGet(duplicate)[0], 0).HandlePosition(0, 1, hx, hy);
+            box.ToScreen(hx, hy, x, y);
+            props->ClickIn(x, y);
+            props->event_mouse_motion(x, y - 10);
+            TextureCurveRelease(*props);
+            if (!TexModsGet(duplicate)[0].points[0][0].handles[1].manual) {
+                err = "texturemodscheck: no guard? el manejador arrastrado";
+                return false;
+            }
+            box.ToScreen(0.55f, 0.2f, x, y);
+            if (!props->DoubleClick(x, y) || TexModsGet(duplicate)[0].points[0].size() != 3) {
+                err = "texturemodscheck: no insert? un punto con doble clic";
+                return false;
+            }
+            Frame();
+            const W3dFalloff curve = TexModCurve(TexModsGet(duplicate)[0], 0);
+            box.ToScreen(0.8f, curve.Eval(0.8f), x, y);
+            props->ClickIn(x, y);
+            Frame();
+            bool set = false;
+            for (size_t g = 0; g < props->GroupProperties.size() && !set; ++g) {
+                GroupPropertie* group = props->GroupProperties[g];
+                if (!group->visible || !group->open) continue;
+                for (size_t r = 0; r < group->properties.size() && !set; ++r) {
+                    PropertieBase* row = group->properties[r];
+                    if (row->GetType() != PropertyType::ButtonRow) continue;
+                    PropButtonRow* buttons = static_cast<PropButtonRow*>(row);
+                    for (size_t k = 0; k < buttons->buttons.size(); ++k) {
+                        Button* button = buttons->buttons[k];
+                        if (button->visible && button->icon == IconType::interp_constant) {
+                            buttons->Fire((int)k);
+                            set = true;
+                            break;
+                        }
+                    }
+                }
+            }
+            if (!set || TexModsGet(duplicate)[0].points[0][1].segment != CurveSegmentConstant) {
+                err = "texturemodscheck: no se pudo hacer constante solo el tramo seleccionado";
+                return false;
+            }
+            TextureRelease(a); TextureRelease(b);
+            return true;
+        }
+        if (action == "rampcolor") {
+            if (!TexEditPixels(b, evaluated)) return false;
+            if (!colorPicker || !colorPicker->target) { err = "texturemodscheck: no abri? el color"; return false; }
+            const unsigned before = b->iID;
+            if (!colorPicker->HexApply("FF5500") || b->iID == before) {
+                err = "texturemodscheck: el color no actualiz? la textura con el selector abierto";
+                return false;
+            }
+            colorPicker->Key(LayoutKey::Cancel);
+            TexPixels canceled;
+            if (!TexEditPixels(b, canceled) || !std::equal(evaluated.px, evaluated.px + source.size(), canceled.px)) {
+                err = "texturemodscheck: cancelar no restaur? la rampa";
+                return false;
+            }
+            TextureRelease(a); TextureRelease(b);
+            return true;
+        }
+        if (action == "bake") {
+            const size_t count = TexModsGet(duplicate).size();
+            if (count < 2 || !TexModsBake(b, 0) || TexModsGet(duplicate).size() + 1 != count) {
+                err = "texturemodscheck: aplicar uno cambió la cantidad de modificadores restante";
+                return false;
+            }
+            UndoUndo();
+            if (!TexEditPixels(b, evaluated) || !TexModsBake(b, -1) || !TexModsGet(duplicate).empty()) {
+                err = "texturemodscheck: no se pudo hornear la pila";
+                return false;
+            }
+            TexPixels baked;
+            if (!TexEditSourcePixels(b, baked) || !std::equal(evaluated.px, evaluated.px + source.size(), baked.px) ||
+                std::equal(source.begin(), source.end(), baked.px)) {
+                err = "texturemodscheck: el original no tomó el resultado de la pila";
+                return false;
+            }
+            UndoUndo();
+            TexPixels restored;
+            if (TexModsGet(duplicate).empty() || !TexEditSourcePixels(b, restored) ||
+                !std::equal(source.begin(), source.end(), restored.px)) {
+                err = "texturemodscheck: Deshacer no restauró el original y la pila";
+                return false;
+            }
+            TextureRelease(a); TextureRelease(b);
+            return true;
+        }
+        if (action == "curvepersist" || action == "method") {
+            const TextureModifierStack& stack = TexModsGet(duplicate);
+            const bool ok = stack.size() == 1 && (action == "method" ?
+                stack[0].type == TextureHeightToNormal && stack[0].method == 1 :
+                stack[0].type == TextureRGBCurve && stack[0].points[0].size() == 3 &&
+                stack[0].points[0][1].segment == CurveSegmentConstant &&
+                stack[0].points[0][0].handles[1].manual &&
+                TexEditPixels(b, evaluated) && evaluated.px[0] > source[0] + 30);
+            TextureRelease(a); TextureRelease(b);
+            if (!ok) err = "texturemodscheck: no se conservó el ajuste";
+            return ok;
+        }
+        const int sample = (3 * 8 + 3) * 4;
+        if (action == "evaluate") {
+            if (TexModsGet(duplicate).size() != 1 || TexModsGet(duplicate)[0].type != TextureGrayscale) {
+                err = "texturemodscheck: el menú de Propiedades no agregó Escala de grises";
+                return false;
+            }
+            for (int i = 0; i <= TextureHeightToNormal; ++i) {
+                TextureModifier m((TextureModifierType)i);
+                if (m.type == TextureColorRamp) {
+                    m.points[0][0].rgba[0] = m.points[0][1].rgba[0] = 1;
+                    m.points[0][0].rgba[1] = m.points[0][1].rgba[1] = 0;
+                    m.points[0][0].rgba[2] = m.points[0][1].rgba[2] = 0;
+                }
+                if (m.type == TextureRGBCurve) {
+                    m.points[0][0] = TextureControlPoint(0, 1);
+                    m.points[0][1] = TextureControlPoint(1, 0);
+                }
+                if (m.type == TextureBrightnessContrast) m.brightness = 0.1f;
+                if (m.type == TextureHueSaturationValue) m.saturation = 0;
+                if (!TexModsSet(b, TextureModifierStack(1, m), false) || !TexEditPixels(b, evaluated)) {
+                    err = "texturemodscheck: error al evaluar el modificador";
+                    return false;
+                }
+                const unsigned char* p = evaluated.px + sample;
+                bool ok = p[3] == 177;
+                switch (m.type) {
+                    case TextureGrayscale: ok = ok && p[0] == p[1] && p[0] == p[2]; break;
+                    case TextureColorRamp: ok = ok && p[0] == 255 && p[1] == 0 && p[2] == 0; break;
+                    case TextureRGBCurve: ok = ok && abs(p[0] + source[sample] - 255) <= 1; break;
+                    case TextureBrightnessContrast: ok = ok && abs(p[0] - source[sample] - 26) <= 1; break;
+                    case TextureHueSaturationValue: ok = ok && p[0] == source[sample + 1] && p[1] == p[0] && p[2] == p[0]; break;
+                    case TextureHeightToNormal: ok = ok && p[0] < 128 && p[1] < 128 && p[2] > 245; break;
+                    default: ok = false;
+                }
+                if (!ok) { err = std::string("texturemodscheck: resultado incorrecto de ") + TexModName(m.type); return false; }
+            }
+            TextureModifierStack stack;
+            for (int i = 0; i <= TextureHeightToNormal; ++i) stack.push_back(TextureModifier((TextureModifierType)i));
+            stack[TextureBrightnessContrast].contrast = 0.15f;
+            stack[TextureHeightToNormal].method = 1;
+            stack[TextureHeightToNormal].strength = 3.5f;
+            if (!TexModsSet(b, stack)) { err = "texturemodscheck: no se aplicó la pila"; return false; }
+            UndoUndo();
+            if (TexModsGet(b->path).size() != 1) { err = "texturemodscheck: no deshizo la pila"; return false; }
+            UndoRedo();
+        }
+        const TextureModifierStack& stack = TexModsGet(b->path);
+        if (stack.size() != TextureHeightToNormal + 1 || stack[TextureHeightToNormal].method != 1 ||
+            stack[TextureHeightToNormal].strength != 3.5f || stack[TextureBrightnessContrast].contrast != 0.15f ||
+            !TexEditPixels(b, evaluated) || evaluated.px[sample] >= 128 || evaluated.px[sample+1] >= 128) {
+            err = "texturemodscheck: faltan parámetros o cambió la salida de la pila";
+            return false;
+        }
+        TextureRelease(a);
+        TextureRelease(b);
+        return true;
+    }
+    if (cmd == "sculptslantcheck") {
+        Viewport3D* vp = (Viewport3D*)TypeLeaf(rootViewport, 1);
+        Mesh* mesh = (ActiveObj && ActiveObj->getType() == ObjectType::mesh) ? (Mesh*)ActiveObj : NULL;
+        if (!vp || !mesh || InteractionMode != SculptMode || !mesh->uv || mesh->faces3d.size() != 256) {
+            err = "sculptslantcheck: falta el plano subdividido en Escultura";
+            return false;
+        }
+        vp->SetViewpoint(Viewpoint::top);
+        Frame();
+        vp->BindView();
+        Matrix4 world;
+        mesh->GetWorldMatrix(world);
+        float startX, startY, endX, endY;
+        if (!vp->ProjectPoint(world * Vector3(0, 0, -0.85f), startX, startY) ||
+            !vp->ProjectPoint(world * Vector3(0, 0, 0.85f), endX, endY)) {
+            err = "sculptslantcheck: no se pudo proyectar el trazo";
+            return false;
+        }
+        const int x = vp->x + (int)roundf(startX);
+        const int y0 = vp->y + (int)roundf(startY), y1 = vp->y + (int)roundf(endY);
+        if (abs(y0 - y1) < 60 || fabsf(startX - endX) > 1.0f) {
+            err = "sculptslantcheck: proyección inesperada del plano";
+            return false;
+        }
+        // Compare corners so flat-shading splits in the render vertices do not count as topology changes.
+        const auto captureCorners = [&mesh](int width) {
+            std::vector<GLfloat> result;
+            const GLfloat* data = width == 3 ? mesh->vertex : mesh->uv;
+            for (const MeshFace& face : mesh->faces3d) {
+                for (int v : face.idx)
+                    result.insert(result.end(), data + v * width, data + (v + 1) * width);
+            }
+            return result;
+        };
+        const std::vector<GLfloat> original = captureCorners(3);
+        const std::vector<GLfloat> uv = captureCorners(2);
+        SculptDyntopo() = false;
+        SculptSelectBrush(SculptDraw);
+        BrushGet().radiusPx = 14.0f;
+        BrushGet().force = 0.7f;
+        extern bool LayoutMoveVirtualPaint(int, int);
+        std::vector<GLfloat> dense;
+        for (int stride : {1, abs(y0 - y1)}) {
+            if (!LayoutClickViewport(x, y0)) {
+                err = "sculptslantcheck: no comenzó el trazo";
+                return false;
+            }
+            const int direction = y1 > y0 ? 1 : -1;
+            for (int i = stride; i < abs(y0 - y1); i += stride)
+                LayoutMoveVirtualPaint(x, y0 + direction * i);
+            LayoutMoveVirtualPaint(x, y1);
+            LayoutReleaseViewport(x, y1);
+            const std::vector<GLfloat> current = captureCorners(3);
+            if (mesh->faces3d.size() != 256 || current.size() != original.size() ||
+                captureCorners(2) != uv) {
+                err = "sculptslantcheck: el trazo cambió la topología o las UV";
+                return false;
+            }
+            const bool first = dense.empty();
+            int covered = 0, expected = 0;
+            for (size_t i = 0; i < original.size(); i += 3) {
+                if (fabsf(original[i]) > 1e-5f || fabsf(original[i + 2]) > 0.76f) continue;
+                ++expected;
+                if (current[i + 1] - original[i + 1] > 0.001f) ++covered;
+            }
+            printf("      [sculptslantcheck] salto %d px, cobertura %d/%d\n", stride, covered, expected);
+            if (expected < 10 || covered < expected) {
+                err = "sculptslantcheck: quedaron huecos en el centro del trazo";
+                return false;
+            }
+            if (first) dense = current;
+            else if (!std::equal(dense.begin(), dense.end(), current.begin(), [](float a, float b) {
+                return fabsf(a - b) < 1e-5f;
+            })) {
+                err = "sculptslantcheck: el trazo depende del espaciado de los eventos del puntero";
+                return false;
+            }
+            UndoUndo();
+            if (captureCorners(3) != original) {
+                err = "sculptslantcheck: Deshacer no restauró la superficie";
+                return false;
+            }
+        }
+        return true;
+    }
+    if (cmd == "sculptdyntopocheck") {
+        Viewport3D* vp = (Viewport3D*)TypeLeaf(rootViewport, 1);
+        Mesh* mesh = (ActiveObj && ActiveObj->getType() == ObjectType::mesh) ? (Mesh*)ActiveObj : NULL;
+        if (!vp || !mesh || InteractionMode != SculptMode || mesh->faces3d.size() != 1) {
+            err = "sculptdyntopocheck: falta un plano sin subdividir en Escultura"; return false;
+        }
+        vp->SetViewpoint(Viewpoint::top);
+        Frame();
+        const float halfSize = fabsf(mesh->vertex[0]);
+        const int x = vp->x + vp->width / 2, y = vp->y + vp->height / 2;
+        const int path[][2] = {{-132, 52}, {-68, -105}, {64, -70}, {124, 38}, {42, 112}};
+        BrushGet().radiusPx = 37.0f;
+        BrushGet().force = 1.0f;
+        SculptDyntopo() = true;
+        if (!LayoutClickViewport(x + path[0][0], y + path[0][1])) {
+            err = "sculptdyntopocheck: no empezó el trazo"; return false;
+        }
+        const size_t first = mesh->faces3d.size();
+        extern bool LayoutMoveVirtualPaint(int, int);
+        for (size_t leg = 1; leg < sizeof(path) / sizeof(path[0]); ++leg) {
+            for (int step = 1; step <= 12; ++step) {
+                const int px = x + (path[leg - 1][0] * (12 - step) + path[leg][0] * step) / 12;
+                const int py = y + (path[leg - 1][1] * (12 - step) + path[leg][1] * step) / 12;
+                LayoutMoveVirtualPaint(px, py);
+            }
+        }
+        LayoutReleaseViewport(x + path[4][0], y + path[4][1]);
+
+        struct Use { int count = 0; int winding = 0; };
+        std::map<std::pair<int, int>, Use> edges;
+        std::set<int> verts;
+        float quality = 1.0f, height = 0.0f;
+        for (size_t f = 0; f < mesh->faces3d.size(); ++f) {
+            const std::vector<int>& ring = mesh->faces3d[f].idx;
+            if (ring.size() != 3) { err = "sculptdyntopocheck: quedaron caras sin triangular"; return false; }
+            Vector3 p[3];
+            for (int k = 0; k < 3; ++k) {
+                const int a = mesh->posRep[ring[k]], b = mesh->posRep[ring[(k + 1) % 3]];
+                if (a == b) { err = "sculptdyntopocheck: triángulo degenerado"; return false; }
+                const std::pair<int, int> edge((std::min)(a, b), (std::max)(a, b));
+                ++edges[edge].count;
+                edges[edge].winding += a < b ? 1 : -1;
+                verts.insert(a);
+                p[k] = Vector3(mesh->vertex[3*a], mesh->vertex[3*a + 1], mesh->vertex[3*a + 2]);
+                height = (std::max)(height, fabsf(p[k].y));
+            }
+            const Vector3 a = p[1] - p[0], b = p[2] - p[0];
+            const float q = 3.464101615f * Vector3::Cross(a, b).Length() /
+                (a.LengthSq() + b.LengthSq() + (p[2] - p[1]).LengthSq());
+            quality = (std::min)(quality, q);
+        }
+        for (const auto& edge : edges) {
+            if (edge.second.count == 2 && edge.second.winding == 0) continue;
+            const GLfloat* a = mesh->vertex + edge.first.first * 3;
+            const GLfloat* b = mesh->vertex + edge.first.second * 3;
+            bool perimeter = false;
+            for (int k = 0; k < 3; k += 2) {
+                if (fabsf(a[k] - b[k]) < 1e-4f && fabsf(fabsf(a[k]) - halfSize) < 1e-4f)
+                    perimeter = true;
+            }
+            if (edge.second.count != 1 || !perimeter) {
+                err = "sculptdyntopocheck: arista interior abierta o con conectividad incorrecta"; return false;
+            }
+        }
+        const size_t faces = mesh->faces3d.size();
+        printf("      [sculptdyntopocheck] primer toque %d caras, trazo %d caras, calidad mínima %.3f, relieve %.4f\n",
+               (int)first, (int)faces, quality, height);
+        if (first > 10 || faces <= 8 || faces > 240 || quality < 0.56f || height < 0.01f ||
+            (int)verts.size() - (int)edges.size() + (int)faces != 1) {
+            err = "sculptdyntopocheck: refinamiento, calidad o deformación fuera de rango"; return false;
+        }
+        UndoUndo();
+        if (mesh->faces3d.size() != 1 || mesh->faces3d[0].idx.size() != 4) {
+            err = "sculptdyntopocheck: deshacer no restauró el plano en un paso"; return false;
+        }
+        return true;
+    }
+    if (cmd == "sculptcheck") {
+        Viewport3D* vp = (Viewport3D*)TypeLeaf(rootViewport, 1);
+        Mesh* mesh = (ActiveObj && ActiveObj->getType() == ObjectType::mesh) ? (Mesh*)ActiveObj : NULL;
+        if (!vp || !mesh || InteractionMode != SculptMode) { err = "sculptcheck: falta el plano activo en Escultura"; return false; }
+        if (SculptDyntopo() || SculptDetailPixels() != 24.0f || SculptSubtract() ||
+            SculptRefinement() != SculptSplitCollapse || SculptCurrentBrush() != SculptDraw) {
+            err = "sculptcheck: valores iniciales del pincel incorrectos"; return false;
+        }
+        vp->SetViewpoint(Viewpoint::top);
+        Frame();
+        const size_t original = mesh->faces3d.size();
+        const int x = vp->x + vp->width / 2, y = vp->y + vp->height / 2;
+        BrushGet().radiusPx = 78.0f;
+        BrushGet().force = 0.2f;
+        SculptDyntopo() = true;
+        ClickIn(x, y, 1);
+        const size_t split = mesh->faces3d.size();
+        float up = 0.0f;
+        for (int i = 0; i < mesh->vertexSize; ++i) up = (std::max)(up, mesh->vertex[i * 3 + 1]);
+        printf("      [sculptcheck] caras %d -> %d, altura %.4f\n", (int)original, (int)split, up);
+        if (split <= original || split > original + 4 || up <= 0.0001f) {
+            err = "sculptcheck: Dyntopo no refinó el plano con el presupuesto de un toque"; return false;
+        }
+        for (size_t f = 0; f < split; ++f)
+            if (mesh->faces3d[f].idx.size() != 3) { err = "sculptcheck: la zona no quedó triangulada"; return false; }
+        UndoUndo();
+        if (mesh->faces3d.size() != original) { err = "sculptcheck: deshacer no restauró la topología"; return false; }
+        for (int i = 0; i < mesh->vertexSize; ++i)
+            if (fabsf(mesh->vertex[i * 3 + 1]) > 0.0001f) { err = "sculptcheck: deshacer no restauró la superficie"; return false; }
+
+        const SculptBrush newBrushes[] = {SculptClay, SculptDrawSharp};
+        for (size_t b = 0; b < sizeof newBrushes / sizeof newBrushes[0]; ++b) {
+            SculptSelectBrush(newBrushes[b]);
+            for (int inverted = 0; inverted < 2; ++inverted) {
+                if (inverted) KeyEv(SDLK_LCTRL, true, KMOD_LCTRL);
+                ClickIn(x, y, 1);
+                if (inverted) KeyEv(SDLK_LCTRL, false, KMOD_NONE);
+                const float direction = ((b == 0) != (inverted != 0)) ? 1.0f : -1.0f;
+                float relief = 0.0f;
+                for (int i = 0; i < mesh->vertexSize; ++i)
+                    relief = (std::max)(relief, mesh->vertex[i * 3 + 1] * direction);
+                if (relief <= 0.0001f) {
+                    err = "sculptcheck: Clay o Draw Sharp no respondió al sentido del pincel"; return false;
+                }
+                UndoUndo();
+            }
+        }
+        SculptSelectBrush(SculptDraw);
+        SculptSubtract() = true;
+        ClickIn(x, y, 1);
+        float down = 0.0f;
+        for (int i = 0; i < mesh->vertexSize; ++i) down = (std::min)(down, mesh->vertex[i * 3 + 1]);
+        printf("      [sculptcheck] altura en Restar %.4f\n", down);
+        if (down >= -0.0001f) { err = "sculptcheck: Restar no hundió la superficie"; return false; }
+        const auto low = [mesh]() {
+            float value = 0.0f;
+            for (int i = 0; i < mesh->vertexSize; ++i) value = (std::min)(value, mesh->vertex[i * 3 + 1]);
+            return value;
+        };
+        SculptDyntopo() = false;
+        SculptSubtract() = false;
+        SculptSelectBrush(SculptFill);
+        ClickIn(x, y, 1);
+        if (low() <= down + 0.0001f) { err = "sculptcheck: Rellenar no levantó el pozo"; return false; }
+        UndoUndo();
+        KeyEv(SDLK_s, true, 0);
+        KeyEv(SDLK_s, false, 0);
+        if (SculptCurrentBrush() != SculptSmooth) { err = "sculptcheck: S no selecciona Smooth"; return false; }
+        ClickIn(x, y, 1);
+        if (low() <= down + 0.0001f) { err = "sculptcheck: Smooth no suavizó el pozo"; return false; }
+        UndoUndo();
+        SculptSelectBrush(SculptFlatten);
+        ClickIn(x, y, 1);
+        if (low() <= down + 0.0001f) { err = "sculptcheck: Aplanar no acercó la superficie al plano"; return false; }
+        UndoUndo();
+        KeyEv(SDLK_i, true, 0);
+        KeyEv(SDLK_i, false, 0);
+        if (SculptCurrentBrush() != SculptInflate) { err = "sculptcheck: I no selecciona Inflate"; return false; }
+        SculptSubtract() = false;
+        ClickIn(x, y, 1);
+        if (low() <= down + 0.0001f) { err = "sculptcheck: Inflate no levantó la superficie"; return false; }
+        UndoUndo();
+        SculptSelectBrush(SculptDraw);
+        SculptDyntopo() = true;
+        BrushGet().force = 0.02f;
+        for (int i = 0; i < 8; ++i) ClickIn(x, y, 1);
+        SculptDetailPixels() = 128.0f;
+        const size_t dense = mesh->faces3d.size();
+        for (int i = 0; i < 5; ++i) ClickIn(x, y, 1);
+        printf("      [sculptcheck] simplificación %d -> %d caras\n", (int)dense, (int)mesh->faces3d.size());
+        if (mesh->faces3d.size() >= dense) { err = "sculptcheck: Dyntopo no redujo la malla densa"; return false; }
+        if (mesh->uv && mesh->posRep.size() == (size_t)mesh->vertexSize) {
+            for (int i = 0; i < mesh->vertexSize; ++i) {
+                const int r = mesh->posRep[i];
+                if (fabsf(mesh->uv[2*i] - mesh->uv[2*r]) > 1e-5f ||
+                    fabsf(mesh->uv[2*i + 1] - mesh->uv[2*r + 1]) > 1e-5f) {
+                    err = "sculptcheck: el refinamiento introdujo costuras en las UV del plano"; return false;
+                }
+            }
+        }
+        SculptDetailPixels() = 24.0f;
+        SculptDyntopo() = false;
+        if (!mesh->uv || mesh->uvActiveMap < 0) { err = "sculptcheck: la malla no tiene UV"; return false; }
+        mesh->meshSmooth = true;
+        for (size_t f = 0; f < mesh->faces3d.size(); ++f) {
+            const std::vector<int>& ring = mesh->faces3d[f].idx;
+            for (size_t k = 0; k < ring.size(); ++k) {
+                const std::string key = Mesh::SharpEdgeKey(mesh->vertex + ring[k] * 3,
+                    mesh->vertex + ring[(k + 1) % ring.size()] * 3);
+                mesh->sharpEdges.insert(key);
+                if (f == 0) mesh->seamEdges.insert(key);
+            }
+        }
+        for (size_t k = 0; k < mesh->faces3d[0].idx.size(); ++k)
+            mesh->uvMaps[mesh->uvActiveMap]->uv[k * 2] += 0.25f;
+        mesh->GenerateRender();
+        const std::vector<GLfloat> beforeUV = mesh->uvMaps[mesh->uvActiveMap]->uv;
+        const std::vector<GLfloat> beforeTouch(mesh->vertex, mesh->vertex + mesh->vertexSize * 3);
+        const Vector3 beforeTouchView = vp->CurrentLens().fwd;
+        SculptSelectBrush(SculptClay);
+        Moved(SDL_TOUCH_MOUSEID, 0, x, y, x, y);
+        SendButton(SDL_TOUCH_MOUSEID, SDL_BUTTON_LEFT, true, x, y);
+        SendFinger(SDL_FINGERDOWN, 1, x, y, x, y);
+        for (int i = 1; i <= 3; ++i) {
+            Moved(SDL_TOUCH_MOUSEID, SDL_BUTTON_LMASK, x + i * 19, y, x + (i - 1) * 19, y);
+            SendFinger(SDL_FINGERMOTION, 1, x + i * 19, y, x + (i - 1) * 19, y);
+        }
+        SendButton(SDL_TOUCH_MOUSEID, SDL_BUTTON_LEFT, false, x + 57, y);
+        SendFinger(SDL_FINGERUP, 1, x + 57, y, x + 57, y);
+        extern Uint32 g_lastFingerTicks;
+        g_lastFingerTicks = 0; // The following steps use a mouse, not a synthesized duplicate.
+        if ((vp->CurrentLens().fwd - beforeTouchView).LengthSq() > 1e-6f ||
+            beforeUV != mesh->uvMaps[mesh->uvActiveMap]->uv ||
+            (beforeTouch.size() == (size_t)mesh->vertexSize * 3 &&
+             std::equal(beforeTouch.begin(), beforeTouch.end(), mesh->vertex))) {
+            err = "sculptcheck: el trazo táctil no movió la superficie, cambió la cámara o alteró las UV"; return false;
+        }
+        for (size_t f = 0; f < mesh->faces3d.size(); ++f) {
+            const std::vector<int>& ring = mesh->faces3d[f].idx;
+            const GLfloat* a = mesh->vertex + ring[0] * 3;
+            const GLfloat* b = mesh->vertex + ring[1] * 3;
+            const GLfloat* c = mesh->vertex + ring[2] * 3;
+            const Vector3 expected = Vector3::Cross(Vector3(b[0]-a[0], b[1]-a[1], b[2]-a[2]),
+                                                    Vector3(c[0]-a[0], c[1]-a[1], c[2]-a[2])).Normalized();
+            for (size_t k = 0; k < ring.size(); ++k) {
+                const GLbyte* n = mesh->normals + ring[k] * 3;
+                if (expected.Dot(Vector3(n[0], n[1], n[2]).Normalized()) < 0.9998f) {
+                    err = "sculptcheck: el sombreado suave cruzó un borde afilado durante el trazo"; return false;
+                }
+            }
+        }
+        UndoUndo();
+        BrushGet().force = 1.0f;
+        SculptSelectBrush(SculptGrab);
+        SculptCursor cursor;
+        SculptCursorProject(*vp, x, y, cursor);
+        if (!cursor.hasCircle || !cursor.hasMarker) { err = "sculptcheck: falta el cursor o la marca de Grab"; return false; }
+        const size_t triangles = mesh->faces3d.size();
+        const std::vector<GLfloat> before(mesh->vertex, mesh->vertex + mesh->vertexSize * 3);
+        if (!LayoutClickViewport(x - 20, y)) { err = "sculptcheck: OK no inicia el trazo"; return false; }
+        extern bool LayoutMoveVirtualPaint(int, int);
+        const bool dragged = LayoutMoveVirtualPaint(x + 20, y);
+        LayoutReleaseViewport(x + 20, y);
+        if (!dragged || triangles != mesh->faces3d.size() ||
+            before.size() != (size_t)mesh->vertexSize * 3 ||
+            std::equal(before.begin(), before.end(), mesh->vertex)) {
+            err = "sculptcheck: el cursor de Symbian no esculpió sobre la topología existente";
+            return false;
+        }
+        UndoUndo();
+        if (before.size() != (size_t)mesh->vertexSize * 3 ||
+            !std::equal(before.begin(), before.end(), mesh->vertex)) {
+            err = "sculptcheck: Grab no se deshizo en un paso"; return false;
+        }
+        vp->ToolbarUpdate();
+        Button* monitor = BarRoleBtn(vp->ToolButtons, TBR_View);
+        if (!monitor || !monitor->visible) { err = "sculptcheck: falta el monitor con mouse"; return false; }
+        const int mX = monitor->sx + monitor->width / 2, mY = monitor->sy + monitor->height / 2;
+        ClickIn(mX, mY, 1);
+        extern bool g_viewEditMode;
+        if (!g_viewEditMode) { err = "sculptcheck: el monitor no cambió al modo vista"; return false; }
+        const Vector3 forward = vp->CurrentLens().fwd;
+        Moved(0, 0, x, y, gMouseX, gMouseY);
+        SendButton(0, SDL_BUTTON_LEFT, true, x, y);
+        for (int i = 1; i <= 4; ++i)
+            Moved(0, SDL_BUTTON_LMASK, x + i * 12, y + i * 9, x + (i - 1) * 12, y + (i - 1) * 9);
+        SendButton(0, SDL_BUTTON_LEFT, false, x + 48, y + 36);
+        Frame();
+        if ((vp->CurrentLens().fwd - forward).LengthSq() <= 1e-6f ||
+            !std::equal(before.begin(), before.end(), mesh->vertex)) {
+            err = "sculptcheck: el monitor no navegó la vista con el mouse"; return false;
+        }
+        ClickIn(mX, mY, 1);
+        vp->SetViewpoint(Viewpoint::top);
+        SculptSelectBrush(SculptDraw);
+        return true;
     }
     if (cmd == "meshmenu") {
         Frame();
@@ -2610,7 +4048,7 @@ bool W3dCapturesCmd(const std::string& cmd, std::istringstream& ss, std::string&
     // las dos (inout). Con un cuadro, solo el tramo que SALE de ese cuadro; con loc/rot/esc, solo esas curvas
     // 'scriptval "<objeto>" <tarjeta> <prop> <valor>': lo MISMO que el panel de Propiedades al cambiar un valor de un
     // script (ScriptValSave): lo guarda en el objeto y, con el juego andando, se lo avisa a la sim (SimReresolve)
-    // para que el script lo vea en ese momento, como el inspector de Unity
+    // para que el script lo vea en ese momento,
     if (cmd == "scriptval") {
         std::string rest; std::getline(ss, rest);
         size_t a = rest.find('"'), b2 = (a == std::string::npos) ? a : rest.find('"', a + 1);
@@ -2861,7 +4299,7 @@ bool W3dCapturesCmd(const std::string& cmd, std::istringstream& ss, std::string&
     }
     // 'armaturestrip <armature> <clip> <frame> [scale S] [repeat R] [clipStart A clipEnd B]': una TIRA de esqueleto en
     // la animacion de escena activa (el armature toca ese clip desde ese frame de la escena: una cinematica), con su
-    // escala, sus repeticiones y el pedazo del clip, como una tira NLA de Blender
+    // escala, sus repeticiones y el pedazo del clip,
     // 'armatureclip <armature> <clip|-> [cabezal F]': el clip ACTIVO del armature (el que reproduce en "Juego") y su
     // cabezal de juego (gameFrame: frames desde el inicio del clip)
     if (cmd == "armaturestrip" || cmd == "armatureclip") {
@@ -2896,7 +4334,7 @@ bool W3dCapturesCmd(const std::string& cmd, std::istringstream& ss, std::string&
         return true;
     }
     // 'trackframe <armature> <cuadro de escena> <cuadro del clip>': la TIRA de la escena activa pone al armature en ESE
-    // cuadro de su clip (con fraccion: la escala, las repeticiones y el pedazo del clip, como el NLA de Blender). Mira la
+    // cuadro de su clip (con fraccion: la escala, las repeticiones y el pedazo del clip). Mira la
     // cuenta (W3dSkeletonTrackClipFrame) y la POSE: las cabezas de los huesos con la tira contra el clip tocado directo
     // en ese cuadro (el cabezal de juego, que interpola), a 1 mm
     if (cmd == "trackframe") {
@@ -3330,6 +4768,20 @@ bool W3dCapturesCmd(const std::string& cmd, std::istringstream& ss, std::string&
             if (action == "move") ok = x != uv->lastMx || y != uv->lastMy;
             if (action == "zoom") ok = uv->zoom != zoom && x == uv->lastMx && y == uv->lastMy;
             if (action == "pan") ok = (uv->panX != panX || uv->panY != panY) && x == uv->lastMx && y == uv->lastMy;
+        } else if (action == "dismiss") {
+            extern bool LayoutToolbarFocusToggle();
+            extern bool LayoutToolbarKey(int);
+            ok = BrushBarKey(uv, LayoutKey::Down) && BrushBarFocus() == 0 &&
+                 LayoutToolbarKey(LayoutKey::Enter) && NumEditActive() &&
+                 UVTextureKeypadDismissControls(true) && BrushBarFocus() == -1 && !NumEditActive();
+            ok = ok && BrushBarKey(uv, LayoutKey::Down) && BrushBarKey(uv, LayoutKey::Down) &&
+                 BrushBarFocus() == 1 && UVTextureKeypadDismissControls(false) && BrushBarFocus() == -1;
+            ok = ok && LayoutToolbarFocusToggle();
+            for (size_t i = 0; ok && i < uv->ToolButtons.size() && uv->ToolButtons[uv->toolFocus]->role != PB_Brush; ++i)
+                ok = uv->ToolbarFocusMove(+1);
+            ok = ok && uv->toolFocus >= 0 && uv->ToolButtons[uv->toolFocus]->role == PB_Brush &&
+                 LayoutToolbarKey(LayoutKey::Enter) && LayoutMenuOpen() &&
+                 UVTextureKeypadDismissControls(true) && !LayoutMenuOpen() && uv->toolFocus == -1 && UVTextureKeypadActive();
         } else if (action == "palette") {
             extern bool LayoutToolbarFocusToggle();
             extern bool LayoutToolbarKey(int);
@@ -3346,7 +4798,7 @@ bool W3dCapturesCmd(const std::string& cmd, std::istringstream& ss, std::string&
             char key;
             if (action != "key" || !(ss >> key)) { err = "uvkeypad: se espera una tecla"; return false; }
             ok = UVTextureKeypadPress(key);
-            if (key == '4') ok = ok && BrushCloneHasSource();
+            if (key == '1') ok = ok && BrushCloneHasSource();
             else if (key == '8') ok = ok && PopUpActive;
             else ok = ok && LayoutMenuOpen();
         }
@@ -3437,11 +4889,10 @@ bool W3dCapturesCmd(const std::string& cmd, std::istringstream& ss, std::string&
             if ((uv->uvObjArm ? 1 : 0) != v) { err = "uvopt objarm: no coincide"; return false; }
             return true;
         }
-        // 'uvopt tab': la tecla Tab sobre el editor UV (si el editor se la queda)
-        if (a == "tab") {
-            extern bool UVEditorTakeTab(ViewportBase* vp);
-            if (!UVEditorTakeTab(uv)) { err = "uvopt tab: el editor UV no se queda con el Tab"; return false; }
-            uv->TabToggleBones(); Frame(); return true;
+        // 'uvopt bonestoggle': los modos de objeto, edicion y huesos del UV.
+        if (a == "bonestoggle") {
+            if (!uv->TabToggleBones()) { err = "uvopt bonestoggle: no se pudo cambiar el modo"; return false; }
+            Frame(); return true;
         }
         // 'uvopt click <u> <v> [left|right|shiftright]': un click de verdad (los eventos del mouse) en ese punto del mapa
         if (a == "click") {

@@ -11,17 +11,16 @@
 //      versions/miProyecto_v01.w3d
 //      versions/miProyecto_v02.w3d
 //
-//  CAMBIO DELIBERADO (pedido del dueno, textual: "y si quiero que hagas la
-//  carpeta versiones y adentro metas el test1_v01.w3d"). Antes los _vNN.w3d
+//  CAMBIO DELIBERADO. Antes los _vNN.w3d
 //  quedaban SUELTOS al lado del proyecto y a la decima version la carpeta de
 //  trabajo era ilegible. OJO: esto NO es la vuelta a la carpeta 'versions/vN/'
-//  con assets.zip adentro que el dueno rechazo; el archivo sigue siendo UNO solo
+//  con assets.zip adentro; el archivo sigue siendo UNO solo
 //  y autocontenido, lo unico que cambia es DONDE vive. La numeracion mira los
 //  archivos que ya hay ADENTRO de versions/.
 //
 //  Se fue con esto la maquinaria vieja de "adiviná qué string es un asset"
 //  (ShowCollectFromJVal / ShowResolveReference / ShowAssetExtension) y el
-//  assets.zip que aparecia al lado y que el dueno reporto. Y de paso se arregla
+//  assets.zip que aparecia al lado. Y de paso se arregla
 //  un bug de silencio: una textura importada desde ~/Imagenes quedaba con ruta
 //  ABSOLUTA y el colector la descartaba SIN AVISAR, asi que la version vN no se
 //  podia restaurar completa. Con el contenedor eso no puede pasar: la version es

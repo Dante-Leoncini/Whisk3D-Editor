@@ -28,6 +28,16 @@
 //  tipo. Con Custom, OK sobre el lienzo entra a la curva: izquierda/derecha
 //  cambian de punto, y con OK apretado las flechas MUEVEN el punto elegido.
 // ============================================================================
+struct CurveGraph {
+    int left, top, width, height;
+    CurveGraph(int x, int y, int w, int h) : left(x), top(y), width(w), height(h) {}
+    void ToScreen(float x, float y, int& sx, int& sy) const;
+    void FromScreen(int sx, int sy, float& x, float& y) const;
+    int NearPoint(const W3dFalloff& curve, int sx, int sy) const;
+    int NearHandle(const W3dFalloff& curve, int point, int sx, int sy) const;
+    void Draw(const W3dFalloff& curve, Rec2D& shape, int point, int segment, bool focused) const;
+};
+
 class FalloffEditor : public PopUpBase {
     public:
         W3dFalloff* target;      // el falloff que se esta editando (de quien sea)
@@ -37,9 +47,17 @@ class FalloffEditor : public PopUpBase {
         int  focus;              // teclado: 0..FoTotal-1 = fila de la lista; FoTotal = lienzo
         bool editingPoint;       // teclado: OK sobre el lienzo -> las flechas mueven el punto
         int  drag;               // 0 = nada, 1 = arrastrando un punto de la curva
+        int  dragHandle;
+        double lastCanvasClick;
+        int lastCanvasX, lastCanvasY;
+        bool changed;
+        void* curveOwner;
+        void (*curveChanged)(void*);
+        void (*curveClosed)(void*);
         Rec2D* rect;             // dibujo plano (lienzo, curva, puntos)
         Card*  rowCard;          // la caja de cada fila de la lista
         Button* btnDelete;       // X: borra el punto seleccionado (solo Custom)
+        Button* btnDone;
 
         // layout (en pixeles del popup, lo calcula Reflow)
         int listY, rowH;
@@ -66,6 +84,7 @@ class FalloffEditor : public PopUpBase {
         void  ScreenToCurve(int sx, int sy, float& cx, float& cy) const;
         bool  InCanvas(int mx, int my) const;
         bool  IsCustom() const;  // el lienzo solo se EDITA en Custom (con preset es de lectura)
+        void Publish();
 };
 
 extern FalloffEditor* falloffEditor;
@@ -73,6 +92,8 @@ extern FalloffEditor* falloffEditor;
 // abre el editor sobre 'target' (crea la instancia si hace falta). Es LA puerta:
 // cualquier parte del programa que tenga un W3dFalloff lo edita con esto.
 void FalloffEditorOpen(W3dFalloff* target, int px, int py, PopUpBase* previous = 0);
+void FalloffEditorOpenCurve(W3dFalloff* target, int px, int py, void* owner,
+                           void (*change)(void*), void (*close)(void*));
 // true si el popup activo es el editor de falloff (y esta editando 'target', si se pasa)
 bool FalloffEditorActive(const W3dFalloff* target = 0);
 

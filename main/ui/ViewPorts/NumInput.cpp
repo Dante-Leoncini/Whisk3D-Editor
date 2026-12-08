@@ -16,6 +16,9 @@
 #include "ViewPorts/UVEditor.h"
 #include "ViewPorts/Timeline.h"
 #include "WhiskUI/draw/glesdraw.h"
+#include "WhiskUI/Propieties/PropFloat.h"
+#include <algorithm>
+#include <cmath>
 #include "WhiskUI/draw/rectangle.h" // el velo del modo foco
 #include "objects/Objects.h"
 #include "objects/Mesh.h"
@@ -119,7 +122,20 @@ void TextFieldFocus(TextField* f){
     gFocusOf = f;
     gFocusText = f ? f->text : std::string();
 }
+static void PreviewTypedNumber() {
+    extern bool (*g_propFloatLiveText)(PropFloat*);
+    PropFloat* input = g_propFloatEditing;
+    if (!input || &input->field != g_activeTextField || !input->value ||
+        !g_propFloatLiveText || !g_propFloatLiveText(input) || input->field.text.empty()) return;
+    float value;
+    if (!EvalExpr(input->field.text, value)) return;
+    if (input->integer) value = floorf(value + 0.5f);
+    if (input->hasRange) value = (std::max)(input->minVal, (std::min)(input->maxVal, value));
+    if (value != *input->value) input->Set(value);
+}
+
 void TextFieldFrameEnd(){
+    PreviewTypedNumber();
     TextFieldContinueFocus();
     g_restoredTextField = NULL;          // los duenos en vivo ya escribieron el texto restaurado
 }
@@ -148,6 +164,7 @@ bool TextFieldCut(){
     if (!g_activeTextField) return false;
     TextFieldContinueFocus();
     if (g_activeTextField->HasSelection()) { w3dEngine::W3dClipboardSet(g_activeTextField->Selected()); g_activeTextField->DeleteSelection(); }
+    PreviewTypedNumber();
     g_redraw = true;
     return true;
 }
@@ -156,6 +173,7 @@ bool TextFieldPaste(){
     TextFieldContinueFocus();
     const std::string t = w3dEngine::W3dClipboardGet();
     if (!t.empty()) g_activeTextField->InsertText(t);
+    PreviewTypedNumber();
     g_redraw = true;
     return true;
 }
@@ -175,6 +193,7 @@ bool TextFieldInputChar(int c){
         g_activeTextField->InsertChar(c);
     }
     else return false;
+    PreviewTypedNumber();
     g_redraw = true;
     return true;
 }

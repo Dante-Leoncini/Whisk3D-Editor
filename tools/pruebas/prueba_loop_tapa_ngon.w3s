@@ -1,0 +1,11 @@
+# Tapa octogonal del cilindro. La arista 1 es del contorno y la 0 es vertical.
+add cylinder
+mode edit
+selmode edge
+loop edge 1
+expect sel 8
+loop edge 0
+expect sel 1
+selmode vertex
+loop edge 1
+expect sel 8

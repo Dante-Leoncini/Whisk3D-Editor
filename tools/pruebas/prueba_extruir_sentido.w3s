@@ -1,6 +1,5 @@
 # ==========================================================================
-#  EL SENTIDO DE LA CARA QUE SALE DE EXTRUIR UNA ARISTA (pedido del duenio, 2026-11-27: "hago un extrude de 2 vertices
-#  y la cara no mira hacia mi... vuelvo a hacerlo y ahora si... re inconsistente"). Correr DESDE ESTA CARPETA:
+#  EL SENTIDO DE LA CARA QUE SALE DE EXTRUIR UNA ARISTA. Correr DESDE ESTA CARPETA:
 #    ../../platform/linux/build/whisk3d --script prueba_extruir_sentido.w3s
 #  1. una arista con una cara al lado: el quad nuevo sigue el orden de su vecina (windingcheck: ninguna arista con dos
 #     caras en el mismo sentido), extruyendo una y otra vez

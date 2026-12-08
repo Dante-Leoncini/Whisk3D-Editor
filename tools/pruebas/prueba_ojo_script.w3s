@@ -1,6 +1,5 @@
 # El OJO de la lista de scripts (tarjeta Control, en Propiedades): un click lo apaga y el motor no llama a ninguna de
-# sus funciones (ni inicio, ni actualizar); prenderlo con el juego andando corre su inicio() en ese momento (como en
-# Unity); al Parar vuelve a como estaba antes del Play; y el apagado se guarda en el .w3d. Todo con clicks de verdad en el ojo (ojoscript). Correr DESDE ESTA CARPETA:
+# sus funciones (ni inicio, ni actualizar); prenderlo con el juego andando corre su inicio en ese momento; al Parar vuelve a como estaba antes del Play; y el apagado se guarda en el .w3d. Todo con clicks de verdad en el ojo (ojoscript). Correr DESDE ESTA CARPETA:
 #   cd <motor>/tools/pruebas
 #   ../../platform/linux/build/whisk3d --script prueba_ojo_script.w3s
 window 1280 720

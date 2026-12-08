@@ -109,6 +109,10 @@ class UVEditor : public ViewportBase, public WithBorder, public Gizmo2DClient {
         int ViewportKind() const { return 4; } // 1=3D 2=outliner 3=properties 4=UV
 
         float zoom;          // 1 = la textura llena ~80% del viewport
+        float canvasRotation, pinchRotation;
+        bool pinchRotating;
+        void ResetPinchRotation() { pinchRotation = 0; pinchRotating = false; }
+        void RotateCanvas(float degrees, float localX, float localY);
         float panX, panY;    // desplazamiento en pixeles (paneo)
         // ================= SYNC SELECTION =================
         // El toggle vive en el menu "View" de la barra del UV (checkbox "Sync Selection").
@@ -140,7 +144,7 @@ class UVEditor : public ViewportBase, public WithBorder, public Gizmo2DClient {
         // LO QUE SE VE (menu View; viajan con el layout del .w3d): el wireframe de la malla (las UV), los armatures 2D,
         // el cursor 2D y el GIZMO 2D (toque = mover / rotar / escalar, para el dedo)
         bool  showUV, showArm2D, showCursor2D, showGizmo;
-        // LO QUE SE VE EDITANDO (la barra de abajo, pedido del duenio, 2026-11-29): solo las caras seleccionadas en el 3D
+        // LO QUE SE VE EDITANDO (la barra de abajo): solo las caras seleccionadas en el 3D
         // (el cuadrado punteado; apagado = todo el mapa) y lo oculto con H (el ojo; abierto = se ve). Ver FacesShown
         bool  uvOnlySel, uvShowHidden;
         int   lastMx, lastMy;// para el delta del paneo
@@ -209,7 +213,7 @@ class UVEditor : public ViewportBase, public WithBorder, public Gizmo2DClient {
         bool InEditUV() const;
         // EL MODO OBJETO DEL UV, de verdad o porque la malla no esta en Edit Mode (ahi cualquier modo del UV, menos la
         // edicion de textura, es el Modo Objeto: la barra lo dice). Anda con la malla elegida en el Modo Objeto del 3D
-        // (pedido del duenio, 2026-11-29): el click elige el objeto del UV (la geometria o un esqueleto 2D) y el "+"
+        // : el click elige el objeto del UV (la geometria o un esqueleto 2D) y el "+"
         // crea esqueletos 2D
         bool ObjectModeNow() const;
         // estado de la BARRA superior (visibilidad/iconos/textos por rol). Separado del Render
@@ -469,10 +473,7 @@ UVEditor* UVEditorWithRig2D();
 UVEditor* UVEditorInPoseMode();
 UVEditor* UVEditorInEditModeUV();
 bool UVEditorPaintingTexture();   // algun editor UV en la pintura de textura (UVModeTexture)
-// ESTE viewport se queda con el TAB? true solo para un UV EDITOR operativo cuya malla YA tiene
-// armature 2D. Es un PREDICADO (no cambia nada): lo consulta controls.cpp para NO disparar el Tab
-// global (Object<->Edit Mode del 3D / ciclar viewport) y dejar que la tecla siga su ruteo normal
-// hasta UVEditor::event_key_down, el UNICO lugar que togglea (TabToggleBones).
+// Tab pertenece al editor UV enfocado y conmuta su modo de edicion de textura.
 bool UVEditorTakeTab(ViewportBase* vp);
 // seleccion por puntas/huesos (misma semantica que BoneSel* del 3D; sincronizan la punta SOLDADA)
 bool Bone2DIsConnected(Mesh* m, int b);                   // conectado = flag + head pegado al tail del padre

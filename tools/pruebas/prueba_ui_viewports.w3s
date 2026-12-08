@@ -4,11 +4,10 @@
 #    cd <motor>/tools/pruebas
 #    ../../platform/linux/build/whisk3d --script prueba_ui_viewports.w3s
 #
-#  Reporte del dueno: "si hay mas de un viewport3d la UI se agranda y achica
-#  como loca. es independiente por cada viewport3d". Causa: el override global
+#  Causa: el override global
 #  de la ventana simulada era "el ultimo que escribe gana" -- cada viewport lo
 #  pisaba al dibujar su HUD y el que dibujaba ULTIMO dejaba SU pantalla puesta
-#  para los binds del juego (pantalla()). Ahora cada viewport dibuja con un
+#  para los binds del juego (pantalla). Ahora cada viewport dibuja con un
 #  override CON ALCANCE (se repone al salir) y el PERSISTENTE lo publica solo
 #  el viewport ACTIVO.
 #

@@ -8,9 +8,7 @@
 #  cabecera `aspecto` del .cap de su riel). Con el juego corriendo, el viewport
 #  dibuja EXACTAMENTE ese frustum encajado en el marco.
 #
-#  LAS BANDAS de afuera del marco, EN EL EDITOR, son ATENUADAS (reporte del
-#  dueno: "ahora alrededor de la camara se ve completamente negro y ya no tengo
-#  forma de saber si el culling se esta haciendo bien"): lo de afuera del
+#  LAS BANDAS de afuera del marco, EN EL EDITOR, son ATENUADAS: lo de afuera del
 #  encuadre SE VE, oscurecido, para poder auditar el culling. El NEGRO OPACO
 #  del dispositivo queda detras del toggle "Letterbox Negro" (menu Overlays /
 #  comando letterboxnegro), que es lo que asserta `encuadrepx`:

@@ -1,5 +1,5 @@
 # ===========================================================================
-#  LA TARJETA MATERIAL, REORDENADA (pedido del duenio, 2026-11-28):
+#  LA TARJETA MATERIAL, REORDENADA:
 #   - "Filtrado" se ve siempre (antes solo con la textura base) y vale para TODAS las texturas del material
 #   - Transmision e IOR son MAPAS como Rugosidad: numero o textura, con su capa UV y su rombo. El IOR se ve con
 #     transmision (numero > 0 o con textura) o con lo transparente por alfa

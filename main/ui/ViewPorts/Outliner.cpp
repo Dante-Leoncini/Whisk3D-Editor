@@ -94,7 +94,7 @@ size_t ObjectIcon(Object* o) {
 //  parte del mesh. Es una fila INERTE: no se selecciona, no se arrastra, no es destino de drop, no
 //  se puede desemparentar (no es un objeto) y NO se despliega -- los huesos se listan y se editan en
 //  la pestania "Armature 2D" del panel Properties y en el propio editor UV, que es donde se los ve
-//  dibujados (tenerlos DOS veces era ruido: decision del dueno).
+//  dibujados (tenerlos DOS veces era ruido:).
 //  TODOS los recorridos (nombres, ojos, fila<->object, alto del contenido) se alinean con la MISMA
 //  cuenta Arm2DCount(obj): no hay conteo de filas duplicado que mantener.
 // ===================================================================================================
@@ -903,7 +903,7 @@ void Outliner::DrawEyes(Object* obj, bool hidden, bool noRender){
     //si no tiene hijos. o no esta desplegado se ahorra todos los bucles siguentes
     if (!OutHasChildren(obj) || !obj->expanded) return;
 
-    // las filas VIRTUALES de armature 2D: su OJO (pedido del duenio, 2026-11-29: ocultar un rig 2D que molesta en el
+    // las filas VIRTUALES de armature 2D: su OJO (ocultar un rig 2D que molesta en el
     // editor UV). Sin camara: no se renderiza, es de la edicion
     { Mesh* am = Arm2DOf(obj);
       for (int k = 0, n = Arm2DCount(obj); k < n; k++) {
@@ -1055,7 +1055,10 @@ void Outliner::event_mouse_motion(int mx, int my) {
 void Outliner::event_key_down(int keyCode, bool repeat){
     const int key = keyCode;
     // vista de RECURSOS: sus propias teclas (flechas, Enter, F2, Supr, G = mover a carpeta)
-    if (view != OUT_VIEW_SCENE) { KeyPCResources(keyCode); return; }
+    if (view != OUT_VIEW_SCENE) {
+        if (!repeat || key != W3dK_D) KeyPCResources(keyCode);
+        return;
+    }
     if (repeat == 0) {
         // MODO MOVER: las flechas reordenan/reparentan en vez de navegar; OK confirma; C/backspace/Esc cancela.
         if (moving) {

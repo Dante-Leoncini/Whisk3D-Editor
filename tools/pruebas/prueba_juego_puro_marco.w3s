@@ -1,6 +1,5 @@
 # EL MODO JUEGO PURO (VERDE + 0 en el N95, LayoutJuegoPuroToggle): pantalla completa y sin la UI de Whisk3D. Ahi se ve
-# SOLO el juego adaptado a la pantalla (reporte del dueno: "muchas veces veo en el n95 el borde inferior blanco de la
-# camara y encima me deja hacer un paneo al apretar las flechas"):
+# SOLO el juego adaptado a la pantalla:
 #  - el marco de la camara llena el viewport (sin aire, sin el borde blanco, sin las bandas de alrededor);
 #  - las flechas y la rueda NO panean ni hacen zoom (la inspeccion es del modo con la UI);
 #  - con la UI (mirando por la camara, "modo A") el paneo y el zoom siguen andando.

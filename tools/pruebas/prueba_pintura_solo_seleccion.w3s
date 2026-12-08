@@ -1,5 +1,5 @@
 # ===========================================================================
-#  PINTAR SOLO LO SELECCIONADO en la pintura de TEXTURA (pedido del duenio, 2026-11-28): el boton del rectangulo
+#  PINTAR SOLO LO SELECCIONADO en la pintura de TEXTURA: el boton del rectangulo
 #  punteado (el mismo de la pintura de pesos) hace que el pincel escriba SOLO los texels de las caras elegidas en Modo
 #  Edicion; el resto se oscurece (el velo). En el editor UV y en el 3D
 #   1) en el editor UV, con un pincel enorme y el boton prendido: solo se pinta la isla de la cara elegida

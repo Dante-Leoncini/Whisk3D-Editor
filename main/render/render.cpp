@@ -148,15 +148,16 @@ static void MeshOverlayHook(Mesh* m) {
     if ((Object*)m == g_editMesh) {
         m->RenderEditOverlay();   // (el X-Ray de la jaula ya lo maneja EditMesh::Render)
     } else if (m->select && w3dShowSelection) {   // "Ver seleccion" OFF (menu Select): sin contorno
-        int cid = ((Object*)m == ActiveObj) ? RC_selActive : RC_selInactive;
-        const float* col = gRenderColors[cid];
-        m->RenderBorders(col, 3.0f, true); // pushBack=true: el contorno se empuja ATRAS (DepthRange), sin adelantar las caras
+        if (InteractionMode != SculptMode) {
+            const int cid = ((Object*)m == ActiveObj) ? RC_selActive : RC_selInactive;
+            m->RenderBorders(gRenderColors[cid], 3.0f, true);
+        }
         RenderNormals(m);
     } else if (m->facesSize == 0 && !(m->genValid && m->genVertex && m->genFaces)) {
         // malla SIN caras propias NI malla generada (un wireframe suelto, no un perfil de modificador): dibuja sus
         // bordes como OVERLAY del editor asi no queda invisible en modo objeto (sino no hay forma de saber que hay
         // algo). Es overlay -> NO sale en el render final. Los verts sueltos no se dibujan (ok, alcanza con lineas).
-        // Con malla generada (ej. Screw) NO se dibuja el perfil: en modo objeto solo se ve el resultado (como Blender).
+        // Con malla generada (ej. Screw) NO se dibuja el perfil: en modo objeto solo se ve el resultado.
         m->RenderBorders(gRenderColors[RC_wireframe], 1.5f, false);
     }
 }
@@ -279,8 +280,8 @@ static bool VisibleInTree(Object* o) {
 //   SOL: una linea hacia donde alumbra HASTA EL PISO (la altura 0), SIEMPRE (seleccionado o no); si no apunta al
 //        piso, 10 m. FOCO: su cono (8 aristas y el circulo del borde) del largo de su distancia. PUNTUAL: la esfera
 //        de su distancia (tres circulos). El cono y la esfera, solo con la luz seleccionada ('sel').
-//   AREA: su FORMA (el rectangulo o la elipse, con la escala del objeto como en Blender) y una linea desde el centro
-//        hacia donde alumbra (su -Z local: de su distancia, o 1 m), SIEMPRE (como la de Blender, sin la forma no se sabe
+//   AREA: su FORMA (el rectangulo o la elipse, con la escala del objeto) y una linea desde el centro
+//        hacia donde alumbra (su -Z local: de su distancia, o 1 m), SIEMPRE (sin la forma no se sabe
 //        que tan grande es)
 // Pool propio rotativo (como el de las lineas: el driver puede leer tarde)
 static void DrawGuideLight(Light* L, bool sel) {

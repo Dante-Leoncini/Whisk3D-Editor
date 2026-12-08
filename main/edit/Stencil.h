@@ -1,7 +1,7 @@
 #ifndef W3D_STENCIL_H
 #define W3D_STENCIL_H
 // ============================================================================
-//  Stencil.h - EL STENCIL de la pintura de textura (pedido del duenio, 2026-11-28). Una IMAGEN encima de la vista,
+//  Stencil.h - EL STENCIL de la pintura de textura. Una IMAGEN encima de la vista,
 //  semitransparente, que el PINCEL ACTIVO "revela": donde se pinta, el color sale de la imagen en ese lugar de la
 //  pantalla (no del color del pincel) y su alfa recorta. La forma, la fuerza, la caida y la presion son las del pincel.
 //    - en la VISTA 3D y en el EDITOR UV queda FIJO EN LA PANTALLA aunque se orbite o se mueva la imagen

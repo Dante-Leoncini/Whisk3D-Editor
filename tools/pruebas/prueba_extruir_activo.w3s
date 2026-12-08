@@ -1,7 +1,5 @@
 # ==========================================================================
-#  LO EXTRUIDO QUEDA ACTIVO + CTRL+CLICK SIN ACTIVO (pedido del duenio, 2026-11-27: "hago extruir un vertice y lo que
-#  extrui tendria que ser el nuevo vertice activo. Igual aunque no sea el activo, dejame hacer Ctrl+Click para
-#  seleccionar el camino mas corto"). Correr DESDE ESTA CARPETA:
+#  LO EXTRUIDO QUEDA ACTIVO + CTRL+CLICK SIN ACTIVO. Correr DESDE ESTA CARPETA:
 #    ../../platform/linux/build/whisk3d --script prueba_extruir_activo.w3s
 #  - Extruir pasa el ACTIVO a lo extruido (Mesh::ExtrudeEdit, EditActiveByPos): el del activo de antes o, sin activo, el
 #    unico elemento extruido. Antes no quedaba activo y el Ctrl+Click elegia solo el vertice clickeado

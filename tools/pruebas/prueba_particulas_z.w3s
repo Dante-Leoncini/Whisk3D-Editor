@@ -1,9 +1,7 @@
 # ===========================================================================
 #  LO TRANSLUCIDO NO ABRE AGUJEROS EN LO QUE SE DIBUJA DESPUES
 #
-#  Reporte del dueno, con captura: "el orden de dibujado de las particulas [...]
-#  esta mal. primero dibuja las particulas con alpha (bien) pero luego dibuja
-#  [la mascara] atras y entonces queda un agujero". En la captura, la mascara
+#  En la captura, la mascara
 #  tiene un RECORTE RECTANGULAR vacio con la forma exacta del quad de una
 #  chispa, y por el se ve el escenario del fondo.
 #

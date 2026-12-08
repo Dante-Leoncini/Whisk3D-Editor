@@ -1,5 +1,5 @@
 # ===========================================================================
-#  LO OCULTO EN MODO EDICION SIGUE OCULTO AL VOLVER Y AL PINTAR (pedido del duenio, 2026-11-29)
+#  LO OCULTO EN MODO EDICION SIGUE OCULTO AL VOLVER Y AL PINTAR
 #   1) se oculta todo el cubo en Modo Edicion (H)
 #   2) en la pintura de textura, con el OJO cerrado (de fabrica) lo oculto no se pinta; con el ojo abierto, si
 #   3) de vuelta en Modo Edicion sigue oculto; Alt+H lo muestra

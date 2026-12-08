@@ -6,8 +6,7 @@
 //  de campo y el mismo orden que el v3, con dos lineas nuevas ("version": 4 y el
 //  bloque "contenedor") y las rutas reescritas como NOMBRES DE ENTRADA. Un
 //  project.json extraido del zip se edita con cualquier editor de texto, se
-//  vuelve a meter y abre: la propiedad que gano el dueno cuando pidio "que los
-//  w3d sean json standard" se conserva entera.
+//  puede volver a empaquetar y abrir como JSON estandar.
 //
 //  ARMADO EN DOS FASES:
 //    1) se camina la escena escribiendo el JSON, y cada ruta de asset pasa por
@@ -272,8 +271,8 @@ static std::string BaseNoExt(const std::string& r) {
 // ---------------------------------------------------------------------------
 static const char* const kTmpSuffix = ".w3dtmp";
 
-// renombra tmp -> fin (w3dFileSystem::ReplaceFile: tambien donde rename() no pisa un destino que ya existe, Windows,
-// Symbian y la 3DS). Reporte del dueno: "en symbian al abrir un w3d y querer guardarlo no se puede guardar" -- abrir
+// renombra tmp -> fin (w3dFileSystem::ReplaceFile: tambien donde rename no pisa un destino que ya existe, Windows,
+// Symbian y la 3DS). -- abrir
 // deja w3dPath apuntando a un archivo que existe y el rename fallaba SIEMPRE (un proyecto nuevo se guardaba bien
 // solo la primera vez); en la 3DS pasaba lo mismo.
 static bool RenameOver(const std::string& tmp, const std::string& end) {
@@ -657,7 +656,7 @@ static std::string WriteMeshW3dm(CtxSave* cx, Mesh* m, const std::string& objNam
     //  salia HORNEADA EN LA POSE (el cubo se guardaba deformado y al reabrir esa
     //  deformacion ERA el modelo) y las claves de sharp/seam -que viven en el
     //  espacio de REPOSO- no resolvian contra las posiciones posadas, asi que el
-    //  escritor no escribia NI UNA MARCA. Ese es, literal, el reporte del dueno:
+    //  escritor no escribia NI UNA MARCA. Ese es, literal, el:
     //  marcar, animar, guardar, y perder las marcas. El camino viejo por GLB
     //  evaluaba el frame base antes de exportar; al conectar el .w3dm se perdio.
     //  El guard devuelve la pose EXACTA al salir del scope (ver VertexAnimation.h).
@@ -695,8 +694,7 @@ static std::string WriteMeshW3dm(CtxSave* cx, Mesh* m, const std::string& objNam
     // SILENCIOSO JAMAS: todo lo que NO entro entero al archivo (un bloque de una version
     // mas nueva que no sobrevivio al cambio de topologia, una capa UV/color que no mide lo
     // que la topologia dice, un borde sharp/seam que quedo sin punto, un peso de vertex
-    // group que choca) sale por el log Y POR PANTALLA. Una linea en un log que nadie abre
-    // no es "avisar": asi se perdio una capa de color entera sin que el dueno se enterara.
+    // group que choca) sale por el log Y POR PANTALLA. El aviso visible informa de posibles perdidas de datos, como una capa de color sin guardar.
     for (size_t i = 0; i < notices.size(); i++)
         w3dLogfW("[W3D] '%s': %s", objName.c_str(), notices[i].c_str());
     if (!notices.empty())
@@ -1134,7 +1132,7 @@ static void LayoutWriteNode(std::string& s, ViewportBase* v, int ind) {
         name = "Viewport3D";
     }
     // ---- LA VISTA DEL VIEWPORT 3D VIAJA CON EL LAYOUT -------------------------
-    //  Reporte del dueno: "no se esta guardando la posicion del viewport3d". El
+    //  El
     //  bloque "layout" guardaba la ESTRUCTURA (que viewports hay y como estan
     //  divididos) pero NADA del estado de camara, asi que al reabrir el proyecto
     //  la vista volvia al default y habia que reencuadrar a mano cada vez.
@@ -1186,7 +1184,7 @@ static void LayoutWriteNode(std::string& s, ViewportBase* v, int ind) {
         for (size_t k = 0; k < sizeof(ov) / sizeof(ov[0]); k++)
             if (ov[k].v != ov[k].def) { JSang(s, ind + 1); s += ov[k].k; s += ": "; s += ov[k].v ? "true" : "false"; s += "\n"; }
         // el GIZMO de transformacion (Overlays > Gizmo), si no es el de fabrica de la plataforma (en la PC: apagado).
-        // Pedido del duenio, 2026-11-27: "que el w3d recuerde que desactive el gizmo", en las propiedades de la vista
+        // en las propiedades de la vista
         { extern bool g_gizmoOn; extern bool W3dGizmoDefault();
           if (g_gizmoOn != W3dGizmoDefault()) { JSang(s, ind + 1); s += "gizmo: "; s += g_gizmoOn ? "true" : "false"; s += "\n"; } }
         // MIRAR POR LA CAMARA, el MODO de sombreado y el FAR: el lector (ApplyViewport3DProps) ya los entendia pero
@@ -1203,8 +1201,7 @@ static void LayoutWriteNode(std::string& s, ViewportBase* v, int ind) {
         return;
     }
     // ---- LO QUE SE VE EN EL EDITOR UV (su menu View) VIAJA CON EL LAYOUT ----------
-    //  Pedido del duenio, 2026-11-29: "ocultar el gizmo ... se puede guardar en el w3d que no lo queres ver al igual
-    //  que el resto de opciones". Solo lo que difiere del de fabrica: un layout comun sale igual que antes
+    //  Solo lo que difiere del de fabrica: un layout comun sale igual que antes
     if (v->ViewportKind() == 4) {
         const UVEditor* uv = (const UVEditor*)v;
         struct { const char* k; bool v, def; } op[] = {
@@ -1214,12 +1211,15 @@ static void LayoutWriteNode(std::string& s, ViewportBase* v, int ind) {
             { "showUV", uv->showUV, true }, { "showArm2D", uv->showArm2D, true },
             { "showCursor2D", uv->showCursor2D, true }, { "showGizmo", uv->showGizmo, true },
             { "onlySelected", uv->uvOnlySel, false }, { "showHidden", uv->uvShowHidden, true } };
-        bool any = uv->uvSnapTarget != UVEditor::SnapVertex;
+        bool any = uv->uvSnapTarget != UVEditor::SnapVertex || uv->canvasRotation != 0;
         for (size_t k = 0; k < sizeof(op) / sizeof(op[0]); k++) if (op[k].v != op[k].def) any = true;
         if (any) {
             JSang(s, ind); s += name; s += " {\n";
             for (size_t k = 0; k < sizeof(op) / sizeof(op[0]); k++)
                 if (op[k].v != op[k].def) { JSang(s, ind + 1); s += op[k].k; s += ": "; s += op[k].v ? "true" : "false"; s += "\n"; }
+            if (uv->canvasRotation != 0) {
+                JSang(s, ind + 1); s += "canvasRotation: "; JNum(s, uv->canvasRotation); s += "\n";
+            }
             if (uv->uvSnapTarget != UVEditor::SnapVertex) {
                 JSang(s, ind + 1); s += "snapTarget: "; JNum(s, (float)uv->uvSnapTarget); s += "\n";
             }
@@ -1228,7 +1228,6 @@ static void LayoutWriteNode(std::string& s, ViewportBase* v, int ind) {
         }
     }
     // ---- EL MODO Y LA VISTA DEL TIMELINE VIAJAN CON EL LAYOUT -----------------
-    //  Reporte del dueno: "no recuerda si quedo en curva o dope sheet el timeline"
     //  y, despues, "falta guardar el zoom y posicion del visor en el timeline en
     //  dope sheet y curvas".
     //  Va como prop de la HOJA por la misma razon que la vista del Viewport3D: el
@@ -1369,7 +1368,7 @@ static void WriteSession(std::string& s) {
     }
     s += "]";
     // la FUSION AUTOMATICA (menu Mesh), si esta prendida, con su distancia: una opcion de la herramienta, del proyecto
-    // (no de una vista). Pedido del duenio, 2026-11-27. (El GIZMO va en la vista 3D del layout)
+    // (no de una vista).. (El GIZMO va en la vista 3D del layout)
     if (g_autoMerge) { s += ",\n    \"autoMerge\": true, \"autoMergeDist\": "; JNum(s, g_autoMergeThreshold); }
     // la RAIZ que se esta editando, si no es la escena del bloque (la seleccion de arriba es suya).
     // Ausente = la del bloque: un proyecto de una sola escena sale como siempre.
@@ -1760,11 +1759,13 @@ static const char* ModTypeStr(int t) {
         case ModifierType::CullingTri:         return "cullingtri";
         case ModifierType::Scatter:            return "scatter";
         case ModifierType::Decimate:           return "decimate";
+        case ModifierType::Wireframe:          return "wireframe";
+        case ModifierType::Displace:           return "displace";
     }
     return NULL;   // Armature va aparte (modArmature); un tipo nuevo se agrega aca y en el lector
 }
 
-static void WriteModifiers(std::string& s, Mesh* m, int ind) {
+static void WriteModifiers(std::string& s, Mesh* m, int ind, CtxSave* cx) {
     bool any = false;
     for (size_t i = 0; i < m->modifiers.size(); i++)
         if (m->modifiers[i] && ModTypeStr(m->modifiers[i]->type)) { any = true; break; }
@@ -1803,6 +1804,24 @@ static void WriteModifiers(std::string& s, Mesh* m, int ind) {
             s += ", \"level\": "; JNum(s, md->subLevel);
             s += ", \"renderLevel\": "; JNum(s, md->subRenderLevel);
             s += ", \"simple\": "; s += md->subSimple ? "true" : "false";
+        } else if (md->type == ModifierType::Displace) {
+            DisplaceOptions& d = md->displace;
+            std::string path = W3dDisplaceTexturePath(*md);
+            s += ", \"texture\": "; JEsc(s, Asset(cx, path));
+            s += ", \"coordinates\": "; JEsc(s, d.coordinates == DisplaceOptions::UV ? "uv" : "local");
+            s += ", \"direction\": "; JNum(s, (float)d.direction);
+            s += ", \"strength\": "; JNum(s, d.strength);
+            s += ", \"midlevel\": "; JNum(s, d.midlevel);
+            s += ", \"vertexGroup\": "; JEsc(s, d.group);
+            s += ", \"invertGroup\": "; s += d.invertGroup ? "true" : "false";
+        } else if (md->type == ModifierType::Wireframe) {
+            const WireframeOptions& w = md->wireframe;
+            s += ", \"thickness\": "; JNum(s, w.thickness);
+            s += ", \"offset\": "; JNum(s, w.offset);
+            s += ", \"boundary\": "; s += w.boundary ? "true" : "false";
+            s += ", \"replace\": "; s += w.replace ? "true" : "false";
+            s += ", \"even\": "; s += w.even ? "true" : "false";
+            s += ", \"relative\": "; s += w.relative ? "true" : "false";
         } else if (md->type == ModifierType::Decimate) {
             const DecimateOptions& d = md->decimate;
             s += ", \"mode\": ";
@@ -2184,7 +2203,7 @@ static void WriteChildren(std::string& s, Object* o, int ind, CtxSave* cx) {
     s += "\n"; JSang(s, ind); s += "]";
 }
 
-// los scripts lua de un objeto (estilo Unity): [{archivo, refs{prop: valor}}]
+// los scripts lua de un objeto: [{archivo, refs{prop: valor}}]
 static void WriteScripts(std::string& s, Object* o, int ind, CtxSave* cx) {
     if (!o->scriptData || o->scriptData->scripts.empty()) return;
     s += ",\n"; JSang(s, ind); s += "\"scripts\": [\n";
@@ -2337,7 +2356,7 @@ static void WriteObject(std::string& s, Object* o, int ind, CtxSave* cx, bool* f
         JNum(s, l->diffuse[0]); s += ", "; JNum(s, l->diffuse[1]); s += ", "; JNum(s, l->diffuse[2]); s += "]";
         // tipo/atenuacion/trazado de rayos: SOLO si no son los defaults (un proyecto que no los toca guarda igual)
         if (l->directional) { s += ",\n"; JSang(s, ind + 1); s += "\"directional\": true"; }
-        // LUZ DE AREA: la forma ("square" / "rectangle" / "disk" / "ellipse", las de Blender) y el ancho y el alto en metros.
+        // LUZ DE AREA: la forma ("square" / "rectangle" / "disk" / "ellipse") y el ancho y el alto en metros.
         // Sin la clave no es de area (un proyecto de antes lee igual)
         if (l->area) {
             static const char* kShapes[4] = { "square", "rectangle", "disk", "ellipse" };
@@ -2809,8 +2828,7 @@ static void WriteObject(std::string& s, Object* o, int ind, CtxSave* cx, bool* f
         //  Antes habia dos ramas y las dos tenian un agujero: la modelada
         //  exportaba un GLB (que triangula, re-splitea los vertices y no lleva
         //  ni colores ni capas UV extra ni costuras), y la IMPORTADA no
-        //  guardaba geometria en absoluto -solo "origen" + la ruta al archivo
-        //  del usuario-, asi que mover ese .obj de lugar dejaba la malla vacia
+        //  guardaba geometria en absoluto -solo "origen" + la ruta al archivo local-, asi que mover ese .obj de lugar dejaba la malla vacia
         //  y el proyecto NO era autocontenido.
         //
         //  Ahora la malla carga SIEMPRE de "geometria" (interna, siempre).
@@ -2919,7 +2937,7 @@ static void WriteObject(std::string& s, Object* o, int ind, CtxSave* cx, bool* f
         }
         WriteAnimsVertex(s, m, ind + 1, cx);   // vertex anims (frames binarios + curvas)
         WriteRigMesh(s, m, ind + 1);           // modificador Armature (por nombre) + armatures 2D
-        WriteModifiers(s, m, ind + 1);         // el resto del stack (Mirror/Screw/SubSurf/...)
+        WriteModifiers(s, m, ind + 1, cx);     // el resto del stack (Mirror/Screw/SubSurf/...)
     }
     else {
         // tipo sin rama propia: al menos el nombre/transform (no rompe el abrir)
@@ -2955,7 +2973,7 @@ static void WriteObject(std::string& s, Object* o, int ind, CtxSave* cx, bool* f
     // que ya se pago una vez con los hijos.
     WriteConstraints(s, o, ind + 1);
 
-    // LOS SCRIPTS LUA, DE TODOS LOS TIPOS, DE UNA SOLA VEZ (estilo Unity: una
+    // LOS SCRIPTS LUA, DE TODOS LOS TIPOS, DE UNA SOLA VEZ (una
     // una malla, un vacio o una luz llevan scripts igual que el objeto Script).
     // Antes esto se llamaba SOLO en las ramas gamepad y malla: un script colgado
     // de cualquier otro tipo se perdia al guardar, sin aviso. Mismo criterio (y
@@ -2983,13 +3001,13 @@ static void WriteObject(std::string& s, Object* o, int ind, CtxSave* cx, bool* f
 //  .w3dm: ni "AnimationObjects" ni "SceneAnimations" aparecian una sola vez en
 //  este archivo, y el lector solo las LIMPIABA. O sea: el usuario animaba un
 //  objeto con curvas (que es el camino POR DEFECTO del timeline, ActiveAnimKind
-//  0), guardaba, reabria y la animacion no existia mas. Lo reporto el dueno con
+//  0), guardaba, reabria y la animacion no existia mas. con
 //  estas palabras: "no vi que se guarde la animacion que hice con curvas".
 //
 //  DONDE VA, Y POR QUE ACA Y NO EN UN ARCHIVO PROPIO BAJO animations/:
 //   - animations/ es la carpeta de los BLOBS BINARIOS de vertex anim (las
 //     posiciones de cada cuadro). Esto es lo contrario: datos estructurados y
-//     chicos, que el dueno tiene que poder LEER y EDITAR abriendo el zip.
+//     compactos, que se pueden leer y editar al extraer el ZIP.
 //   - las curvas referencian objetos POR NOMBRE, y los objetos viven en el
 //     project.json. Partirlos en dos archivos crea un segundo archivo que hay
 //     que mantener en sincronia y que puede faltar; el mismo archivo no puede
@@ -3832,8 +3850,7 @@ bool SaveW3D(const std::string& path) {
         gWho = "icono del proyecto";
         // EL ARTE FUENTE DEL ICONO VIAJA CON EL: al lado de icono.png suele haber un
         // icono.svg que NO lo referencia NADIE (es de donde sale el png). Una
-        // migracion que solo camine las referencias lo perderia de vista y el dueno
-        // se enteraria el dia que quiera reeditar el icono. Se traen los hermanos
+        // migracion basada solo en referencias perderia el SVG necesario para reeditar el icono. Se traen los hermanos
         // con el MISMO nombre y otra extension, y solo eso: nada de arrastrar la
         // carpeta entera. Al re-guardar ya viajan como entradas preservadas.
         std::string folderIco = Folder(g_projIcon);

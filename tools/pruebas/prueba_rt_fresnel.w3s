@@ -1,10 +1,8 @@
-# EL TRAZADO DE RAYOS REFLEJA COMO BLENDER (pedido del duenio, 2026-11-27: "a nuestra nave le faltan los puntos blancos de
-# la luz del sol, el reflejo en los ojos de los marcianos, en el vidrio; el contorno de las puertas queda negro y sin
-# volumen; en EEVEE los bordes tienen volumen por los reflejos"):
+# EL TRAZADO DE RAYOS REFLEJA:
 #  1. FRESNEL: lo que NO es metal tambien refleja, poco de frente (el F0 de su IOR, ~4%) y casi todo de costado. Antes
 #     solo reflejaba el metal: un piso negro brillante bajo un cielo blanco salia negro entero. Ahora el piso lejano
 #     (mirado de costado) toma el cielo y el cercano (mirado mas de arriba) refleja poquito.
-#  2. LA RUGOSIDAD es la de Blender/glTF (perceptual: alfa = r^2). Antes se usaba r como alfa: con rugosidad 0.3 el
+#  2. LA RUGOSIDAD es la de glTF (perceptual: alfa = r^2). Antes se usaba r como alfa: con rugosidad 0.3 el
 #     brillo de la lampara tenia exponente 21 en vez de 245, ~10 veces mas debil y ancho (su pico daba ~29 de 255).
 # CPU y GPU dan lo mismo (sin una GPU con Vulkan, la parte de la GPU no corre).
 # ---- 1. piso negro brillante, cielo blanco, la camara mirando el piso de costado ----

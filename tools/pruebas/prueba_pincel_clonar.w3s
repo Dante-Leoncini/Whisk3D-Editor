@@ -1,5 +1,5 @@
 # ===========================================================================
-#  EL PINCEL CLONAR y el TAMANIO DEL PINCEL CON SHIFT + ARRASTRAR (pedido del duenio, 2026-11-28)
+#  EL PINCEL CLONAR y el TAMANIO DEL PINCEL CON SHIFT + ARRASTRAR
 #   1) Clonar sin origen no pinta (avisa: Ctrl + click)
 #   2) Ctrl + click elige DE DONDE se copia (no pinta); el primer trazo copia de ahi
 #   3) los trazos siguientes mantienen la distancia (alineado): el origen se mueve con el pincel

@@ -78,15 +78,13 @@ struct SimEnt {
     float railNode;
     bool  lookRail;   // modo de mirada: setRailLook() lo cambia EN JUEGO
     // VERTEX ANIMATION: el frame que muestra el personaje (y cada enemigo) TAMBIEN es
-    // estado de partida. Reporte del dueno, textual: "el timeline la captura de
-    // estados del whisk3d editor no tiene en cuenta la animacion del vertex
-    // animation del personaje y los enemigos". Sin esto, el scrub / el paso atras reponian
+    // estado de partida. Sin esto, el scrub / el paso atras reponian
     // las POSICIONES y dejaban la malla en la pose del ULTIMO frame simulado:
     // el personaje retrocedia por el nivel congelado en media zancada.
     // Se guardan los tres campos del reproductor (VertexAnimationActive):
     //   vaPlay = playFrame, la cabeza lectora en cuadros (float, interpolable);
     //   vaAnim = currentAnim, que clip esta sonando;
-    //   vaNext = nextAnim, el clip que pidio animate() de lua y todavia no entro.
+    //   vaNext = nextAnim, el clip que pidio animate de lua y todavia no entro.
     // Restaurar los tres no alcanza: la POSE vive en mesh->vertex[]/normals[]/uv[],
     // asi que Aplicar ademas re-evalua (EvalVertexAnim) y reescribe la geometria.
     bool  hasVA;
@@ -1017,8 +1015,7 @@ static void EntryPad() {
     // Bluetooth (GamepadsSymbianTick) dejan su estado en los MISMOS arreglos: de aca para abajo es igual.
     float lx = axisState[SDL_CONTROLLER_AXIS_LEFTX], ly = axisState[SDL_CONTROLLER_AXIS_LEFTY];
     // ---- EL D-PAD (LA CRUCETA) ENTRA COMO EL STICK IZQUIERDO --------------------
-    // Reporte del dueno, textual: "dejame jugar con las flechas del control y no
-    // solo el analogico". Los cuatro botones del d-pad YA llegaban a buttonState[]
+    // Los cuatro botones del d-pad YA llegaban a buttonState[]
     // (RefreshInputControllerSDL los guarda como cualquier otro boton) pero nadie se
     // los pasaba a los scripts: el juego solo veia el analogico.
     // Van MEZCLADOS con el eje izquierdo, no como un input aparte, porque el modulo
@@ -1392,11 +1389,9 @@ void SimKeySDL(int sdlk, bool down) {
 
 
 // ============================================================================
-//  EL DESHACER DE LO QUE HACE UN SCRIPT FUERA DEL JUEGO (2026-11-11, pedido del dueno: "si un script hace cambios en la
-//  escena, cada cosa que hace se tiene que poder deshacer; donde no hay historial es durante el gameplay, porque al
-//  detener se reinicia todo y seria gastar memoria y rendimiento"). Hoy: un BOTON de las propiedades tocado con el juego
+//  EL DESHACER DE LO QUE HACE UN SCRIPT FUERA DEL JUEGO (2026-11-11). Hoy: un BOTON de las propiedades tocado con el juego
 //  parado (un complemento del editor). Se graba asi:
-//    Iniciar:   la FOTO de la escena (la misma de Parar: posiciones, rotaciones, escalas, visibilidad, colores, hitbox,
+//    Iniciar: la FOTO de la escena (la misma de Parar: posiciones, rotaciones, escalas, visibilidad, colores, hitbox,
 //               texto...), los objetos que hay, y el gancho de las MALLAS (antes de que lua toque los vertices, UV o
 //               colores de una, su geometria: UndoCaptureMeshGeo, una vez por malla).
 //    Confirmar: lo que el script CREO (instanciar) es una creacion como la de Shift+D (Ctrl+Z la saca); lo que pidio

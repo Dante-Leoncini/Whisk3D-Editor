@@ -29,6 +29,7 @@
 #include "objects/LOD.h"                   // un LOD: solo el hijo que va en el render (RenderPick)
 #include "WhiskUI/theme/colors.h"   // SetColorID
 #include "io/EditedTexture.h"      // los pixeles CPU de una textura (para muestrearla)
+#include "io/TextureModifiers.h"
 #include "render/RenderOptions.h"  // g_renderBg
 #include "render/RealTimeShadows.h"   // g_shadows: el color de la sombra del sol (tambien se hornea)
 #include "app/variables.h"          // fovDeg, SceneCollection
@@ -46,6 +47,7 @@
 #include <stdio.h>
 #include <stdlib.h>   // getenv (W3D_RT_PROFILE)
 #include <vector>
+#include <deque>
 #include <set>      // la vista local (g_visibleLocalView)
 #include <algorithm>
 #if !defined(W3D_SYMBIAN) && !defined(__EMSCRIPTEN__)
@@ -131,6 +133,7 @@ struct RTScene {
     std::vector<RTTri> tris;
     std::vector<RTMaterial> mats;
     std::vector<RTTexture> texs;
+    std::deque<std::vector<unsigned char> > evaluatedTextures;
     std::vector<RTLight> lights;
     std::vector<RTNode> nodes;
     std::vector<int> order;               // indices de triangulos, en el orden de las hojas
@@ -145,8 +148,30 @@ struct RTScene {
     // BVH (UpdatePosesYLights) en vez de armar todo de nuevo
     struct Live { Mesh* m; int base, nV; float W[16]; unsigned pose; };
     std::vector<Live> live;
-    void Clear() { pos.clear(); nrm.clear(); uv.clear(); tan.clear(); tris.clear(); mats.clear(); texs.clear(); lights.clear(); nodes.clear(); order.clear(); live.clear(); hasTransparent = false; caus = RTCaustics(); }
+    void Clear() { pos.clear(); nrm.clear(); uv.clear(); tan.clear(); tris.clear(); mats.clear(); texs.clear(); evaluatedTextures.clear(); lights.clear(); nodes.clear(); order.clear(); live.clear(); hasTransparent = false; caus = RTCaustics(); }
 };
+
+static int AddRenderTexture(RTScene& scene, Texture* texture, bool filtered) {
+    RTTexture rt;
+    rt.filtered = filtered && !w3dEngine::TexUsesNearest(texture ? texture->iID : 0);
+    if (texture && TexModsActive(texture->path)) {
+        TexPixels pixels;
+        if (!TexEditPixels(texture, pixels)) return -1;
+        scene.evaluatedTextures.push_back(std::vector<unsigned char>());
+        scene.evaluatedTextures.back().swap(pixels.evaluated);
+        rt.px = &scene.evaluatedTextures.back()[0];
+        rt.w = pixels.w;
+        rt.h = pixels.h;
+    } else {
+        TextureEditable* source = TexEditGetPinned(texture);
+        if (!source || source->w <= 0 || source->h <= 0 || source->rgba.empty()) return -1;
+        rt.px = &source->rgba[0];
+        rt.w = source->w;
+        rt.h = source->h;
+    }
+    scene.texs.push_back(rt);
+    return (int)scene.texs.size() - 1;
+}
 
 // ---- BVH: SAH por cubetas (BVHSAHBuild, mas abajo), hojas de hasta 4 triangulos ----
 static void BVHBox(const RTScene& e, int tri, float* bmin, float* bmax) {
@@ -423,15 +448,13 @@ static int MaterialIdx(RTScene& e, Material* mt, std::vector<Material*>& seen) {
         int* dst[W3D_MAPS] = { 0, 0, &rm.emTex, &rm.rugTex, &rm.metTex, &rm.alphaTex, &rm.transTex, &rm.iorTex };
         for (int k = W3D_MAP_EMISSION; k < W3D_MAPS; k++) {
             if (!mt->mapWithTexture[k] || !mt->mapTex[k] || !mt->mapTex[k]->iID) continue;
-            TextureEditable* tm = TexEditGetPinned(mt->mapTex[k]);
-            if (tm && tm->w > 0 && tm->h > 0) { RTTexture tx; tx.px = &tm->rgba[0]; tx.w = tm->w; tx.h = tm->h; tx.filtered = mt->filtered; e.texs.push_back(tx); *dst[k] = (int)e.texs.size() - 1; }
+            *dst[k] = AddRenderTexture(e, mt->mapTex[k], mt->filtered);
         }
         if (rm.alphaTex >= 0) e.hasTransparent = true;
     }
     rm.noLight = mt ? !mt->lighting : false;
     if (mt && mt->normalMap && mt->normalTexture) {
-        TextureEditable* tn = TexEditGetPinned(mt->normalTexture);
-        if (tn && tn->w > 0 && tn->h > 0) { RTTexture tx; tx.px = &tn->rgba[0]; tx.w = tn->w; tx.h = tn->h; tx.filtered = mt->filtered; e.texs.push_back(tx); rm.nmTex = (int)e.texs.size() - 1; }
+        rm.nmTex = AddRenderTexture(e, mt->normalTexture, mt->filtered);
     }
     rm.roughness = mt ? mt->rtRoughness : 0.5f; if (rm.roughness < 0.0f) rm.roughness = 0.0f; if (rm.roughness > 1.0f) rm.roughness = 1.0f;
     rm.metallic = mt ? mt->rtMetallic : 0.0f; if (rm.metallic < 0.0f) rm.metallic = 0.0f; if (rm.metallic > 1.0f) rm.metallic = 1.0f;
@@ -451,8 +474,7 @@ static int MaterialIdx(RTScene& e, Material* mt, std::vector<Material*>& seen) {
     if (rm.iorTex >= 0) rm.ior = 3.0f;
     if (rm.transparent || rm.trans > 0.0f) e.hasTransparent = true;
     if (mt && mt->textureOn && mt->texture && mt->texture->iID) {
-        TextureEditable* te = TexEditGetPinned(mt->texture);   // los pixeles CPU (se decodifican una vez)
-        if (te && te->w > 0 && te->h > 0) { RTTexture tx; tx.px = &te->rgba[0]; tx.w = te->w; tx.h = te->h; tx.filtered = mt->filtered; e.texs.push_back(tx); rm.tex = (int)e.texs.size() - 1; }
+        rm.tex = AddRenderTexture(e, mt->texture, mt->filtered);
     }
     e.mats.push_back(rm); seen.push_back(mt);
     return (int)e.mats.size() - 1;
@@ -584,7 +606,7 @@ static void AddMeshEnd(RTScene& e, int base, int nV, size_t trisPrev) {
 extern bool g_localViewActive;                          // VISTA LOCAL ("/"): solo se traza lo aislado (Objects.cpp)
 extern const std::set<Object*>* g_visibleLocalView;
 // EL HORNEADO DE LAS SONDAS DE LUZ (RTBakeProbes) arma la escena solo con lo ESTATICO (Object::estatico): lo que se
-// mueve -un personaje, una pelota- no tapa ni rebota luz en la sonda, solo la recibe (como el "static" de Unity)
+// mueve -un personaje, una pelota- no tapa ni rebota luz en la sonda, solo la recibe
 static bool g_rtOnlyStatic = false;
 // EL HORNEADO DE UNA SONDA (de luz o de reflejo): lo que no sale en las sondas (Object::inProbes) no entra en la escena
 static bool g_rtForProbe = false;
@@ -640,7 +662,7 @@ static void AddLights(RTScene& e) {
         L.spotCos = (!l->directional && l->spotCutoff < 179.9f) ? cosf(l->spotCutoff * 3.14159265f / 180.0f) : -1.0f;
         L.spotExpo = l->spotExponent;
         L.spotDir = Norm(V3(-W.m[8], -W.m[9], -W.m[10]));
-        // LUZ DE AREA: sus medios lados en el mundo (la escala del objeto la agranda, como en Blender). El alto va siempre
+        // LUZ DE AREA: sus medios lados en el mundo (la escala del objeto la agranda). El alto va siempre
         // de X a "X x adelante" (asi el poligono queda en el orden que espera AreaIn, aunque la escala de vuelta un eje)
         L.area = l->area && !l->directional; L.areaRound = false; L.areaX = L.areaY = V3(0, 0, 0); L.areaS = 0.0f;
         if (L.area) {
@@ -667,8 +689,7 @@ static void BuildRTScene(RTScene& e, bool finalRender = false) {
     // el FONDO 360: sus pixeles CPU (los de la textura) y su rotacion
     e.bgTex = -1; W3dBackgroundMatrix(e.bgRot);
     if (W3dBackgroundWithTexture()) {
-        TextureEditable* tf = TexEditGetPinned(g_renderBgTex);
-        if (tf && tf->w > 0 && tf->h > 0) { RTTexture tx; tx.px = &tf->rgba[0]; tx.w = tf->w; tx.h = tf->h; tx.filtered = true; e.texs.push_back(tx); e.bgTex = (int)e.texs.size() - 1; }
+        e.bgTex = AddRenderTexture(e, g_renderBgTex, true);
     }
     BVHBuild(e);
 }
@@ -700,7 +721,7 @@ struct RTJobProbe {
 static RTJobProbe gProbe;
 static void ProbeBuildScene() {
     gProbe.e.Clear();
-    g_rtOnlyStatic = true;    // (solo lo estatico ilumina la sonda / sale en el reflejo, como Unity)
+    g_rtOnlyStatic = true;    // (solo lo estatico ilumina la sonda / sale en el reflejo)
     g_rtForProbe = true;
     BuildRTScene(gProbe.e);
     g_rtOnlyStatic = false; g_rtForProbe = false;
@@ -1265,7 +1286,7 @@ static inline RTV NormalIn(const RTScene& e, const RTHit& h) {
                    e.nrm[(size_t)T.v0*3+2]*b0 + e.nrm[(size_t)T.v1*3+2]*h.b1 + e.nrm[(size_t)T.v2*3+2]*h.b2));
 }
 static inline float Max3(const float* v) { return v[0] > v[1] ? (v[0] > v[2] ? v[0] : v[2]) : (v[1] > v[2] ? v[1] : v[2]); }
-// FRESNEL (Schlick): cuanto REFLEJA un dielectrico con ese coseno; de frente f0 (del IOR), de costado casi todo
+// Aproximacion de Fresnel de Schlick: cuanto REFLEJA un dielectrico con ese coseno; de frente f0 (del IOR), de costado casi todo
 static inline float Fresnel(float f0, float c) {
     if (c < 0.0f) c = -c; if (c > 1.0f) c = 1.0f;
     const float k = 1.0f - c, k2 = k * k;
@@ -1643,7 +1664,7 @@ static void LightIn(const RTScene& e, const RTV& p, const RTV& n, const RTV& tow
     float brightness[3] = { 0, 0, 0 };   // el reflejo de las LAMPARAS (no son geometria: el rayo de reflejo no las ve)
     // Exponente del brillo desde la rugosidad: mate = ancho y debil, pulido = chico e intenso.
     // El limite del exponente aproxima un reflejo que se puede muestrear incluso con rugosidad cero.
-    // La rugosidad (la de Blender/glTF) es PERCEPTUAL: el alfa de la microfaceta es r^2, y el Blinn-Phong que le
+    // La rugosidad (la de glTF) es PERCEPTUAL: el alfa de la microfaceta es r^2, y el Blinn-Phong que le
     // corresponde tiene exponente 2/alfa^2 - 2 (mismo pico que el GGX de EEVEE). Antes se usaba r como alfa: con r = 0.3
     // daba 21 en vez de 245 y el brillo del sol salia ~10 veces mas debil y ancho ("faltan los puntos blancos")
     const float rug = (m.roughness < 0.05f) ? 0.05f : m.roughness;
@@ -1765,7 +1786,7 @@ static void Radiance(const RTScene& e, const RTV& o0, const RTV& d0, RTRng& rng,
                     if (Dot(np, np) > 1e-12f) n = Norm(np);
                 }
             }
-            // FRESNEL (Schlick, como Blender): lo que NO es metal refleja de frente su F0 (el del IOR, ~4%) y de costado
+            // Aproximacion de Fresnel de Schlick: lo que NO es metal refleja de frente su F0 (el del IOR, ~4%) y de costado
             // casi todo: los bordes de las cosas toman el cielo -el "volumen"- y un ojo negro muestra el reflejo. El metal
             // refleja su color, que de costado tiende a blanco. Lo que se refleja no es difuso: el difuso baja en esa parte.
             // (El vidrio con transmision ya refleja en su propio camino; lo sin luz y lo aditivo no reflejan)

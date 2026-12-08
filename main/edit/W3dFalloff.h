@@ -43,14 +43,28 @@ const char* W3dFalloffName(int type);
 const char* W3dFalloffIcon(int type);
 
 // un punto de la curva custom, en el cuadrado 0..1 (x = distancia, y = factor)
+struct W3dCurveHandle {
+    float dx, dy;
+    bool manual;
+    W3dCurveHandle() : dx(0), dy(0), manual(false) {}
+};
+
+enum W3dCurveSegment { CurveSegmentBezier, CurveSegmentLinear, CurveSegmentConstant,
+                       CurveSegmentCardinal, CurveSegmentBSpline };
+enum W3dCurveHandleMode { CurveHandleAuto, CurveHandleFree, CurveHandleAligned, CurveHandleVector };
+
 struct W3dFalloffPoint {
     float x, y;
-    W3dFalloffPoint() : x(0.0f), y(0.0f) {}
-    W3dFalloffPoint(float X, float Y) : x(X), y(Y) {}
+    W3dCurveHandle handles[2];
+    int segment, handleMode;
+    W3dFalloffPoint() : x(0), y(0), segment(-1), handleMode(CurveHandleAuto) {}
+    W3dFalloffPoint(float X, float Y) : x(X), y(Y), segment(-1), handleMode(CurveHandleAuto) {}
 };
 
 struct W3dFalloff {
     int type;                              // un W3dFalloffType
+    int defaultSegment;
+    bool bezier;                           // optional handles for the shared curve editor
     std::vector<W3dFalloffPoint> points;   // curva custom, SIEMPRE ordenada por x
 
     W3dFalloff();                          // Smooth + la curva custom por defecto
@@ -65,6 +79,11 @@ struct W3dFalloff {
     void CurveDelete(int i);           // los EXTREMOS no se borran (siempre quedan >= 2 puntos)
     void CurveMove(int i, float x, float y); // mueve el punto i (clampea al cuadrado y entre vecinos)
     int  NearCurve(float x, float y, float radius) const; // punto mas cercano (-1 si ninguno cerca)
+    int SegmentMode(int i) const;
+    bool HasHandle(int i, int side) const;
+    void SetHandleMode(int i, int mode);
+    void HandlePosition(int i, int side, float& x, float& y) const;
+    void MoveHandle(int i, int side, float x, float y);
 };
 
 #endif // W3DFALLOFF_H

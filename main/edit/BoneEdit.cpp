@@ -151,7 +151,7 @@ void BoneSelTip(Armature* a, int b, int tip, bool sel){
 
 // arma la lista bones/masks del transform desde la SELECCION (hueso entero = mask 3; puntas = 1/2).
 // Sin seleccion cae al hueso activo entero. Luego SUELDA: todo tail que se mueve arrastra el head de
-// sus hijos conectados (asi el par sigue pegado; es la misma regla one-way que Blender).
+// sus hijos conectados (asi el par sigue pegado; la propagacion es unidireccional).
 static bool BoneSelectionMasks(Armature* a, std::vector<int>& bones, std::vector<int>& masks){
     bones.clear(); masks.clear();
     if (!a) return false;
@@ -193,7 +193,7 @@ static bool BoneSelectionMasks(Armature* a, std::vector<int>& bones, std::vector
 // una PUNTA de origen para extruir: hueso + extremo (1=head 2=tail)
 struct BoneTip { int b; int tip; };
 // junta las puntas seleccionadas SIN repetir la compartida: la punta canonica de un head conectado
-// es el TAIL de su padre. Hueso entero seleccionado = su tail (criterio Blender).
+// es el TAIL de su padre. Hueso entero seleccionado = su tail.
 static void BoneTipsSelected(Armature* a, std::vector<BoneTip>& out){
     out.clear();
     int n = (int)a->bones.size();
@@ -241,7 +241,7 @@ int BoneEditExtrude(Armature* a, std::vector<int>* outNew){
         newValue.push_back((int)a->bones.size() - 1);
     }
     BoneSelClear(a);
-    for (size_t k = 0; k < newValue.size(); k++) a->bones[newValue[k]].selTail = true; // el tip nuevo, como Blender
+    for (size_t k = 0; k < newValue.size(); k++) a->bones[newValue[k]].selTail = true; // el tip nuevo
     a->activeBone = newValue.empty() ? -1 : newValue[newValue.size() - 1];
     if (outNew) *outNew = newValue;
     AppliedBoneEdit(a);
@@ -655,7 +655,7 @@ static Vector3 BCam(int which){ // ejes de camara en mundo: 0=right 1=up 2=forwa
 // eje X/Y/Z (0/1/2, convencion usuario) en MUNDO segun transformOrientation. Global: X=(1,0,0),
 // Y=(0,0,1) profundidad, Z=(0,1,0) arriba (misma convencion que AxisWorld/Pose). View: right/fwd/up.
 // Local: la base del HUESO ACTIVO con Y A LO LARGO del hueso (los edit-bones no tienen rotacion
-// propia: el eje util es su direccion, como en Blender).
+// propia: el eje util es su direccion).
 static Vector3 BoneAxisWorld(int ax){
     if (transformOrientation == LocalOrient && g_grabArm){
         Armature* a = g_grabArm;

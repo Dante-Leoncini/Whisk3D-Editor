@@ -1,5 +1,5 @@
-# Prueba de los scripts estilo Unity en CUALQUIER objeto: val_* por instancia,
-# propiedad() en lua, y el estado compartido entre scripts (setCompartido).
+# Prueba de los scripts en CUALQUIER objeto: val_* por instancia,
+# propiedad en lua, y el estado compartido entre scripts (setCompartido).
 # Correr DESDE ESTA CARPETA:
 #   cd <motor>/tools/pruebas
 #   ../../platform/linux/build/whisk3d --script prueba_componentes.w3s

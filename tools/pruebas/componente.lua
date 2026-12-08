@@ -1,5 +1,5 @@
 -- ==========================================================================
---  componente.lua — prueba de los scripts "estilo Unity" en CUALQUIER objeto:
+--  componente.lua — prueba de los scripts en CUALQUIER objeto:
 --  propiedades de VALOR por instancia (val_*) + estado COMPARTIDO entre scripts.
 --  La usa prueba_componentes.w3d: dos Wavefront con este MISMO .lua y val_id
 --  distintos. Cada instancia corre en su propio lua_State: la unica forma de

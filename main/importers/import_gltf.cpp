@@ -326,7 +326,7 @@ struct WeightCP { int cp; int joint; float w; };
 // ---------------------------------------------------------------------------
 //  QUADS / NGONS DESDE UN glTF. El glTF solo lleva triangulos; si la primitiva trae extras.w3d_polygons se rearman
 //  los poligonos originales y la malla entra editable como en el programa de origen (un quad = UNA cara en Edit Mode,
-//  no dos triangulos). Formato RLE: [lados, cuantos, lados, cuantos, ...] en el ORDEN en que salen los triangulos: un
+//  no dos triangulos). Formato RLE: [lados, cuantos, lados, cuantos...] en el ORDEN en que salen los triangulos: un
 //  poligono de n lados consume sus n-2 triangulos SEGUIDOS. Asi los emiten el exportador de Blender (loop_triangles,
 //  poligono por poligono, filtrados por material) y ExportGLTF de Whisk3D (abanico de cada cara de faces3d). Lo escribe
 //  el convertidor de Blender (bongo_cat/convertir_w3d) y ExportGLTF.
@@ -1206,7 +1206,7 @@ bool ImportGLTF(const std::string& filepath) {
         // dos .glb distintos con un material "Material" (el default de Blender) COLAPSABAN en el
         // primero: el segundo import se quedaba con el color/textura del otro, en silencio. Reusar
         // el homonimo identico si importa: es lo que evita que reabrir un proyecto multiplique los
-        // materiales (Default.001, .002, ...). (El .obj/.mtl y el .wobj reusan por nombre A PROPOSITO:
+        // materiales (Default.001.002...). (El .obj/.mtl y el .wobj reusan por nombre A PROPOSITO:
         // ahi el 'usemtl' es una REFERENCIA al material del .mtl, no una copia; eso no se toca.)
         Material* old = FindMaterialByName(nameMat);
         if (old && SameMaterialImported(old, tmp, texPath)) { mats.push_back(old); continue; }
@@ -1323,7 +1323,7 @@ bool ImportGLTF(const std::string& filepath) {
             if (IDX.empty()) { IDX.resize(pc); for (int i = 0; i < pc; i++) IDX[i] = i; } // sin indices: secuencial
 
             // control-points de esta primitiva -> Wobj.vertex. Estatica: se dejan en LOCAL (el objeto lleva el
-            // transform del nodo, ver abajo) para que cada objeto tenga su ORIGEN propio -como en Blender- y se
+            // transform del nodo, ver abajo) para que cada objeto tenga su ORIGEN propio y se
             // pueda rotar desde su centro. Skinned: espacio escena crudo (lo ubica el armature).
             for (int i = 0; i < pc; i++) { Vector3 v(POS[(size_t)i*pnc], POS[(size_t)i*pnc+1], POS[(size_t)i*pnc+2]);
                 Wobj.vertex.push_back(v.x); Wobj.vertex.push_back(v.y); Wobj.vertex.push_back(v.z); }

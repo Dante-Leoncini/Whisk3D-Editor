@@ -13,10 +13,10 @@
 //  Lo seteaba UNICAMENTE import_wobj.cpp (el .wobj de los proyectos viejos). Los
 //  TRES importadores que usa el menu -OBJ, glTF/GLB y FBX- no lo tocaban nunca,
 //  asi que para el usuario real 'origen' no existia: no habia "reimportar desde
-//  el original", el archivo del usuario no se marcaba como referencia externa (no
+//  el original", el archivo local no se marcaba como referencia externa (no
 //  salia el renglon en EXTERNALS.txt) y el aviso de "el archivo de origen no esta"
 //  al reabrir no podia dispararse jamas. Lo que se habia probado como OK era el
-//  camino legacy, no el que usa el dueno.
+//  importador legacy, que omite este paso.
 //
 //  Se marca ACA, en la puerta unica por la que pasan los tres, en vez de en cada
 //  importador. Un importador nuevo lo hereda gratis y no se pisa un origen que el
@@ -27,7 +27,7 @@
 //  CollectionActive (import_obj.cpp, import_gltf.cpp, import_fbx.cpp) y en la escena
 //  POR DEFECTO CollectionActive es la "Coleccion" HIJA de Scene Collection, no Scene
 //  Collection: mirar solo el top level dejaba la malla del usuario sin origen, o sea
-//  el fix no corria en el unico camino que el dueno usa (menu Add > Import). El
+//  el importador de Add > Import omitia el origen de esas mallas. El
 //  serial es monotono y no se recicla, asi que "todo lo que nacio despues" se
 //  identifica sin suposiciones sobre DONDE lo colgo el importador: se recorre el
 //  arbol ENTERO desde la raiz.

@@ -255,6 +255,7 @@ static unsigned char* RescalePOT(const unsigned char* rgba, int w, int h, int& o
 
 // LOAD (firma del motor): decode + POT + upload comun + free.
 bool LoadTexture(const char* path, unsigned int& outId, int* outW, int* outH) {
+    if (TextureDerivedLoader && (outId = TextureDerivedLoader(path, outW, outH))) return true;
     if (IsW3dt(path)) return LoadTextureW3dt(path, outId, outW, outH);   // (sin ICL: lista para la GPU)
     unsigned char* rgba = NULL;
     int w = 0, h = 0;

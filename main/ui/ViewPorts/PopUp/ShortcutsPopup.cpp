@@ -28,7 +28,7 @@ struct ShortcutView { const char* name; int n; int ctx[4]; const char* nameCtx[4
 static const ShortcutView kViews[] = {
     { "All viewports",  1, { W3dATC_GLOBAL },                                            { "Always" } },
     { "3D Viewport",    4, { W3dATC_3D, W3dATC_3D_OBJ, W3dATC_3D_EDIT, W3dATC_XFORM },   { "Any mode", "Object Mode", "Edit Mode", "During a transform" } },
-    { "UV Editor",      2, { W3dATC_UV, W3dATC_XFORM },                                  { "General", "During a transform" } },
+    { "UV/Texture Editor",      2, { W3dATC_UV, W3dATC_XFORM },                                  { "General", "During a transform" } },
     { "Timeline",       2, { W3dATC_TIMELINE, W3dATC_XFORM },                            { "General", "During a transform" } },
     { "Outliner",       1, { W3dATC_OUTLINER },                                          { "General" } },
     { "2D Editor",      2, { W3dATC_2D, W3dATC_XFORM },                                  { "General", "During a transform" } },

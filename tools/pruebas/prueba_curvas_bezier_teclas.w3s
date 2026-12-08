@@ -7,7 +7,7 @@
 # ==========================================================================
 bezadd bezier
 keyreal 3d Tab
-# (Add > Bezier nace con todo elegido, como en Blender: 2 puntos x 3 vertices)
+# (Add > Bezier nace con todo elegido: 2 puntos x 3 vertices)
 bezexpect selcount 6
 bezsnap
 # click en la manija derecha del punto 0: queda elegida SOLA

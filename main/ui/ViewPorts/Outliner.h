@@ -361,6 +361,7 @@ class Outliner : public ViewportBase, public WithBorder, public Scrollable {
         void ClickResources(int mx, int my);
         void MotionResources(int mx, int my);
         void ReleaseResources(int mx, int my);
+        int GridColumns() const;
         bool KeyPCResources(int key);
         // como se mueve la seleccion con el cursor de teclado (ver CursorToKey)
         enum { SEL_MARKS = 0, SEL_EXTEND, SEL_ONLY };

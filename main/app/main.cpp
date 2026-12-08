@@ -483,10 +483,15 @@ void W3dWindowsTitleBarApply() {
 
     const bool system = g_windowsTitleBarTheme == W3dTitleBarSystem;
     DWORD light = 1;
-    DWORD size = sizeof(light);
     if (system) {
-        RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
-                     L"AppsUseLightTheme", RRF_RT_REG_DWORD, NULL, &light, &size);
+        HKEY key;
+        if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+                          0, KEY_QUERY_VALUE, &key) == ERROR_SUCCESS) {
+            DWORD value = 0, type = 0, size = sizeof(value);
+            if (RegQueryValueExW(key, L"AppsUseLightTheme", NULL, &type, reinterpret_cast<BYTE*>(&value), &size) == ERROR_SUCCESS &&
+                type == REG_DWORD && size == sizeof(value)) light = value;
+            RegCloseKey(key);
+        }
     }
     const BOOL dark = g_windowsTitleBarTheme == W3dTitleBarDark || (system && light == 0);
     // 19 es el atributo que usaban las primeras versiones de Windows 10 con barra oscura.
@@ -515,7 +520,7 @@ static void SDLCALL WindowsTitleBarMessage(void*, void* hwnd, unsigned int messa
 //  VENTANA + CONTEXTO GL, CON INTENTOS DE RESPALDO.
 //  No todos los drivers tienen una ventana con multisampling o con estencil: maquinas virtuales, GPUs viejas,
 //  algunos XWayland, Mesa por software... Pedir una sola combinacion fija y salir si no estaba dejaba al editor sin
-//  abrir ("Error SDL_CreateWindow: Couldn't find matching GLX visual", reporte de un usuario del AppImage). Ahora se
+//  abrir ("Error SDL_CreateWindow: Couldn't find matching GLX visual"). Ahora se
 //  prueba de lo mas lindo a lo mas basico y se queda con lo primero que abra; lo que se resigna va al log.
 //  W3D_GL_TEST_FALLBACK=1 hace fallar el primer intento a proposito (para probar el respaldo sin ese driver).
 // ---------------------------------------------------------------------------------------------------------------
@@ -1354,7 +1359,7 @@ static void MainLoopFrame() {
 
     // Render EVENT-DRIVEN: solo si algo cambio (g_redraw) o hay una animacion EN
     // PLAY (vertex-anim o materiales animados activos). Sino no se dibuja nada ->
-    // CPU casi 0 en reposo (como Blender), en vez de renderizar 60 veces/seg al pedo.
+    // CPU casi 0 en reposo, en vez de renderizar 60 veces/seg sin necesidad.
     bool animating = HasAnimationActive() || !VertexAnimationActives.empty() || PlayAnimation;
     double _renderNowMs = W3dNowMs(); // reloj de alta resolucion (para el profiler)
 #ifdef __EMSCRIPTEN__
@@ -1491,7 +1496,8 @@ static void W3dOutsideScreenFboEnd() { w3dEngine::CaptureFinish(); }
 
 int main(int argc, char* argv[]) {
 #ifdef _WIN32
-    SetErrorMode(GetErrorMode() | SEM_FAILCRITICALERRORS);
+    const UINT previousErrorMode = SetErrorMode(SEM_FAILCRITICALERRORS);
+    SetErrorMode(previousErrorMode | SEM_FAILCRITICALERRORS);
     SDL_SetMainReady();
 #endif
 #ifdef W3D_MCP
@@ -1716,6 +1722,12 @@ int main(int argc, char* argv[]) {
         { extern bool g_w3dPhone; g_w3dPhone = W3dWebFinger(); }   // el layout de fabrica del telefono (LayoutDefault)
     #endif
     }
+    for (int i = 1; i + 1 < argc; ++i) {
+        if (std::string(argv[i]) == "--language") {
+            W3dLanguageSet(W3dLanguageOf(argv[++i]));
+            g_languageForced = true;
+        }
+    }
     winW = cfg.width;  winH = cfg.height;  // aplicar el tamano del config a la ventana
                                         // (antes quedaba el default 640x480: el config no se usaba)
 #ifdef W3D_DREAMCAST
@@ -1740,7 +1752,7 @@ int main(int argc, char* argv[]) {
     // ~300 ms en la GPU
     cfg.enableAntialiasing = false;
 #endif
-    // AUTO KEY: arranca SIEMPRE apagado (pedido del dueno); el autoKey del config.start ya no se aplica.
+    // AUTO KEY: arranca SIEMPRE apagado; el autoKey del config.start ya no se aplica.
     // LOGS: el nivel del config (Ajustes > Logs)
     g_w3dLogLevel = cfg.logs;
 
