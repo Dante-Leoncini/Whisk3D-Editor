@@ -1,0 +1,41 @@
+name: Whisk3D 26.12.08 for macOS
+on:
+  push:
+    branches: [build/macos-26.12.08]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 40
+    env:
+      SOURCE_DATE_EPOCH: '1796688000'
+    steps:
+      - name: Verify release source
+        run: |
+          curl --fail --silent --show-error --location --retry 3 \
+            https://whisk3d.com.ar/downloads/whisk3d-source/Whisk3D-26.12.08.tar.xz \
+            -o Whisk3D-26.12.08.tar.xz
+          echo '372c0e929e75ae8426b7b9c1aeb1d3cad29a30b24ec3b13da89d7ba8ad079198  Whisk3D-26.12.08.tar.xz' | shasum -a 256 -c -
+          tar -xf Whisk3D-26.12.08.tar.xz
+      - name: Build for Apple Silicon and Intel
+        run: |
+          cmake -S Whisk3D-26.12.08 -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release '-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64' \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=13.3 -DSDL_TEST=OFF \
+            -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+          cmake --build build --parallel 3
+      - name: Verify and package
+        run: |
+          lipo -verify_arch arm64 x86_64 build/Whisk3D.app/Contents/MacOS/Whisk3D
+          otool -L build/Whisk3D.app/Contents/MacOS/Whisk3D
+          test -f build/Whisk3D.app/Contents/MacOS/res/languages/lua-es.txt
+          codesign --force --sign - build/Whisk3D.app
+          codesign --verify --deep --strict build/Whisk3D.app
+          ditto -c -k --keepParent build/Whisk3D.app Whisk3D-26.12.08-macOS.zip
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: Whisk3D-26.12.08-macOS
+          path: Whisk3D-26.12.08-macOS.zip
+          if-no-files-found: error
+          retention-days: 1
