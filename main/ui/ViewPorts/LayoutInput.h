@@ -83,6 +83,8 @@ bool LayoutClickUI(int mx, int my);
 // DOBLE CLICK / DOBLE TAP (renombrar en linea en el outliner) y PULSACION LARGA (tactil: agarrar una fila del
 // outliner para arrastrarla, o su menu contextual al soltar sin mover). true = lo uso alguien.
 bool LayoutDoubleClickUI(int mx, int my);
+class UVEditor;
+bool LayoutMenuContextUV(UVEditor* uv, int mx, int my);
 bool LayoutLongPressUI(int mx, int my);
 
 // click en la barra del UV editor, por ROL (BarRoleUV). Publica para que el comando de test
@@ -123,6 +125,7 @@ void LayoutTimelineBarMove(int dir);
 void LayoutTimelineBarActivate();
 
 bool LayoutMenuOpen();
+bool LayoutDismissMenuOutside(int mx, int my);
 
 // cambia el viewport activo (borde verde) a la siguiente hoja (dir=+1) o la
 // anterior (-1), dando la vuelta. Sin mouse es la unica forma de elegirlo.
@@ -289,6 +292,7 @@ class PopupMenu;
 PopupMenu* LayoutSubmenuEditVertex();   // los menus Vertex / Edge / Face (W y submenus de "Mesh")
 PopupMenu* LayoutSubmenuEditEdge();
 PopupMenu* LayoutSubmenuEditFace();
+PopupMenu* LayoutSubmenuEditTransform(bool includeSlide);
 // menu de contexto del EDIT MODE de ARMATURE (Fase 3): Extrude/Duplicate/Delete/Disconnect en (mx,my)
 void LayoutMenuArmEdit(int mx, int my);
 // submenus reutilizables para embeber en los menus de barra construidos en ViewPort3D.cpp

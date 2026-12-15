@@ -1,4 +1,7 @@
+#include "WhiskUI/render/UIOverlay.h"
 #include "objects/Particles.h"
+#include "objects/W3dStrip.h"
+#include "objects/W3dVideoModifiers.h"
 #include <map>
 #include <set>
 #include "objects/Routine.h"   // duplicar una rutina
@@ -50,6 +53,7 @@ extern bool EditXformActive();
 extern void EditXformRestart();
 
 static bool g_transformViewedCamera = false;
+static Quaternion g_viewedCameraStartRotation;
 
 bool TransformingViewedCamera() {
     return g_transformViewedCamera && InteractionMode == ObjectMode &&
@@ -292,6 +296,20 @@ static std::vector<AnimProperty>& ActiveCurves(Object* o){
 }
 // valor ACTUAL de un canal (prop, comp) del objeto: lo que se ve ahora (para keyar)
 static float ChannelCurrentValue(Object* o, int prop, int comp){
+    if (prop == AnimElement2D && UI2D_IsElement2D(o)) {
+        if (comp >= MediaStride) {
+            const W3dVideoModifier* effect = W3dVideoChannel(o, comp);
+            return effect ? effect->Get(comp % MediaStride) : 0.0f;
+        }
+        const Element2D& element = *static_cast<const Element2D*>(o);
+        switch (comp) {
+            case ElementRotation: return element.rot2d;
+            case ElementOpacity: return element.opacity;
+            case ElementBlend: return (float)element.mix;
+            case ElementWidth: return element.width;
+            case ElementHeight: return element.height;
+        }
+    }
 	if (prop == AnimParticle) return o->getType() == ObjectType::particles ?
 		W3dParticleChannelGet(*static_cast<Particles*>(o), comp) : 0.0f;
 	if (prop == AnimStep)      return o->getType() == ObjectType::routine ? W3dRoutineStepValue((Routine*)o, comp) : 0.0f;
@@ -344,14 +362,14 @@ static bool KeysInGame(){
 // estado del keyframe de un canal en 'frame': 0 = sin animacion; 1 = animado pero NO
 // hay key en este frame; 2 = HAY key en este frame. Lo usa el boton-rombo del panel.
 // En "Juego" siempre 0: no hay keyframes que mostrar (ver KeysInGame).
-static int CompsOfChannel(int prop, int comp, int* out);
+static int CompsOfChannel(Object* o, int prop, int comp, int* out);
 int AnimChannelState(Object* o, int prop, int comp, int frame){
 	if (!o) return 0;
 	{ extern int ActiveAnimKind; if (ActiveAnimKind == 2) return 0; }
 	const AnimProperty* c = CurveOf(o, prop, comp);
 	if (!c || c->keyframes.empty()) return 0;
 	if (prop == AnimParticle && o->getType() == ObjectType::particles) {
-		int cs[4]; const int n = CompsOfChannel(prop, comp, cs);
+		int cs[4]; const int n = CompsOfChannel(o, prop, comp, cs);
 		const Particles& emitter = *static_cast<Particles*>(o);
 		for (int i = 0; i < n; ++i) {
 			const AnimProperty* curve = CurveOf(o, prop, cs[i]);
@@ -360,7 +378,18 @@ int AnimChannelState(Object* o, int prop, int comp, int frame){
 			if (fabsf(value - W3dParticleCurveValue(*curve, (float)frame, value)) > 1e-5f) return 3;
 		}
 	}
-	for (size_t i=0;i<c->keyframes.size();i++) if (c->keyframes[i].frame==frame) return 2;
+    for (size_t i = 0; i < c->keyframes.size(); ++i) {
+        if (c->keyframes[i].frame != frame) continue;
+        if (UI2D_IsElement2D(o) && (prop == AnimElement2D || prop == AnimPosition || prop == AnimScale)) {
+            int components[4];
+            const int n = CompsOfChannel(o, prop, comp, components);
+            for (int j = 0; j < n; ++j) {
+                const AnimProperty* channel = j ? CurveOf(o, prop, components[j]) : c;
+                if (!channel || fabsf(ChannelCurrentValue(o, prop, components[j]) - channel->Eval(frame, 0)) > 1e-5f) return 3;
+            }
+        }
+        return 2;
+    }
 	return 1;
 }
 static void KeyStepIfVa(AnimProperty& ap, int prop, int comp, int frame);
@@ -395,7 +424,7 @@ void AnimChannelToggle(Object* o, int prop, int comp, int frame){
 		return;
 	}
 	const int est = AnimChannelState(o, prop, comp, frame);
-	int cs[4]; const int n = CompsOfChannel(prop, comp, cs);
+	int cs[4]; const int n = CompsOfChannel(o, prop, comp, cs);
 	for (int i = 0; i < n; ++i) {
 		const int c = cs[i];
 		AnimProperty& ap = ListProperty(ActiveCurves(o), prop, c);
@@ -410,9 +439,11 @@ void AnimChannelToggle(Object* o, int prop, int comp, int frame){
 }
 
 // El rombo de un color reúne sus componentes en una sola operación.
-static int CompsOfChannel(int prop, int comp, int* out){
+static int CompsOfChannel(Object* o, int prop, int comp, int* out){
 	if (prop == AnimColor || prop == AnimAmbient || prop == AnimSpecular){ out[0]=AnimX; out[1]=AnimY; out[2]=AnimZ; return 3; }
-	if (prop == AnimParticle && (comp == PartColorR || comp == PartEndColorR)) {
+    const W3dVideoModifier* effect = prop == AnimElement2D && MediaColorChannel(comp) ? W3dVideoChannel(o, comp) : NULL;
+	if ((prop == AnimParticle && (comp == PartColorR || comp == PartEndColorR)) ||
+        (effect && effect->NumberColor(comp % MediaStride))) {
 		for (int i = 0; i < 4; ++i) out[i] = comp + i;
 		return 4;
 	}
@@ -429,13 +460,14 @@ static bool ChannelEditable(Object* o){
 static void KeyStepIfVa(AnimProperty& ap, int prop, int comp, int frame){
 	if (!(prop == AnimVisible || prop == AnimRender || prop == AnimLightMisc ||
 	      (prop == AnimStep && comp % AnimStepFields == AnimStepOn) ||
-	      (prop == AnimParticle && W3dParticleChannelIsStep(comp)))) return;
+	      (prop == AnimParticle && W3dParticleChannelIsStep(comp)) ||
+          (prop == AnimElement2D && (comp == ElementBlend || (comp % MediaStride >= MediaEnabled && comp % MediaStride <= MediaCanvas))))) return;
 	for (size_t k=0;k<ap.keyframes.size();k++)
 		if (ap.keyframes[k].frame==frame){ ap.keyframes[k].Interpolation = KfConstant; break; }
 }
 bool AnimChannelInsertKey(Object* o, int prop, int comp, int frame){
 	if (!ChannelEditable(o)) return false;
-	int cs[4]; const int n = CompsOfChannel(prop, comp, cs);
+	int cs[4]; const int n = CompsOfChannel(o, prop, comp, cs);
 	for (int i = 0; i < n; i++){
 		AnimProperty& ap = ListProperty(ActiveCurves(o), prop, cs[i]);
 		SetKeyCurve(ap, frame, ChannelCurrentValue(o, prop, cs[i]), HPlane);   // (si ya habia uno, lo actualiza)
@@ -447,7 +479,7 @@ bool AnimChannelInsertKey(Object* o, int prop, int comp, int frame){
 }
 bool AnimChannelDeleteAll(Object* o, int prop, int comp){
 	if (!ChannelEditable(o)) return false;
-	int cs[4]; const int n = CompsOfChannel(prop, comp, cs);
+	int cs[4]; const int n = CompsOfChannel(o, prop, comp, cs);
 	std::vector<AnimProperty>& P = ActiveCurves(o);
 	bool something = false;
 	for (int i = 0; i < n; i++)
@@ -460,7 +492,7 @@ bool AnimChannelDeleteAll(Object* o, int prop, int comp){
 bool AnimChannelCopyKey(Object* o, int prop, int comp, int frame, std::vector<keyFrame>& out){
 	out.clear();
 	if (!o) return false;
-	int cs[4]; const int n = CompsOfChannel(prop, comp, cs);
+	int cs[4]; const int n = CompsOfChannel(o, prop, comp, cs);
 	for (int i = 0; i < n; i++){
 		const AnimProperty* c = CurveOf(o, prop, cs[i]);
 		bool has = false;
@@ -471,7 +503,7 @@ bool AnimChannelCopyKey(Object* o, int prop, int comp, int frame, std::vector<ke
 	return true;
 }
 bool AnimChannelPasteKey(Object* o, int prop, int comp, int frame, const std::vector<keyFrame>& in){
-	int cs[4]; const int n = CompsOfChannel(prop, comp, cs);
+	int cs[4]; const int n = CompsOfChannel(o, prop, comp, cs);
 	if ((int)in.size() != n || !ChannelEditable(o)) return false;
 	for (int i = 0; i < n; i++){
 		AnimProperty& ap = ListProperty(ActiveCurves(o), prop, cs[i]);
@@ -840,7 +872,8 @@ void W3dApplyCurvesInFrame(Object* o, std::vector<AnimProperty>& props, int fram
 		else if (P==AnimAmbient)  hasAmb=true; else if (P==AnimSpecular)  hasSpec=true;
 		else if (P==AnimAtten)    hasAtt=true; else if (P==AnimSpot)      hasSpot=true;
 		else if (P==AnimLightMisc)hasMisc=true;
-		else if (P==AnimSound)   hasCol=true;
+        else if (P==AnimSound)   hasCol=true;
+        else if (P==AnimElement2D && UI2D_IsElement2D(o)) o->posedByCurves = true;
 		else if (P==AnimLightIntens)hasCol=true;
 		else if (P==AnimCamFocus)  hasFov=true; }   // (el foco de la camara: lo aplica el bloque de la camara)   // (la intensidad la aplica el bloque de la luz, abajo)   // (un sonido animado tambien lo posa el playhead: su volumen)
 	// alguna curva de verdad va a escribir un canal -> el playhead POSA a este objeto.
@@ -878,7 +911,7 @@ void W3dApplyCurvesInFrame(Object* o, std::vector<AnimProperty>& props, int fram
 		              l->directional = ListProperty(props,AnimLightMisc,AnimY).Eval(frame,l->directional?1.f:0.f) >= 0.5f; } }
 }
 static void ApplyCurvesList(Object* o, std::vector<AnimProperty>& props){
-	W3dApplyCurvesInFrame(o, props, CurrentFrame);
+	W3dApplyCurvesInFrame(o, props, W3dStripAnimationFrame(o, CurrentFrame));
 }
 static void ApplyCurvesOf(AnimationObject& ao){ ApplyCurvesList(ao.obj, ao.Properties); }
 // MIX DE ESCENAS: vive en el Core (animation/Animation.cpp, W3dMixScenesApply) para que el juego compilado
@@ -1282,6 +1315,7 @@ bool saveState(){
         ? static_cast<Viewport3D*>(viewPortActive) : Viewport3DActive;
     g_transformViewedCamera = vp && !W3dArActive(vp) && vp->ViewFromCameraActive && CameraActive && objectState.size() == 1 &&
         objectState[0].obj == CameraActive;
+    if (g_transformViewedCamera) g_viewedCameraStartRotation = CameraActive->WorldView().rot;
 
 	if (objectState.empty()) {
 		// (lo unico elegido era generado por una instancia de prefab: se avisa por que no se mueve)
@@ -1344,7 +1378,7 @@ void BeginTranslate(){
 static void CopyBase2D(Element2D* d, Element2D* s) {
     d->width  = s->width; d->height = s->height;
     d->anchor = s->anchor; d->rot2d = s->rot2d;
-    d->opacity = s->opacity; d->weight = s->weight;
+    d->opacity = s->opacity; d->weight = s->weight; d->mix = s->mix;
     d->padLeft = s->padLeft; d->padRight = s->padRight;
     d->padArr  = s->padArr; d->padBottom = s->padBottom;
     d->layoutChildren = s->layoutChildren;
@@ -1500,6 +1534,7 @@ Object* W3dDuplicateOne(Object* src, bool linked) {
         d->fov = sc->fov; d->orthographic = sc->orthographic;
         d->nearClip = sc->nearClip; d->farClip = sc->farClip;
         d->dof = sc->dof; d->fStop = sc->fStop; d->focusDist = sc->focusDist; d->focusObject = sc->focusObject;
+        d->composition = sc->composition;
         newValue = d;
     }
     else if (src->getType() == ObjectType::empty) {
@@ -1655,6 +1690,7 @@ Object* W3dDuplicateOne(Object* src, bool linked) {
         Image2D* yes = (Image2D*)src;
         Image2D* d = new Image2D(src->Parent, src->pos);
         CopyBase2D(d, yes);
+        W3dSetVideoModifiers(d, W3dVideoModifiers(yes));
         d->texture = yes->texture; d->mode = yes->mode;
         d->useAlpha = yes->useAlpha; d->filtered = yes->filtered;
         d->palTint = yes->palTint;
@@ -1700,6 +1736,7 @@ Object* W3dDuplicateOne(Object* src, bool linked) {
         d->video = sv->video; d->mode = sv->mode;
         d->loop = sv->loop; d->useAlpha = sv->useAlpha;
         d->play = sv->play; d->filtered = sv->filtered;
+        W3dSetVideoModifiers(d, W3dVideoModifiers(sv));
         newValue = d;
     }
     else if (src->getType() == ObjectType::expand2d) {
@@ -1735,6 +1772,7 @@ Object* W3dDuplicateOne(Object* src, bool linked) {
         // cartel billboard, y duplicar algo que copia la posicion de "Guia" sigue
         // copiando la de "Guia".
         W3dCopyConstraints(newValue, src);
+        W3dSetStrip(newValue, W3dStripOf(src));
         // LOS SCRIPTS LUA, tambien en el bloque COMUN: duplicar una
         // fruta con fruta.lua da otra fruta con el MISMO .lua y los MISMOS valores
         // configurados (refs/opciones/val_): despues se le cambia el val_id y listo.
@@ -1824,6 +1862,40 @@ static void LinkDuplicate(const std::vector<Object*>& orig, const std::vector<Ob
     for (size_t i = 0; i < copy.size(); i++) if (copy[i]) copies.insert(copy[i]);
     for (size_t i = 0; i < copy.size(); i++)
         if (copy[i] && !copies.count(copy[i]->Parent)) roots.push_back(copy[i]);
+}
+
+static void CopyStripSubtree(Object* source, std::vector<Object*>& originals, std::vector<Object*>& copies) {
+    Object* copy = W3dDuplicateOne(source);
+    if (!copy) return;
+    copy->visible = source->visible;
+    copy->renderable = source->renderable;
+    originals.push_back(source);
+    copies.push_back(copy);
+    if (W3dIsInstanceType(source->getType())) return;
+    // Each clone starts out under the source's parent. Traverse the original list by value.
+    const std::vector<Object*> children = source->Childrens;
+    for (size_t i = 0; i < children.size(); ++i) {
+        const W3dStrip* strip = W3dStripOf(children[i]);
+        if (strip && strip->movieAudio && strip->detachedAudio) continue;
+        CopyStripSubtree(children[i], originals, copies);
+    }
+}
+
+Object* W3dDuplicateStripTree(Object* source) {
+    if (!source || W3dPrefabIsGeneratedNotice(source, true)) return NULL;
+    std::vector<Object*> originals, copies, roots;
+    CopyStripSubtree(source, originals, copies);
+    if (copies.empty()) return NULL;
+    LinkDuplicate(originals, copies, roots);
+    const size_t trackCount = AnimationObjects.size();
+    for (size_t i = 0; i < trackCount; ++i) {
+        std::vector<Object*>::iterator found = std::find(originals.begin(), originals.end(), AnimationObjects[i].obj);
+        if (found == originals.end()) continue;
+        AnimationObject track = AnimationObjects[i];
+        track.obj = copies[(size_t)(found - originals.begin())];
+        AnimationObjects.push_back(track);
+    }
+    return copies.front();
 }
 
 void DuplicatedObject(){
@@ -2492,7 +2564,11 @@ void NewInstance(){
 void SyncActiveRotation(){
 	if (!ActiveObj) return;
 	if (ActiveObj->rotMode == RotQuaternion){
-		ActiveObj->SetRot(ActiveObj->rotQuat);  // se editaron w/x/y/z directo en la copia de display
+		const Quaternion q = ActiveObj->rotQuat;
+		const float normSq = q.w*q.w + q.x*q.x + q.y*q.y + q.z*q.z;
+		// A zero quaternion has no orientation. Retain the last valid rotation.
+		if (normSq > 1e-12f && normSq <= 4.0f) ActiveObj->SetRot(q);
+		else ActiveObj->rotQuat = ActiveObj->Rot();
 	} else if (ActiveObj->rotMode == RotAxisAngle){
 		ActiveObj->SetRotAxisAngle(ActiveObj->rotAxis, ActiveObj->rotAngle);   // la puerta normaliza el eje
 	} else { // RotEulerXYZ: el euler que se tipeo ES el dato (puede ser 405) -> el quaternion se deriva de el
@@ -2500,29 +2576,27 @@ void SyncActiveRotation(){
 	}
 }
 
-// En su propia vista, el ratón dirige la cámara alrededor de su origen.
-static void RotateViewedCamera(int dx, int dy) {
-    if (dx == 0 && dy == 0) return;
-    const float yaw = -dx * 0.2f, pitch = -dy * 0.2f;
+// The world pose accounts for parent scale. Preserve the exact local origin.
+static void RotateViewedCameraTo(const Quaternion& aim) {
     Camera* camera = CameraActive;
-    const Quaternion aim = camera->WorldView().rot
-        * Quaternion::FromAxisAngle(Vector3(0, 1, 0), yaw)
-        * Quaternion::FromAxisAngle(Vector3(1, 0, 0), pitch);
     const Vector3 position = camera->pos;
-    if (camera->SetWorldPose(camera->GetGlobalPositionBase(), aim)) {
-        camera->pos = position;
-        gAngleTransform += fabsf(yaw) > fabsf(pitch) ? yaw : pitch;
-        extern bool g_objectsMoved;
-        g_objectsMoved = true;
-        g_redraw = true;
+    if (camera->SetWorldPose(camera->GetGlobalPositionBase(), aim)) camera->pos = position;
+}
+
+void RollViewedCamera(float angle) {
+    if (!TransformingViewedCamera()) return;
+    if (angle == 0.0f) {
+        CameraActive->SetRotSnapshot(objectState[0].rot, objectState[0].rotEuler);
+    } else {
+        RotateViewedCameraTo(g_viewedCameraStartRotation *
+            Quaternion::FromAxisAngle(Vector3(0, 0, -1), angle));
     }
+    extern bool g_objectsMoved;
+    g_objectsMoved = true;
+    g_redraw = true;
 }
 
 void SetRotation(int dx, int dy){
-	if (axisSelect == ViewAxis && TransformingViewedCamera()) {
-		RotateViewedCamera(dx, dy);
-		return;
-	}
 	float ang = (dx + dy) * 0.1f;   // sensibilidad (ajustable)
 	gAngleTransform += ang;         // total acumulado (para la barra de estado)
 
@@ -2547,12 +2621,19 @@ void SetRotation(int dx, int dy){
 // pitch sobre el horizontal (camRight). Incremental sobre obj.rot (como
 // BeginRotate), con quaterniones (sin gimbal-lock). Tecla V (PC) / 0 (Symbian).
 void RotateOrbital(int dx, int dy){
-	if (TransformingViewedCamera()) { SetRotation(dx, dy); return; } // R dos veces: giro sobre el eje óptico
+	if (dx == 0 && dy == 0) return;
 	float yaw   = dx * 0.1f;
 	float pitch = dy * 0.1f;
 	gAngleTransform += (dx + dy) * 0.1f; // total para la barra de estado
 	Quaternion q = Quaternion::FromAxisAngle(camUp, yaw)      // izq/der: era -yaw (invertido)
 	             * Quaternion::FromAxisAngle(camRight, pitch);
+	if (TransformingViewedCamera()) {
+		RotateViewedCameraTo(q * CameraActive->WorldView().rot);
+		extern bool g_objectsMoved;
+		g_objectsMoved = true;
+		g_redraw = true;
+		return;
+	}
 	for (size_t o = 0; o < objectState.size(); o++) {
 		Object& obj = *objectState[o].obj;
 		const float weight = objectState[o].weight; // proportional editing: parte del giro
@@ -2567,6 +2648,7 @@ void ToggleRotationOrbital(){
 	if (state != rotation) return;
 	axisSelect = (axisSelect == OrbitalAxis) ? ViewAxis : OrbitalAxis;
 	gTrackballCap = false; // re-captura el angulo si vuelve al trackball
+	if (TransformingViewedCamera()) gAngleTransform = 0.0f;
 	RestoreState(false);
 }
 
@@ -2672,6 +2754,12 @@ static Vector3 ActiveAxesObj(Object& o){
 // ENTRADA NUMERICA: aplica un valor EXACTO al transform de OBJETOS en curso, desde el
 // estado guardado (snapshot). translate=distancia, rotacion=grados, escala=factor.
 void SetNumericTransform(float v){
+	if (state == rotation && TransformingViewedCamera() &&
+	    (axisSelect == ViewAxis || axisSelect == OrbitalAxis)) {
+		gAngleTransform = v;
+		RollViewedCamera(v);
+		return;
+	}
 	for (size_t o = 0; o < objectState.size(); o++) {
 		SaveState& st = objectState[o];
 		Object& obj = *st.obj;

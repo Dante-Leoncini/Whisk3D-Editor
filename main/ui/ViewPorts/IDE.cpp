@@ -1,4 +1,5 @@
 #include "io/W3dWeb.h"   // navegador: guardar = descargar
+#include "ViewPorts/ViewportDrawing.h"
 #include "ViewPorts/PopUp/NumPad.h"   // KeyboardTextOpen / KeyboardNumberOpen: el teclado en pantalla (Ajustes)
 #include "app/W3dTouchEditor.h"   // W3D_ONLY_BY_CONTROLS (Symbian: el soltar de PC solo con el dedo o el mouse)
 #include "ViewPorts/PopUp/ConfirmPopup.h"   // Guardar/Refresh preguntan antes de pisar o descartar
@@ -2132,24 +2133,9 @@ static void IdeRenderPopups(IDE* ide, int textX0, int py0, int lh, int LW) {
 void IDE::Render() {
     SyncMemory();   // (lo escrito en un script del .w3d -o uno nuevo- ya esta en el proyecto: ver arriba)
     SyncBar();
-    const int glY = W3dScreenHeight - y - height;
 
-    // fondo (mismo patron que los demas viewports)
-    gfx::Enable(gfx::ScissorTest);
-    gfx::Scissor(x, glY, width, height);
-    const float* bg = ColorList[static_cast<int>(ColorID::background)];
-    gfx::ClearColor(bg[0], bg[1], bg[2], bg[3]);
-    gfx::Clear(gfx::ColorBuffer | gfx::DepthBuffer);
-
-    gfx::Viewport(x, glY, width, height);
-    gfx::MatrixMode(gfx::Projection); gfx::LoadIdentity();
-    gfx::Ortho(0, width, height, 0, -1, 1);
-    gfx::MatrixMode(gfx::ModelView); gfx::LoadIdentity();
-    gfx::Disable(gfx::DepthTest); gfx::Disable(gfx::Lighting);
-    gfx::Disable(gfx::Fog); gfx::Disable(gfx::CullFace);
-    gfx::Disable(gfx::Texture2D); gfx::Disable(gfx::Blend);
-    gfx::DisableArray(gfx::NormalArray); gfx::DisableArray(gfx::ColorArray);
-    gfx::EnableArray(gfx::VertexArray);
+    const int glY = BeginViewport2D(*this);
+    gfx::Disable(gfx::Texture2D);
     gfx::DisableArray(gfx::TexCoordArray);
 
     const int top = BarTopOffset();

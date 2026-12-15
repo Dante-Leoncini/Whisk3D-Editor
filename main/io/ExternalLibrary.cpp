@@ -280,7 +280,8 @@ std::string W3dExtLibGlobalId(int i, int type, const std::string& id) {
             // (su malla, material o animset con el prefijo de la libreria: registrado al asegurarla)
             if (id.find('/') != std::string::npos && type == W3D_VIEW_ANIMATIONS) return std::string();   // (un clip suelto)
             return W3dLibsEnsure(lib, NULL) ? lib + "/" + id : std::string();
-        case W3D_VIEW_TEXTURES:   return W3dLibsEnsure(lib, NULL) ? "lib:" + lib + "/" + id : std::string();
+        case W3D_VIEW_TEXTURES: case W3D_VIEW_SOUNDS: case W3D_VIEW_VIDEOS:
+            return W3dLibsEnsure(lib, NULL) ? "lib:" + lib + "/" + id : std::string();
         case W3D_VIEW_PREFABS:    return W3dLibsKey(lib, W3D_LIB_PREFAB, id);
         case W3D_VIEW_SCENES:    return W3dLibsKey(lib, W3D_LIB_SCENE, id);
     }

@@ -1,0 +1,56 @@
+id: ar.com.whisk3d.Whisk3D
+runtime: org.freedesktop.Platform
+runtime-version: '25.08'
+sdk: org.freedesktop.Sdk
+command: whisk3d
+finish-args:
+  - --share=ipc
+  - --share=network
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --socket=pulseaudio
+  - --device=dri
+  - --filesystem=xdg-documents
+  - --filesystem=xdg-download
+  - --filesystem=xdg-pictures
+  - --filesystem=xdg-music
+  - --filesystem=xdg-videos
+cleanup:
+  - /include
+  - /lib/pkgconfig
+  - '*.a'
+  - '*.la'
+modules:
+  - name: glu
+    buildsystem: meson
+    config-opts:
+      - -Dgl_provider=gl
+      - --libdir=lib
+    sources:
+      - type: archive
+        url: https://archive.mesa3d.org/glu/glu-9.0.3.tar.xz
+        sha256: bd43fe12f374b1192eb15fe20e45ff456b9bc26ab57f0eee919f96ca0f8a330f
+  - name: whisk3d
+    buildsystem: cmake-ninja
+    builddir: true
+    build-options:
+      env:
+        SOURCE_DATE_EPOCH: '1796688000'
+    config-opts:
+      - -DCMAKE_BUILD_TYPE=Release
+      - -DSDL_TEST=OFF
+    post-install:
+      - rm -f /app/share/applications/whisk3d.desktop
+      - install -Dm644 ../platform/linux/flatpak/ar.com.whisk3d.Whisk3D.desktop /app/share/applications/ar.com.whisk3d.Whisk3D.desktop
+      - install -Dm644 ../platform/linux/flatpak/ar.com.whisk3d.Whisk3D.metainfo.xml /app/share/metainfo/ar.com.whisk3d.Whisk3D.metainfo.xml
+      - mv /app/share/icons/hicolor/scalable/apps/whisk3d.svg /app/share/icons/hicolor/scalable/apps/ar.com.whisk3d.Whisk3D.svg
+      - mv /app/share/icons/hicolor/256x256/apps/whisk3d.png /app/share/icons/hicolor/256x256/apps/ar.com.whisk3d.Whisk3D.png
+      - mv /app/share/mime/packages/whisk3d.xml /app/share/mime/packages/ar.com.whisk3d.Whisk3D.xml
+      - install -Dm644 ../LICENSE.md /app/share/licenses/Whisk3D/LICENSE.md
+      - install -Dm644 ../libs/Whisk3DCore/LICENSE /app/share/licenses/Whisk3DCore/LICENSE
+      - install -Dm644 ../libs/WhiskUI/LICENSE /app/share/licenses/WhiskUI/LICENSE
+      - install -Dm644 ../thirdparty/SDL2/LICENSE.txt /app/share/licenses/SDL2/LICENSE.txt
+    sources:
+      - type: archive
+        url: https://whisk3d.com.ar/downloads/whisk3d-source/Whisk3D-26.12.08.tar.xz
+        sha256: 372c0e929e75ae8426b7b9c1aeb1d3cad29a30b24ec3b13da89d7ba8ad079198

@@ -87,6 +87,7 @@ int     BarRoleIdx(std::vector<Button*>& B, int role); // su INDICE (para la nav
 void ToolbarMRU(std::vector<int>& hist, int id);
 // texto de una accion TB* del historial (TBMove/TBRotate/... de variables.h), ya traducido.
 const char* ToolbarActionLabel(int id);
+int ToolbarActionIcon(int id);
 
 // ---- FILA DE BARRAS DEL PINCEL: estado GLOBAL del gesto y del foco (def en ToolbarBase.cpp).
 // Global y no por viewport a proposito: el pincel es UNO solo (BrushGet) y solo se puede

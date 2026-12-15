@@ -1,0 +1,27 @@
+window 1280 850
+layoutdefault
+add plane
+selobj Plano
+newtex gestos_uv 64 64 blank
+texassign
+vpkind 5 3
+vpmenutype 4
+menupick Maximize
+uvopt mode edit
+uvopt syncSelection 0
+selmode face
+select all
+uvreset
+uvopt bar vert
+uvtouch import
+uvtouch select
+uvtouch context
+uvtouch frame
+uvtouch transform
+uvtouch snap
+uvopt mode texture
+uvkeypad view 0.8 0 0 0
+brush whisk3d/basic
+brushradius 1
+brushcolor 1 0 0 1 1
+uvtouch paint

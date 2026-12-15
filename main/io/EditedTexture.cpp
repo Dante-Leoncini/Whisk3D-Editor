@@ -26,6 +26,23 @@
 
 static std::vector<TextureEditable*> g_tex;
 
+void TexEditDropRawPreview(TextureEditable* te) {
+    if (!te || !te->rawPreview) return;
+    w3dEngine::DrawPending();
+    w3dEngine::DeleteTexture(te->rawPreview);
+    te->rawPreview = 0;
+}
+TextureEditable::~TextureEditable() { TexEditDropRawPreview(this); }
+
+unsigned TexEditRawPreview(Texture* t) {
+    if (!t || !TexModsActive(t->path)) return t ? t->iID : 0;
+    TextureEditable* te = TexEditGet(t);
+    if (!te || te->rgba.empty()) return 0;
+    if (!te->rawPreview)
+        te->rawPreview = w3dEngine::UploadRGBA(&te->rgba[0], te->w, te->h, true, false);
+    return te->rawPreview;
+}
+
 static bool TextureLive(const Texture* t) {
     for (size_t i = 0; i < Textures.size(); i++) if (Textures[i] == t) return true;
     return false;
@@ -94,17 +111,11 @@ Texture* TexEditCreate(const std::string& name, const std::vector<unsigned char>
     g_tex.push_back(te);
     return t;
 }
-void TexEditUpload(TextureEditable* te, int x0, int y0, int x1, int y1, bool stroke) {
-    if (!te || !te->tex || !te->tex->iID) return;
-    if (x0 < 0) x0 = 0; if (y0 < 0) y0 = 0; if (x1 > te->w) x1 = te->w; if (y1 > te->h) y1 = te->h;
-    if (x1 <= x0 || y1 <= y0) return;
+static void UploadEditRect(TextureEditable* te, unsigned id, int x0, int y0, int x1, int y1, bool mips) {
     const int rw = x1 - x0, rh = y1 - y0;
-    if (stroke) te->mipsPending = true;
-    else TexModsSourceChanged(te->tex->path);
-    if (TexModsUpdatePaint(te->tex, &te->rgba[0], te->w, te->h, stroke)) return;
 #ifdef W3D_SYMBIAN
     int gpuW, gpuH;
-    if (w3dEngine::TextureSize(te->tex->iID, gpuW, gpuH) && (gpuW != te->w || gpuH != te->h)) {
+    if (w3dEngine::TextureSize(id, gpuW, gpuH) && (gpuW != te->w || gpuH != te->h)) {
         // Match UploadRGBA's nearest-neighbor mapping in the portion touched by the brush.
         const int left = (x0 * gpuW + te->w - 1) / te->w, right = (x1 * gpuW + te->w - 1) / te->w;
         const int top = (y0 * gpuH + te->h - 1) / te->h, bottom = (y1 * gpuH + te->h - 1) / te->h;
@@ -116,14 +127,24 @@ void TexEditUpload(TextureEditable* te, int x0, int y0, int x1, int y1, bool str
             const size_t dest = ((size_t)(y - top) * width + x - left) * 4;
             memcpy(&scaled[dest], &te->rgba[source], 4);
         }
-        w3dEngine::UpdateRGBA(te->tex->iID, left, top, width, height, &scaled[0], !stroke);
+        w3dEngine::UpdateRGBA(id, left, top, width, height, &scaled[0], mips);
         return;
     }
 #endif
-    if (rw == te->w && rh == te->h) { w3dEngine::UpdateRGBA(te->tex->iID, 0, 0, te->w, te->h, &te->rgba[0], !stroke); return; }
+    if (rw == te->w && rh == te->h) { w3dEngine::UpdateRGBA(id, 0, 0, te->w, te->h, &te->rgba[0], mips); return; }
     std::vector<unsigned char> tmp((size_t)rw * rh * 4);
     for (int y = 0; y < rh; y++) memcpy(&tmp[(size_t)y * rw * 4], &te->rgba[((size_t)(y0 + y) * te->w + x0) * 4], (size_t)rw * 4);
-    w3dEngine::UpdateRGBA(te->tex->iID, x0, y0, rw, rh, &tmp[0], !stroke);
+    w3dEngine::UpdateRGBA(id, x0, y0, rw, rh, &tmp[0], mips);
+}
+void TexEditUpload(TextureEditable* te, int x0, int y0, int x1, int y1, bool stroke) {
+    if (!te || !te->tex || !te->tex->iID) return;
+    if (x0 < 0) x0 = 0; if (y0 < 0) y0 = 0; if (x1 > te->w) x1 = te->w; if (y1 > te->h) y1 = te->h;
+    if (x1 <= x0 || y1 <= y0) return;
+    if (te->rawPreview) UploadEditRect(te, te->rawPreview, x0, y0, x1, y1, false);
+    if (stroke) te->mipsPending = true;
+    else TexModsSourceChanged(te->tex->path);
+    if (!TexModsUpdatePaint(te->tex, &te->rgba[0], te->w, te->h, stroke))
+        UploadEditRect(te, te->tex->iID, x0, y0, x1, y1, !stroke);
 }
 void TexEditEndStroke(TextureEditable* te) {
     if (!te || !te->mipsPending || !te->tex || !te->tex->iID || te->rgba.empty()) return;

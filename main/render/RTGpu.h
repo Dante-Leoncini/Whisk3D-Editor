@@ -18,7 +18,7 @@
 struct RTGpuScene {
     std::vector<float> verts;    // por vertice 12 floats: pos.xyz u, nrm.xyz v, tan.xyzw
     std::vector<int> tris;       // por triangulo 4: v0 v1 v2 material
-    std::vector<float> mats;     // por material 28 floats (ver el shader: Mat)
+    std::vector<float> mats;     // por material 32 floats (ver el shader: Mat)
     std::vector<float> lights;    // por luz 24 floats (Luz)
     std::vector<float> nodes;    // por nodo del BVH 12 floats (bmin izq, bmax der, primero cantidad)
     std::vector<int> order;      // los triangulos en el orden de las hojas

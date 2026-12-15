@@ -16,6 +16,7 @@
 #endif
 #include <string>
 #include "WhiskUI/draw/glesdraw.h"
+#include "WhiskUI/render/UIOverlay.h"
 #include "ui/W3dColors.h" // W3dColors: colores del editor (piso, ejes de transformacion)
 #include "render/RenderOptions.h" // flags del overlay de normales
 #include "objects/Mesh.h"         // overlay de estadisticas (groupedVerts, faces3d)
@@ -26,6 +27,7 @@
 #include "ViewPorts/LayoutInput.h" // LayoutDeleteEdit (menu Delete en edit mode)
 #include "ViewPorts/Pick3D.h"   // insertar caras / bevel: tilde, cruz y sus opciones en la barra
 #include "ViewPorts/PaintBar.h"  // la barra de pintura (pincel / texel / colores), en la de herramientas
+#include "edit/BrushEngine.h"
 #include "edit/MeshEdit.h"      // InsetOptions / BevelOptions (las opciones prendidas)
 #include "ViewPorts/UVEditor.h"    // roles TBR_Pincel*/TBR_Group (pincel de Weight Paint, compartidos con el UV)
 #include "edit/WeightPaint.h"      // estado del pincel + menus deslizables + labels de la toolbar
@@ -92,11 +94,7 @@ void ToolbarRegisterAction(int id){
 }
 // (el texto de cada accion sale del compartido ToolbarActionLabel, ToolbarBase.cpp)
 // icono de la accion (o -1 = solo texto). Con icono el boton va sin texto -> la barra queda
-// mas chica (iconos en vez de textos gigantes). Por ahora solo Delete tiene arte.
-static int ToolbarIcon(int id){
-    if (id == TBDelete) return (int)IconType::trash;
-    return -1;
-}
+// mas chica con iconos para las acciones que los tienen.
 static void ToolbarRun(int id){
     // EDIT MODE de ARMATURE: las acciones operan sobre los HUESOS (mismos starters que E / G / R / S / X)
     if (BoneEditActive()){
@@ -190,6 +188,34 @@ bool Viewport3D::PropBarVisible() const {
 // colores de los ejes (X/Y/Z), rojos del cancelar y verde del aceptar: COMPARTIDOS en
 // TransformUI.cpp (TbAxisColor / TbAxisBg / TbRed / TbRedBg / TbGreenBg); los usan los 3 editores.
 
+static bool ToolbarHasEditSelection() {
+    if (BoneEditActive()) {
+        const Armature* arm = BoneEditArm();
+        if (!arm) return false;
+        if (arm->activeBone >= 0 && (size_t)arm->activeBone < arm->bones.size()) return true;
+        for (size_t i = 0; i < arm->bones.size(); ++i) {
+            const W3dBone& bone = arm->bones[i];
+            if (bone.select || bone.selHead || bone.selTail) return true;
+        }
+        return false;
+    }
+    // Las curvas también editan sobre una malla auxiliar.
+    if (!g_editMesh || g_editMesh->getType() != ObjectType::mesh) return false;
+    const EditMesh* mesh = static_cast<const Mesh*>(g_editMesh)->edit;
+    if (!mesh) return false;
+    const std::vector<unsigned char>& selected = EditSelectMode == SelFace ? mesh->faceSel :
+                                                EditSelectMode == SelEdge ? mesh->edgeSel : mesh->vertSel;
+    return !selected.empty() && std::memchr(&selected[0], 1, selected.size()) != NULL;
+}
+
+static bool ToolbarCanDeleteObject() {
+    for (size_t i = 0; i < ObjSelects.size(); ++i) {
+        Object* object = ObjSelects[i];
+        if (object->select && object->getType() != ObjectType::collection) return true;
+    }
+    return false;
+}
+
 // visibilidad CONTEXTUAL + colores (el layout lo hace el compartido ToolbarUpdate).
 // Sin transform: SOLO el historial. Durante un transform: orientacion + ejes (View: sin Y,
 // que es la profundidad de la vista) + tilde/cruz SIEMPRE (mouse incluido). CAMBIO DE
@@ -213,6 +239,15 @@ void Viewport3D::ToolbarSync(){
     const bool sculpt = InteractionMode == SculptMode;
     const bool color = (InteractionMode == VertexPaint);    // pintando COLOR, no pesos
     const bool texture = (InteractionMode == TexturePaint); // pintando la TEXTURA: color + curva, sin grupos ni marcas
+    bool canTransform = false, canDelete = false;
+    if (cfg.newUser && !transforming && !brush) {
+        if (InteractionMode == EditMode) canTransform = canDelete = ToolbarHasEditSelection();
+        else if (InteractionMode == ObjectMode) {
+            canTransform = ActiveObj && ActiveObj->select && ActiveObj->getType() != ObjectType::ui &&
+                           !UI2D_IsElement2D(ActiveObj);
+            canDelete = ToolbarCanDeleteObject();
+        }
+    }
     std::string lSize, lForce, lMode, lGroup;
     Mesh* wpm = (ActiveObj && ActiveObj->getType() == ObjectType::mesh) ? (Mesh*)ActiveObj : NULL;
     if (brush){
@@ -375,10 +410,16 @@ void Viewport3D::ToolbarSync(){
         } else { // historial de acciones (solo FUERA de un transform y fuera del modo pincel)
             int hi = role - TBR_Hist;
             btn->visible = !transforming && !brush && hi >= 0 && hi < (int)h.size();
+            if (btn->visible) {
+                const int action = h[hi];
+                if (action == TBDelete) btn->visible = canDelete;
+                else if (action == TBMove || action == TBRotate || action == TBScale) btn->visible = canTransform;
+            }
             if (btn->visible){
-                int ic = ToolbarIcon(h[hi]);
+                int ic = ToolbarActionIcon(h[hi]);
                 btn->icon = ic;                                   // icono (o -1)
-                btn->text = (ic >= 0) ? "" : ToolbarActionLabel(h[hi]); // con icono, sin texto (barra mas chica)
+                btn->help = ToolbarActionLabel(h[hi]);
+                btn->text = (ic >= 0) ? "" : btn->help; // con icono, sin texto (barra mas chica)
             }
         }
         // usuario EXPERIMENTADO (cfg.newUser=false): barra MINIMA con SOLO Undo/Redo (que
@@ -551,7 +592,10 @@ void Viewport3D::ToolbarActionRole(int role){
     }
     else if (role == TBR_Shift) LShiftPressed = !LShiftPressed; // modificador tactil: queda encendido (verde)
     else if (role == TBR_Ctrl)  LCtrlPressed  = !LCtrlPressed;
-    else if (role == TBR_View)  g_viewEditMode = !g_viewEditMode; // toggle: orbitar/panear con el dedo durante una operacion
+    else if (role == TBR_View) {
+        g_viewEditMode = !g_viewEditMode;
+        if (g_viewEditMode && InteractionMode == TexturePaint) BrushCloneSetSourceMode(false);
+    }
     else if (role == TBR_Proportional) g_prop.on = !g_prop.on;     // proportional editing: un click (la barra de influencia sale arriba)
     else if (role == TBR_Snap) SnapToggle();                       // el iman: un click (avisa "Snap: ON / OFF")
     else if (role >= TBR_Hist && role < TBR_Hist + 8){

@@ -161,6 +161,10 @@ Animations	Animaciones
 Animations of	Animaciones de
 Another probe is baking	Otra sonda se está precalculando
 Antialiasing	Antialiasing
+FXAA Fast	FXAA rápido
+FXAA Quality	FXAA calidad
+Temporal (TAA)	Temporal (TAA)
+Viewport antialiasing	Antialiasing 3D
 Any mode	Cualquier modo
 Any orientation	Todas
 Anywhere	En cualquier parte
@@ -178,13 +182,16 @@ Color at death G	Color final G
 Color at death R	Color final R
 Could not switch camera	No se pudo cambiar de cámara
 Decimate	Reducir malla
+Embedded shader	Shader incorporado
 Emission start	Inicio de emisión
+Stretch to Curve	Ajustar al largo de la curva
 Switch camera	Cambiar cámara
 Un-Subdivide	Desubdividir
 Planar	Planar
 Ratio	Proporción
 Symmetry	Simetría
 Angle Limit	Límite angular
+Deform Axis	Eje de deformación
 Delimit Normals	Respetar normales invertidas
 All Boundaries	Todos los contornos
 Vertex Group	Grupo de vértices
@@ -767,6 +774,7 @@ Far fade to	Lejos: invisible desde
 Far shadow blur	Desenfoque lejano
 Fast	Rápido
 Fast Mode	Modo rápido
+Simplify in viewport	Simplificar en viewport
 File	Archivo
 File name	Nombre de archivo
 File size	Tamaño del archivo
@@ -1271,6 +1279,7 @@ New Game	Nuevo juego
 New Library	Biblioteca nueva
 New Material	Nuevo Material
 New Mesh Part	Nueva parte de malla
+Projection	Proyección
 Purge Empty Mesh Parts	Purgar mesh parts vacíos
 Merge Mesh Parts	Unir mesh parts
 Matching mesh parts merged	Se unieron los mesh parts con el mismo material y capas
@@ -1334,6 +1343,7 @@ No results	Sin resultados
 No selected vertices can be dissolved	No se pueden disolver los vértices seleccionados
 No source: this constraint does nothing.	Sin fuente: esta restricción no hace nada.
 No stencil	Sin stencil
+No active light casts shadows	Ninguna luz activa proyecta sombras
 No sun light in the scene: shadows come from the first sun light	No hay luz solar en la escena: las sombras las da la primera luz solar
 Noise	Ruido
 None	Ninguno
@@ -1637,6 +1647,7 @@ Reflection Probe	Sonda de reflejo
 Reflection Probes	Sondas de reflejo
 Reflection probe baked (%u ms)	Sonda de reflejo horneada (%u ms)
 Refresh	Refrescar
+Refresh files	Actualizar
 Refresh:	Refrescar:
 Relationship Lines	Líneas de Relación
 Relative Offset	Desplazamiento relativo
@@ -1875,6 +1886,10 @@ Show Gizmo	Mostrar el gizmo
 Show Handles	Mostrar manijas
 Show Mesh UV	Mostrar la malla (UV)
 Show Overlays	Mostrar Superposiciones
+Opposite Side	Extremo opuesto
+Place 2D Cursor	Colocar cursor 2D
+Show All	Mostrar todo
+Transform Orientation	Orientación de transformación
 Show Panel	Mostrar panel
 Show active	Mostrar el activo
 Show in Edit Mode	Ver en modo edicion
@@ -1882,7 +1897,7 @@ Show only the selected faces	Mostrar solo las caras seleccionadas
 Show selection	Ver selección
 Show the geometry hidden in Edit Mode	Mostrar lo oculto en Modo Edición
 Show/Hide	Mostrar/Ocultar
-Shrink/Fatten	Encoger/Engrosar
+Shrink/Fatten	Encoger o agrandar
 Shrink/Fatten / Clear Scale	Engordar / Limpiar escala
 Shutter	Obturador
 Shutter position	Posición del obturador
@@ -1901,6 +1916,8 @@ Skin	Tema
 Skin resources	Recursos de interfaz
 Theme	Tema
 Title bar	Barra de título
+Use Curve Radius	Usar el radio de la curva
+Use Mesh Bounds	Usar los límites de la malla
 Use system theme	Usar el tema del sistema
 Dark title bar	Oscura
 Light title bar	Clara
@@ -2168,7 +2185,7 @@ Track Axis	Eje que apunta
 Tracks	Pistas
 Trail points	Puntos de estela
 Trail step	Paso de estela
-Transform	Transformar
+Transform	Transformación
 Transform Mesh	Transformar malla
 Transform Orientations	Orientaciones de Transformación
 Transform Pivot Point	Punto de pivote
@@ -2242,6 +2259,7 @@ Unwrap Angle Based	Desplegar Basado en Ángulos
 Unwrap Conformal	Desplegar Conforme
 Unwrap Minimum Stretch	Desplegar Mínimo Estiramiento
 Unwrap: closed surface, mark seams first	Desplegar: superficie cerrada, marca costuras primero
+Unwrap: overlapping or collapsed UVs, mark more seams	Desplegar: UV superpuestas o colapsadas, marca más costuras
 Unwrap: select faces first	Desplegar: selecciona caras primero
 Up Axis	Eje arriba
 Update every	Actualizar cada
@@ -2292,6 +2310,7 @@ Vertices	Vértices
 Vertices connected	Vértices conectados
 Video	Video
 Video bitrate	Bitrate de video
+Video encoder unavailable	Codificador de video no disponible
 Videos	Videos
 View	Vista
 View in 3D	Ver en 3D
@@ -2299,6 +2318,7 @@ View options	Opciones de vista
 Viewpoint	Punto de Vista
 Viewport	Vista
 Viewport Resolution	Resolución en vista
+Visibility	Visibilidad
 Visibility icons	Íconos de visibilidad
 Visibility test	Test de visibilidad
 Visible	Visible
@@ -2578,6 +2598,7 @@ Add Texture Modifier	Agregar modificador de textura
 Could not update texture	No se pudo actualizar la textura
 Could not duplicate texture	No se pudo duplicar la textura
 Grayscale	Escala de grises
+Black and White	Blanco y negro
 Color Ramp	Rampa de color
 RGB Curve	Curva RGB
 Brightness / Contrast	Brillo y contraste
@@ -2617,3 +2638,122 @@ Image Fit	Ajuste de imagen
 Original Size	Tamaño original
 Scale Down	Reducir si hace falta
 Wrap Texture Edges	Desenfocar con repetición
+
+Set clone origin	Elegir el origen del clonado
+Pan the UV view	Panear la vista UV
+Base Texture	Textura base
+Preview the texture mix	Previsualizar la mezcla de texturas
+Could not open the texture	No se pudo abrir la textura
+Where to split?	¿Dónde dividir?
+Inside the tab	Dentro de la pestaña
+Outside the tab group	Fuera del grupo de pestañas
+Live texture modifiers	Modificadores en vivo
+Could not create folder	No se pudo crear la carpeta
+Folder not found	No se encontró la carpeta
+Add Bookmark	Agregar marcador
+Remove Bookmark	Quitar marcador
+Could not rename the entry	No se pudo renombrar el elemento
+Could not duplicate the entry	No se pudo duplicar el elemento
+Could not delete the entry	No se pudo borrar el elemento
+Composition Guides	Guías de composición
+Thirds	Tercios
+Center Diagonals	Diagonales
+Golden Ratio	Proporción áurea
+Golden Triangle A	Triángulo áureo A
+Golden Triangle B	Triángulo áureo B
+Harmony Triangle A	Triángulo armónico A
+Harmony Triangle B	Triángulo armónico B
+Guide Color	Color de las guías
+
+Video Editing	Edición de video
+Edit as strip	Editar como tira
+Outliner order	Orden del Outliner
+Mute audio	Silenciar audio
+Unmute audio	Activar audio
+Move strips	Mover clips
+Cut strips at the playhead	Cortar clips en el cabezal
+Mask	Máscara
+Mask image	Imagen de máscara
+Canvas mask	Máscara del lienzo
+Lock mask to canvas	Fijar máscara al lienzo
+Separate audio	Separar audio
+Add media	Agregar medios
+Add video	Agregar video
+Add image	Agregar imagen
+Add audio	Agregar audio
+Show channels	Mostrar canales
+Move along time (X)	Mover en el tiempo (X)
+Move across channels (Y)	Mover entre canales (Y)
+Remove strip	Quitar tira
+Cannot decode video strip	No se pudo decodificar el video
+Cannot decode audio strip	No se pudo decodificar el audio
+
+Video modifiers	Modificadores de video
+Exposure	Exposición
+Amount	Intensidad
+Invert colors	Invertir colores
+Flip horizontally	Voltear horizontalmente
+Flip vertically	Voltear verticalmente
+Use as strip	Usar como strip
+Start frame	Inicio
+End frame	Fin
+Source frame	Origen
+Fade-in frames	Entrada
+Crossfade	Fundido
+Link external video	Vincular video externo
+Pack video into the .w3d	Meter video en el .w3d
+Could not pack video	No se pudo empaquetar el video
+Too many video modifiers	Demasiados modificadores de video
+Copy Modifier	Copiar modificador
+Copy All Modifiers	Copiar todos los modificadores
+Paste Modifiers	Pegar modificadores
+External video	Video externo
+Pack video	Empaquetar
+Add to timeline	Agregar
+No available channel	No hay un canal disponible
+Video strip color	Clips de video
+Timeline colors	Colores del timeline
+Min shadow distance	Distancia mínima
+Image strip color	Clips de imagen
+Audio strip color	Clips de audio
+Object strip color	Clips de objeto
+Cached frames color	Caché de video
+Show audio waveform	Ver onda de audio
+Video thumbnails	Vista previa de videos
+Show thumbnails	Ver vistas previas
+Hide strip names	Ocultar nombre
+
+Enter a whole number of frames	Ingresá un número entero de frames
+Cannot move clips to this position	No se pueden mover los clips a esa posición
+
+Hide strip	Ocultar tira
+Show strip	Mostrar tira
+Show all strips	Mostrar todas las tiras
+Unlock X to enter a frame offset	Desbloqueá el eje X para indicar el desplazamiento
+Clip modifiers	Modificadores de clip
+Chroma Key	Clave de color (Chroma Key)
+White Balance	Balance de blancos
+White Value	Blanco de referencia
+Key Color	Color clave
+Tolerance	Tolerancia
+Softness	Suavidad
+Despill	Eliminar derrame
+Adjustment Layer	Capa de ajuste
+RGB Curves	Curvas RGB
+Intensity (%)	Intensidad (%)
+
+Arrows: radius. OK: accept	Flechas: radio. OK: aceptar
+Adjust the area and confirm	Ajustá el área y confirmá
+Proxies	Proxies
+Automatic proxy selection	Automático
+Generate proxies	Generar proxies
+Rebuild proxies	Actualizar proxies
+Cancel proxy generation	Cancelar generación de proxies
+Damaged proxy. Using original video	Proxy dañado. Se usará el video original
+No video strips	No hay clips de video
+Generating video proxies	Generando proxies
+Generate proxies on a computer or Android	Generá los proxies en PC o Android
+Save the project to embed the proxies	Guardá el proyecto para incluir los proxies
+Proxy generation canceled	Generación de proxies cancelada
+Some proxies failed	Falló la generación de algunos proxies
+Proxies ready	Proxies listos

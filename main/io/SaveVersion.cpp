@@ -125,8 +125,7 @@ static std::string ShowFolderRel(const std::string& r) {
 // al abrir). Devuelve la ruta relativa AL PROYECTO ("" = no es referencia).
 static std::string ShowResolveReference(const std::string& s, const std::string& baseRel,
                                          const std::string& dir) {
-    if (s.empty() || s[0] == '/' || s[0] == '\\') return std::string();
-    if (s.size() > 2 && s[1] == ':') return std::string();         // "C:\..." (Windows)
+    if (s.empty() || w3dFileSystem::IsAbsolutePath(s)) return std::string();
     if (!ShowAssetExtension(s)) return std::string();
     if (!baseRel.empty()) {
         std::string rel = baseRel + "/" + s;

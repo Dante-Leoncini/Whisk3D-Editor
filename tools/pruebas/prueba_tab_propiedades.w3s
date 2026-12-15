@@ -1,0 +1,28 @@
+# Tab confirma la edición numérica y pasa al siguiente valor. Mayús+Tab vuelve al anterior.
+window 1240 1000
+scenedefault
+propstab 0
+propcard file 0
+propcard render 1
+drawframe
+propclick Width
+text 600*2
+key Tab
+propvalue 1200 Width
+key Tab repeat
+text 900
+mod shift
+key Tab
+mod
+propvalue 900 Height
+text 1600
+key Return
+propvalue 1600 Width
+propclick Width
+text 1440
+key Tab
+text 1080
+key Escape
+propvalue 1440 Width
+propvalue 900 Height
+keyboardopen none

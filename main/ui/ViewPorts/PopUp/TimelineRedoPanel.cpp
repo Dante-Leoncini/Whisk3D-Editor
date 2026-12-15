@@ -13,8 +13,6 @@
 #include "WhiskUI/widgets/card.h"
 #include "ViewPorts/Timeline.h"
 #include "ViewPorts/LayoutInput.h"          // LayoutKey
-#include "ViewPorts/TransformUI.h"          // ToolbarUsesTouch
-#include "NumPad.h"
 #include "Undo.h"
 #include <math.h>
 
@@ -130,7 +128,7 @@ void TimelineRedoPanel::Render() {
     ResizeGroup(); Relocate();
     initView();
     // ARRASTRANDO un valor: la tarjeta translucida (se ve detras el cambio) y la fila que se edita opaca, al final
-    const int rowDrag = (dragField && dragMoved) ? group->IndexOf(dragField) : -1;
+    const int rowDrag = group->IndexOf(numberDrag.MovingField());
     if (rowDrag >= 0) w3dEngine::g_alphaColor = kAlphaCardDrag;
     w3dEngine::PushMatrix();
     w3dEngine::Translatef(0, (GLfloat)(-dz.scroll), 0);

@@ -1,11 +1,22 @@
 #include "ViewPorts/Editor2D.h"
+#include "W3dColors.h"
+#include "ViewPorts/LayoutInput.h"
+#include "WhiskUI/Propieties/GroupPropertie.h"
+#include "WhiskUI/Propieties/PropFloat.h"
+#include "WhiskUI/Propieties/PropButtonRow.h"
+#include "ViewPorts/ViewportDrawing.h"
+#include "io/StripMedia.h"
+#include "GeometryUI/GeometryUI.h"
 #include "objects/Textures.h"        // Textures[0] = atlas de iconos (para la barra)
 #include "w3dGraphics.h"             // w3dEngine (abstraccion grafica)
 #include "WhiskUI/draw/glesdraw.h"   // W3dScreenHeight
 #include "WhiskUI/theme/colors.h"    // ColorList / ColorID
+#include "render/RayTracer.h"
 #include "render/RenderOptions.h"    // g_redraw (render event-driven)
 #include "PopUp/PopUpBase.h"         // PopUpActive (los popups modales tienen prioridad)
 #include "objects/Objects.h"         // SceneCollection / ActiveObj (los UI viven en la escena)
+#include "objects/W3dStrip.h"
+#include "animation/Animation.h"
 #include "WhiskUI/objects/Text2D.h"          // el elemento de texto
 #include "WhiskUI/objects/Image2D.h"         // el elemento de imagen (resize por puntos de agarre)
 #include "WhiskUI/objects/Rect2D.h"          // el elemento rectangulo
@@ -23,6 +34,7 @@
 #include "script/SimGame.h"          // SimActive(): solo alimentar los binds cuando el juego corre
 #include "script/BindsGame.h"        // alimentar mapeo + posiciones resueltas -> areaSegura()/cajaUI()
 #include <math.h>
+#include <algorithm>
 #include <vector>
 
 namespace gfx = w3dEngine;
@@ -60,20 +72,6 @@ static void DrawGrabPoints(float x0, float y0, float x1, float y1, const float* 
     }
 }
 
-// que punto de agarre del rect cae bajo el mouse (coords locales); -1 si ninguno.
-// rot/cx/cy: la rotacion del elemento (los puntos giran con el)
-static int HandleUnderMouse(float x0, float y0, float x1, float y1, float mx, float my,
-                           float rot = 0.0f, float cx = 0.0f, float cy = 0.0f) {
-    float hx[8], hy[8];
-    GrabPoints(x0, y0, x1, y1, hx, hy);
-    float r = 4.0f * (float)GlobalScale;   // radio de click, un toque mas grande que el punto
-    for (int i = 0; i < 8; i++) {
-        if (rot != 0.0f) RotatePointFwd(&hx[i], &hy[i], cx, cy, rot);
-        if (mx >= hx[i]-r && mx <= hx[i]+r && my >= hy[i]-r && my <= hy[i]+r) return i;
-    }
-    return -1;
-}
-
 // rota (px,py) alrededor de (cx,cy) 'grados' (Y hacia abajo: positivo = horario)
 static void RotatePoint(float* px, float* py, float cx, float cy, float degrees) {
     RotatePointFwd(px, py, cx, cy, degrees);
@@ -94,6 +92,18 @@ static int LayoutOfParent(Object* o) {
     if (p->getType() == ObjectType::ui) return ((UI*)p)->layoutChildren;
     if (UI2D_IsElement2D(p))           return ((Element2D*)p)->layoutChildren;
     return 0;
+}
+
+static bool CanTransformElement2D(Object* object) {
+    return UI2D_IsElement2D(object) && LayoutOfParent(object) == 0;
+}
+
+static bool HasSelection2D(bool includeCanvas) {
+    for (size_t i = 0; i < ObjSelects.size(); ++i) {
+        Object* object = ObjSelects[i];
+        if (object->select && (UI2D_IsElement2D(object) || (includeCanvas && object->getType() == ObjectType::ui))) return true;
+    }
+    return false;
 }
 
 // linea punteada 2D (guiones a mano: GLES no tiene stipple), como la del 3D/UV
@@ -123,6 +133,19 @@ static void DrawDashedLine(float ax, float ay, float bx, float by) {
 static void Deselect2D(Object* o) {
     if (!o || !o->select) return;
     o->Deselect();
+    if (ActiveObj == o) ActiveObj = ObjSelects.empty() ? NULL : ObjSelects.back();
+}
+
+static bool PositionOfMediaStrip(const UI2DPos& position) {
+    return W3dStripIsImagePlane(position.obj) && W3dStripOf(position.obj);
+}
+
+static bool HitsElement(const UI2DPos& p, float x, float y) {
+    if (x < p.cx0 || x > p.cx1 || y < p.cy0 || y > p.cy1) return false;
+    const bool strip = PositionOfMediaStrip(p);
+    const float margin = strip ? 0.0f : 4.0f;
+    RotatePoint(&x, &y, p.sx, p.sy, -*UI2D_Rot2dOf(p.obj));
+    return x >= p.bx0 - margin && x <= p.bx1 + margin && y >= p.by0 - margin && y <= p.by1 + margin;
 }
 
 Editor2D::Editor2D() {
@@ -131,12 +154,16 @@ Editor2D::Editor2D() {
     lastMx = 0; lastMy = 0;
     cursor2DX = 320.0f; cursor2DY = 240.0f;   // (se recentra solo hasta que lo coloques)
     cursorPlaced = false;
-    pivotMode = 0;                             // girar desde el centro de la seleccion
+    pivotMode = transformPivot = Pivot2DMedian;
+    orientation = Orient2DGlobal;
+    showOverlays = showGizmo = true;
+    showCursor = false;
+    snap = touchTransform = false;
+    transformAngle = scaleAngle = dragRotation = 0.0f;
     xform = 0; xformAxis = 0; xformMx = xformMy = 0;
     xformPivX = xformPivY = 0.0f;
     drag = 0; dragHandle = -1; dragObj = NULL;
     dragOrigW = dragOrigH = 0.0f; dragMx = dragMy = 0;
-    dragObjRefW = dragObjRefH = 1.0f;
     dragStep = false;
     accumX = accumY = accumAng = 0.0f; accumFactor = 1.0f;
     actionFirstMov = false;
@@ -146,25 +173,34 @@ Editor2D::Editor2D() {
     BarCreate();   // el boton [0] de la barra (menu de tipo/split), como todos los viewports
     // botones de barra, cada uno con su ROL estable (BarRole2D): el dispatch (LayoutClickBar2D)
     // los busca por rol, NO por indice -> agregar/reordenar botones no rompe nada.
-    Button* b;
-    b = new Button(T("Select")); b->role = BR2D_Select;                 // todo / nada / invertir
-        b->dropdown = true; BarButtons.push_back(b);
-    b = new Button(T("Add")); b->role = BR2D_Add;                       // crear elementos 2D
-        b->dropdown = true; BarButtons.push_back(b);
-    b = new Button(T("Object")); b->role = BR2D_Object;                 // transformar/duplicar/borrar
-        b->dropdown = true; BarButtons.push_back(b);
-    b = new Button("", (int)IconType::monitor); b->role = BR2D_View;    // zoom / vista de juego
-        b->dropdown = true; BarButtons.push_back(b);
-    b = new Button("", (int)IconType::pivotMedian); b->role = BR2D_Pivot; // pivote (icono)
-        b->dropdown = true; BarButtons.push_back(b);
-    // TOOLBAR inferior (mecanismo compartido de ViewportBase): historial MRU con Mover/Rotar/
-    // Escalar de ELEMENTOS 2D (los starters de StartXform2D, mismos que G/R/S y el menu Object).
-    for (int i = 0; i < 3; i++){
-        b = new Button(""); b->role = TBR_2DHist + i; b->visible = false; ToolButtons.push_back(b);
+    const int roles[] = { BR2D_Select, BR2D_Add, BR2D_Object, BR2D_View, BR2D_Overlays, BR2D_Pivot, BR2D_Orientation };
+    const int icons[] = { IconType::selection, IconType::plus, IconType::object, IconType::monitor,
+                          IconType::visible, IconType::pivotMedian, IconType::move };
+    const char* labels[] = { "Select", "Add", "Object", "View", "Overlays", "Pivot", "Transform Orientation" };
+    for (int i = 0; i < 7; ++i) {
+        Button* button = new Button("", icons[i]);
+        button->role = roles[i];
+        button->help = labels[i];
+        button->dropdown = true;
+        BarButtons.push_back(button);
     }
-    // botones de TRANSFORM compartidos (tilde/cruz/X/Y, roles TBR_* del 3D): solo se ven
-    // durante un G/R/S propio (ToolbarSyncTransform2D, como en el 3D y el UV)
+
     ToolbarCreateTransform2D(ToolButtons);
+    const int toolRoles[] = { TBR_2DUndo, TBR_2DRedo, TBR_2DHist, TBR_2DHist+1, TBR_2DHist+2,
+                              TBR_2DSnap, TBR_2DOrientation, TBR_2DDuplicate, TBR_2DDelete };
+    const int toolIcons[] = { IconType::undo, IconType::redo, IconType::move, IconType::reload, IconType::scale,
+                              IconType::snap, IconType::move, IconType::copy, IconType::trash };
+    const char* toolLabels[] = { "Undo", "Redo", "Move", "Rotate", "Scale", "Snap", "Transform Orientation",
+                                 "Duplicate Objects", "Delete" };
+    for (size_t i = 0; i < sizeof(toolRoles) / sizeof(toolRoles[0]); ++i) {
+        Button* button = new Button("", toolIcons[i]);
+        button->role = toolRoles[i];
+        button->help = toolLabels[i];
+        button->centered = true;
+        button->dropdown = button->role == TBR_2DOrientation;
+        button->square = !button->dropdown;
+        ToolButtons.push_back(button);
+    }
 }
 
 // ---- TOOLBAR inferior (compartida): historial G/R/S por editor ----
@@ -184,34 +220,77 @@ bool Editor2D::ToolbarVisible() const {
     return true;
 }
 
+static const char* OrientationLabel2D(int orientation) {
+    return T(orientation == Orient2DLocal ? "Local" : orientation == Orient2DView ? "View" : "Global");
+}
+
 void Editor2D::ToolbarSync(){
-    std::vector<int>& h = Toolbar2DHist();
-    for (size_t i = 0; i < ToolButtons.size(); i++){
-        Button* btn = ToolButtons[i];
-        int hi = btn->role - TBR_2DHist;
-        if (hi >= 0 && hi < 3){
-            // durante un transform el historial se esconde (la barra es tilde/cruz/ejes, como el 3D)
-            btn->visible = !xform && hi < (int)h.size();
-            if (btn->visible) btn->text = ToolbarActionLabel(h[hi]);
+    bool canTransform = false;
+    if (!xform) {
+        for (size_t i = 0; i < ObjSelects.size() && !canTransform; ++i) {
+            Object* object = ObjSelects[i];
+            canTransform = object->select && CanTransformElement2D(object);
         }
     }
-    // TRANSFORM en curso: tilde/cruz/X/Y compartidos (mismas reglas y colores que el 3D/UV)
-    ToolbarSyncTransform2D(ToolButtons, xform != 0, xformAxis);
+    const std::vector<int>& history = Toolbar2DHist();
+    for (size_t i = 0; i < ToolButtons.size(); ++i) {
+        Button* button = ToolButtons[i];
+        const int role = button->role, index = role - TBR_2DHist;
+        if (index >= 0 && index < (int)history.size()) {
+            button->visible = !xform && canTransform;
+            button->icon = ToolbarActionIcon(history[index]);
+            button->help = history[index] == TBMove ? "Move" : history[index] == TBRotate ? "Rotate" : "Scale";
+        } else if (role == TBR_2DDelete || role == TBR_2DDuplicate) {
+            button->visible = !xform && HasSelection2D(role == TBR_2DDelete);
+        } else if (role == TBR_2DUndo || role == TBR_2DRedo) {
+            button->visible = !xform;
+            const bool enabled = role == TBR_2DUndo ? UndoHasSomething() : UndoHasRedo();
+            button->textColor = enabled ? NULL : ColorList[ColorID::grayUI];
+        } else if (role == TBR_2DSnap || role == TBR_2DOrientation) {
+            button->visible = role == TBR_2DSnap ? xform != 2 : xform == 1 || xform == 3;
+            if (role == TBR_2DSnap) {
+                button->tint = snap ? TbGreenBg() : NULL;
+                button->textColor = snap ? ColorList[ColorID::accent] : NULL;
+            } else button->text = OrientationLabel2D(orientation);
+        }
+    }
+    ToolbarSyncTransform2D(ToolButtons, xform != 0, xform == 2 ? -1 : xformAxis);
 }
 
 void Editor2D::ToolbarActionRole(int role){
-    // botones de TRANSFORM compartidos (tilde/cruz/X/Y): mismo camino que las teclas
-    if (xform && ToolbarActionTransform2D(this, role)) return;
-    if (xform) { XformConfirm(); return; } // como cualquier click: un transform en curso se CONFIRMA (con gate)
-    int hi = role - TBR_2DHist;
-    std::vector<int>& h = Toolbar2DHist();
-    if (hi >= 0 && hi < (int)h.size()){
-        int id = h[hi];
-        StartXform2D((id == TBMove) ? 1 : (id == TBRotate) ? 2 : 3); // (registra el MRU adentro)
+    if (role == TBR_2DUndo || role == TBR_2DRedo) {
+        if (role == TBR_2DUndo) UndoUndo();
+        else UndoRedo();
+        extern void RebindMaterialMeshPart();
+        RebindMaterialMeshPart();
+        g_redraw = true;
+        return;
     }
+    if (role == TBR_2DDelete) { Editor2DDeleteSelection(); return; }
+    if (role == TBR_2DDuplicate) { Editor2DDuplicateSelection(this); return; }
+    if (role == TBR_2DSnap) {
+        snap = !snap;
+        if (drag) ApplyDrag(lastMx, lastMy);
+        else ApplyXform2D(lastMx, lastMy);
+        g_redraw = true;
+        return;
+    }
+    if (role == TBR_2DOrientation) {
+        if (Button* button = BarRoleBtn(ToolButtons, role)) LayoutMenuOrientation2D(this, button->sx, button->sy, true);
+        return;
+    }
+    if (xform) { ToolbarActionTransform2D(this, role); return; }
+    const int index = role - TBR_2DHist;
+    const std::vector<int>& history = Toolbar2DHist();
+    if (index < 0 || index >= (int)history.size()) return;
+    const int id = history[index];
+    StartXform2D(id == TBMove ? 1 : id == TBRotate ? 2 : 3);
 }
 
+static void CloseEditor2DRedo(Editor2D* editor);
+
 Editor2D::~Editor2D() {
+    CloseEditor2DRedo(this);
     UI2D_OverrideWindowRemove(this);   // no dejar un override colgado de un viewport muerto
 }
 
@@ -286,33 +365,17 @@ void Editor2D::ParamsCanvas(float& cx, float& cy, float& s) const {
 }
 
 void Editor2D::Render() {
-    const int glY = W3dScreenHeight - y - height;
     // VISTA DE JUEGO: (re)fijar el override del lienzo ANTES de leer CanvasSize/ParamsCanvas
     // (cada frame: sigue los resize del viewport y los cambios de sameAsRender en caliente)
     UpdateOverrideCanvas();
     // VISTA DE JUEGO (numpad 0): preview limpio. 'chrome' apaga TODOS los adornos de edicion
     // (marco, guias, bordes de seleccion, origenes, puntos de agarre, cursor 2D).
-    const bool chrome = !gameView;
+    const bool chrome = !gameView && showOverlays;
     int usefulY, usefulH; UsefulRect(&usefulY, &usefulH);
 
-    // fondo (mismo setup 2D que el UV editor)
-    gfx::Enable(gfx::ScissorTest);
-    gfx::Scissor(x, glY, width, height);
-    const float* bg = ColorList[static_cast<int>(ColorID::background)];
-    gfx::ClearColor(bg[0], bg[1], bg[2], bg[3]);
-    gfx::Clear(gfx::ColorBuffer | gfx::DepthBuffer);
-
-    gfx::Viewport(x, glY, width, height);
-    gfx::MatrixMode(gfx::Projection); gfx::LoadIdentity();
-    gfx::Ortho(0, width, height, 0, -1, 1);
-    gfx::MatrixMode(gfx::ModelView); gfx::LoadIdentity();
-    gfx::Disable(gfx::DepthTest); gfx::Disable(gfx::Lighting);
-    gfx::Disable(gfx::Fog); gfx::Disable(gfx::CullFace);
-    gfx::Disable(gfx::Blend);
+    const int glY = BeginViewport2D(*this);
     gfx::Disable(gfx::Texture2D);
-    gfx::DisableArray(gfx::NormalArray); gfx::DisableArray(gfx::ColorArray);
     gfx::DisableArray(gfx::TexCoordArray);
-    gfx::EnableArray(gfx::VertexArray);
     // en VISTA DE JUEGO el contenido se recorta al rect UTIL: nada se mete debajo de la barra
     // de menu (el Clear de arriba ya pinto el viewport ENTERO con el fondo)
     if (gameView)
@@ -409,7 +472,10 @@ void Editor2D::Render() {
     } else {
         UI2D_BaseClip(x, y, width, height);
     }
-    UI2D_DrawOverlay(fx, fy, CANVAS_W * s, CANVAS_H * s, s, &positions);
+    UI2D_DrawOverlay(fx, fy, CANVAS_W * s, CANVAS_H * s, s, &positions, false, true);
+    if (!AnimIsGame)
+        positions.erase(std::remove_if(positions.begin(), positions.end(), PositionOfMediaStrip), positions.end());
+    W3dStripDrawComposite(fx, fy, CANVAS_W * s, CANVAS_H * s, gameView ? NULL : &positions);
 
     // ---- rect SEGURO en px de VENTANA (pantalla), como lo espera BindsGameRender (safeWin*).
     // En el EDITOR el area segura es SIEMPRE el lienzo entero: en el DISPOSITIVO real los insets
@@ -444,11 +510,11 @@ void Editor2D::Render() {
     // (en VISTA DE JUEGO no va NADA de esto: el modo muestra el juego, no la edicion)
     for (size_t i = 0; chrome && i < positions.size(); i++) {
         Object* o = positions[i].obj;
-        if (!o->select && o != ActiveObj) continue;
+        if (!o->select) continue;
         const UI2DPos& P = positions[i];
         const float* col = ColorList[(int)((o == ActiveObj) ? ColorID::accent : ColorID::accentDark)];
         // borde alrededor del elemento; ROTA con el (las 4 esquinas giradas alrededor del origen)
-        float m = 4.0f;
+        const float m = PositionOfMediaStrip(P) ? 0.0f : 4.0f;
         float rotB = *UI2D_Rot2dOf(o);
         float ex[4] = { P.bx0 - m, P.bx1 + m, P.bx1 + m, P.bx0 - m };
         float ey[4] = { P.by0 - m, P.by0 - m, P.by1 + m, P.by1 + m };
@@ -468,7 +534,7 @@ void Editor2D::Render() {
         gfx::TexFilter(false);
         for (size_t i = 0; i < positions.size(); i++) {
             Object* o = positions[i].obj;
-            if (!o->select && o != ActiveObj) continue;
+            if (!o->select) continue;
             const float* col = ColorList[(int)((o == ActiveObj) ? ColorID::accent : ColorID::accentDark)];
             float px = positions[i].sx, py = positions[i].sy;
             float r = 4.0f * (float)GlobalScale;
@@ -486,7 +552,7 @@ void Editor2D::Render() {
     // ---- PUNTOS DE AGARRE: el elemento activo con rect (imagen/rectangulo) se
     //      redimensiona por esquinas/bordes ----
     { float *ew, *eh;
-      if (chrome && ActiveObj && UI2D_ElemSize(ActiveObj, &ew, &eh)) {
+      if (chrome && ActiveObj && ActiveObj->select && CanTransformElement2D(ActiveObj) && UI2D_ElemSize(ActiveObj, &ew, &eh)) {
         for (size_t i = 0; i < positions.size(); i++) {
             if (positions[i].obj != ActiveObj) continue;
             const UI2DPos& P = positions[i];
@@ -498,11 +564,11 @@ void Editor2D::Render() {
       } }
     // en modo RESPONSIVE el marco del lienzo tambien se agarra (probar otra pantalla al vuelo)
     { UI* ued = chrome ? UI2D_EditorUI() : NULL;
-      if (ued && !ued->sameAsRender)
+      if (ued && ued->select && !ued->sameAsRender)
           DrawGrabPoints(fx, fy, fx1, fy1, ColorList[(int)ColorID::white]); }
 
     // ---- GUIAS del SLICE9 activo: donde caen sus cortes (los bordes dibujados) ----
-    if (chrome && ActiveObj && ActiveObj->getType() == ObjectType::slice9) {
+    if (chrome && ActiveObj && ActiveObj->select && ActiveObj->getType() == ObjectType::slice9) {
         for (size_t i = 0; i < positions.size(); i++) {
             if (positions[i].obj != ActiveObj) continue;
             const UI2DPos& P = positions[i];
@@ -518,11 +584,22 @@ void Editor2D::Render() {
     }
 
     // ---- ROTAR/ESCALAR: linea punteada del pivote al mouse (como el 3D y el UV) ----
-    if (xform == 2 || xform == 3)
+    if (chrome && xformAxis && (xform == 1 || xform == 3)) {
+        float ax = xformAxis == 1 ? 1.0f : 0.0f, ay = xformAxis == 2 ? 1.0f : 0.0f;
+        RotatePoint(&ax, &ay, 0, 0, TransformAxisAngle() * 57.2957795f);
+        const float span = (float)(width + height);
+        const float line[] = { xformPivX - ax * span, xformPivY - ay * span,
+                               xformPivX + ax * span, xformPivY + ay * span };
+        gfx::Color4fv(W3dColors[xformAxis == 1 ? W3dColor_ColorTransformX : W3dColor_ColorTransformY]);
+        gfx::LineWidth((float)GlobalScale);
+        gfx::VertexPointer2f(0, line);
+        gfx::DrawLines(2);
+        gfx::LineWidth(1);
+    } else if (chrome && (xform == 2 || xform == 3))
         DrawDashedLine(xformPivX, xformPivY, (float)(lastMx - x), (float)(lastMy - y));
 
     // ---- PIVOTE (centro de rotacion): SOLO mientras rotas con R (sino ensucia la vista) ----
-    if (xform == 2) {
+    if (chrome && xform == 2) {
         float pvx = xformPivX, pvy = xformPivY;
         float r = 7.0f;
         float C[8] = { pvx-r,pvy, pvx+r,pvy, pvx,pvy-r, pvx,pvy+r };
@@ -532,18 +609,9 @@ void Editor2D::Render() {
         gfx::DrawLines(4);
     }
 
-    // ---- CURSOR 2D: solo si lo colocaste (Shift+click) o si es el pivote elegido ----
-    if (chrome && (cursorPlaced || pivotMode == 2)) {
-        float cxp = fx + cursor2DX * s, cyp = fy + cursor2DY * s;
-        float r = 6.0f;
-        float C1[8] = { cxp-r-4,cyp, cxp-r+2,cyp, cxp+r-2,cyp, cxp+r+4,cyp };
-        float C2[8] = { cxp,cyp-r-4, cxp,cyp-r+2, cxp,cyp+r-2, cxp,cyp+r+4 };
-        gfx::LineWidth(2.0f);
-        gfx::Color4f(0.95f, 0.25f, 0.25f, 1.0f);
-        gfx::VertexPointer2f(0, C1); gfx::DrawLines(4);
-        gfx::Color4f(0.95f, 0.95f, 0.95f, 1.0f);
-        gfx::VertexPointer2f(0, C2); gfx::DrawLines(4);
-    }
+    // ---- CURSOR 2D ----
+    if (chrome && showCursor)
+        W3dDrawCursor2D(fx + cursor2DX * s, fy + cursor2DY * s);
 
     // el GIZMO 2D sobre los elementos elegidos (no en la vista de juego ni jugando: ver Gizmo2DPivot)
     if (chrome) Gizmo2DRender(this);
@@ -558,10 +626,13 @@ void Editor2D::Render() {
     // activa: sin marco ni guias, sino es facil confundir el modo con "se rompio el zoom"
     { Button* bView = BarRoleBtn(BarButtons, BR2D_View);
       if (bView) bView->textColor = gameView ? ColorList[(int)ColorID::accent] : NULL; }
-    // el icono del boton de pivote refleja el modo actual
-    { Button* bPiv = BarRoleBtn(BarButtons, BR2D_Pivot);
-      if (bPiv) bPiv->icon = (pivotMode == 2) ? (int)IconType::pivotCursor :
-                             (pivotMode == 1) ? (int)IconType::pivotActive : (int)IconType::pivotMedian; }
+    if (Button* pivot = BarRoleBtn(BarButtons, BR2D_Pivot)) {
+        const int icons[] = { IconType::pivotMedian, IconType::pivotActive, IconType::pivotCursor,
+                              IconType::pivotIndividual, IconType::pivotActive };
+        pivot->icon = icons[pivotMode];
+    }
+    if (Button* overlay = BarRoleBtn(BarButtons, BR2D_Overlays))
+        overlay->icon = showOverlays ? IconType::visible : IconType::hidden;
 
     gfx::Disable(gfx::ScissorTest);
     // RenderBar/DrawBorders dibujan quads texturizados (iconos del atlas): dejarles el estado
@@ -591,30 +662,62 @@ static bool PosResolved(const std::vector<UI2DPos>& v, Object* o, float* sx, flo
 }
 
 void Editor2D::PivotInScreen(float* px, float* py) {
-    if (pivotMode == 2) {                          // cursor 2D
+    if (pivotMode == Pivot2DCursor) {
         *px = lastFx + cursor2DX * lastEsc;
         *py = lastFy + cursor2DY * lastEsc;
         return;
     }
-    if (pivotMode == 1 && ActiveObj) {             // elemento activo
+    if ((pivotMode == Pivot2DActive || pivotMode == Pivot2DIndividual) && ActiveObj && ActiveObj->select) {   // elemento activo
         if (PosResolved(positions, ActiveObj, px, py)) return;
     }
     // centro (mediana) de la seleccion
     float sx = 0, sy = 0; int n = 0;
     for (size_t i = 0; i < positions.size(); i++)
-        if (positions[i].obj->select) { sx += positions[i].sx; sy += positions[i].sy; n++; }
+        if (positions[i].obj->select && LayoutOfParent(positions[i].obj) == 0) {
+            sx += positions[i].sx; sy += positions[i].sy; n++;
+        }
     if (n) { *px = sx / n; *py = sy / n; }
     else   { *px = lastFx; *py = lastFy; }
 }
 
+float Editor2D::Gizmo2DAngle(int mode) const {
+    if (mode != GizmoModeScale && orientation != Orient2DLocal) return 0.0f;
+    const float* angle = NULL;
+    for (size_t i = 0; i < positions.size(); ++i) {
+        Object* object = positions[i].obj;
+        if (!object->select || LayoutOfParent(object) != 0) continue;
+        if (!angle || object == ActiveObj) angle = UI2D_Rot2dOf(object);
+    }
+    return angle ? *angle * 0.0174532925f : 0.0f;
+}
+
+float Editor2D::TransformAxisAngle() const {
+    if (xform == 3) return scaleAngle;
+    return transformAngle;
+}
+
+void Editor2D::SetOrientation(int value) {
+    orientation = value;
+    transformAngle = Gizmo2DAngle(GizmoModeMove);
+    if (xform) {
+        float exact;
+        if (NumInputActive() && NumInputValue(exact)) XformNumValue(exact);
+        else ApplyXform2D(lastMx, lastMy);
+    }
+    g_redraw = true;
+}
+
 void Editor2D::StartXform2D(int mode) {
+    if (xform || drag) return;
+    CloseEditor2DRedo(this);
+    xformSerials.clear();
     xformObjs.clear(); xformOrig.clear(); xformRotOrig.clear(); resolvedXform.clear();
     xformOrigSize.clear(); xformOrigSize2.clear();
     for (size_t i = 0; i < positions.size(); i++) {
         Object* o = positions[i].obj;
-        if (!o->select || !UI2D_IsElement2D(o)) continue;
-        if (LayoutOfParent(o) != 0) continue;   // en filas/columnas la posicion no se toca
+        if (!o->select || !CanTransformElement2D(o)) continue;
         xformObjs.push_back(o);
+        xformSerials.push_back(o->serial);
         xformOrig.push_back(o->pos);
         xformRotOrig.push_back(*UI2D_Rot2dOf(o));
         float *ew, *eh;
@@ -632,6 +735,10 @@ void Editor2D::StartXform2D(int mode) {
     // historial MRU de la toolbar del 2D: teclado (G/R/S), menu Object y toolbar, mismo historial
     ToolbarMRU(Toolbar2DHist(), (mode == 1) ? TBMove : (mode == 2) ? TBRotate : TBScale);
     xform = mode; xformAxis = 0;
+    transformAngle = Gizmo2DAngle(GizmoModeMove);
+    scaleAngle = Gizmo2DAngle(GizmoModeScale);
+    transformPivot = pivotMode;
+    touchTransform = false;
     xformMx = lastMx; xformMy = lastMy;
     accumX = accumY = accumAng = 0.0f; accumFactor = 1.0f;
     actionFirstMov = true;   // el 1er motion no suma (lastMx puede venir viejo de un menu)
@@ -640,65 +747,277 @@ void Editor2D::StartXform2D(int mode) {
     g_redraw = true;
 }
 
-// aplica el transform en curso desde los ACUMULADORES (wrap-safe); mx/my ya no se usan
-void Editor2D::ApplyXform2D(int mx, int my) {
-    (void)mx; (void)my;
-    if (!xform) return;
-    if (xform == 1) {                                // MOVER: delta acumulado, en RELATIVO
-        float dx = accumX, dy = accumY;              // px de pantalla
-        if (xformAxis == 1) dy = 0.0f;               // X = solo horizontal
-        if (xformAxis == 2) dx = 0.0f;               // Y = solo vertical
-        for (size_t i = 0; i < xformObjs.size(); i++) {
-            float rW = resolvedXform[i].refW > 0.0f ? resolvedXform[i].refW : 1.0f;
-            float rH = resolvedXform[i].refH > 0.0f ? resolvedXform[i].refH : 1.0f;
-            xformObjs[i]->pos.x = xformOrig[i].x + dx / rW;
-            xformObjs[i]->pos.y = xformOrig[i].y + dy / rH;
-        }
-    } else if (xform == 2) {                        // ROTAR alrededor del pivote
-        float d   = accumAng * 57.29578f;           // grados (Y-abajo: positivo = horario)
-        float rad = accumAng;
-        for (size_t i = 0; i < xformObjs.size(); i++) {
-            Object* o = xformObjs[i];
-            *UI2D_Rot2dOf(o) = xformRotOrig[i] + d;
-            // la posicion ORBITA el pivote (si el pivote no es su propio origen)
-            float rx = resolvedXform[i].sx - xformPivX;
-            float ry = resolvedXform[i].sy - xformPivY;
-            float nx = xformPivX + rx * cosf(rad) - ry * sinf(rad);
-            float ny = xformPivY + rx * sinf(rad) + ry * cosf(rad);
-            float rW = resolvedXform[i].refW > 0.0f ? resolvedXform[i].refW : 1.0f;
-            float rH = resolvedXform[i].refH > 0.0f ? resolvedXform[i].refH : 1.0f;
-            o->pos.x = xformOrig[i].x + (nx - resolvedXform[i].sx) / rW;
-            o->pos.y = xformOrig[i].y + (ny - resolvedXform[i].sy) / rH;
-        }
-    } else {                                       // ESCALAR desde el pivote
-        float f = accumFactor; if (f < 0.01f) f = 0.01f;
-        float fx2 = (xformAxis == 2) ? 1.0f : f;    // X/Y restringen el eje
-        float fy2 = (xformAxis == 1) ? 1.0f : f;
-        for (size_t i = 0; i < xformObjs.size(); i++) {
-            Object* o = xformObjs[i];
-            float *ew, *eh;
-            if (UI2D_ElemSize(o, &ew, &eh)) {
-                *ew = xformOrigSize[i] * fx2;
-                *eh = xformOrigSize2[i] * fy2;
-            } else {
-                ((Text2D*)o)->size = xformOrigSize[i] * f;   // el texto escala parejo
-            }
-            // la posicion se ALEJA/ACERCA del pivote con el factor
-            float nx = xformPivX + (resolvedXform[i].sx - xformPivX) * fx2;
-            float ny = xformPivY + (resolvedXform[i].sy - xformPivY) * fy2;
-            float rW = resolvedXform[i].refW > 0.0f ? resolvedXform[i].refW : 1.0f;
-            float rH = resolvedXform[i].refH > 0.0f ? resolvedXform[i].refH : 1.0f;
-            o->pos.x = xformOrig[i].x + (nx - resolvedXform[i].sx) / rW;
-            o->pos.y = xformOrig[i].y + (ny - resolvedXform[i].sy) / rH;
-        }
+// El delta de pantalla se convierte a la unidad de posicion del padre.
+static void OffsetPosition(const UI2DPos& bounds, const Vector3& origin, float dx, float dy) {
+    bounds.obj->pos.x = origin.x + dx / (bounds.refW > 0.0f ? bounds.refW : 1.0f);
+    bounds.obj->pos.y = origin.y + dy / (bounds.refH > 0.0f ? bounds.refH : 1.0f);
+}
+
+static float SnapPixel(float value, float pixelsPerUnit) {
+    return floorf(value / pixelsPerUnit + 0.5f) * pixelsPerUnit;
+}
+
+void Editor2D::MoveDelta(float& dx, float& dy) const {
+    dx = accumX;
+    dy = accumY;
+    const float degrees = transformAngle * 57.2957795f;
+    RotatePoint(&dx, &dy, 0, 0, -degrees);
+    if (xformAxis == 1) dy = 0;
+    if (xformAxis == 2) dx = 0;
+    if (snap && !NumInputActive() && lastEsc > 0) {
+        dx = SnapPixel(dx, lastEsc);
+        dy = SnapPixel(dy, lastEsc);
     }
+}
+
+void Editor2D::ScaleFactors(float& fx, float& fy) const {
+    fx = xformAxis == 2 ? 1.0f : (std::max)(0.01f, accumFactor);
+    fy = xformAxis == 1 ? 1.0f : (std::max)(0.01f, accumFactor);
+    if (!snap || NumInputActive() || resolvedXform.empty() || lastEsc <= 0) return;
+    const UI2DPos& bounds = resolvedXform.front();
+    const float w = bounds.bx1 - bounds.bx0, h = bounds.by1 - bounds.by0;
+    if (xformAxis != 2 && w > 0) fx = (std::max)(0.01f, SnapPixel(fx * w, lastEsc) / w);
+    if (xformAxis == 2 && h > 0) fy = (std::max)(0.01f, SnapPixel(fy * h, lastEsc) / h);
+    if (!xformAxis) fy = fx;
+}
+
+void Editor2D::ApplyScale(float fx, float fy) {
+    const float degrees = transformAngle * 57.2957795f;
+    for (size_t i = 0; i < xformObjs.size(); ++i) {
+        const UI2DPos& bounds = resolvedXform[i];
+        float *width, *height;
+        if (UI2D_ElemSize(bounds.obj, &width, &height)) {
+            *width = xformOrigSize[i] * fx;
+            *height = xformOrigSize2[i] * fy;
+        } else {
+            static_cast<Text2D*>(bounds.obj)->size = xformOrigSize[i] * (fx != 1.0f ? fx : fy);
+        }
+        float dx = 0.0f, dy = 0.0f;
+        if (transformPivot != Pivot2DIndividual) {
+            dx = bounds.sx - xformPivX;
+            dy = bounds.sy - xformPivY;
+            RotatePoint(&dx, &dy, 0, 0, -degrees);
+            dx *= fx - 1.0f;
+            dy *= fy - 1.0f;
+            RotatePoint(&dx, &dy, 0, 0, degrees);
+        }
+        OffsetPosition(bounds, xformOrig[i], dx, dy);
+    }
+}
+
+static void InvalidateStripTransform() {
+    RTInvalidate();
     g_redraw = true;
 }
 
+void Editor2D::ApplyXform2D(int mx, int my) {
+    (void)mx; (void)my;
+    if (!xform) return;
+    if (xform == 1) {
+        float dx, dy;
+        MoveDelta(dx, dy);
+        RotatePoint(&dx, &dy, 0, 0, transformAngle * 57.2957795f);
+        for (size_t i = 0; i < xformObjs.size(); ++i)
+            OffsetPosition(resolvedXform[i], xformOrig[i], dx, dy);
+    } else if (xform == 2) {
+        const float angle = accumAng * 57.2957795f;
+        for (size_t i = 0; i < xformObjs.size(); ++i) {
+            const UI2DPos& bounds = resolvedXform[i];
+            *UI2D_Rot2dOf(bounds.obj) = xformRotOrig[i] + angle;
+            float px = bounds.sx, py = bounds.sy;
+            if (transformPivot != Pivot2DIndividual)
+                RotatePoint(&px, &py, xformPivX, xformPivY, angle);
+            OffsetPosition(bounds, xformOrig[i], px - bounds.sx, py - bounds.sy);
+        }
+    } else {
+        float fx, fy; ScaleFactors(fx, fy);
+        ApplyScale(fx, fy);
+    }
+    InvalidateStripTransform();
+}
+
+namespace {
+class Editor2DRedoPanel : public CardPanel {
+public:
+    Editor2D* editor;
+    int operation;
+    float value[2];
+    const void* before;
+    const void* command;
+    bool applying;
+    Editor2DRedoPanel() : editor(NULL), operation(0), before(NULL), command(NULL), applying(false) {}
+    void Open(Editor2D* owner, int mode, const void* previous, float a, float b);
+    void Render() W3D_OVERRIDE;
+    bool Click(int mx, int my) W3D_OVERRIDE;
+    bool Key(int key) W3D_OVERRIDE;
+    void Close() W3D_OVERRIDE;
+    bool Valid() const;
+    void Apply();
+    void Cancel();
+private:
+    void Relocate();
+};
+
+Editor2DRedoPanel* redo2D = NULL;
+void Redo2DValueChanged() { redo2D->Apply(); }
+void Redo2DAccept() { redo2D->Close(); }
+void Redo2DCancel() { redo2D->Cancel(); }
+void Redo2DUndoHook() { if (redo2D && !redo2D->applying) redo2D->Close(); }
+
+bool Editor2DRedoPanel::Valid() const {
+    if (!editor || UndoLast() != (command ? command : before)) return false;
+    for (size_t i = 0; i < editor->xformObjs.size(); ++i) {
+        Object* object = editor->xformObjs[i];
+        if (!W3dObjectLive(object) || object->serial != editor->xformSerials[i] || !object->select) return false;
+    }
+    return true;
+}
+
+void Editor2DRedoPanel::Open(Editor2D* owner, int mode, const void* previous, float a, float b) {
+    if (PopUpActive && PopUpActive != this) PopUpActive->Close();
+    editor = owner;
+    operation = mode;
+    value[0] = a; value[1] = b;
+    before = previous;
+    command = UndoLast();
+    delete group;
+    group = new GroupPropertie(T(mode == 1 ? "Move" : mode == 2 ? "Rotate" : "Scale"));
+    group->arrow = true;
+    group->open = false;
+    group->valueWidth = 0.55f;
+    dz.scroll = 0;
+    for (int i = 0; i < (mode == 2 ? 1 : 2); ++i) {
+        PropFloat* field = new PropFloat(mode == 2 ? T("Angle") : i == 0 ? "X" : "Y",
+                                         mode == 1 ? "px" : mode == 2 ? "°" : "");
+        field->value = &value[i];
+        field->SetRange(mode == 3 ? 0.01f : -1e6f, 1e6f);
+        field->fineStep = mode == 3 ? 0.01f : 1.0f;
+        field->thickStep = mode == 3 ? 0.1f : 10.0f;
+        field->dragStep = mode == 3 ? 0.005f : 0.4f;
+        field->onChange = Redo2DValueChanged;
+        group->properties.push_back(field);
+    }
+    PropButtonRow* buttons = new PropButtonRow();
+    buttons->Add(T("Cancel"), Redo2DCancel);
+    buttons->Add(T("Accept"), Redo2DAccept);
+    buttons->active = 1;
+    group->properties.push_back(buttons);
+    group->selectIndex = 0;
+    Relocate();
+    g_undoChangeHook = Redo2DUndoHook;
+    PopUpActive = this;
+    g_redraw = true;
+}
+void Editor2DRedoPanel::Relocate() {
+    const int width = (std::max)(1, (std::min)(192 * GlobalScale, editor->width - 4 * gapGS));
+    group->Resize(width, 0);
+    dz.Measure(group->height);
+    popUpWindow->Resize(width, dz.visible);
+    x = editor->x + 2 * gapGS;
+    const int top = editor->y + editor->BarTopOffset();
+    y = (std::max)(top, editor->y + editor->height - editor->ToolbarHeight() - dz.visible - 2 * gapGS);
+}
+void Editor2DRedoPanel::Render() {
+    if (!Valid()) { Close(); return; }
+    Relocate();
+    initView();
+    const int row = group->IndexOf(numberDrag.MovingField());
+    if (row >= 0) gfx::g_alphaColor = kAlphaCardDrag;
+    gfx::PushMatrix();
+    gfx::Translatef(0, (float)-dz.scroll, 0);
+    group->Render();
+    gfx::g_alphaColor = 1.0f;
+    if (row >= 0) group->RenderRow(row);
+    gfx::PopMatrix();
+    endView();
+}
+bool Editor2DRedoPanel::Click(int mx, int my) {
+    if (!Contains(mx, my) || !Valid()) return false;
+    if (my - y + dz.scroll < borderGS + RowHeightGS + gapGS) {
+        group->open = !group->open;
+        dz.scroll = 0;
+        Relocate();
+        g_redraw = true;
+        return true;
+    }
+    if (group->open) {
+        dz.Down(mx, my);
+        if (!dz.Scrollable()) dz.pressed = false;
+        ClickRow(mx, my, dz.Scrollable());
+    }
+    return true;
+}
+bool Editor2DRedoPanel::Key(int key) {
+    if (key == LayoutKey::Cancel) { Close(); return true; }
+    if (!group->open) {
+        if (key != LayoutKey::Enter && key != LayoutKey::Right) return false;
+        group->open = true;
+    } else KeyRows(key);
+    g_redraw = true;
+    return true;
+}
+void Editor2DRedoPanel::Close() {
+    editor = NULL;
+    g_activeTextField = NULL;
+    if (g_undoChangeHook == Redo2DUndoHook) g_undoChangeHook = NULL;
+    PopUpBase::Close();
+    g_redraw = true;
+}
+void Editor2DRedoPanel::Cancel() {
+    const bool undo = command && Valid();
+    Close();
+    if (undo) UndoUndo();
+}
+void Editor2DRedoPanel::Apply() {
+    if (!Valid()) { Close(); return; }
+    applying = true;
+    if (command) UndoUndo();
+    UndoTransformStart();
+    if (operation == 3) editor->ApplyScale(value[0], value[1]);
+    else if (operation == 2) {
+        editor->xform = operation;
+        editor->accumAng = value[0] * 0.0174532925f;
+        editor->ApplyXform2D(0, 0);
+        editor->xform = 0;
+    } else {
+        float dx = value[0] * editor->lastEsc, dy = value[1] * editor->lastEsc;
+        RotatePoint(&dx, &dy, 0, 0, editor->transformAngle * 57.2957795f);
+        for (size_t i = 0; i < editor->xformObjs.size(); ++i)
+            OffsetPosition(editor->resolvedXform[i], editor->xformOrig[i], dx, dy);
+    }
+    UndoTransformConfirm();
+    command = UndoLast() == before ? NULL : UndoLast();
+    applying = false;
+    InvalidateStripTransform();
+}
+
+void OpenRedo2D(Editor2D* editor, int mode, const void* previous, float a, float b) {
+    if (UndoLast() == previous) return;
+    if (!redo2D) redo2D = new Editor2DRedoPanel();
+    redo2D->Open(editor, mode, previous, a, b);
+}
+} // namespace
+
+static void CloseEditor2DRedo(Editor2D* editor) {
+    if (redo2D && redo2D->editor == editor) redo2D->Close();
+}
+
 void Editor2D::ConfirmXform2D() {
-    UndoTransformConfirm();   // pushea el paso de undo (si hubo cambio real)
-    xform = 0; xformAxis = 0; g_redraw = true;
-    NumInputReset(); // la entrada numerica muere con el transform (como el Aceptar del 3D)
+    const int mode = xform;
+    float a = 0, b = 0;
+    if (mode == 1) {
+        MoveDelta(a, b);
+        if (lastEsc > 0) { a /= lastEsc; b /= lastEsc; }
+    } else if (mode == 2) a = accumAng * 57.2957795f;
+    else ScaleFactors(a, b);
+    const void* previous = UndoLast();
+    UndoTransformConfirm();
+    xform = xformAxis = 0;
+    touchTransform = false;
+    NumInputReset();
+    extern bool g_transformRedoAuto;
+    if (g_transformRedoAuto && mode) OpenRedo2D(this, mode, previous, a, b);
+    InvalidateStripTransform();
 }
 
 void Editor2D::CancelXform2D() {
@@ -715,8 +1034,10 @@ void Editor2D::CancelXform2D() {
             ((Text2D*)o)->size = xformOrigSize[i];
         }
     }
-    xform = 0; xformAxis = 0; g_redraw = true;
-    NumInputReset(); // idem ConfirmXform2D
+    xform = xformAxis = 0;
+    touchTransform = false;
+    NumInputReset();
+    InvalidateStripTransform();
 }
 
 // ===== hooks del TRANSFORM UI COMPARTIDO (ver TransformUI.h): mismos mecanismos que el 3D
@@ -728,7 +1049,11 @@ void Editor2D::CancelXform2D() {
 void Editor2D::XformNumValue(float v) {
     if (!xform) return;
     float cx, cy, s; ParamsCanvas(cx, cy, s); if (s <= 0.0f) s = 1.0f;
-    if (xform == 1)      { accumX = v * s; accumY = v * s; }
+    if (xform == 1) {
+        accumX = xformAxis == 2 ? 0.0f : v * s;
+        accumY = xformAxis == 1 ? 0.0f : v * s;
+        RotatePoint(&accumX, &accumY, 0, 0, transformAngle * 57.2957795f);
+    }
     else if (xform == 2) { accumAng = v * (3.14159265358979f / 180.0f); }
     else                 { accumFactor = v; }
     ApplyXform2D(0, 0); // aplica desde los acumuladores (el lock filtra adentro)
@@ -748,7 +1073,7 @@ void Editor2D::XformCancel() {
 
 // toggle del BLOQUEO de eje (1=X 2=Y): teclas X/Y y botones de la toolbar, UN solo camino.
 void Editor2D::XformToggleAxis(int axis) {
-    if (!xform) return;
+    if (xform != 1 && xform != 3) return;
     xformAxis = (axis == 1) ? ((xformAxis == 1) ? 0 : 1) : ((xformAxis == 2) ? 0 : 2);
     float v;
     if (NumInputActive() && NumInputValue(v)) XformNumValue(v); // el valor tipeado, al eje nuevo
@@ -759,11 +1084,212 @@ void Editor2D::XformToggleAxis(int axis) {
 // texto de la barra de INFO (formato compartido con el 3D y el UV; valores en px de lienzo)
 std::string Editor2D::XformTextBar() {
     float cx, cy, s; ParamsCanvas(cx, cy, s); if (s <= 0.0f) s = 1.0f;
-    float dx = accumX / s, dy = accumY / s;          // px de pantalla -> px de LIENZO
-    if (xformAxis == 1) dy = 0.0f;                   // el lock filtra (mismos valores que se aplican)
-    if (xformAxis == 2) dx = 0.0f;
-    return TransformUIText2D(xform, dx, dy, accumAng * 57.29578f, accumFactor,
+    float dx, dy; MoveDelta(dx, dy);
+    float fx = 1.0f, fy = 1.0f;
+    if (xform == 3) ScaleFactors(fx, fy);
+    return TransformUIText2D(xform, dx / s, dy / s, accumAng * 57.29578f, xformAxis == 2 ? fy : fx,
                               xformAxis, "X", "Y", " px");
+}
+
+static Object* HitObject2D(const Editor2D& editor, int mx, int my) {
+    for (size_t i = editor.positions.size(); i-- > 0;) {
+        const UI2DPos& bounds = editor.positions[i];
+        if (HitsElement(bounds, (float)(mx - editor.x), (float)(my - editor.y))) return bounds.obj;
+    }
+    return NULL;
+}
+
+void Editor2D::SelectAt(int mx, int my, bool onlyWhenUnselected) {
+    // El menú del gizmo actúa sobre la selección, aunque haya otro objeto detrás.
+    if (onlyWhenUnselected && Gizmo2DOver(this, mx, my)) return;
+    Object* object = HitObject2D(*this, mx, my);
+    if (!object) return;
+    if (!object->select) DeselectAll();
+    if (!onlyWhenUnselected || !object->select) object->Select();
+    g_redraw = true;
+}
+
+struct ResizeGrip2D {
+    const UI2DPos* bounds;
+    UI* canvas;
+    int handle;
+    float distanceSq;
+    ResizeGrip2D() : bounds(NULL), canvas(NULL), handle(-1), distanceSq(0) {}
+
+    void Hit(float x0, float y0, float x1, float y1, float mx, float my, bool touch,
+             float rotation = 0, float cx = 0, float cy = 0) {
+        float hx[8], hy[8];
+        GrabPoints(x0, y0, x1, y1, hx, hy);
+        const float radius = (touch ? 12.0f : 4.0f) * GlobalScale;
+        for (int i = 0; i < 8; ++i) {
+            RotatePoint(&hx[i], &hy[i], cx, cy, rotation);
+            const float dx = mx - hx[i], dy = my - hy[i];
+            const float d = dx * dx + dy * dy;
+            const bool inside = touch ? d <= radius * radius : fabsf(dx) <= radius && fabsf(dy) <= radius;
+            if (inside && (handle < 0 || d < distanceSq)) { handle = i; distanceSq = d; }
+        }
+    }
+};
+
+static ResizeGrip2D FindResizeGrip2D(Editor2D& editor, int mx, int my, bool touch) {
+    ResizeGrip2D hit;
+    if (!editor.showOverlays || editor.gameView || !editor.Gizmo2DInZone(mx - editor.x, my - editor.y)) return hit;
+    const float lx = (float)(mx - editor.x), ly = (float)(my - editor.y);
+    float* width; float* height;
+    if (ActiveObj && ActiveObj->select && CanTransformElement2D(ActiveObj) && UI2D_ElemSize(ActiveObj, &width, &height)) {
+        for (size_t i = 0; i < editor.positions.size(); ++i) {
+            const UI2DPos& bounds = editor.positions[i];
+            if (bounds.obj != ActiveObj) continue;
+            hit.Hit(bounds.bx0, bounds.by0, bounds.bx1, bounds.by1, lx, ly, touch,
+                    *UI2D_Rot2dOf(ActiveObj), bounds.sx, bounds.sy);
+            if (hit.handle >= 0) hit.bounds = &bounds;
+            break;
+        }
+    }
+    if (hit.handle < 0) {
+        UI* canvas = UI2D_EditorUI();
+        if (canvas && canvas->select && !canvas->sameAsRender) {
+            float w, h; CanvasSize(&w, &h);
+            hit.Hit(editor.lastFx, editor.lastFy, editor.lastFx + w * editor.lastEsc,
+                    editor.lastFy + h * editor.lastEsc, lx, ly, touch);
+            if (hit.handle >= 0) hit.canvas = canvas;
+        }
+    }
+    if (touch && hit.handle >= 0) {
+        // Keep the visible gizmo handles reachable where the larger touch areas overlap.
+        const float radius = 6.0f * GlobalScale;
+        const int first = Gizmo2DMode() == GizmoModeRotate ? Gizmo2DCenter : Gizmo2DAxisX;
+        for (int handle = first; handle <= Gizmo2DCenter; ++handle) {
+            float gx, gy;
+            if (!Gizmo2DHandleInScreen(&editor, handle, gx, gy)) continue;
+            const float dx = lx - gx, dy = ly - gy;
+            const float d = dx * dx + dy * dy;
+            if (d <= radius * radius && d < hit.distanceSq) return ResizeGrip2D();
+        }
+    }
+    return hit;
+}
+
+static void StartResize2D(Editor2D& editor, const ResizeGrip2D& hit) {
+    editor.dragHandle = hit.handle;
+    editor.dragMx = editor.lastMx;
+    editor.dragMy = editor.lastMy;
+    editor.accumX = editor.accumY = 0.0f;
+    editor.actionFirstMov = false;
+    if (hit.bounds) {
+        Object* object = hit.bounds->obj;
+        float *width, *height;
+        if (!UI2D_ElemSize(object, &width, &height)) return;
+        UndoTransformStart();
+        editor.drag = 2;
+        editor.dragObj = object;
+        editor.dragOrigPos = object->pos;
+        editor.dragBounds = *hit.bounds;
+        editor.dragRotation = *UI2D_Rot2dOf(object);
+        editor.transformPivot = editor.pivotMode;
+        editor.dragOrigW = *width;
+        editor.dragOrigH = *height;
+    } else {
+        UndoTransformStartObj(hit.canvas);
+        editor.drag = 3;
+        editor.dragObj = NULL;
+        editor.dragOrigW = hit.canvas->width;
+        editor.dragOrigH = hit.canvas->height;
+    }
+}
+
+bool Editor2D::TouchDrag(int mx, int my, bool begin) {
+    const ResizeGrip2D hit = FindResizeGrip2D(*this, mx, my, true);
+    if (!begin) return hit.handle >= 0 || Gizmo2DOver(this, mx, my);
+
+    lastMx = mx; lastMy = my;
+    if (hit.handle >= 0) StartResize2D(*this, hit);
+    else if (!Gizmo2DDown(this, mx, my)) return false;
+    ViewPortClickDown = true;
+    return true;
+}
+
+void Editor2D::TouchTap(int mx, int my) {
+    lastMx = mx; lastMy = my;
+    if (LShiftPressed) { button_left(); return; }
+    if (FindResizeGrip2D(*this, mx, my, true).handle < 0 && Gizmo2DDown(this, mx, my)) {
+        Gizmo2DRelease(this);
+        return;
+    }
+    Object* object = HitObject2D(*this, mx, my);
+    const bool select = object && !object->select;
+    DeselectAll();
+    if (select) object->Select();
+    else if (ObjSelects.empty()) ActiveObj = NULL;
+    g_redraw = true;
+}
+
+void Editor2D::PlaceCursorAtPointer() {
+    if (lastEsc <= 0) return;
+    cursor2DX = (lastMx - x - lastFx) / lastEsc;
+    cursor2DY = (lastMy - y - lastFy) / lastEsc;
+    cursorPlaced = true;
+    g_redraw = true;
+}
+
+void Editor2D::CursorToSelection() {
+    if (lastEsc <= 0) return;
+    float sx = 0, sy = 0; int count = 0;
+    for (size_t i = 0; i < positions.size(); ++i) {
+        if (!positions[i].obj->select) continue;
+        sx += positions[i].sx; sy += positions[i].sy; ++count;
+    }
+    if (!count) return;
+    cursor2DX = (sx / count - lastFx) / lastEsc;
+    cursor2DY = (sy / count - lastFy) / lastEsc;
+    cursorPlaced = true;
+    g_redraw = true;
+}
+
+void Editor2D::SelectionToCursor() {
+    float sx = 0, sy = 0; int count = 0;
+    for (size_t i = 0; i < positions.size(); ++i) {
+        if (!positions[i].obj->select || LayoutOfParent(positions[i].obj) != 0) continue;
+        sx += positions[i].sx; sy += positions[i].sy; ++count;
+    }
+    if (!count) return;
+    UndoTransformStart();
+    const float dx = lastFx + cursor2DX * lastEsc - sx / count;
+    const float dy = lastFy + cursor2DY * lastEsc - sy / count;
+    for (size_t i = 0; i < positions.size(); ++i) {
+        const UI2DPos& bounds = positions[i];
+        if (bounds.obj->select && LayoutOfParent(bounds.obj) == 0)
+            OffsetPosition(bounds, bounds.obj->pos, dx, dy);
+    }
+    UndoTransformConfirm();
+    InvalidateStripTransform();
+}
+
+void Editor2DHideSelection(bool show) {
+    UndoGroupStart();
+    if (show) {
+        UI* root = UI2D_EditorUI();
+        std::vector<Object*> pending;
+        if (root) pending.push_back(root);
+        while (!pending.empty()) {
+            Object* node = pending.back();
+            pending.pop_back();
+            if (UI2D_IsElement2D(node) && !node->visible) {
+                UndoCaptureVisibilityOf(node);
+                node->visible = true;
+            }
+            pending.insert(pending.end(), node->Childrens.begin(), node->Childrens.end());
+        }
+    } else {
+        for (size_t i = 0; i < ObjSelects.size(); ++i) {
+            Object* node = ObjSelects[i];
+            if (!UI2D_IsElement2D(node) || !node->visible) continue;
+            UndoCaptureVisibilityOf(node);
+            node->visible = false;
+        }
+    }
+    UndoGroupEnd();
+    InvalidateStripTransform();
 }
 
 void Editor2D::button_left() {
@@ -774,93 +1300,43 @@ void Editor2D::button_left() {
     if (LShiftPressed) {
         // Shift+click SOBRE un elemento: sumar/sacar de la seleccion (multi-seleccion).
         // Shift+click en el vacio: colocar el CURSOR 2D (como siempre).
-        const float m = 4.0f;
         for (int i = (int)positions.size() - 1; i >= 0; i--) {
             const UI2DPos& P = positions[i];
-            if (mx < P.bx0 - m || mx > P.bx1 + m || my < P.by0 - m || my > P.by1 + m) continue;
-            // recortado por el overflow de un ancestro: donde no se VE no se clickea
-            if (mx < P.cx0 || mx > P.cx1 || my < P.cy0 || my > P.cy1) continue;
+            if (!HitsElement(P, mx, my)) continue;
             if (P.obj->select) Deselect2D(P.obj);
             else               P.obj->Select();
             g_redraw = true;
             return;
         }
-        cursor2DX = (mx - lastFx) / lastEsc;
-        cursor2DY = (my - lastFy) / lastEsc;
-        cursorPlaced = true;
-        g_redraw = true;
+        PlaceCursorAtPointer();
         return;
     }
 
     // 0) el GIZMO 2D: apretar una manija la agarra (soltar sin arrastrar = el modo siguiente)
     if (Gizmo2DDown(this, lastMx, lastMy)) { ViewPortClickDown = true; return; }
-    // 1) puntos de agarre del elemento ACTIVO con rect (imagen/rectangulo): resize
-    { float *ew, *eh;
-      if (ActiveObj && UI2D_ElemSize(ActiveObj, &ew, &eh)) {
-        for (size_t i = 0; i < positions.size(); i++) {
-            if (positions[i].obj != ActiveObj) continue;
-            const UI2DPos& P = positions[i];
-            int h = HandleUnderMouse(P.bx0, P.by0, P.bx1, P.by1, mx, my,
-                                    *UI2D_Rot2dOf(ActiveObj), P.sx, P.sy);
-            if (h >= 0) {
-                UndoTransformStart();   // Ctrl+Z del resize (confirma al soltar)
-                drag = 2; dragHandle = h; dragObj = ActiveObj;
-                dragOrigPos = ActiveObj->pos;
-                dragOrigW = *ew; dragOrigH = *eh;
-                dragObjRefW = (P.refW > 0.0f) ? P.refW : 1.0f;
-                dragObjRefH = (P.refH > 0.0f) ? P.refH : 1.0f;
-                dragMx = lastMx; dragMy = lastMy;
-                accumX = accumY = 0.0f; actionFirstMov = true;
-                return;
-            }
-            break;
-        }
-      } }
-
-    // 2) el marco del lienzo en modo RESPONSIVE: arrancar el resize de la "pantalla".
-    //    En VISTA DE JUEGO no: sus puntos de agarre no se dibujan (el marco es el viewport) y
-    //    agarrarlos a ciegas dejaria el lienzo en un tamano raro.
-    { UI* ued = gameView ? NULL : UI2D_EditorUI();
-      if (ued && !ued->sameAsRender) {
-          float lw, lh; CanvasSize(&lw, &lh);
-          int h = HandleUnderMouse(lastFx, lastFy, lastFx + lw * lastEsc,
-                                  lastFy + lh * lastEsc, mx, my);
-          if (h >= 0) {
-              UndoTransformStartObj(ued);   // Ctrl+Z del lienzo (el UI puede no estar seleccionado)
-              drag = 3; dragHandle = h; dragObj = NULL;
-              dragOrigW = ued->width; dragOrigH = ued->height;
-              dragMx = lastMx; dragMy = lastMy;
-              accumX = accumY = 0.0f; actionFirstMov = true;
-              return;
-          }
-      } }
+    const ResizeGrip2D grip = FindResizeGrip2D(*this, lastMx, lastMy, false);
+    if (grip.handle >= 0) { StartResize2D(*this, grip); return; }
 
     // 3) click sobre un elemento: seleccionarlo y arrastrarlo (del mas arriba al mas abajo:
     //    los ultimos de posiciones se dibujaron al final, o sea ENCIMA). Si ya estaba
     //    seleccionado NO deselecciona al resto: el arrastre mueve TODA la seleccion.
-    const float m = 4.0f;   // mismo margen que el borde de seleccion
     for (int i = (int)positions.size() - 1; i >= 0; i--) {
         const UI2DPos& P = positions[i];
-        if (mx < P.bx0 - m || mx > P.bx1 + m || my < P.by0 - m || my > P.by1 + m) continue;
-        // recortado por el overflow de un ancestro: donde no se VE no se clickea (asi
-        // tocar fuera de la pantalla deselecciona en vez de agarrar algo invisible)
-        if (mx < P.cx0 || mx > P.cx1 || my < P.cy0 || my > P.cy1) continue;
+        if (!HitsElement(P, mx, my)) continue;
         if (!P.obj->select) DeselectAll();
         P.obj->Select();
         drag = 1; dragObj = P.obj;
-        dragObjs.clear(); dragOrigs.clear(); dragRefW.clear(); dragRefH.clear();
+        dragResolved.clear(); dragOrigs.clear();
         for (size_t j = 0; j < positions.size(); j++) {
             Object* o = positions[j].obj;
             if (o->select && UI2D_IsElement2D(o) && LayoutOfParent(o) == 0) {
-                dragObjs.push_back(o);
+                dragResolved.push_back(positions[j]);
                 dragOrigs.push_back(o->pos);
-                dragRefW.push_back(positions[j].refW > 0.0f ? positions[j].refW : 1.0f);
-                dragRefH.push_back(positions[j].refH > 0.0f ? positions[j].refH : 1.0f);
             }
         }
         dragMx = lastMx; dragMy = lastMy;
         dragStep = false;                       // umbral anti movimiento accidental
-        accumX = accumY = 0.0f; actionFirstMov = true;
+        accumX = accumY = 0.0f; actionFirstMov = false;
         UndoTransformStart();   // Ctrl+Z del mover (un click sin arrastre no pushea)
         g_redraw = true;
         return;
@@ -884,10 +1360,10 @@ void Editor2D::ApplyDrag(int mx, int my) {
             if (accumX * accumX + accumY * accumY < threshold * threshold) return;
             dragStep = true;
         }
-        for (size_t i = 0; i < dragObjs.size(); i++) {
-            dragObjs[i]->pos.x = dragOrigs[i].x + accumX / dragRefW[i];
-            dragObjs[i]->pos.y = dragOrigs[i].y + accumY / dragRefH[i];
-        }
+        const float moveX = snap && lastEsc > 0 ? SnapPixel(accumX, lastEsc) : accumX;
+        const float moveY = snap && lastEsc > 0 ? SnapPixel(accumY, lastEsc) : accumY;
+        for (size_t i = 0; i < dragResolved.size(); ++i)
+            OffsetPosition(dragResolved[i], dragOrigs[i], moveX, moveY);
     } else if (drag == 2 && dragObj) {           // RESIZE del elemento por su punto de agarre
         float *ew, *eh;
         if (!UI2D_ElemSize(dragObj, &ew, &eh)) { UndoTransformCancel(); drag = 0; return; } // descarta el snapshot pendiente
@@ -895,58 +1371,38 @@ void Editor2D::ApplyDrag(int mx, int my) {
         bool right  = (dragHandle == 2 || dragHandle == 3 || dragHandle == 4);
         bool arr    = (dragHandle == 0 || dragHandle == 1 || dragHandle == 2);
         bool bottom = (dragHandle == 4 || dragHandle == 5 || dragHandle == 6);
-        // MODIFICADORES: Ctrl mantiene las PROPORCIONES (un cuadrado
-        // sigue cuadrado); Shift escala DESDE EL CENTRO (el objeto no se mueve);
-        // Ctrl+Shift = las dos cosas. Se leen EN VIVO: cambiar de idea a mitad del
-        // arrastre recalcula todo desde el estado original.
-        bool ctrl = LCtrlPressed, shift = LShiftPressed;
-        // el delta se guarda EN LA UNIDAD del elemento: fraccion del rect del padre,
-        // px de lienzo, o px escalados (dividido por el factor de pantalla)
-        int sizeMode = ((Element2D*)dragObj)->sizeMode;
-        float fesc = UI2D_FactorScale();
-        if (fesc < 0.01f) fesc = 1.0f;
-        float dW = (sizeMode == TAM2D_FRACTION) ? accumX / dragObjRefW
-                 : (sizeMode == TAM2D_SCALED) ? dx / fesc : dx;
-        float dH = (sizeMode == TAM2D_FRACTION) ? accumY / dragObjRefH
-                 : (sizeMode == TAM2D_SCALED) ? dy / fesc : dy;
-        float min = (sizeMode == TAM2D_FRACTION) ? 0.005f : 1.0f;
-        float dm = shift ? 2.0f : 1.0f;          // desde el centro: el borde sigue al mouse
-        float nw = dragOrigW + (right ? dm * dW : 0.0f) - (left ? dm * dW : 0.0f);
-        float nh = dragOrigH + (bottom ? dm * dH : 0.0f) - (arr ? dm * dH : 0.0f);
-        if (ctrl && dragOrigW > 0.0001f && dragOrigH > 0.0001f) {
-            bool inX = (left || right), inY = (arr || bottom);
-            if (inX && !inY)      nh = dragOrigH * (nw / dragOrigW);   // borde lateral
-            else if (inY && !inX) nw = dragOrigW * (nh / dragOrigH);   // borde arriba/abajo
-            else {
-                // esquina: manda el eje con MAYOR cambio relativo (escala pareja)
-                float fw = nw / dragOrigW, fh = nh / dragOrigH;
-                float fac = (fabsf(fw - 1.0f) > fabsf(fh - 1.0f)) ? fw : fh;
-                if (fac < 0.01f) fac = 0.01f;
-                nw = dragOrigW * fac; nh = dragOrigH * fac;
-            }
+        const bool opposite = transformPivot == Pivot2DOpposite && !LShiftPressed;
+        // Los tiradores se dibujan girados. Proyectar el delta al mismo sistema.
+        float localX = accumX, localY = accumY;
+        RotatePoint(&localX, &localY, 0, 0, -dragRotation);
+        const float handleX = right ? 1.0f : left ? -1.0f : 0.0f;
+        const float handleY = bottom ? 1.0f : arr ? -1.0f : 0.0f;
+        float hx[8], hy[8];
+        GrabPoints(dragBounds.bx0, dragBounds.by0, dragBounds.bx1, dragBounds.by1, hx, hy);
+        const int far = (dragHandle + 4) % 8;
+        const float pivotX = opposite ? hx[far] : dragBounds.sx;
+        const float pivotY = opposite ? hy[far] : dragBounds.sy;
+        float spanX = hx[dragHandle] - pivotX, spanY = hy[dragHandle] - pivotY;
+        if (fabsf(spanX) < 0.01f) spanX = handleX * (dragBounds.bx1 - dragBounds.bx0);
+        if (fabsf(spanY) < 0.01f) spanY = handleY * (dragBounds.by1 - dragBounds.by0);
+        float fx = handleX && fabsf(spanX) > 0.01f ? 1.0f + localX / spanX : 1.0f;
+        float fy = handleY && fabsf(spanY) > 0.01f ? 1.0f + localY / spanY : 1.0f;
+        if (LCtrlPressed) {
+            const float factor = fabsf(fx - 1) > fabsf(fy - 1) ? fx : fy;
+            fx = fy = factor;
         }
-        if (nw < min) nw = min;
-        if (nh < min) nh = min;
-        *ew = nw; *eh = nh;
-        if (shift) {
-            // desde el CENTRO: la posicion no se toca
-            dragObj->pos.x = dragOrigPos.x;
-            dragObj->pos.y = dragOrigPos.y;
-        } else {
-            // el lado OPUESTO queda quieto: el centro se corre la mitad del cambio
-            // EFECTIVO (con Ctrl el tamano real difiere del delta crudo del mouse).
-            // k pasa el delta (en la unidad del elemento) a fraccion del rect padre.
-            float uniEsc = (sizeMode == TAM2D_SCALED) ? fesc : 1.0f;
-            float kx = (sizeMode == TAM2D_FRACTION) ? 1.0f : uniEsc * lastEsc / dragObjRefW;
-            float ky = (sizeMode == TAM2D_FRACTION) ? 1.0f : uniEsc * lastEsc / dragObjRefH;
-            float dwEf = nw - dragOrigW, dhEf = nh - dragOrigH;
-            dragObj->pos.x = dragOrigPos.x;
-            dragObj->pos.y = dragOrigPos.y;
-            if (right)      dragObj->pos.x += dwEf * 0.5f * kx;
-            else if (left) dragObj->pos.x -= dwEf * 0.5f * kx;
-            if (bottom)      dragObj->pos.y += dhEf * 0.5f * ky;
-            else if (arr) dragObj->pos.y -= dhEf * 0.5f * ky;
+        const float min = static_cast<Element2D*>(dragObj)->sizeMode == TAM2D_FRACTION ? 0.005f : 1.0f;
+        const float screenW = dragBounds.bx1 - dragBounds.bx0, screenH = dragBounds.by1 - dragBounds.by0;
+        if (snap && lastEsc > 0) {
+            if (screenW > 0 && fx != 1.0f) fx = SnapPixel(fx * screenW, lastEsc) / screenW;
+            if (screenH > 0 && fy != 1.0f) fy = SnapPixel(fy * screenH, lastEsc) / screenH;
         }
+        *ew = (std::max)(min, dragOrigW * fx);
+        *eh = (std::max)(min, dragOrigH * fy);
+        float offsetX = dragOrigW > 0 ? (dragBounds.sx - pivotX) * (*ew / dragOrigW - 1) : 0.0f;
+        float offsetY = dragOrigH > 0 ? (dragBounds.sy - pivotY) * (*eh / dragOrigH - 1) : 0.0f;
+        RotatePoint(&offsetX, &offsetY, 0, 0, dragRotation);
+        OffsetPosition(dragBounds, dragOrigPos, offsetX, offsetY);
     } else if (drag == 3) {                      // RESIZE del lienzo (responsive)
         UI* ued = UI2D_EditorUI();
         if (!ued || ued->sameAsRender) { UndoTransformCancel(); drag = 0; return; } // descarta el snapshot pendiente
@@ -961,14 +1417,19 @@ void Editor2D::ApplyDrag(int mx, int my) {
         if (nh < 16.0f) nh = 16.0f;
         ued->width = nw; ued->height = nh;   // los elementos se re-anclan EN VIVO
     }
-    g_redraw = true;
+    InvalidateStripTransform();
 }
 
 void Editor2D::button_right() {
-    if (xform) { XformCancel(); return; }        // click derecho = cancelar G/R/S
+    if (xform) { XformCancel(); return; }
+    if (!drag && !gameView && Gizmo2DInZone(lastMx - x, lastMy - y)) {
+        SelectAt(lastMx, lastMy, true);
+        LayoutMenuContext2D(this, lastMx, lastMy);
+        return;
+    }
     if (drag) UndoTransformCancel();             // drag cancelado: sin paso de undo
     if (drag == 1) {                             // mover arrastrando: todo vuelve a su lugar
-        for (size_t i = 0; i < dragObjs.size(); i++) dragObjs[i]->pos = dragOrigs[i];
+        for (size_t i = 0; i < dragResolved.size(); ++i) dragResolved[i].obj->pos = dragOrigs[i];
         drag = 0; dragObj = NULL; g_redraw = true;
         return;
     }
@@ -976,7 +1437,8 @@ void Editor2D::button_right() {
         float *ew, *eh;
         if (UI2D_ElemSize(dragObj, &ew, &eh)) { *ew = dragOrigW; *eh = dragOrigH; }
         dragObj->pos = dragOrigPos;
-        drag = 0; dragObj = NULL; g_redraw = true;
+        drag = 0; dragObj = NULL;
+        InvalidateStripTransform();
         return;
     }
     if (drag == 3) {                               // resize del lienzo: tamano original
@@ -1013,6 +1475,8 @@ void Editor2D::ZoomCenter(int dir) {
 void Editor2D::event_mouse_motion(int mx, int my) {
     if (Gizmo2DDragging()) { Gizmo2DMotion(this, mx, my); lastMx = mx; lastMy = my; return; }   // el gizmo 2D agarrado
     if (drag || xform) {
+        extern bool g_cursorIsFinger;
+        if (xform && g_cursorIsFinger && !touchTransform) { lastMx = mx; lastMy = my; return; }
         // tipeando un valor exacto (NumInput): el mouse no interfiere (como el 3D)
         if (xform && !drag && NumInputActive()) { lastMx = mx; lastMy = my; return; }
         // acumular el delta, SALTEANDO los saltos del warp (el cursor se envuelve en el
@@ -1032,8 +1496,16 @@ void Editor2D::event_mouse_motion(int mx, int my) {
             } else if (xform == 3) {       // factor INCREMENTAL (distancia al pivote)
                 float dx0 = (float)(lastMx - x) - xformPivX, dy0 = (float)(lastMy - y) - xformPivY;
                 float dx1 = (float)(mx - x) - xformPivX,     dy1 = (float)(my - y) - xformPivY;
-                float d0 = sqrtf(dx0 * dx0 + dy0 * dy0);
-                float d1 = sqrtf(dx1 * dx1 + dy1 * dy1);
+                float d0, d1;
+                if (xformAxis) {
+                    RotatePoint(&dx0, &dy0, 0, 0, -scaleAngle * 57.2957795f);
+                    RotatePoint(&dx1, &dy1, 0, 0, -scaleAngle * 57.2957795f);
+                    d0 = fabsf(xformAxis == 1 ? dx0 : dy0);
+                    d1 = fabsf(xformAxis == 1 ? dx1 : dy1);
+                } else {
+                    d0 = sqrtf(dx0 * dx0 + dy0 * dy0);
+                    d1 = sqrtf(dx1 * dx1 + dy1 * dy1);
+                }
                 if (d0 > 1.0f) accumFactor *= d1 / d0;
             }
         }
@@ -1084,13 +1556,21 @@ void Editor2D::event_finger_gesture(float zoomDelta, float panDx, float panDy) {
 
 // ================================================================== GIZMO 2D (Gizmo.h)
 bool Editor2D::Gizmo2DPivot(float& lx, float& ly) {
-    if (gameView || xform || drag) return false;
+    if (gameView || drag) return false;
+    if (xform) {
+        if (!Gizmo2DDragging()) return false;
+        float dx, dy; MoveDelta(dx, dy);
+        RotatePoint(&dx, &dy, 0, 0, transformAngle * 57.2957795f);
+        lx = xformPivX + dx;
+        ly = xformPivY + dy;
+        return true;
+    }
     { extern bool SimActive(); extern bool PlayAnimation;
       if (SimActive() && PlayAnimation) return false; }   // jugando: el lienzo es del juego
     bool has = false;
     for (size_t i = 0; i < positions.size() && !has; i++) {
         Object* o = positions[i].obj;
-        has = o->select && UI2D_IsElement2D(o) && LayoutOfParent(o) == 0;   // (en filas/columnas no se mueve)
+        has = o->select && CanTransformElement2D(o);
     }
     if (!has) return false;
     PivotInScreen(&lx, &ly);
@@ -1188,7 +1668,7 @@ void Editor2D::event_key_down(int keyCode, bool repeat) {
 }
 
 void Editor2D::event_mouse_wheel(float dy, int mx, int my) {
-    if (PopUpActive) return;
+    if (PopUpActive || BarScrollHorizontal(mx, my, (int)(dy * 40))) return;
     if (OnToolbar(mx, my)) { ToolbarScrollBy((int)(dy * 40)); return; } // toolbar de abajo: scroll horizontal
     if (gameView) return;                // navegacion congelada (ver Panear)
     float f = (dy > 0) ? 1.1f : (1.0f / 1.1f);
@@ -1318,20 +1798,53 @@ void Editor2DDuplicateSelection(Editor2D* ed) {
 
 // borra la seleccion con el popup de confirmacion de siempre (si hay algo 2D elegido)
 void Editor2DDeleteSelection() {
-    for (size_t i = 0; i < ObjSelects.size(); i++) {
-        Object* o = ObjSelects[i];
-        if (UI2D_IsElement2D(o) || o->getType() == ObjectType::ui) {
-            OpenConfirmDelete();
-            return;
-        }
-    }
+    if (HasSelection2D(true)) OpenConfirmDelete();
 }
 
 void Editor2D::mouse_button_up(int button) {
     (void)button;
+    touchTransform = false;
     if (Gizmo2DRelease(this)) { ViewPortClickDown = false; g_redraw = true; return; }   // (confirma / modo siguiente)
-    if (drag) UndoTransformConfirm();   // Ctrl+Z: cierra el paso (no-op si no se movio)
-    drag = 0; dragHandle = -1; dragObj = NULL;   // fin del arrastre
+    const void* previous = UndoLast();
+    if (drag) UndoTransformConfirm();
+    extern bool g_transformRedoAuto;
+    if (drag == 1 && !dragResolved.empty() && lastEsc > 0 && UndoLast() != previous && g_transformRedoAuto) {
+        xformObjs.clear(); xformSerials.clear();
+        for (size_t i = 0; i < dragResolved.size(); ++i) {
+            Object* object = dragResolved[i].obj;
+            xformObjs.push_back(object);
+            xformSerials.push_back(object->serial);
+        }
+        resolvedXform = dragResolved;
+        xformOrig = dragOrigs;
+        transformAngle = 0;
+        const float dx = snap ? SnapPixel(accumX, lastEsc) : accumX;
+        const float dy = snap ? SnapPixel(accumY, lastEsc) : accumY;
+        OpenRedo2D(this, 1, previous, dx / lastEsc, dy / lastEsc);
+    } else if (drag == 2 && dragObj && UndoLast() != previous && g_transformRedoAuto) {
+        float *width, *height;
+        if (UI2D_ElemSize(dragObj, &width, &height)) {
+            xformObjs.assign(1, dragObj);
+            xformSerials.assign(1, dragObj->serial);
+            xformOrig.assign(1, dragOrigPos);
+            xformOrigSize.assign(1, dragOrigW);
+            xformOrigSize2.assign(1, dragOrigH);
+            resolvedXform.assign(1, dragBounds);
+            transformAngle = dragRotation * 0.0174532925f;
+            const bool opposite = transformPivot == Pivot2DOpposite && !LShiftPressed;
+            transformPivot = opposite ? Pivot2DOpposite : Pivot2DIndividual;
+            if (opposite) {
+                float hx[8], hy[8];
+                GrabPoints(dragBounds.bx0, dragBounds.by0, dragBounds.bx1, dragBounds.by1, hx, hy);
+                const int far = (dragHandle + 4) % 8;
+                xformPivX = hx[far]; xformPivY = hy[far];
+                RotatePoint(&xformPivX, &xformPivY, dragBounds.sx, dragBounds.sy, dragRotation);
+            }
+            OpenRedo2D(this, 3, previous, dragOrigW > 0 ? *width / dragOrigW : 1.0f,
+                                        dragOrigH > 0 ? *height / dragOrigH : 1.0f);
+        }
+    }
+    drag = 0; dragHandle = -1; dragObj = NULL;
     ViewPortClickDown = false;
     g_redraw = true;
 }

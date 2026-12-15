@@ -4,7 +4,7 @@
 //  ViewportTabs.h - EL MODO PESTANIAS de un viewport.
 //
 //  Un lugar del layout con VARIAS pestanias: arriba la tira (el color de la barra de menu, las pestanias pegadas al
-//  contenido como las de Propiedades: el icono del tipo de viewport, su nombre si entra y la cruz para cerrarla, y un
+//  contenido como las de Propiedades: el icono del tipo de viewport y su nombre si entra, y un
 //  "+" para abrir otra eligiendo el tipo) y abajo el contenido de la pestania ACTIVA. Las otras quedan VIVAS en
 //  memoria, tal cual estaban (su vista, su scroll, lo que se estaba haciendo): pasar de Propiedades al editor UV o al
 //  timeline no obliga a reconfigurar nada. En el telefono la zona de abajo arranca con Timeline / Propiedades /
@@ -35,7 +35,6 @@ class ViewportTabStrip : public ViewportBase {
         ViewportTabs* owner;
         std::vector<Tab*> tabs;   // un widget por pestania (se rearman en cada Layout)
         Button* plus;             // abrir otra pestania (el menu de los tipos)
-        int hoverClose;           // la cruz bajo el mouse (-1 = ninguna)
         // ARRASTRAR una pestania la cambia de lugar (en vivo, cruzando el centro de la de al lado)
         int  dragIndex;           // la que se agarro (-1 = ninguna)
         int  dragStartX;
@@ -47,11 +46,10 @@ class ViewportTabStrip : public ViewportBase {
         void Render() W3D_OVERRIDE;
         void event_mouse_motion(int mx, int my) W3D_OVERRIDE;
         void mouse_button_up(int button) W3D_OVERRIDE;
-        // el lugar de cada pestania (en pantalla) y de su cruz; el del "+"
+        // el lugar de cada pestania y el del "+" (en pantalla)
         void Layout();
-        int  TabAt(int mx, int my, bool* onClose) const;   // -1 = ninguna
+        int  TabAt(int mx, int my) const;   // -1 = ninguna
         bool OnPlus(int mx, int my) const;
-        int  CloseSize() const;   // el lado de la cruz
 };
 
 class ViewportTabs : public ViewportColumn {

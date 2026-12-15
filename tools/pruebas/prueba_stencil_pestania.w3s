@@ -38,6 +38,7 @@ stencil mix 2
 # --- 3) el DEDO con el tilde de mover: libre (desde el centro) y por una manija del gizmo; la camara quieta
 stencil xf 0.5 0.5 0.6
 fingerstencil free 80 30
+stencil xf 0.5 0.5 0.6
 fingerstencil 0 40 0
 stencil edit 0
 stencil set none

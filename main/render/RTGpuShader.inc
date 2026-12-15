@@ -7,9 +7,9 @@
 static const char* kRTCommonGpu = R"GLSL(
 layout(local_size_x = 8, local_size_y = 8) in;
 struct Vert { vec4 p; vec4 n; vec4 t; };          // p.w = u, n.w = v
-struct Mat { vec4 m0; vec4 m1; vec4 m2; vec4 m3; vec4 m4; vec4 m5; vec4 m6; };
+struct Mat { vec4 m0; vec4 m1; vec4 m2; vec4 m3; vec4 m4; vec4 m5; vec4 m6; vec4 m7; };
 // m0 = difuso.rgb alfa | m1 = emision.rgb rugosidad | m2 = metalico f0 banderas ior | m3 = tex nmTex emTex rugTex | m4 = metTex alfaTex recorte transmision
-// m5 = transTex iorTex - - (los mapas de la transmision y del IOR: -1 = el numero) | m6 = -, -, -, la fuerza de la emision
+// m5 = transTex iorTex bakeTex+1 bakeForce | m6 = bakeScale shadowmask - emK
 struct Luz { vec4 p; vec4 d; vec4 c; vec4 amb; vec4 att; vec4 area; };
 // p = pos.xyz direccional | d = dir.xyz (la del sol, o hacia donde alumbra un foco o una de area) radio | c = color.rgb rayos |
 // amb = ambiente.rgb, coseno del cono del foco (-1 = sin cono) | att = constante lineal cuadratica, exponente del foco |
@@ -53,7 +53,7 @@ struct Hit { float t; float b1; float b2; int tri; };
 // material): un rayo de SOMBRA solo ve lo que PROYECTA, uno de REBOTE solo lo que REBOTA, y en lo que no RECIBE las
 // lamparas llegan enteras. Antes la GPU no lo sabia: el cuadro del fondo de la camara (sin proyectar sombras) le tapaba
 // el sol a toda la escena y el render salia sin sol ni sombras
-const int RT_PROYECTA = 1, RT_REBOTA = 2, RT_RECIBE = 4;
+const int RT_PROYECTA = 1, RT_REBOTA = 2, RT_RECIBE = 4, RT_DINAMICO = 8, RT_UV_HORNEADO = 16, RT_SIN_HORNEADO = 32;
 int MaterialDe(int tri) { return tris[tri].w & 0xFFFFFF; }
 int BanderasDe(int tri) { return (tris[tri].w >> 24) & 255; }
 bool PasaDeLargo(int tri, int mascara) { return mascara != 0 && (BanderasDe(tri) & mascara) != mascara; }
@@ -131,7 +131,7 @@ bool TrazarM(vec3 o, vec3 d, float tMin, float tMax, bool sombra, out Hit mejor,
         if (cant > 0) {
             int primero = int(n.c.x);
             for (int i = 0; i < cant; i++) {
-                int tri = orden[primero + i];
+                int tri = orden[1 + primero + i];
                 if (tri == excluido || PasaDeLargo(tri, mascara)) continue;
                 Hit h;
                 if (RayoTri(tri, o, d, tMin, mejor.t, h)) { mejor = h; hay = true; if (sombra) return true; }
@@ -167,11 +167,29 @@ vec4 Muestrear(int ti, vec2 uv) {
     int x = clamp(int(uv.x * float(I.y)), 0, I.y - 1), y = clamp(int(uv.y * float(I.z)), 0, I.z - 1);
     return Texel(I, x, y);
 }
-vec2 UVEn(Hit h) {
+vec2 UVEn(Hit h, bool moveTexture) {
     ivec4 T = tris[h.tri]; float b0 = 1.0 - h.b1 - h.b2;
-    return vec2(verts[T.x].p.w, verts[T.x].n.w) * b0 + vec2(verts[T.y].p.w, verts[T.y].n.w) * h.b1 + vec2(verts[T.z].p.w, verts[T.z].n.w) * h.b2;
+    vec2 uv = vec2(verts[T.x].p.w, verts[T.x].n.w) * b0 + vec2(verts[T.y].p.w, verts[T.y].n.w) * h.b1 + vec2(verts[T.z].p.w, verts[T.z].n.w) * h.b2;
+    return moveTexture ? uv + mats[MaterialDe(h.tri)].m7.xy : uv;
 }
-struct M { vec3 dif; vec3 em; float alfa; float rug; float met; float f0; int tex; int nm; bool sinLuz; bool transp; bool aditivo; float recorte; float ior; float trans; };
+vec2 UVEn(Hit h) {
+    return UVEn(h, true);
+}
+vec4 LuzHorneadaEn(Hit h, int tex) {
+    vec2 uv;
+    if ((BanderasDe(h.tri) & RT_UV_HORNEADO) == 0) uv = UVEn(h, false);
+    else {
+        // BOrden: cantidad de triangulos, indices del BVH, offsets por triangulo, UV por esquina.
+        int base = orden[0];
+        int off = 1 + 2 * base + orden[1 + base + h.tri];
+        vec2 a = intBitsToFloat(ivec2(orden[off], orden[off + 1]));
+        vec2 b = intBitsToFloat(ivec2(orden[off + 2], orden[off + 3]));
+        vec2 c = intBitsToFloat(ivec2(orden[off + 4], orden[off + 5]));
+        uv = a * (1.0 - h.b1 - h.b2) + b * h.b1 + c * h.b2;
+    }
+    return Muestrear(tex - 1, uv);
+}
+struct M { vec3 dif; vec3 em; float alfa; float rug; float met; float f0; int tex; int nm; bool sinLuz; bool transp; bool aditivo; float recorte; float ior; float trans; int bakeTex; float bakeForce; float bakeScale; bool shadowmask; };
 // el borde del RECORTADO: una rampa corta alrededor del umbral (con el bilineal queda suave; ver RayTracer.cpp)
 float Recortar(float a, float umbral) { return clamp((a - umbral) * 8.0 + 0.5, 0.0, 1.0); }
 M MaterialEn(Hit h) {
@@ -180,6 +198,8 @@ M MaterialEn(Hit h) {
     m.dif = r.m0.rgb; m.alfa = r.m0.a; m.em = r.m1.rgb; m.rug = r.m1.a; m.met = r.m2.x; m.f0 = r.m2.y;
     int b = int(r.m2.z); m.sinLuz = (b & 1) != 0; m.transp = (b & 2) != 0; m.aditivo = (b & 4) != 0;
     m.tex = int(r.m3.x); m.nm = int(r.m3.y); m.recorte = r.m4.z; m.ior = r.m2.w; m.trans = m.aditivo ? 0.0 : r.m4.w;
+    m.bakeTex = int(r.m5.z); m.bakeForce = r.m5.w;
+    m.bakeScale = r.m6.x; m.shadowmask = r.m6.y != 0.0;
     int emT = int(r.m3.z), rugT = int(r.m3.w), metT = int(r.m4.x), alfaT = int(r.m4.y);
     int trT = m.aditivo ? -1 : int(r.m5.x), iorT = int(r.m5.y);
     if (emT >= 0 || rugT >= 0 || metT >= 0 || alfaT >= 0 || trT >= 0 || iorT >= 0) {
@@ -230,7 +250,7 @@ vec3 TransmiteEn(Hit h, vec3 d) {
 // importa), asi que no hace falta ir de la mas cercana a la siguiente (eran hasta 8 recorridos por rayo de sombra):
 // se visita todo lo que corta el rayo hasta la luz y se corta apenas no pasa nada
 #ifdef W3D_RTX
-vec3 VisibilidadUnaPasada(vec3 o, vec3 d, float tMax) {
+vec3 VisibilidadUnaPasada(vec3 o, vec3 d, float tMax, int mascara) {
     gRayos++;
     vec3 vis = vec3(1.0);
     rayQueryEXT q;
@@ -241,14 +261,14 @@ vec3 VisibilidadUnaPasada(vec3 o, vec3 d, float tMax) {
         vec2 b = rayQueryGetIntersectionBarycentricsEXT(q, false);
         h.t = rayQueryGetIntersectionTEXT(q, false); h.b1 = b.x; h.b2 = b.y;
         h.tri = rayQueryGetIntersectionPrimitiveIndexEXT(q, false);
-        if (PasaDeLargo(h.tri, RT_PROYECTA)) continue;   // (no proyecta sombras: no tapa)
+        if (PasaDeLargo(h.tri, mascara)) continue;   // (no proyecta sombras: no tapa)
         vis *= TransmiteEn(h, d);
         if (max(max(vis.r, vis.g), vis.b) < 0.004) { rayQueryTerminateEXT(q); return vec3(0.0); }
     }
     return vis;
 }
 #else
-vec3 VisibilidadUnaPasada(vec3 o, vec3 d, float tMax) {
+vec3 VisibilidadUnaPasada(vec3 o, vec3 d, float tMax, int mascara) {
     gRayos++;
     vec3 invD = vec3(1.0 / (abs(d.x) > 1e-12 ? d.x : 1e-12), 1.0 / (abs(d.y) > 1e-12 ? d.y : 1e-12), 1.0 / (abs(d.z) > 1e-12 ? d.z : 1e-12));
     int pila[64]; int sp = 0; pila[sp++] = 0;
@@ -261,8 +281,8 @@ vec3 VisibilidadUnaPasada(vec3 o, vec3 d, float tMax) {
             int primero = int(n.c.x);
             for (int i = 0; i < cant; i++) {
                 Hit h;
-                int tri = orden[primero + i];
-                if (PasaDeLargo(tri, RT_PROYECTA)) continue;   // (no proyecta sombras: no tapa)
+                int tri = orden[1 + primero + i];
+                if (PasaDeLargo(tri, mascara)) continue;   // (no proyecta sombras: no tapa)
                 if (!RayoTri(tri, o, d, 1e-4, tMax, h)) continue;
                 vis *= TransmiteEn(h, d);
                 if (max(max(vis.r, vis.g), vis.b) < 0.004) return vec3(0.0);
@@ -278,12 +298,15 @@ vec3 VisibilidadUnaPasada(vec3 o, vec3 d, float tMax) {
 #endif
 // la superficie que se esta iluminando NO RECIBE sombras (RT_RECIBE): las lamparas le llegan enteras (ver Radiancia)
 bool gSinSombras = false;
-vec3 Visibilidad(vec3 o, vec3 d, float tMax) {   // (por canal: lo que pasa por un vidrio trae su color)
+vec3 VisibilidadConMascara(vec3 o, vec3 d, float tMax, int mascara) {
     if (gSinSombras) return vec3(1.0);
     Hit h;
-    if (pc.info.z == 0) return TrazarM(o, d, 1e-4, tMax, true, h, -1, RT_PROYECTA) ? vec3(0.0) : vec3(1.0);
+    if (pc.info.z == 0) return TrazarM(o, d, 1e-4, tMax, true, h, -1, mascara) ? vec3(0.0) : vec3(1.0);
     if (pc.info.y == 0) return vec3(1.0);
-    return VisibilidadUnaPasada(o, d, tMax);
+    return VisibilidadUnaPasada(o, d, tMax, mascara);
+}
+vec3 Visibilidad(vec3 o, vec3 d, float tMax) {
+    return VisibilidadConMascara(o, d, tMax, RT_PROYECTA);
 }
 )GLSL"
 R"GLSL(// LAS CAUSTICAS en 'p' (cara con normal 'n'): los fotones de las 27 celdas de alrededor (CausticsIn de RayTracer.cpp)
@@ -395,7 +418,7 @@ void LuzArea(Luz L, vec3 po, vec3 n, vec3 haciaCam, float expo, bool conBrillo, 
     lambert = E * parte;
 }
 // soloBrillo: ademas, el brillo de las lamparas solo (el VIDRIO lo muestra aunque no tenga difuso)
-vec3 LuzEn(vec3 p, vec3 n, vec3 haciaCam, vec3 alb, M m, out vec3 soloBrillo) {
+vec3 LuzEn(vec3 p, vec3 n, vec3 haciaCam, vec3 alb, M m, float mascaraSolar, float solVisible, out vec3 soloBrillo) {
     soloBrillo = vec3(0.0);
     if (m.sinLuz) return alb;
     vec3 luz = vec3(0.0), brillo = vec3(0.0);
@@ -407,7 +430,7 @@ vec3 LuzEn(vec3 p, vec3 n, vec3 haciaCam, vec3 alb, M m, out vec3 soloBrillo) {
     vec3 po = p + n * 1e-3;
     const int kPorImpacto = 4;
     int N = pc.info.x;
-    for (int i = 0; i < N; i++) luz += luces[i].amb.rgb;   // (el ambiente de todas: no tira rayos)
+    for (int i = 0; i < N; i++) luz += luces[i].amb.rgb * (1.0 - mascaraSolar);   // (el ambiente de todas: no tira rayos)
     int K = N > kPorImpacto ? kPorImpacto : N;
     float pesoMuestra = float(N) / float(max(K, 1));
     for (int s = 0; s < K; s++) {
@@ -448,7 +471,13 @@ vec3 LuzEn(vec3 p, vec3 n, vec3 haciaCam, vec3 alb, M m, out vec3 soloBrillo) {
                 float at0 = min(1.0 / (L.att.x + L.att.y * dist + L.att.z * dist * dist), 1.0) * VentanaDistancia(dist, distMax);
                 if (nl * cono * at0 * max(max(L.c.r, L.c.g), L.c.b) * pesoMuestra < 0.002) continue;
             }
-            vec3 vis = Visibilidad(po, ldir, dist) * cono;
+            vec3 vis;
+            if (L.p.w > 1.5 && mascaraSolar > 0.0 && !gSinSombras) {
+                vec3 actual = (mascaraSolar < 1.0) ? Visibilidad(po, ldir, dist) : vec3(0.0);
+                vec3 movil = (solVisible > 0.0) ? VisibilidadConMascara(po, ldir, dist, RT_PROYECTA | RT_DINAMICO) : vec3(0.0);
+                vis = mix(actual, movil * solVisible, mascaraSolar);
+            } else vis = Visibilidad(po, ldir, dist);
+            vis *= cono;
             if (max(max(vis.r, vis.g), vis.b) <= 0.0) continue;
             lambert += nl * vis;
             if (pesoBrillo > 0.0) {
@@ -533,19 +562,29 @@ vec3 Radiancia(vec3 o0, vec3 d0) {
                 // (con la normal LISA: la del normal map puede quedar de canto a la camara, F = 1 y el difuso a cero)
                 float cosV = clamp(-dot(d, nLisa), 0.0, 1.0);
                 float borde = pow(1.0 - cosV, 5.0);
-                float fDie = (m.sinLuz || m.aditivo || m.trans > 0.0) ? 0.0 : m.f0 + (1.0 - m.f0) * borde;
+                float fBake = (m.bakeTex > 0 && (BanderasDe(h.tri) & RT_SIN_HORNEADO) == 0) ? m.bakeForce : 0.0;
+                float directa = m.shadowmask ? 1.0 : 1.0 - fBake;
+                float indirecta = 1.0 - fBake;
+                vec4 horneado = (fBake > 0.0) ? LuzHorneadaEn(h, m.bakeTex) : vec4(0.0);
+                float fDie = (m.sinLuz || m.aditivo || m.trans > 0.0) ? 0.0 : directa * (m.f0 + (1.0 - m.f0) * borde);
                 vec3 kRefl = m.met * (alb + (vec3(1.0) - alb) * borde) + vec3((1.0 - m.met) * fDie);
                 alb *= 1.0 - (1.0 - m.met) * fDie;
-                vec3 soloBrillo;
-                gSinSombras = (BanderasDe(h.tri) & RT_RECIBE) == 0;
-                vec3 col = LuzEn(p, n, -d, alb, m, soloBrillo);
-                gSinSombras = false;
+                vec3 soloBrillo = vec3(0.0);
+                vec3 col = vec3(0.0);
+                if (directa > 0.0) {
+                    gSinSombras = (BanderasDe(h.tri) & RT_RECIBE) == 0;
+                    col = LuzEn(p, n, -d, alb, m, m.shadowmask ? fBake : 0.0, horneado.a, soloBrillo) * directa;
+                    gSinSombras = false;
+                    soloBrillo *= directa;
+                }
+                if (fBake > 0.0)
+                    col += fBake * (alb * (1.0 - m.met) * m.bakeScale * horneado.rgb + (m.shadowmask ? vec3(0.0) : m.em));
                 // LA LUZ DEL FONDO 360 sin rebotes: un rayo al cielo pesado por el coseno (si no lo tapa nada)
-                if ((gEnvMat >= 0 || dot(pc.bg.rgb, vec3(1.0)) > 0.0) && gLuzFondo > 0.0 && gRebotes == 0 && !m.sinLuz && m.met < 1.0) {
+                if (indirecta > 0.0 && (gEnvMat >= 0 || dot(pc.bg.rgb, vec3(1.0)) > 0.0) && gLuzFondo > 0.0 && gRebotes == 0 && !m.sinLuz && m.met < 1.0) {
                     vec3 sd = normalize(n + DirAzarEsfera());
                     if (dot(sd, n) <= 0.0) sd = n;
                     Hit hs;
-                    if (!TrazarM(p + n * 1e-3, sd, 1e-4, 1e30, true, hs, -1, RT_PROYECTA)) col += (1.0 - m.met) * alb * Fondo(sd) * gLuzFondo;
+                    if (!TrazarM(p + n * 1e-3, sd, 1e-4, 1e30, true, hs, -1, RT_PROYECTA)) col += indirecta * (1.0 - m.met) * alb * Fondo(sd) * gLuzFondo;
                 }
                 float w = m.aditivo ? peso : peso * alfa * (1.0 - m.trans);
                 total += thr * w * col;
@@ -564,10 +603,10 @@ vec3 Radiancia(vec3 o0, vec3 d0) {
                     pO[sp] = p + n * 1e-3; pD[sp] = r; pT[sp] = thr * w * kRefl / prob; pP[sp] = prof + 1; sp++;
                 }
                 // REBOTES DE LA LUZ (como RayTracer.cpp): la parte difusa sigue en una direccion pesada por el coseno
-                if (gRebotes > 0 && prof < gRebotes && !m.sinLuz && m.met < 1.0 && sp < 8) {
+                if (indirecta > 0.0 && gRebotes > 0 && prof < gRebotes && !m.sinLuz && m.met < 1.0 && sp < 8) {
                     vec3 r = normalize(n + DirAzarEsfera());
                     if (dot(r, n) <= 0.0) r = n;
-                    pO[sp] = p + n * 1e-3; pD[sp] = r; pT[sp] = thr * w * (1.0 - m.met) * alb; pP[sp] = prof + 1; sp++;
+                    pO[sp] = p + n * 1e-3; pD[sp] = r; pT[sp] = thr * w * indirecta * (1.0 - m.met) * alb; pP[sp] = prof + 1; sp++;
                 }
                 if (!m.aditivo && m.trans <= 0.0) peso *= (1.0 - alfa);
             }

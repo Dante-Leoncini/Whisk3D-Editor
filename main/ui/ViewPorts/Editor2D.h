@@ -14,13 +14,17 @@ enum BarRole2D {
     BR2D_Add,        // crear elementos 2D
     BR2D_Object,     // transformar / duplicar / emparentar / borrar
     BR2D_View,       // zoom / vista de juego
-    BR2D_Pivot       // pivote de transformacion (icono)
+    BR2D_Pivot, BR2D_Orientation, BR2D_Overlays
 };
 
 // ROLES de la TOOLBAR inferior del Editor 2D (mecanismo compartido de ViewportBase).
 enum ToolbarRole2D {
-    TBR_2DHist = 1   // .. TBR_2DHist+2: historial MRU (Move/Rotate/Scale de elementos)
+    TBR_2DHist = 1,   // .. TBR_2DHist+2: historial MRU (Move/Rotate/Scale de elementos)
+    TBR_2DUndo = 10, TBR_2DRedo, TBR_2DDelete, TBR_2DSnap, TBR_2DOrientation, TBR_2DDuplicate
 };
+
+enum Editor2DPivotMode { Pivot2DMedian, Pivot2DActive, Pivot2DCursor, Pivot2DIndividual, Pivot2DOpposite };
+enum Editor2DOrientation { Orient2DGlobal, Orient2DLocal, Orient2DView };
 
 // =====================================================================
 //  Editor 2D — lienzo para INTERFACES de juegos/programas (HUD, menus),
@@ -57,6 +61,25 @@ class Editor2D : public ViewportBase, public WithBorder, public Gizmo2DClient {
         // PIVOTE de transformacion: desde donde se gira. 0=centro de la seleccion (mediana),
         // 1=elemento activo, 2=cursor 2D. Se elige en el boton de la barra.
         int   pivotMode;
+        int orientation;
+        bool showOverlays, showGizmo, showCursor, snap;
+        bool touchTransform;
+        float transformAngle, scaleAngle;    // la orientacion activa en radianes
+        int transformPivot;      // pivote capturado al iniciar la operacion
+        UI2DPos dragBounds;
+        float dragRotation;
+        std::vector<unsigned> xformSerials;
+        void SetOrientation(int value);
+        float TransformAxisAngle() const;
+        void MoveDelta(float& dx, float& dy) const;
+        void ScaleFactors(float& fx, float& fy) const;
+        void ApplyScale(float fx, float fy);
+        void PlaceCursorAtPointer();
+        void CursorToSelection();
+        void SelectionToCursor();
+        void SelectAt(int sx, int sy, bool onlyWhenUnselected);
+        bool TouchDrag(int sx, int sy, bool begin);
+        void TouchTap(int sx, int sy);
 
         // TRANSFORM 2D en curso (G = mover, R = rotar, S = escalar; X/Y restringen el eje)
         int   xform;           // 0=nada 1=mover 2=rotar 3=escalar
@@ -79,11 +102,8 @@ class Editor2D : public ViewportBase, public WithBorder, public Gizmo2DClient {
         float dragOrigW, dragOrigH;   // ancho/alto originales (imagen o lienzo)
         int   dragMx, dragMy;         // mouse al iniciar (pantalla)
         bool  dragStep;               // el mover ya supero el umbral anti-accidente
-        std::vector<Object*> dragObjs;   // mover: TODA la seleccion 2D
+        std::vector<UI2DPos> dragResolved;
         std::vector<Vector3> dragOrigs;
-        std::vector<float>   dragRefW;   // rect de referencia de cada uno (pos = RELATIVA a el)
-        std::vector<float>   dragRefH;
-        float dragObjRefW, dragObjRefH;  // ref del elemento del resize (drag 2)
 
         // ACUMULADORES wrap-safe: el cursor se envuelve en los bordes (como el 3D) y ese
         // salto no debe sumar. Las acciones usan esto, nunca (mouse - inicio).
@@ -110,6 +130,8 @@ class Editor2D : public ViewportBase, public WithBorder, public Gizmo2DClient {
         // ===== GIZMO 2D (Gizmo.h) sobre los elementos elegidos: arranca el MISMO G/R/S (StartXform2D), alrededor
         // del pivote del menu Pivot (mediana / elemento activo / cursor 2D) =====
         bool Gizmo2DPivot(float& lx, float& ly) W3D_OVERRIDE;
+        float Gizmo2DAngle(int mode) const W3D_OVERRIDE;
+        bool Gizmo2DVisible() const W3D_OVERRIDE { return showOverlays && showGizmo; }
         bool Gizmo2DInZone(float lx, float ly) const W3D_OVERRIDE;
         bool Gizmo2DStart(int mode, int axis) W3D_OVERRIDE;
         void Gizmo2DApply(float dx, float dy, float ang, float f) W3D_OVERRIDE;
@@ -171,6 +193,9 @@ void Editor2DGameView(Editor2D* ed, bool on);
 // mapear screen->canvas, asi el input usa el MISMO lienzo que el ultimo dibujo aunque haya
 // varios viewports 2D (el que alimenta gana). No hace nada si vp no es un viewport 2D.
 void Editor2DFeedOverride(ViewportBase* vp);
+void LayoutMenuContext2D(Editor2D* editor, int x, int y);
+void LayoutMenuOrientation2D(Editor2D* editor, int x, int y, bool toolbar = false);
+void Editor2DHideSelection(bool show);
 void Editor2DDeleteSelection();                 // borra la seleccion (popup de confirmacion)
 
 #endif // EDITOR2D_H

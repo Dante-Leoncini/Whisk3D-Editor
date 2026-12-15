@@ -41,23 +41,29 @@
 #include "WhiskUI/theme/colors.h"     // ColorID
 #include "w3dlog.h"         // las notificaciones tambien van al log
 #include "ViewPorts/Notifications.h"
+#include <algorithm>
 
 // ====================================================================
 //  NOTIFICACIONES (toasts) — alineadas con el log. Tarjetas abajo a la izquierda
-//  con icono verde (OK) o cruz roja (error) + texto. Las de EXITO se cierran solas
-//  a los pocos segundos; las de ERROR quedan hasta la 'x' en PC (en Symbian se auto-cierran).
-//  El nuevo va ARRIBA (se apilan en columna). Compartido 4 OS.
+//  encima de la barra de herramientas. Las operaciones en curso se mantienen hasta que terminan.
 // ====================================================================
 struct Notif {
     std::string msg;
     bool error;
-    bool hint;            // cartel-tutorial (azul, persistente, sin 'x'): se cierra por codigo
-    float ttl;            // segundos restantes; <= 0 = no se auto-cierra (error en PC, y los hints)
+    bool hint;            // cartel-tutorial (azul, persistente)
+    float ttl;            // segundos restantes; <= 0 = persistente
     int rx, ry, rw, rh;   // rect calculado al render
-    int xx, xy, xw, xh;   // rect de la 'x' (cerrar), solo error
+    int xx, xy, xw, xh;   // rect de la 'x' (cerrar)
 };
 static std::vector<Notif> gNotifs;
-bool NotificationsVisible() { return !gNotifs.empty(); }
+static Notif progress;
+void NotifyProgress(const std::string& msg) {
+    if (progress.msg == msg) return;
+    progress.msg = msg;
+    progress.hint = true;
+    g_redraw = true;
+}
+bool NotificationsVisible() { return !progress.msg.empty() || !gNotifs.empty(); }
 static Card* gNotifCard = NULL;
 static int  gNotifMx = -1, gNotifMy = -1; // mouse (para el hover de la 'x')
 static bool gNotifOverX = false;          // estaba sobre alguna 'x' el frame previo
@@ -91,6 +97,7 @@ void NotifyHintClear() {
 }
 
 bool NotificationVisible(const std::string& text) {
+    if (!progress.msg.empty() && progress.msg.find(text) != std::string::npos) return true;
     for (size_t i = 0; i < gNotifs.size(); i++)
         if (!gNotifs[i].hint && gNotifs[i].msg.find(text) != std::string::npos) return true;
     return false;
@@ -107,8 +114,7 @@ void NotificationsTick(float dt) {
     if (dt > 1.0f) dt = 0.0f;
     bool hasTimer = false;
     for (size_t i = 0; i < gNotifs.size(); ) {
-        // ttl > 0 = se auto-cierra (exito siempre; error solo en Symbian, donde no hay
-        // como tocar la 'x'). ttl <= 0 = persistente (error en PC, y los hints).
+        // Los avisos normales expiran. Los hints quedan visibles hasta cerrarlos.
         if (!gNotifs[i].hint && gNotifs[i].ttl > 0.0f) {
             gNotifs[i].ttl -= dt;
             if (gNotifs[i].ttl <= 0.0f) { gNotifs.erase(gNotifs.begin()+i); g_redraw = true; continue; }
@@ -119,14 +125,17 @@ void NotificationsTick(float dt) {
     if (hasTimer) g_redraw = true; // seguir renderizando para que corra el timer
 }
 
-// click sobre una notificacion -> la cierra. Se cierra tocando CUALQUIER parte del mensaje (no solo la 'x',
-// que en tactil es dificil de embocar). Los hints (tutorial guiado) NO se cierran a mano (los maneja el codigo).
-// true si lo consumio.
+static bool NotifCloseHit(const Notif& n, int mx, int my) {
+    return mx >= n.xx && mx < n.xx + n.xw && my >= n.xy && my < n.xy + n.xh;
+}
+
+// El cuerpo de un hint deja pasar el toque para que el usuario pueda seguir usando la herramienta.
 bool NotificationsClick(int mx, int my) {
     for (size_t i = 0; i < gNotifs.size(); i++) {
         Notif& n = gNotifs[i];
-        if (n.hint) continue; // el cartel-tutorial se cierra por codigo, no con el toque
-        if (mx >= n.rx && mx < n.rx + n.rw && my >= n.ry && my < n.ry + n.rh) {
+        const bool body = !n.hint && mx >= n.rx && mx < n.rx + n.rw &&
+                          my >= n.ry && my < n.ry + n.rh;
+        if (body || NotifCloseHit(n, mx, my)) {
             gNotifs.erase(gNotifs.begin()+i); g_redraw = true; return true;
         }
     }
@@ -140,7 +149,7 @@ void NotificationsMotion(int mx, int my) {
     bool over = false;
     for (size_t i = 0; i < gNotifs.size(); i++) {
         Notif& n = gNotifs[i];
-        if (n.error && mx >= n.xx && mx < n.xx + n.xw && my >= n.xy && my < n.xy + n.xh) { over = true; break; }
+        if (NotifCloseHit(n, mx, my)) { over = true; break; }
     }
     if (over != gNotifOverX) { gNotifOverX = over; g_redraw = true; }
 }
@@ -188,9 +197,30 @@ static std::vector<std::string> NotifWrap(const std::string& s, int cpl, int max
     return out;
 }
 
+// Si el aviso cruza una toolbar visible, devuelve el borde superior de esa barra.
+static int NotifToolbarTop(const ViewportBase* vp, int left, int right, int top, int bottom) {
+    if (!vp || right <= vp->x || left >= vp->x + vp->width ||
+        bottom <= vp->y || top >= vp->y + vp->height) return bottom;
+    if (vp->ContainerKind() == 1) {
+        const ViewportRow* row = static_cast<const ViewportRow*>(vp);
+        return std::min(NotifToolbarTop(row->childA, left, right, top, bottom),
+                        NotifToolbarTop(row->childB, left, right, top, bottom));
+    }
+    if (vp->ContainerKind() == 2) {
+        const ViewportColumn* col = static_cast<const ViewportColumn*>(vp);
+        return std::min(NotifToolbarTop(col->childA, left, right, top, bottom),
+                        NotifToolbarTop(col->childB, left, right, top, bottom));
+    }
+    if (vp->ToolbarVisible() && !vp->ToolButtons.empty()) {
+        const int toolbarTop = vp->y + vp->height - vp->ToolbarHeight();
+        return std::min(toolbarTop, bottom);
+    }
+    return bottom;
+}
+
 void NotificationsRender(int screenW, int screenH) {
     { extern void W3dHelpRender(int, int); W3dHelpRender(screenW, screenH); }   // (el cartelito de los iconos: encima de todo)
-    if (gNotifs.empty()) return;
+    if (!NotificationsVisible()) return;
     if (!gNotifCard) gNotifCard = new Card(NULL, 10, 10);
 
     w3dEngine::Viewport(0, 0, screenW, screenH);
@@ -205,7 +235,6 @@ void NotificationsRender(int screenW, int screenH) {
     if (!Textures.empty()) w3dEngine::BindTexture(Textures[0]->iID);
 
     const float* gray   = ColorList[static_cast<int>(ColorID::gray)];
-    const float* grayUI = ColorList[static_cast<int>(ColorID::grayUI)];
     const float* accent = ColorList[static_cast<int>(ColorID::accent)];
     const float* white  = ColorList[static_cast<int>(ColorID::white)];
     const float red[3]  = { 0.92f, 0.28f, 0.24f };
@@ -214,21 +243,23 @@ void NotificationsRender(int screenW, int screenH) {
     const int margin = gapGS * 2;
     const int pad    = gapGS;
     const int lineH  = RowHeightGS;   // alto de cada linea de texto
-    const int xBtnW  = RowHeightGS;
-    int yBottom = screenH - margin;       // borde inferior de la pila (el mas viejo va abajo); sube hacia arriba
+    int yBottom = screenH - margin;
 
-    for (int i = (int)gNotifs.size() - 1; i >= 0; i--) { // viejo abajo -> nuevo arriba
-        Notif& n = gNotifs[i];
+    const int count = (int)gNotifs.size();
+    for (int i = count - (progress.msg.empty() ? 1 : 0); i >= 0; --i) {
+        const bool pinned = i == count;
+        const int xBtnW = pinned ? 0 : RowHeightGS;
+        Notif& n = pinned ? progress : gNotifs[i];
         const float* col = n.error ? red : (n.hint ? blue : accent);
         int textW  = UTF8_Length(n.msg) * CharacterWidthGS;
         int maxCardW = screenW - margin*2;
-        int cardW  = pad + IconSizeGS + gapGS + textW + pad + (n.error ? xBtnW : 0);
+        int cardW  = pad + IconSizeGS + gapGS + textW + pad + xBtnW;
         bool wrap = false;
         if (cardW > maxCardW){ cardW = maxCardW; wrap = true; } // no cabe en 1 linea -> envolver
 #ifdef W3D_SYMBIAN
         cardW = maxCardW; wrap = true;                          // N95: ancho COMPLETO (poca resolucion)
 #endif
-        int txtMax = cardW - pad - IconSizeGS - gapGS - pad - (n.error ? xBtnW : 0);
+        int txtMax = cardW - pad - IconSizeGS - gapGS - pad - xBtnW;
         // hasta 3 lineas: un mensaje largo NUNCA se recorta a media palabra sin avisar
         std::vector<std::string> lines;
         if (wrap && CharacterWidthGS > 0) lines = NotifWrap(n.msg, txtMax / CharacterWidthGS, 3);
@@ -236,8 +267,13 @@ void NotificationsRender(int screenW, int screenH) {
         int nlin  = (int)lines.size(); if (nlin < 1) nlin = 1;
         int cardH = lineH * nlin + pad * 2;
 
-        int x = margin;
-        int y = yBottom - cardH;                 // top de esta card
+        const int x = margin;
+        for (;;) {
+            const int toolbarTop = NotifToolbarTop(rootViewport, x, x + cardW, yBottom - cardH, yBottom);
+            if (toolbarTop == yBottom) break;
+            yBottom = toolbarTop - gapGS;
+        }
+        const int y = yBottom - cardH;
         n.rx=x; n.ry=y; n.rw=cardW; n.rh=cardH;
 
         // fondo + borde de color
@@ -252,7 +288,7 @@ void NotificationsRender(int screenW, int screenH) {
         w3dEngine::PushMatrix();
         w3dEngine::Translatef((GLfloat)(x + pad), (GLfloat)(y + pad + (lineH - IconSizeGS)/2), 0);
         w3dEngine::Color4f(col[0], col[1], col[2], 1.0f);
-        int icon = n.error ? (int)IconType::notifError : (int)IconType::notifOk;
+        int icon = pinned ? (int)IconType::clock : n.error ? (int)IconType::notifError : (int)IconType::notifOk;
         W3dDrawStrip4(IconMesh, IconsUV[icon]->uvs);
         w3dEngine::PopMatrix();
 
@@ -265,25 +301,18 @@ void NotificationsRender(int screenW, int screenH) {
             w3dEngine::PopMatrix();
         }
 
-        // 'x' de cerrar (solo error): chica, en la ESQUINA superior derecha.
-        // gris por defecto; blanca al pasar el mouse. El glyph 'x' del font tiene
-        // su tinta (5px) ABAJO del cell (11px) con pixeles vacios arriba, asi que
-        // lo subo esa cantidad para que quede pegado a la esquina superior.
-        if (n.error) {
-            int bw = CharacterWidthGS + gapGS;          // ancho clickeable
-            int bx = x + cardW - bw - gapGS / 2 + 1;    // pegada a la derecha (+1px: no tocar el borde)
-            int inset = GlobalScale * 2;                // separacion chica del borde
-            int emptyUp = LetterHeightGS - 5 * GlobalScale; // px vacios sobre la 'x'
-            int byGlyph = y + inset - emptyUp + 7;  // baja la 'x' de la esquina (+7px: no tocar el borde superior)
-            n.xx = bx; n.xy = y; n.xw = bw; n.xh = RowHeightGS; // hit-rect del corner
-            bool hover = (gNotifMx >= n.xx && gNotifMx < n.xx + n.xw &&
-                          gNotifMy >= n.xy && gNotifMy < n.xy + n.xh);
-            const float* cx = hover ? white : grayUI;
-            w3dEngine::PushMatrix(); w3dEngine::Translatef((GLfloat)bx, (GLfloat)byGlyph, 0);
-            w3dEngine::Color4f(cx[0], cx[1], cx[2], 1.0f);
-            RenderBitmapText("x", textAlign::center, bw);
-            w3dEngine::PopMatrix();
-        }
-        yBottom = y - gapGS; // la proxima (mas nueva) va ARRIBA de esta
+        yBottom = y - gapGS;
+        if (pinned) continue;
+        n.xx = x + cardW - pad - xBtnW;
+        n.xy = y;
+        n.xw = xBtnW + pad;
+        n.xh = lineH + pad;
+        const float* closeColor = NotifCloseHit(n, gNotifMx, gNotifMy) ? accent : white;
+        w3dEngine::PushMatrix();
+        w3dEngine::Translatef((GLfloat)(n.xx + (xBtnW - IconSizeGS) / 2),
+                              (GLfloat)(y + pad + (lineH - IconSizeGS) / 2), 0);
+        w3dEngine::Color4f(closeColor[0], closeColor[1], closeColor[2], 1.0f);
+        W3dDrawStrip4(IconMesh, IconsUV[(int)IconType::close]->uvs);
+        w3dEngine::PopMatrix();
     }
 }

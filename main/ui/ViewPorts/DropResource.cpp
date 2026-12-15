@@ -20,6 +20,7 @@
 // ============================================================================
 #include "objects/Sound.h"   // soltar un sonido en el 3D: un objeto Sonido
 #include "ViewPort3D.h"
+#include "ViewPorts/StripEditor.h"
 #include "io/ProjectResources.h"
 #include "io/ProjectMeshes.h"
 #include "importers/import_w3d.h"      // la malla de trabajo fuera de la escena (probar que el recurso carga)
@@ -595,9 +596,15 @@ bool W3dReleaseFile(const std::string& path0, int mx, int my, std::string* that)
     extern ViewportBase* rootViewport;
     ViewportBase* under = rootViewport ? FindViewportUnderMouse(rootViewport, mx, my) : NULL;
     const bool in3D = under && under->isLeaf() && under->ViewportKind() == 1;
-    const std::string folder = in3D ? std::string() : FolderUnder(under, mx, my);
     const std::string ext = ExtOf(path);
     const std::string cat = W3dCategoryByExtension(path);
+    if (W3dStripEditorDropTarget(under, mx, my)) {
+        int type = CategoryType(cat);
+        if (ext == "opus" || ext == "flac" || ext == "m4a") type = W3D_VIEW_SOUNDS;
+        if (ext == "mkv" || ext == "m4v") type = W3D_VIEW_VIDEOS;
+        return W3dStripEditorDrop(under, mx, my, type, path, false, that);
+    }
+    const std::string folder = in3D ? std::string() : FolderUnder(under, mx, my);
     const bool isModel = (ext == "obj" || ext == "fbx" || ext == "gltf" || ext == "glb" || ext == "stl");
     if (!isModel && cat != "textures" && cat != "sounds" && cat != "scripts" && cat != "fonts" && cat != "videos" && cat != "shaders") {
         if (that) *that = std::string(T("This file type can't be added")) + ": " + LeafOf(path);

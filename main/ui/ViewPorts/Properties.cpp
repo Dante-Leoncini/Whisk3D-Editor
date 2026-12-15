@@ -1,3 +1,8 @@
+#include "ViewPorts/VideoPicker.h"
+#include "io/StripMedia.h"
+#include "objects/W3dStrip.h"
+#include "objects/W3dVideoModifiers.h"
+#include "ViewPorts/StripEditor.h"
 #include "ViewPorts/MenuText.h"   // el menu del texto sobre la caja que se esta tipeando
 #include "objects/Empty.h"   // el dibujo del Vacio (su tarjeta)
 #include "io/W3dWeb.h"   // navegador: guardar = descargar
@@ -71,6 +76,7 @@
 #include "PopUp/ProgressPopup.h" // barra "Rendering..." durante el render (clave en N95)
 #include "ViewPorts/LayoutInput.h" // Notificar (toasts de exito/error)
 #include "ViewPorts/TextureModifiersPanel.h"
+#include "ViewPorts/VideoModifiersPanel.h"
 #include "objects/Camera.h"   // selector de target de la camara
 #include "objects/WrittenShader.h" // el shader escrito de un material (tarjeta Material: "Custom shader")
 #include "ViewportTabs.h"
@@ -150,7 +156,13 @@ static int gPickedMeshPart = -1;
 
 // SALIR de la edicion del panel activo tras confirmar/cancelar la edicion numerica por texto: limpia 'editando' para
 // que la navegacion (button_up/down) vuelva a moverse por las propiedades en vez de ajustar el valor (bug del "clavado").
-void NumEditExitFromPanel(){ if (PropsActive) PropsActive->editing = false; }
+void NumEditExitFromPanel(){
+    if (!PropsActive) return;
+    PropsActive->editing = false;
+    const int group = PropsActive->selectIndex;
+    if (group >= 0 && group < (int)PropsActive->GroupProperties.size())
+        PropsActive->GroupProperties[group]->editing = false;
+}
 
 void DrawTitle(Object* obj, int maxPixels){
     SetColorID(ColorID::white);
@@ -928,6 +940,77 @@ bool PropsNumberGestureActive(const PropertieBase* row) {
     return row && (row == gFloatDrag || row == gTouchSlide || row == gNumberKeys.row);
 }
 
+struct RotationPropertyEdit {
+    PropertieBase* row;
+    Object* object;
+    Quaternion quaternion;
+    Vector3 euler;
+    float component;
+};
+static RotationPropertyEdit gRotationProperty;
+
+static void FinishRotationProperty(const PropertieBase* row) {
+    if (!row || gRotationProperty.row != row) return;
+    gRotationProperty.row = NULL;
+    gRotationProperty.object = NULL;
+    UndoTransformConfirm();
+}
+
+static void BeforeRotationProperty(PropertieBase* row) {
+    if (!ActiveObj || gRotationProperty.row == row) return;
+    FinishRotationProperty(gRotationProperty.row);
+    UndoTransformStartObj(ActiveObj);
+    gRotationProperty.row = row;
+    gRotationProperty.object = ActiveObj;
+    gRotationProperty.quaternion = ActiveObj->Rot();
+    gRotationProperty.euler = ActiveObj->rotEuler;
+    gRotationProperty.component = *static_cast<PropFloat*>(row)->value;
+}
+
+static void RotationPropertyChanged() {
+    PropertieBase* row = gRotationProperty.row;
+    if (!row || gRotationProperty.object != ActiveObj) return;
+    SyncActiveRotation();
+    extern bool g_objectsMoved;
+    g_objectsMoved = true;
+    g_redraw = true;
+    if (!PropsNumberGestureActive(row)) FinishRotationProperty(row);
+}
+
+static void DragPropertyNumber(PropFloat* row, float dx) {
+    if (!dx) return;
+    if (row->onBeforeChange == BeforeRotationProperty && ActiveObj && ActiveObj->rotMode == RotQuaternion) {
+        Quaternion& display = ActiveObj->rotQuat;
+        float Quaternion::* member = row->value == &display.w ? &Quaternion::w
+                                    : row->value == &display.x ? &Quaternion::x
+                                    : row->value == &display.y ? &Quaternion::y : &Quaternion::z;
+        BeforeRotationProperty(row);
+        if (gRotationProperty.object != ActiveObj) return;
+        float& component = gRotationProperty.component;
+        component = (std::max)(row->minVal, (std::min)(row->maxVal, component + dx * row->dragStep));
+        // Derive each preview from the starting quaternion. Normalization changes
+        // all four displayed values, so they cannot serve as the drag accumulator.
+        Quaternion q = gRotationProperty.quaternion;
+        if (component == q.*member) {
+            ActiveObj->SetRotSnapshot(q, gRotationProperty.euler);
+            extern bool g_objectsMoved;
+            g_objectsMoved = true;
+            g_redraw = true;
+        } else {
+            q.*member = component;
+            display = q;
+            RotationPropertyChanged();
+        }
+    } else {
+        row->Set(*row->value + dx * row->dragStep);
+    }
+}
+
+static void ReleasePropertyNumber(Properties& panel, PropFloat* row) {
+    FinishRotationProperty(row);
+    TextureParameterRelease(panel, row);
+}
+
 void LayoutPropertyArrowRelease(int dir) {
     if (!gNumberKeys.panel || (dir && dir != gNumberKeys.dir)) return;
     Properties* panel = gNumberKeys.panel;
@@ -936,7 +1019,7 @@ void LayoutPropertyArrowRelease(int dir) {
     gNumberKeys.panel = NULL;
     gNumberKeys.row = NULL;
     gNumberKeys.material = false;
-    TextureParameterRelease(*panel, row);
+    ReleasePropertyNumber(*panel, row);
     if (material) UndoMaterialModCommit();
 }
 static bool gCurveDragUndo = false;
@@ -1203,19 +1286,21 @@ static void ActionMenuPartMix(){
 static Image2D* Img2dActive();      // (definido mas abajo)
 static PopupMenu* MenuImgMix = NULL;
 static void ActionImgPickedMix(int id){
-    Image2D* im = Img2dActive(); if (!im) return;
+    if (!ActiveObj || (ActiveObj->getType() != ObjectType::image2d && ActiveObj->getType() != ObjectType::video2d)) return;
     if (id < 0 || id >= (int)w3dEngine::MixCount_) return;
-    im->mix = id;
-    if (PropsActive && PropsActive->propImgMix) PropsActive->propImgMix->button->text = MixName(id);
+    static_cast<Element2D*>(ActiveObj)->mix = id;
     g_redraw = true;
 }
 static void ActionMenuImgMix(){
-    if (!PropsActive || !Img2dActive()) return;
+    if (!PropsActive || !ActiveObj) return;
+    PropButton* blend = ActiveObj->getType() == ObjectType::video2d ? PropsActive->rowsVid.mix :
+                        ActiveObj->getType() == ObjectType::image2d ? PropsActive->propImgMix : NULL;
+    if (!blend) return;
     if (!MenuImgMix){ MenuImgMix = new PopupMenu(); MenuImgMix->action = ActionImgPickedMix; }
     MenuImgMix->Clear();
     for (int i = 0; i < (int)w3dEngine::MixCount_; i++)
         MenuImgMix->Add(MixName(i), i, IconType::material);
-    OpenMenuUnderButton(MenuImgMix, PropsActive->propImgMix->button);
+    OpenMenuUnderButton(MenuImgMix, blend->button);
 }
 
 // ---- PARTICULAS AVANZADAS: la FORMA (dropdown) y los int espejados en float ----
@@ -1605,7 +1690,6 @@ static void MapNumContinue() {
     for (size_t i = 0; i < Materials.size() && !live; i++) live = (Materials[i] == mat);
     float* v = live ? MapValue(mat, g_mapNumK) : NULL;
     float n = 0.0f;
-    extern bool W3dEvalExpr(const std::string&, float&);
     if (v && (NumMapRead(g_mapNum.text, n) || W3dEvalExpr(g_mapNum.text, n))) {   // (un numero, o una cuenta: "1/3")
         float lo, hi; MapRange(g_mapNumK, lo, hi);
         if (n < lo) n = lo;
@@ -2109,6 +2193,21 @@ static void ActionPickedShader(int id) {
     if (id == kShaderDisk) { OpenFileBrowser(T("Load shader"), T("Open"), ".glsl", ActionShaderPickedDisk); return; }
     if (id >= 0 && id < (int)gShaderPaths.size()) ShaderAssign(mat, gShaderPaths[(size_t)id]);
 }
+void PropsProjectShaderPaths(std::vector<std::string>& paths) {
+    W3dContainerListFolder("shaders/", paths);
+    for (size_t i = 0; i < Materials.size(); ++i) {
+        Material* material = Materials[i];
+        if (material && !material->shaderFile.empty() && !W3dIsEntryName(material->shaderFile) &&
+            std::find(paths.begin(), paths.end(), material->shaderFile) == paths.end())
+            paths.push_back(material->shaderFile);
+    }
+    for (size_t i = paths.size(); i > 0; --i) {
+        const std::string& path = paths[i - 1];
+        if (path.size() < 5 || path.compare(path.size() - 5, 5, ".glsl") != 0)
+            paths.erase(paths.begin() + i - 1);
+    }
+}
+
 static void ActionMenuShader() {
     if (!PropsActive) return;
     if (!MenuShader) { MenuShader = new PopupMenu(); MenuShader->action = ActionPickedShader; }
@@ -2116,25 +2215,17 @@ static void ActionMenuShader() {
     MenuShader->Clear();
     MenuShader->title = T("Shader");
     gShaderPaths.clear();
-    std::vector<std::string> ents;
-    W3dContainerListFolder("shaders/", ents);
-    for(size_t i=0;i<Materials.size();i++){
-        Material* m=Materials[i];
-        if(m && !m->shaderFile.empty() && !W3dIsEntryName(m->shaderFile) &&
-           std::find(ents.begin(),ents.end(),m->shaderFile)==ents.end())
-            ents.push_back(m->shaderFile);
-    }
-    for (size_t i = 0; i < ents.size(); i++) {
-        const std::string& e = ents[i];
-        if (e.size() < 5 || e.compare(e.size() - 5, 5, ".glsl") != 0) continue;
-        gShaderPaths.push_back(e);
-        MenuItem* it = MenuShader->Add(W3dShaderName(e), (int)gShaderPaths.size() - 1, IconType::script);
-        if (it && mat) it->green = (mat->shaderFile == e);
+    PropsProjectShaderPaths(gShaderPaths);
+    for (size_t i = 0; i < gShaderPaths.size(); ++i) {
+        const std::string& path = gShaderPaths[i];
+        MenuItem* item = MenuShader->Add(W3dShaderName(path), (int)i, IconType::script);
+        if (item && mat) item->green = mat->shaderFile == path;
     }
     MenuShader->Add(T("New shader"), kNewShader, IconType::plus);
     MenuShader->Add(T("Load from disk..."), kShaderDisk, IconType::folder);
     OpenMenuUnderButton(MenuShader, PropsActive->propBtnShader->button);
 }
+
 static void ActionShaderCompile() {
     Material* mat = ActiveMaterialUI();
     if (!mat || mat->shaderFile.empty()) return;
@@ -2529,18 +2620,38 @@ static std::string SettingsThemeText() {
 
 static void ActionPickedTheme(int id) {
     W3dThemeApply(id);
+    PropsLayoutDirty();
     g_redraw = true;
+}
+
+static void ActionThemeVideoColor(int id) {
+    if (id < 0 || id >= VideoColorCount) return;
+    if (!colorPicker) colorPicker = new ColorPicker();
+    colorPicker->Open(W3dThemeVideoColor(static_cast<W3dVideoColor>(id)), lastMouseX, lastMouseY);
 }
 
 static void ActionMenuTheme() {
     if (!PropsActive || !PropsActive->propSettingsTheme) return;
     static PopupMenu* menu = NULL;
+    static PopupMenu* colors = NULL;
     if (!menu) { menu = new PopupMenu(); menu->action = ActionPickedTheme; }
+    if (!colors) {
+        colors = new PopupMenu();
+        colors->action = ActionThemeVideoColor;
+    }
     menu->Clear();
+    colors->Clear();
+    colors->title = T("Timeline colors");
+    colors->Add(T("Video strip color"), VideoColorClip, IconType::camera);
+    colors->Add(T("Image strip color"), VideoColorImage, IconType::texture);
+    colors->Add(T("Audio strip color"), VideoColorAudio, IconType::sound);
+    colors->Add(T("Object strip color"), VideoColorObject, IconType::object);
+    colors->Add(T("Cached frames color"), VideoColorCache);
     for (int i = 0; i < W3dThemeCount(); i++) {
         MenuItem* item = menu->Add(T(W3dThemeLabel(i)), i);
         item->green = (i == W3dThemeActive());
     }
+    menu->Add(colors->title, -1, -1, colors)->lineUp = true;
     OpenMenuUnderButton(menu, PropsActive->propSettingsTheme->button);
 }
 
@@ -2573,10 +2684,43 @@ static void ActionMenuTitleBar() {
 }
 #endif
 
-// el tilde ya toco cfg.enableAntialiasing (PropBool escribe el bool): aca solo se avisa
-static void ActionAntialias(){
-    Notify(T("Restart Whisk3D for this change to take effect"), false);
+static const char* ViewportAALabel(int mode) {
+    switch (mode) {
+        case W3dViewportMSAA: return "MSAA";
+        case W3dRenderOpt::FXAAFast: return T("FXAA Fast");
+        case W3dRenderOpt::FXAAQuality: return T("FXAA Quality");
+        case W3dRenderOpt::TemporalAA: return T("Temporal (TAA)");
+        default: return T("Off");
+    }
+}
+
+static void ActionPickedViewportAA(int mode) {
+    const int backend = W3dViewportAABackend();
+    const int previous = cfg.ViewportAA(backend);
+    cfg.viewportAntialias[backend] = mode;
+    if (!W3dConfigSave()) Notify(T("Could not write config.ini"), true);
+    else if ((previous == W3dViewportMSAA) != (mode == W3dViewportMSAA))
+        Notify(T("Restart Whisk3D for this change to take effect"), false);
+    if (PropsActive && PropsActive->propSettingsAntialias)
+        PropsActive->propSettingsAntialias->button->text = ViewportAALabel(mode);
     g_redraw = true;
+}
+
+static void ActionMenuViewportAA() {
+    if (!PropsActive || !PropsActive->propSettingsAntialias) return;
+    static PopupMenu* menu = NULL;
+    if (!menu) { menu = new PopupMenu(); menu->action = ActionPickedViewportAA; }
+    menu->Clear();
+    const int backend = W3dViewportAABackend();
+    const int current = cfg.ViewportAA(backend);
+    menu->Add(ViewportAALabel(W3dViewportAAOff), W3dViewportAAOff)->green = current == W3dViewportAAOff;
+    if (W3dViewportMSAAAvailable(backend))
+        menu->Add(ViewportAALabel(W3dViewportMSAA), W3dViewportMSAA)->green = current == W3dViewportMSAA;
+    if (w3dEngine::PassesWithShader()) {
+        for (int mode = W3dRenderOpt::FXAAFast; mode <= W3dRenderOpt::TemporalAA; ++mode)
+            menu->Add(ViewportAALabel(mode), mode)->green = mode == current;
+    }
+    OpenMenuUnderButton(menu, PropsActive->propSettingsAntialias->button);
 }
 
 // Ajustes > "Use system keyboard" (cfg.keyboardSystem): el teclado en pantalla de TODOS los campos (NumPad.h,
@@ -2593,6 +2737,10 @@ static void ActionMipmapsEditor(){
     w3dEngine::SetMipmapsGlobal(cfg.mipmaps);
     if (cfg.mipmaps)
         Notify(T("Reload the project to generate mipmaps"), false);
+    g_redraw = true;
+}
+static void ActionLiveTextureModifiers() {
+    if (!W3dConfigSave()) Notify(T("Could not write config.ini"), true);
     g_redraw = true;
 }
 
@@ -4184,22 +4332,53 @@ static void ActionMenuVidMode(){
     MenuVidMode->Add(T("Cover"), 2);
     OpenMenuUnderButton(MenuVidMode, PropsActive->propVidMode->button);
 }
-static void VidPickedFile(const std::string& pickedPath){
-    Video2D* v = Vid2dActive(); if (!v) return;
-    // (queda afuera: ver T2dFontPicked)
-    const std::string path = W3dLoadExternal(pickedPath);
-    v->video = path;
-    const VideoPreview* pv = Video2DPreview(path);   // extrae la preview + tamano real
-    if (pv && pv->widthReal > 0 && v->sizeMode != TAM2D_FRACTION) {
-        v->width = (float)pv->widthReal; v->height = (float)pv->heightReal;
-    }
-    if (PropsActive && PropsActive->propVidFile)
-        PropsActive->propVidFile->button->text = FileName(path);
+static Video2D* videoPickerTarget = NULL;
+static unsigned videoPickerSerial = 0;
+
+struct VideoSourceChange {
+    Video2D* video;
+    std::string path;
+    float width, height;
+};
+static void SwapVideoSource(void* data) {
+    VideoSourceChange& change = *static_cast<VideoSourceChange*>(data);
+    if (!change.video) return;
+    change.video->video.swap(change.path);
+    std::swap(change.video->width, change.width);
+    std::swap(change.video->height, change.height);
+    W3dStripFileChanged(change.video);
+    PropsLayoutDirty();
     g_redraw = true;
 }
+static void UnlinkVideoSource(void* data, Object* object) {
+    VideoSourceChange& change = *static_cast<VideoSourceChange*>(data);
+    if (change.video == object) change.video = NULL;
+}
+static void FreeVideoSource(void* data) { delete static_cast<VideoSourceChange*>(data); }
+
+static void VidPickedFile(const std::string& path){
+    if (!W3dObjectLive(videoPickerTarget) || videoPickerTarget->serial != videoPickerSerial) return;
+    Video2D* video = videoPickerTarget;
+    if (path == video->video) return;
+    const W3dStripMediaInfo& info = W3dStripMediaProbe(path);
+    if (info.width <= 0 || info.height <= 0) { Notify(T("Cannot decode video strip"), true); return; }
+    VideoSourceChange* undo = new VideoSourceChange();
+    undo->video = video; undo->path = path; undo->width = video->width; undo->height = video->height;
+    if (!W3dStripOf(video) && video->sizeMode != TAM2D_FRACTION) {
+        undo->width = (float)info.width;
+        undo->height = (float)info.height;
+    }
+    SwapVideoSource(undo);
+    UndoExternal callbacks;
+    callbacks.apply = SwapVideoSource; callbacks.unlink = UnlinkVideoSource; callbacks.free = FreeVideoSource;
+    UndoPushExternal(callbacks, undo);
+}
 static void ActionVidFile(){
-    if (!Vid2dActive()) return;
-    OpenFileBrowser(T("Load video"), T("Open"), ".mp4 .webm .gif .mov .avi", VidPickedFile);
+    videoPickerTarget = Vid2dActive();
+    if (!PropsActive || !videoPickerTarget) return;
+    videoPickerSerial = videoPickerTarget->serial;
+    const Button* button = PropsActive->propVidFile->button;
+    OpenVideoPicker(button->sx, button->sy + button->height, videoPickerTarget->video, VidPickedFile);
 }
 
 // ============================ SCRIPT ============================
@@ -4744,12 +4923,19 @@ static void ActionS9Texture(){
 // ====================================================================
 static PopupMenu* MenuRotMode = NULL;
 
+void PropsRotationModeChanged() {
+    for (size_t i = 0; i < gMeshPartPanels.size(); i++) gMeshPartPanels[i]->target = NULL;
+    PropertiesLayoutDirty = true;
+    g_redraw = true;
+}
+
 static void ActionPickedRotMode(int id){
-    if (!ActiveObj) return;
-    ActiveObj->rotMode = id;        // 0=XYZ Euler, 1=Quaternion, 2=Axis Angle
-    ActiveObj->UpdateDisplayRot();  // pasa el display al nuevo modo
-    if (PropsActive) PropsActive->target = NULL; // fuerza el re-bind (RefreshTarget)
-    PropertiesLayoutDirty = true;       // aparece/desaparece el campo W
+    if (!ActiveObj || ActiveObj->rotMode == id) return;
+    FinishRotationProperty(gRotationProperty.row);
+    UndoTransformStartObj(ActiveObj);
+    ActiveObj->rotMode = id;
+    UndoTransformConfirm();
+    PropsRotationModeChanged();
 }
 
 // click en el selector: abre el desplegable con los 3 modos
@@ -7131,20 +7317,71 @@ std::string ProjectFieldName() {
     return PropsActive->propProjName->field.text;
 }
 
-// carpeta elegida en el explorador para el PROYECTO -> al campo "Carpeta" de la
-// tarjeta Archivo (si tocaste un .w3d, se parte en carpeta + nombre).
-static void ProjPickedFolder(const std::string& picked) {
-    if (!PropsActive || !PropsActive->propProjFolder) return;
-    if (!picked.empty() && !w3dFileSystem::IsDir(picked)) { // es un ARCHIVO: partirlo
-        PropsActive->propProjFolder->field.SetText(w3dFileSystem::ParentPath(picked));
-        if (PropsActive->propProjName) {
-            size_t s = picked.find_last_of("/\\");
-            PropsActive->propProjName->field.SetText(s == std::string::npos ? picked : picked.substr(s + 1));
+struct ProjectDestinationUndo {
+    std::string beforeFolder, beforeName, folder, name;
+    bool applied;
+};
+
+static void UpdateProjectDestination(const std::string* folder, const std::string* name) {
+    for (size_t i = 0; i < gMeshPartPanels.size(); ++i) {
+        Properties* panel = gMeshPartPanels[i];
+        if (folder && panel->propProjFolder) panel->propProjFolder->field.SetText(*folder);
+        if (name && panel->propProjName) {
+            panel->propProjName->field.SetText(*name);
+            panel->propProjName->error = false;
         }
-    } else {
-        PropsActive->propProjFolder->field.SetText(picked);
     }
     g_redraw = true;
+}
+
+static void SwapProjectDestination(void* data) {
+    ProjectDestinationUndo& saved = *static_cast<ProjectDestinationUndo*>(data);
+    saved.applied = !saved.applied;
+    const std::string& folder = saved.applied ? saved.folder : saved.beforeFolder;
+    const std::string& name = saved.applied ? saved.name : saved.beforeName;
+    UpdateProjectDestination(saved.beforeFolder != saved.folder ? &folder : NULL,
+                             saved.beforeName != saved.name ? &name : NULL);
+}
+
+static void FreeProjectDestination(void* data) { delete static_cast<ProjectDestinationUndo*>(data); }
+
+static void SetProjectDestination(const ProjectDestinationUndo& change) {
+    if (change.beforeFolder == change.folder && change.beforeName == change.name) return;
+    ProjectDestinationUndo* saved = new ProjectDestinationUndo(change);
+    SwapProjectDestination(saved);
+    UndoExternal command;
+    command.apply = SwapProjectDestination;
+    command.free = FreeProjectDestination;
+    UndoPushExternal(command, saved);
+}
+
+bool PropsCommitDestinationText(TextField* field, const std::string& before) {
+    for (size_t i = 0; i < gMeshPartPanels.size(); ++i) {
+        Properties* panel = gMeshPartPanels[i];
+        const bool renderFolder = panel->propRenderPath && field == &panel->propRenderPath->field;
+        if (renderFolder || (panel->propRenderOutput && field == &panel->propRenderOutput->field)) {
+            if (field->text != before) PropsSetRenderOutputText(renderFolder, field->text);
+            return true;
+        }
+        if (panel->propProjName && field == &panel->propProjName->field) {
+            const ProjectDestinationUndo change = { "", before, "", field->text, false };
+            SetProjectDestination(change);
+            return true;
+        }
+    }
+    return false;
+}
+
+// Si se elige un archivo, el nombre y la carpeta forman un solo paso del historial.
+static void ProjPickedFolder(const std::string& picked) {
+    if (!PropsActive || !PropsActive->propProjFolder || !PropsActive->propProjName) return;
+    const bool isFile = !picked.empty() && !w3dFileSystem::IsDir(picked);
+    const std::string name = PropsActive->propProjName->field.text;
+    const size_t slash = picked.find_last_of("/\\");
+    const std::string pickedName = slash == std::string::npos ? picked : picked.substr(slash + 1);
+    const ProjectDestinationUndo change = { PropsActive->propProjFolder->field.text, name,
+        isFile ? w3dFileSystem::ParentPath(picked) : picked, isFile ? pickedName : name, false };
+    SetProjectDestination(change);
 }
 // el campo "Carpeta" ES el boton de examinar: abre el explorador en modo carpeta
 static void ActionBrowseProjFolder() {
@@ -7182,8 +7419,7 @@ void ProjectSyncFields() {
         dir  = (s == std::string::npos) ? "" : w3dPath.substr(0, s);
         name = (s == std::string::npos) ? w3dPath : w3dPath.substr(s + 1);
     }
-    if (PropsActive->propProjFolder) PropsActive->propProjFolder->field.SetText(dir);
-    if (PropsActive->propProjName)  PropsActive->propProjName->field.SetText(name);
+    UpdateProjectDestination(&dir, &name);
     // "Guardar version vN": el N real segun los <proyecto>_vNN.w3d que hay al lado
     // (se recalcula al abrir un proyecto y tras cada guardado de version)
     if (PropsActive->propProjVersion) PropsActive->propProjVersion->button->text = SaveVersionLabel();
@@ -7339,6 +7575,9 @@ static void ActiveCamToggle(){
     UndoKeyframesConfirm();
     PropertiesLayoutDirty = true; g_redraw = true;
 }
+static int PropertyFrame() {
+    return ActiveObj && UI2D_IsElement2D(ActiveObj) ? W3dStripAnimationFrame(ActiveObj, CurrentFrame) : CurrentFrame;
+}
 static int PropKeyStateHook(int prop, int comp){
     if (ActiveAnimKind == 2) return 0;   // "Juego": los rombos no muestran keyframes (no tiene)
     // un canal de MATERIAL (la tarjeta Material): el material que muestra la tarjeta, en la animacion de escena activa
@@ -7348,7 +7587,7 @@ static int PropKeyStateHook(int prop, int comp){
     // el FONDO (tarjeta Render): sus curvas son de la COLECCION de la escena, no del objeto elegido
     if (prop == AnimBackground || prop == AnimBackgroundRot || prop == AnimBackgroundTex)
         return SceneCollection ? AnimChannelState(SceneCollection, prop, prop == AnimBackground ? AnimX : comp, CurrentFrame) : 0;
-    return ActiveObj ? AnimChannelState(ActiveObj, prop, comp, CurrentFrame) : 0;
+    return ActiveObj ? AnimChannelState(ActiveObj, prop, comp, PropertyFrame()) : 0;
 }
 static void PropKeyToggleHook(int prop, int comp){
     if (prop == AnimCamActive) { if (comp == AnimY) CamCheckToggle(ActiveObj); else ActiveCamToggle(); return; }
@@ -7364,8 +7603,14 @@ static void PropKeyToggleHook(int prop, int comp){
         if (SceneCollection) { AnimChannelToggle(SceneCollection, prop, comp, CurrentFrame); PropertiesLayoutDirty = true; g_redraw = true; RTInvalidate(); }
         return;
     }
-    if (ActiveObj){ AnimChannelToggle(ActiveObj, prop, comp, CurrentFrame);
-                    PropertiesLayoutDirty = true; g_redraw = true; }
+    if (ActiveObj) {
+        const bool element = UI2D_IsElement2D(ActiveObj);
+        if (element) UndoKeyframesStart();
+        AnimChannelToggle(ActiveObj, prop, comp, PropertyFrame());
+        if (element) UndoKeyframesConfirm();
+        PropertiesLayoutDirty = true;
+        g_redraw = true;
+    }
 }
 
 // Start/End/FPS de la animacion del objeto seleccionada (espejos float; AnimSet*
@@ -7675,29 +7920,60 @@ static const char* CullMethodLabel(int m){
 }
 
 // LAS FILAS COMUNES de las tarjetas de los elementos 2D (Rows2D en Properties.h), en el orden en que van en cada tarjeta
-static void AddHead2D(GroupPropertie* g, Rows2D& r){   // nombre, posicion, pixeles y peso: arriba de todo
-    r.name = new PropText(T("Name"), "");          g->properties.push_back(r.name);
-    r.posX = new PropFloat(T("Location X"));       g->properties.push_back(r.posX);
-    r.posY = new PropFloat("Y");                   g->properties.push_back(r.posY);
-    r.posZ = new PropFloat("Z");                   g->properties.push_back(r.posZ);
-    r.posAbs = new PropBool(T("Pixels"));          g->properties.push_back(r.posAbs);   // off = relativa al tamano de la UI
+static void AddOpac2D(GroupPropertie* g, Rows2D& r);
+static void AddHead2D(GroupPropertie* g, Rows2D& r, bool video = false) {
+    g->reserveKeyBtn = true;
+    r.name = new PropText(T("Name"), "");
+    g->properties.push_back(r.name);
+    if (video) {
+        AddOpac2D(g, r);
+        r.mix = new PropButton(T("Blend"), IconType::material);
+        r.mix->withLabel = true;
+        r.mix->button->dropdown = true;
+        r.mix->action = ActionMenuImgMix;
+        r.mix->animProp = AnimElement2D; r.mix->animComp = ElementBlend;
+        g->properties.push_back(r.mix);
+    }
+    r.posAbs = new PropBool(T("Pixels"));
     r.posAbs->onChange = ActionPos2DAbsToggle;
-    r.weight = new PropFloat(T("Weight"));         g->properties.push_back(r.weight);   // reparto en filas/columnas del padre
+    g->properties.push_back(r.posAbs);
+    r.posX = new PropFloat(T("Location X"));
+    r.posX->animProp = AnimPosition; r.posX->animComp = AnimX;
+    g->properties.push_back(r.posX);
+    r.posY = new PropFloat("Y");
+    r.posY->animProp = AnimPosition; r.posY->animComp = AnimY;
+    g->properties.push_back(r.posY);
+    r.posZ = new PropFloat("Z");
+    r.posZ->animProp = AnimPosition; r.posZ->animComp = AnimZ;
+    g->properties.push_back(r.posZ);
+    r.rot = new PropFloat(T("Rotation"), "°");
+    r.rot->animProp = AnimElement2D; r.rot->animComp = ElementRotation;
+    g->properties.push_back(r.rot);
+    r.scaleX = new PropFloat(T("Scale X"));
+    r.scaleX->animProp = AnimScale; r.scaleX->animComp = AnimX;
+    g->properties.push_back(r.scaleX);
+    r.scaleY = new PropFloat("Y");
+    r.scaleY->animProp = AnimScale; r.scaleY->animComp = AnimY;
+    g->properties.push_back(r.scaleY);
+    r.weight = new PropFloat(T("Weight"));
     r.weight->SetRange(0.01f, 100.0f);
+    g->properties.push_back(r.weight);
 }
 static void AddSize2D(GroupPropertie* g, Rows2D& r){   // ancho, alto y su unidad (fraccion / px / escalado)
     r.width = new PropFloat(T("Width"), "px");     g->properties.push_back(r.width);  r.width->SetRange(1.0f, 8192.0f);
     r.height = new PropFloat(T("Height"), "px");   g->properties.push_back(r.height); r.height->SetRange(1.0f, 8192.0f);
+    r.width->animProp = AnimElement2D; r.width->animComp = ElementWidth;
+    r.height->animProp = AnimElement2D; r.height->animComp = ElementHeight;
     r.unit = new PropButton(T("Unit"));            g->properties.push_back(r.unit);
     r.unit->withLabel = true; r.unit->button->dropdown = true; r.unit->action = ActionMenuSizeMode;
 }
-static void AddRot2D(GroupPropertie* g, Rows2D& r){ r.rot = new PropFloat(T("Rotation"), "o"); g->properties.push_back(r.rot); }
 static void AddAnchor2D(GroupPropertie* g, Rows2D& r){
     r.anchor = new PropButton(T("Anchor"));        g->properties.push_back(r.anchor);
     r.anchor->withLabel = true; r.anchor->button->dropdown = true; r.anchor->action = ActionMenuAnchor2D;
 }
 static void AddOpac2D(GroupPropertie* g, Rows2D& r){
     r.opac = new PropFloat(T("Opacity"));          g->properties.push_back(r.opac);
+    r.opac->animProp = AnimElement2D; r.opac->animComp = ElementOpacity;
     r.opac->SetRange(0.0f, 1.0f); r.opac->fineStep = 0.01f; r.opac->thickStep = 0.1f; r.opac->dragStep = 0.005f;
 }
 
@@ -7708,6 +7984,9 @@ static void Bind2D(Rows2D& r, Element2D* e){
     if (r.posZ) r.posZ->value = e ? &e->pos.z : NULL;
     if (r.posAbs) r.posAbs->value = e ? &g_pos2dAbs : NULL;
     if (r.rot) r.rot->value = e ? &e->rot2d : NULL;
+    if (r.scaleX) r.scaleX->value = e ? &e->scale.x : NULL;
+    if (r.scaleY) r.scaleY->value = e ? &e->scale.y : NULL;
+    if (r.mix && e) r.mix->button->text = MixName(e->mix);
     if (r.opac) r.opac->value = e ? &e->opacity : NULL;
     if (r.width){   // (el texto y el boton no tienen tamano: se miden por su contenido)
         r.width->value = e ? &e->width : NULL;
@@ -7725,6 +8004,7 @@ static void Bind2D(Rows2D& r, Element2D* e){
 #endif
 
 void Properties::BuildGroups(){
+    W3dBuildStripProperties(*this);
     propTransform = new GroupPropertie(T("Transform"));
     propTransform->reserveKeyBtn = true;   // columna del boton de keyframe a la derecha
 
@@ -7745,9 +8025,11 @@ void Properties::BuildGroups(){
     propTransform->properties.push_back(new PropFloat(T("Rotation X"))); // [6]
     propTransform->properties.push_back(new PropFloat("Y"));          // [7]
     propTransform->properties.push_back(new PropFloat("Z"));          // [8]
-    // editar W/X/Y/Z (flechas o arrastre) reconstruye el quaternion real
-    for (int r = 5; r <= 8; r++)
-        static_cast<PropFloat*>(propTransform->properties[r])->onChange = SyncActiveRotation;
+    for (int r = 5; r <= 8; r++) {
+        PropFloat* row = static_cast<PropFloat*>(propTransform->properties[r]);
+        row->onBeforeChange = BeforeRotationProperty;
+        row->onChange = RotationPropertyChanged;
+    }
 
     propTransform->properties.push_back(new PropGap(""));
 
@@ -7869,7 +8151,6 @@ void Properties::BuildGroups(){
     propT2dSize = new PropFloat(T("Size"), "px");
     propT2dSize->SetRange(1.0f, 2000.0f);
     propText2D->properties.push_back(propT2dSize);
-    AddRot2D(propText2D, rowsT2d);
     // desplegables: label a la IZQUIERDA, el boton del menu a la DERECHA (withLabel)
     // la FUENTE va entre Rotacion y Align X (molestaba entre ancla y alineacion)
     propT2dFont = new PropButton(T("Font"));
@@ -7915,7 +8196,7 @@ void Properties::BuildGroups(){
     propImgTexture->withLabel = true;
     propImgTexture->action = ActionImgTexture;
     propImage2D->properties.push_back(propImgTexture);
-    AddSize2D(propImage2D, rowsImg); AddRot2D(propImage2D, rowsImg);
+    AddSize2D(propImage2D, rowsImg);
     // como se acomoda la textura en el rect: estirar / ajustar (bandas) / cover (recorta)
     propImgMode = new PropButton(T("Mode"));
     propImgMode->withLabel = true;
@@ -7928,6 +8209,7 @@ void Properties::BuildGroups(){
     propImgMix = new PropButton(T("Blend"), IconType::material);
     propImgMix->button->dropdown = true;
     propImgMix->action = ActionMenuImgMix;
+    propImgMix->animProp = AnimElement2D; propImgMix->animComp = ElementBlend;
     propImage2D->properties.push_back(propImgMix);
     propImgFilter = new PropBool(T("Filtering"));   // off = NEAREST (pixel-perfect)
     propImage2D->properties.push_back(propImgFilter);
@@ -7943,7 +8225,7 @@ void Properties::BuildGroups(){
     // ===== Tarjeta "Rectangulo" (color solido o transparente: acomoda hijos) =====
     propRect2D = new GroupPropertie(T("Rectangle"));
     propRect2D->icon = (int)IconType::plane;
-    AddHead2D(propRect2D, rowsRect); AddSize2D(propRect2D, rowsRect); AddRot2D(propRect2D, rowsRect); AddAnchor2D(propRect2D, rowsRect); AddOpac2D(propRect2D, rowsRect);
+    AddHead2D(propRect2D, rowsRect); AddSize2D(propRect2D, rowsRect); AddAnchor2D(propRect2D, rowsRect); AddOpac2D(propRect2D, rowsRect);
     propRectPal = new PropButton(T("Palette"));
     propRectPal->withLabel = true;
     propRectPal->button->dropdown = true;
@@ -7956,7 +8238,7 @@ void Properties::BuildGroups(){
     // ===== Tarjeta "Contenedor" (rectangulo invisible: solo ordena a sus hijos) =====
     propCont2D = new GroupPropertie(T("Container"));
     propCont2D->icon = (int)IconType::folder;
-    AddHead2D(propCont2D, rowsCont); AddSize2D(propCont2D, rowsCont); AddRot2D(propCont2D, rowsCont); AddAnchor2D(propCont2D, rowsCont); AddOpac2D(propCont2D, rowsCont);
+    AddHead2D(propCont2D, rowsCont); AddSize2D(propCont2D, rowsCont); AddAnchor2D(propCont2D, rowsCont); AddOpac2D(propCont2D, rowsCont);
     GroupProperties.push_back(propCont2D);
 
     // ===== Tarjeta "Slice 9" (imagen con bordes fijos) =====
@@ -7980,7 +8262,7 @@ void Properties::BuildGroups(){
     propS9EscBorder->SetRange(0.05f, 16.0f);
     propS9EscBorder->fineStep = 0.05f; propS9EscBorder->thickStep = 0.5f; propS9EscBorder->dragStep = 0.01f;
     propS9card->properties.push_back(propS9EscBorder);
-    AddRot2D(propS9card, rowsS9); AddAnchor2D(propS9card, rowsS9); AddOpac2D(propS9card, rowsS9);
+    AddAnchor2D(propS9card, rowsS9); AddOpac2D(propS9card, rowsS9);
     propS9Filter = new PropBool(T("Filtering"));
     propS9card->properties.push_back(propS9Filter);
     propS9Pal = new PropButton(T("Palette"));
@@ -8008,7 +8290,7 @@ void Properties::BuildGroups(){
     propBtnPad = new PropFloat(T("Padding"), "px");
     propBtnPad->SetRange(0.0f, 256.0f);
     propBtn2D->properties.push_back(propBtnPad);
-    AddAnchor2D(propBtn2D, rowsBtn); AddRot2D(propBtn2D, rowsBtn); AddOpac2D(propBtn2D, rowsBtn);
+    AddAnchor2D(propBtn2D, rowsBtn); AddOpac2D(propBtn2D, rowsBtn);
     // cada color puede ser PROPIO o apuntar a la PALETA del UI (un puntero, no una copia).
     // El swatch de abajo lleva el MISMO label que su desplegable (sin nombre no se sabia
     // cual era cual).
@@ -8061,9 +8343,10 @@ void Properties::BuildGroups(){
     // ===== Tarjeta "Video" (fondos animados y festejos; sin sonido) =====
     propVid2D = new GroupPropertie(T("Video"));
     propVid2D->icon = (int)IconType::camera;
-    AddHead2D(propVid2D, rowsVid);
+    AddHead2D(propVid2D, rowsVid, true);
     propVidFile = new PropButton(T("Video"));
     propVidFile->withLabel = true;
+    propVidFile->button->dropdown = true;
     propVidFile->action = ActionVidFile;
     propVid2D->properties.push_back(propVidFile);
     AddSize2D(propVid2D, rowsVid);
@@ -8080,7 +8363,7 @@ void Properties::BuildGroups(){
     propVid2D->properties.push_back(propVidPlay);
     propVidFilter = new PropBool(T("Filtering"));
     propVid2D->properties.push_back(propVidFilter);
-    AddRot2D(propVid2D, rowsVid); AddAnchor2D(propVid2D, rowsVid); AddOpac2D(propVid2D, rowsVid);
+    AddAnchor2D(propVid2D, rowsVid);
     GroupProperties.push_back(propVid2D);
 
     // ===== Tarjeta "Expandir" (resorte de layout: absorbe el espacio libre) =====
@@ -8857,6 +9140,22 @@ void Properties::BuildGroups(){
     propCamera->properties.push_back(propBtnCamTarget);
     GroupProperties.push_back(propCamera);
 
+    propComposition = new GroupPropertie(T("Composition Guides"));
+    propComposition->open = false;
+    propComposition->labelsLeft = true;
+    const char* guideNames[] = {
+        "Thirds", "Center", "Center Diagonals", "Golden Ratio",
+        "Golden Triangle A", "Golden Triangle B", "Harmony Triangle A", "Harmony Triangle B"
+    };
+    for (int i = 0; i < CameraComposition::Count; ++i) {
+        PropBool* guide = new PropBool(T(guideNames[i]));
+        propCompositionGuide[i] = guide;
+        propComposition->properties.push_back(guide);
+    }
+    propCompositionColor = new PropColor(T("Guide Color"));
+    propComposition->properties.push_back(propCompositionColor);
+    GroupProperties.push_back(propComposition);
+
     // pestania de los objetos especiales (Duplicate Linked / Array / Mirror):
     // el objeto al que apuntan (target)
     propInstance = new GroupPropertie(T("Linked"));
@@ -9607,15 +9906,15 @@ void Properties::BuildGroups(){
     propSettings->properties.push_back(propSettingsTitleBar);
 #endif
 
-    propSettingsAntialias = new PropBool(T("Antialiasing"));
-    propSettingsAntialias->value = &cfg.enableAntialiasing;
-    propSettingsAntialias->onChange = ActionAntialias;
-    propSettings->properties.push_back(propSettingsAntialias);
-
     { PropBool* pm = new PropBool(T("Mipmaps"));   // global del EDITOR (el proyecto puede pisarlo)
       pm->value = &cfg.mipmaps;
       pm->onChange = ActionMipmapsEditor;
       propSettings->properties.push_back(pm); }
+
+    { PropBool* live = new PropBool(T("Live texture modifiers"));
+      live->value = &cfg.liveTextureModifiers;
+      live->onChange = ActionLiveTextureModifiers;
+      propSettings->properties.push_back(live); }
 
     propSettingsBackend = new PropButton(T("Graphics"));
     propSettingsBackend->withLabel = true;
@@ -9623,6 +9922,12 @@ void Properties::BuildGroups(){
     propSettingsBackend->button->dropdown = true;
     propSettingsBackend->action = ActionMenuBackend;
     propSettings->properties.push_back(propSettingsBackend);
+
+    propSettingsAntialias = new PropButton(T("Viewport antialiasing"));
+    propSettingsAntialias->withLabel = true;
+    propSettingsAntialias->button->dropdown = true;
+    propSettingsAntialias->action = ActionMenuViewportAA;
+    propSettings->properties.push_back(propSettingsAntialias);
 
     propSettingsSkin = new PropButton(T("Skin resources"));
     propSettingsSkin->withLabel = true;
@@ -9949,6 +10254,7 @@ void Properties::BuildGroups(){
     // pestania Objeto, que es lo que corresponde)
 
     BuildMeshModifierGroups();
+    BuildVideoModifiersPanel(*this);
     BuildTextureModifierPanel(*this);
 
     // ===== MODIFICADORES DE CURVA (pestania Modifiers): la pila de la curva activa del timeline + el elegido =====
@@ -10204,6 +10510,8 @@ static void RowDragRelease() {
 // arrastre de un PropFloat con el mouse: click + mover horizontal acumula el
 // delta 'dx' en el valor. NULL = no se esta arrastrando.
 static bool  gFloatDragMoved = false; // se paso el umbral de arrastre? (si NO al soltar -> fue un click -> editar texto)
+static int gFloatDragClickX = 0;
+static bool gFloatDragFirstMotion = false;
 static float gFloatDragAccum = 0.0f;  // delta acumulado desde el mouse-down (zona muerta antes de arrastrar)
 
 // el rebind global opera sobre el panel con el que se interactuo
@@ -11107,6 +11415,7 @@ void PropsGoToResource(){
     if (!W3dResourceActive(NULL, NULL) && !W3dResourceExtActive(NULL, NULL, NULL)) return;
     if (g_activeTextField == &p->propRecName->field || g_activeTextField == &p->propRecFolder->field)
         g_activeTextField = NULL;   // cambiar de recurso termina la edicion de su nombre/carpeta
+    p->UpdateTabs();                // registra la seleccion antes de elegir su pestana
     p->activeTab = 3;               // la pestania "Malla 3D" muestra el recurso (no hay una aparte)
     p->focusInTabs = false;
     p->ClearSelectionGroups();
@@ -11464,6 +11773,9 @@ static int gColorSelSx = 0, gColorSelSy = 0;
 
 
 void Properties::RefreshTargetProperties(){
+    TextFieldContinueFocus();
+    if (gRotationProperty.object && gRotationProperty.object != ActiveObj)
+        FinishRotationProperty(gRotationProperty.row);
     SyncAnimFps(); // el campo "FPS" refleja el AnimFPS real (el import lo pone al fps del archivo)
     SyncFieldsRender(this);   // Ruta y Nombre del render <-> g_render
     SyncRenderGame(this);   // un juego no tiene animacion: sin rango y Render Animation en gris
@@ -11570,6 +11882,14 @@ void Properties::RefreshTargetProperties(){
     PropFloat* px = static_cast<PropFloat*>(propTransform->properties[6]); // X
     PropFloat* py = static_cast<PropFloat*>(propTransform->properties[7]); // Y
     PropFloat* pz = static_cast<PropFloat*>(propTransform->properties[8]); // Z
+    PropFloat* rows[] = { pw, px, py, pz };
+    for (int i = 0; i < 4; i++) {
+        PropFloat* row = rows[i];
+        row->hasRange = rm == RotQuaternion;
+        if (row->hasRange) row->SetRange(-1.0f, 1.0f);
+        row->dragStep = rm == RotQuaternion ? 0.005f : 0.1f;
+        row->thickStep = rm == RotQuaternion ? 0.05f : 0.1f;
+    }
     if (rm == RotQuaternion){
         // el panel edita la COPIA de display (rotQuat); SyncActiveRotation la baja al quaternion real
         pw->name = T("Rotation W"); pw->value = &ActiveObj->rotQuat.w; pw->unit = "";
@@ -11628,7 +11948,15 @@ void Properties::RefreshTargetProperties(){
     // IMAGEN 2D: bindea la tarjeta (NULL/labels segun el activo sea o no una Image2D)
     if (propImage2D && rowsImg.width){
         Image2D* im = (ActiveObj && ActiveObj->getType() == ObjectType::image2d) ? (Image2D*)ActiveObj : NULL;
+        const W3dStrip* strip = im ? W3dStripOf(im) : NULL;
+        const bool adjustment = strip && strip->adjustment;
+        propImage2D->name = T(adjustment ? "Adjustment Layer" : "Image");
+        propImgTexture->hidden = propImgMode->hidden = propImgMix->hidden = propImgPal->hidden = adjustment;
+        rowsImg.anchor->hidden = rowsImg.unit->hidden = adjustment;
+        Image2D* owner = im;
+        if (adjustment) im = NULL;
         Bind2D(rowsImg, im);
+        if (adjustment) rowsImg.opac->value = &owner->opacity;
         if (propImgColor){ propImgColor->value = (im && im->palTint < 0) ? im->color : NULL;
                            propImgColor->palRef = im ? &im->palTint : NULL; propImgColor->palObj = im; }
         if (propImgPal && im) propImgPal->button->text = PalName(im, im->palTint);
@@ -12100,6 +12428,9 @@ void Properties::RefreshTargetProperties(){
     // CAMARA: bindear el lente (fov + ortografica) a los campos del panel
     if (propCamera && propCamFov){
         Camera* c = (ActiveObj->getType() == ObjectType::camera) ? static_cast<Camera*>(ActiveObj) : NULL;
+        for (int i = 0; i < CameraComposition::Count; ++i)
+            propCompositionGuide[i]->value = c ? &c->composition.enabled[i] : NULL;
+        propCompositionColor->value = c ? c->composition.color : NULL;
         propCamFov->value   = c ? &c->fov          : NULL;
         propCamOrtho->value = c ? &c->orthographic : NULL;
         propCamNear->value  = c ? &c->nearClip     : NULL;
@@ -12260,7 +12591,8 @@ void Properties::RefreshTargetProperties(){
 }
 
 // Constructor
-Properties::Properties() : ViewportBase() {
+Properties::Properties() : ViewportBase(), displayedObject(0), displayedTab(-1),
+                           restoredScroll(0), restoringScroll(false) {
     gMeshPartPanels.push_back(this);
     memset(static_cast<PropertiesRows*>(this), 0, sizeof(PropertiesRows));   // (todas las filas en NULL: Properties.h)
     // (eran inicializadores de clase: C++03)
@@ -12338,9 +12670,32 @@ Properties::Properties() : ViewportBase() {
     // ve en la pestania 3, "Malla 3D", en lugar de las tarjetas de la malla del objeto)
 }
 
+void Properties::UpdateViewedProperties(unsigned objectSerial) {
+    if (displayedObject == objectSerial && displayedTab == activeTab) return;
+    if (displayedTab >= 0) {
+        viewedProperties[displayedObject].tab = displayedTab;
+        const unsigned scrollOwner = displayedTab == 0 || displayedTab == 9 ? 0 : displayedObject;
+        viewedProperties[scrollOwner].scrollByTab[displayedTab] = restoringScroll ? restoredScroll : PosY;
+    }
+    if (displayedObject != objectSerial) ClearSelectionGroups();
+    displayedObject = objectSerial;
+    displayedTab = activeTab;
+
+    const unsigned scrollOwner = activeTab == 0 || activeTab == 9 ? 0 : objectSerial;
+    const std::map<int, int>& scroll = viewedProperties[scrollOwner].scrollByTab;
+    const std::map<int, int>::const_iterator saved = scroll.find(activeTab);
+    restoredScroll = saved == scroll.end() ? 0 : saved->second;
+    restoringScroll = true;
+}
+
 // segun el objeto activo y la pestania elegida: que tab se ve, cual esta
 // activa, y que grupo de propiedades se muestra
 void Properties::UpdateTabs(){
+    const unsigned objectSerial = ActiveObj ? ActiveObj->serial : 0;
+    if (displayedObject != objectSerial && activeTab == displayedTab) {
+        const std::map<unsigned, ViewedProperties>::const_iterator saved = viewedProperties.find(objectSerial);
+        if (saved != viewedProperties.end()) activeTab = saved->second.tab;
+    }
     if (curveRows) CfLink(curveRows);   // las filas de las tarjetas de curvas: las de ESTE panel
     SyncRenderOptions();
     // idem el tilde del formato de las mallas (tarjeta Archivo): lo fija el proyecto abierto
@@ -12448,8 +12803,9 @@ void Properties::UpdateTabs(){
     }
     // pestaña Modifiers: los de la MALLA activa y/o los de la CURVA activa del timeline (los modificadores de curva)
     const bool hasCurveMods = (DopeActiveCurve(NULL, false) != NULL);
-    const bool hasTextureMods = hasRecProj && recView == W3D_VIEW_TEXTURES;
-    if (BarTabs.size() >= 5) BarTabs[4]->visible = isMesh || hasCurveMods || hasTextureMods;
+    const bool hasImageMods = !hasRec && isImg && !static_cast<Image2D*>(ActiveObj)->texture.empty();
+    const bool hasTextureMods = (hasRecProj && recView == W3D_VIEW_TEXTURES) || hasImageMods;
+    if (BarTabs.size() >= 5) BarTabs[4]->visible = isMesh || isVid || isImg || hasCurveMods || hasTextureMods;
     // pestana 5 "Transformar": SOLO en Edit Mode con malla activa (la seleccion a transformar
     // vive en la edit mesh). Su icono es el del modo de seleccion (selVertex/selEdge/selFace).
     bool transTabOk = isMesh && InteractionMode == EditMode && g_editMesh == (Object*)ActiveObj;
@@ -12482,7 +12838,7 @@ void Properties::UpdateTabs(){
     if (activeTab == 10 && !stencilTabOk) activeTab = ActiveObj ? 1 : 0;
     if (activeTab == 2 && !hasTab3) activeTab = 1;
     if (activeTab == 3 && !isMesh && !hasRec) activeTab = 1;
-    if (activeTab == 4 && !isMesh && !hasCurveMods && !hasTextureMods) activeTab = 1;
+    if (activeTab == 4 && !isMesh && !isVid && !isImg && !hasCurveMods && !hasTextureMods) activeTab = es2D ? 2 : 1;
     if (activeTab == 5 && !transTabOk) activeTab = 1; // salir de Edit Mode cae a Objeto
     // salir de la edicion de huesos 2D (o del Edit Mode) parado en la 6 cae a Objeto, como la 5
     if (activeTab == 6 && !arm2dMesh) activeTab = 1;
@@ -12503,6 +12859,7 @@ void Properties::UpdateTabs(){
     // fantasma con el panel entero VACIO que se reporto.
     // (con un RECURSO de la biblioteca elegido -y la escena suelta- la pestania 3 lo muestra aunque no haya objeto)
     if (!ActiveObj && !TabGlobal() && !(hasRec && activeTab == 3)) activeTab = 0;
+    UpdateViewedProperties(objectSerial);
     for (size_t i = 0; i < BarTabs.size(); i++){
         BarTabs[i]->active = ((int)i == activeTab);
         BarTabs[i]->focus  = (focusInTabs && (int)i == activeTab);
@@ -12518,6 +12875,7 @@ void Properties::UpdateTabs(){
     PropsShadowsUpdate(this, activeTab == 0);   // (la tarjeta de las sombras en tiempo real, debajo)
     // Post Processing: la tarjeta del OBJETO Postproceso (pestania del objeto)
     if (propPost)      propPost->visible      = (activeTab == 2 && ActiveObj && ActiveObj->getType() == ObjectType::postProcess);
+    UpdatePostColorPanel(*this);
     if (propAnimation) propAnimation->visible = (activeTab == 9); // tarjeta Animation: su propia pestania
     // la tarjeta STENCIL: sus filas siguen al stencil (lo mueven el gizmo, el teclado y la barra de pintura)
     if (propStencil) {
@@ -12661,6 +13019,11 @@ void Properties::UpdateTabs(){
     // los selectores muestran lo que hay puesto AHORA (el idioma se puede cambiar desde aca mismo)
     if (propSettingsLanguage)  propSettingsLanguage->button->text  = W3dLanguageName(g_language);
     if (propSettingsBackend) propSettingsBackend->button->text = TextBackend();
+    if (propSettingsAntialias) {
+        const int backend = W3dViewportAABackend();
+        propSettingsAntialias->hidden = !W3dViewportMSAAAvailable(backend) && !w3dEngine::PassesWithShader();
+        propSettingsAntialias->button->text = ViewportAALabel(cfg.ViewportAA(backend));
+    }
     if (propSettingsSkin)    propSettingsSkin->button->text    = cfg.SkinName;
     if (propSettingsTheme)   propSettingsTheme->button->text   = SettingsThemeText();
 #ifdef _WIN32
@@ -12872,11 +13235,14 @@ void Properties::UpdateTabs(){
                                                 (activeTab == 3 && hasRec && W3dActiveResourceMaterial() != NULL);
     if (propLight)     propLight->visible     = (activeTab == 2 && isLight);
     if (propCamera)    propCamera->visible    = (activeTab == 2 && isCam);
+    if (propComposition) propComposition->visible = (activeTab == 2 && isCam);
     if (propInstance)  propInstance->visible  = (activeTab == 2 && isInst);
     if (propLOD)       propLOD->visible       = (activeTab == 2 && isLOD);
     if (propCulling)   propCulling->visible   = (activeTab == 2 && isCull);
     W3dPanelsShow(panels, activeTab, ActiveObj);   // (las tarjetas declaradas: ui/panels/PanelsText.cpp)
     if (propSound)    propSound->visible    = (activeTab == 2 && isSound);
+    W3dUpdateStripProperties(*this, (activeTab == 2 && (es2D || isSound)) ||
+                                    (activeTab == 1 && !es2D && !isSound));
     if (propClip)   propClip->visible   = (activeTab == 2 && isRc);
     PropsHitboxUpdate(this, activeTab == 2 && isHb);   // visibilidad + bindeo + textos
     PropsCurveUpdate(this, activeTab == 2 && isCurve);
@@ -13035,7 +13401,10 @@ void Properties::UpdateTabs(){
     if (propVertexGroups) propVertexGroups->visible = vertTab;
     if (propUVGroups)     propUVGroups->visible     = vertTab;
     UpdateMeshModifierGroups(activeTab == 4 && isMesh);
-    UpdateTextureModifierPanel(*this, activeTab == 4 && hasTextureMods, recId);
+    UpdateVideoModifiersPanel(*this, activeTab == 4 && !hasRec && (isVid || isImg));
+    UpdateTextureModifierPanel(*this, activeTab == 4 && hasTextureMods,
+                               hasImageMods ? W3dTextureKey(static_cast<Image2D*>(ActiveObj)->texture) : recId);
+
 
     // ===== pestania CONSTRAINTS (7): tarjeta del stack + tarjeta del constraint elegido =====
     // El BINDEO va aca y NO en RefreshTargetProperties: esa tiene un early-out por objeto y el
@@ -13244,6 +13613,7 @@ void PropsGoToArmature2D(){
     Properties* p = PropsActive;
     if (!p || p->BarTabs.size() < 7) return;
     g_activeTextField = NULL;   // cambiar de pestania des-enfoca el texto (igual que ClickTab)
+    p->UpdateTabs();
     p->activeTab      = 6;
     p->focusInTabs = false;
     p->ClearSelectionGroups();
@@ -13311,6 +13681,11 @@ void Properties::Resize(int newW, int newH){
         }
     }
     contentH += marginGS; // respiro abajo (la barra va por topOffset)
+    if (restoringScroll) {
+        PosY = restoredScroll;
+        // Resize can run on tab activation before the selected object has rebound its rows.
+        if (target == ActiveObj) restoringScroll = false;
+    }
     ResizeScrollbar(newW, newH, 0, -contentH, BarTopOffset());
 }
 
@@ -13397,6 +13772,7 @@ void Properties::Render(){
     // (las tarjetas declaradas, en cada cuadro: tildar algo cambia sus 'when' ya, no al elegir otro objeto)
     if (W3dPanelsBind(panels, ActiveObj)) PropertiesLayoutDirty = true;
     UpdateTabs(); // que grupo mostrar segun la pestania (Objeto/Mesh)
+    if (restoringScroll && target == ActiveObj) Resize(width, height);
     // el '*' del nombre del proyecto en la tarjeta Archivo: hay cambios sin guardar (io/ProjectChanges.h)
     if (propProjName && propFile && propFile->visible) {
         // (el MISMO label "Name" con que se construye la fila, traducido; el '*' al final lo mira el harness)
@@ -13542,18 +13918,20 @@ void Properties::EnterFirstGroupVisible(){
     }
 }
 
-// volver al panel con la tecla VERDE (sin mouse): sigue en la fila donde estaba (re-elegirla con las flechas era muy
-// molesto). Solo si esa fila ya no esta (la tarjeta se oculto) arranca del primer grupo visible
+// Volver con la tecla verde recupera el foco sin desplazar el contenido.
 void Properties::ResumeSelection(){
-    if (focusInTabs) { g_redraw = true; return; }   // estaba en las pestanias: ahi sigue
-    if (selectIndex >= 0 && selectIndex < (int)GroupProperties.size() && GroupProperties[selectIndex]->visible) {
-        GroupPropertie* g = GroupProperties[selectIndex];
-        if (g->selectIndex >= (int)g->properties.size() || (g->selectIndex >= 0 && !g->open)) g->selectIndex = -1;
-        CenterSelection();
-        g_redraw = true;
-        return;
+    RefreshTargetProperties();
+    if (!focusInTabs) {
+        if (selectIndex >= 0 && selectIndex < (int)GroupProperties.size() && GroupProperties[selectIndex]->visible) {
+            GroupPropertie* g = GroupProperties[selectIndex];
+            if (g->selectIndex >= (int)g->properties.size() || (g->selectIndex >= 0 && !g->open)) g->selectIndex = -1;
+        } else {
+            const int scroll = PosY;
+            EnterFirstGroupVisible();
+            PosY = scroll;
+        }
     }
-    EnterFirstGroupVisible();
+    g_redraw = true;
 }
 
 // arriba estando en las pestañas: wrap a la ULTIMA propiedad del ULTIMO grupo visible (simetrico a bajar
@@ -13603,6 +13981,10 @@ bool Properties::FocusNumberKeyframe() {
 }
 
 static void StepPropertyNumber(PropFloat* row, int dir, unsigned int scale) {
+    if (row->onBeforeChange == BeforeRotationProperty && ActiveObj && ActiveObj->rotMode == RotQuaternion) {
+        DragPropertyNumber(row, dir * row->fineStep * scale / row->dragStep);
+        return;
+    }
     const bool choices = row->options && row->nOptions > 0;
     const float current = *row->value;
     float base = current;
@@ -13718,7 +14100,7 @@ void Properties::mouse_button_up(int button){
         PropsActive = this;
         gFloatDrag->StartEditText(); // editor INLINE de Whisk3D (el texto entra por SDL_TEXTINPUT como siempre)
     }
-    TextureParameterRelease(*this, gFloatDrag);
+    ReleasePropertyNumber(*this, gFloatDrag);
     gFloatDrag = NULL; gFloatDragMoved = false; gFloatDragAccum = 0.0f;
     gListScrollList = NULL; // fin del drag-scroll de la lista
     if (gListResizeList) gListResizeList->handleState = 0;
@@ -13897,22 +14279,25 @@ void Properties::event_mouse_motion(int mx, int my) {
     // arrastre de un PropFloat (posicion/rotacion/escala/shininess): mover el
     // mouse en horizontal cambia el valor. Va ANTES del check de 'editando'.
     if (gFloatDrag) {
-        if (!leftMouseDown) { TextureParameterRelease(*this, gFloatDrag); gFloatDrag = NULL; return; }
+        if (!leftMouseDown) { ReleasePropertyNumber(*this, gFloatDrag); gFloatDrag = NULL; return; }
         // un Rebind entre el down y este motion puede haber ocultado la fila
         // (value = NULL): cortar el drag (el gemelo tactil gTouchSlide ya chequea)
-        if (!gFloatDrag->value) { TextureParameterRelease(*this, gFloatDrag); gFloatDrag = NULL; return; }
+        if (!gFloatDrag->value) { ReleasePropertyNumber(*this, gFloatDrag); gFloatDrag = NULL; return; }
         // ZONA MUERTA: hasta que el mouse no se movio unos pixeles NO cambia el valor -> un click puro (sin mover)
         // deja el valor intacto y al soltar abre la edicion por TEXTO. Pasado el umbral, arrastra como siempre.
-        gFloatDragAccum += dx;
+        const bool rotationField = gFloatDrag->onBeforeChange == BeforeRotationProperty;
+        // CheckWarpMouseInViewport updates lastMouseX after dispatch and keeps
+        // it in sync when the pointer wraps. The global dx is one event behind.
+        float step = rotationField ? mx - (gFloatDragFirstMotion ? gFloatDragClickX : lastMouseX) : dx;
+        gFloatDragFirstMotion = false;
+        gFloatDragAccum += step;
         if (!gFloatDragMoved) {
             if (fabsf(gFloatDragAccum) < 4.0f * GlobalScale) return; // sigue siendo un click potencial
             gFloatDragMoved = true;
+            if (rotationField) step = gFloatDragAccum;
         }
         ViewPortClickDown = true; // mantiene el viewport activo durante el arrastre
-        // 'dx' GLOBAL = delta por evento que YA neutraliza la teletransportacion
-        // del cursor (CheckWarpMouseInViewport pone dx=0 al wrappear). Por eso
-        // acumulamos el delta en vez de usar la X absoluta (que saltaba).
-        gFloatDrag->Set(*gFloatDrag->value + dx * gFloatDrag->dragStep);
+        DragPropertyNumber(gFloatDrag, step);
         return;
     }
 
@@ -14138,7 +14523,7 @@ PropListMeshParts* Properties::ListKeyboard(int* yTopOut, GroupPropertie** group
 bool Properties::ListMenuKeyboard() {
     int yTop = 0; GroupPropertie* g = NULL;
     PropListMeshParts* l = ListKeyboard(&yTop, &g);
-    if (!l || !(l->opDelete || l->opRename || l->opUpload || l->nExtras)) return false;
+    if (!l || !(l->opDelete || l->opRename || l->opUpload || l->nExtras || l->opPaste)) return false;
     int row = l->selectIndex;
     if (row < 0 || row >= l->ListCount()) row = 0;
     l->FitWindow();
@@ -14339,6 +14724,56 @@ void Properties::CenterSelection(){
     PosY = -(yRow - (height - BarTopOffset()) / 2);
     if (PosY > 0) PosY = 0;
     if (PosY < MaxPosY) PosY = MaxPosY;
+}
+
+bool NumEditTabInPanel(bool backwards) {
+    Properties* panel = PropsActive;
+    PropFloat* current = g_propFloatEditing;
+    if (!panel || !current || g_activeTextField != &current->field ||
+        PropRowSelected(panel->GroupProperties, panel->selectIndex) != current) return false;
+
+    std::vector<GroupPropertie*>& groups = panel->GroupProperties;
+    GroupPropertie* origin = groups[panel->selectIndex];
+    const int oldRow = origin->selectIndex;
+    const bool material = origin == panel->propMaterial;
+    origin->editing = panel->editing = false;
+    NumEditCommit();
+    if (material) UndoMaterialModCommit();
+    ViewPortClickDown = false;
+    if (PropsActive != panel) return true;
+
+    panel->Resize(panel->width, panel->height);
+    const std::vector<GroupPropertie*>::iterator owner = std::find(groups.begin(), groups.end(), origin);
+    if (owner == groups.end()) return true;
+    const int step = backwards ? -1 : 1;
+    for (int gi = (int)(owner - groups.begin()); gi >= 0 && gi < (int)groups.size(); gi += step) {
+        GroupPropertie* group = groups[gi];
+        if (!group->visible || !group->open) continue;
+        const int count = (int)group->properties.size();
+        int ri = backwards ? count - 1 : 0;
+        if (group == origin) {
+            const std::vector<PropertieBase*>::iterator row =
+                std::find(group->properties.begin(), group->properties.end(), current);
+            ri = row == group->properties.end() ? oldRow - (backwards ? 1 : 0)
+                                                : (int)(row - group->properties.begin()) + step;
+            if (backwards && ri >= count) ri = count - 1;
+        }
+        for (; ri >= 0 && ri < count; ri += step) {
+            PropertieBase* row = group->properties[ri];
+            if (row->GetType() != PropertyType::Float || !row->Selectable()) continue;
+            panel->ClearSelectionGroups();
+            panel->focusInTabs = false;
+            panel->selectIndex = gi;
+            group->selectIndex = ri;
+            g_kfFocusProp = 0;
+            panel->CenterSelection();
+            if (group == panel->propMaterial) UndoMaterialModStart(ActiveMaterialUI());
+            static_cast<PropFloat*>(row)->StartEditText();
+            group->editing = panel->editing = true;
+            return true;
+        }
+    }
+    return true;
 }
 
 // al cambiar de fila con el teclado, el foco de la que se deja vuelve a su boton grande
@@ -14624,23 +15059,15 @@ void Properties::ClickIn(int mx, int my) {
                         prop->EditPropertie(); // accion del boton
                     }
                     else if (prop->GetType() == PropertyType::ButtonRow) {
-                        // hit-test la CELDA por X (los botones se reparten el ancho en partes iguales)
-                        PropButtonRow* row = (PropButtonRow*)prop;
-                        int leftX = x + PosX + borderGS + borderGS; // borde izq del cuerpo (igual que el Button)
-                        int cw = row->CellWidth(g->width);
-                        int cx = leftX;
-                        for (size_t b = 0; b < row->buttons.size(); b++) {
-                            if (!row->buttons[b]->visible) continue;
-                            if (mx >= cx && mx < cx + cw) {
-                                // rect ABSOLUTO del boton (igual que el PropButton de arriba): asi un boton de la
-                                // fila que abre un DESPLEGABLE (ej. "Add" de modificadores) lo abre JUSTO debajo suyo
-                                // y no en una esquina (su sx/sy no se seteaban en el click de la fila -> quedaban stale).
-                                row->buttons[b]->sx = cx;
-                                row->buttons[b]->sy = yRow;
-                                row->Fire((int)b);
-                                break;
-                            }
-                            cx += cw + gapGS;
+                        PropButtonRow* row = static_cast<PropButtonRow*>(prop);
+                        const int left = x + PosX + 2 * borderGS;
+                        int cellStart;
+                        const int cell = row->CellAtX(mx - left, g->width, &cellStart);
+                        if (cell >= 0) {
+                            // Los desplegables se anclan al botón que los abre.
+                            row->buttons[cell]->sx = left + cellStart;
+                            row->buttons[cell]->sy = yRow;
+                            row->Fire(cell);
                         }
                     }
                     else if (prop->GetType() == PropertyType::List) {
@@ -14746,6 +15173,7 @@ void Properties::ClickIn(int mx, int my) {
 #endif
                         if (pf->value) {
                             gFloatDrag = pf; gFloatDragMoved = false; gFloatDragAccum = 0.0f;
+                            gFloatDragFirstMotion = true; gFloatDragClickX = mx;
                             gCurveDragUndo = false;
                         }
                     }
@@ -14823,7 +15251,7 @@ int Properties::MapNumberIn(int mx, int my){
 }
 
 // la fila (de cualquier tipo) bajo (mx,my), o NULL (una cabecera, un hueco, afuera). Mismo recorrido de filas que ClickIn
-PropertieBase* Properties::PropInPoint(int mx, int my){
+PropertieBase* Properties::PropInPoint(int mx, int my, GroupPropertie** group){
     if ((!ActiveObj && !TabGlobal()) || !Contains(mx, my) || OnBar(mx, my)) return NULL;
     int yCursor = y + BarTopOffset() + PosY + borderGS + RowHeightGS + gapGS;
     for (size_t i = 0; i < GroupProperties.size(); i++) {
@@ -14837,13 +15265,26 @@ PropertieBase* Properties::PropInPoint(int mx, int my){
                 PropertieBase* prop = g->properties[j];
                 int hRow = prop->Resize(g->width);
                 if (hRow > 0 && prop->GetType() != PropertyType::Gap && prop->Selectable() &&
-                    my >= yRow && my < yRow + hRow) return prop;
+                    my >= yRow && my < yRow + hRow) {
+                    if (group) *group = g;
+                    return prop;
+                }
                 yRow += hRow;
             }
         }
         yCursor += g->height + borderGS + (g->open ? GlobalScale : 0);
     }
     return NULL;
+}
+
+bool Properties::ScrollTextAt(int mx, int my, int dx) {
+    GroupPropertie* group = NULL;
+    PropertieBase* prop = PropInPoint(mx, my, &group);
+    if (!prop || prop->GetType() != PropertyType::Text) return false;
+    const int left = x + PosX + 2 * borderGS + group->colLabel;
+    const int width = group->width - group->colLabel - group->keyBtnCol - 2 * bordersGS;
+    if (mx < left || mx >= left + width) return false;
+    return ScrollTextField(static_cast<PropText*>(prop)->field, -dx, width);
 }
 
 // ============================================================================
@@ -14907,6 +15348,8 @@ static std::vector<keyFrame> gCarrierKeys;
 // el valor de FABRICA, si se sabe: el transform (0 / 0 / 1) y visible / renderizable (si). El resto no lo guarda nadie
 static bool PropDefault(PropertieBase* p, float& v){
     const int ap = p->AnimProp();
+    if (ActiveObj && p->onBeforeChange == BeforeRotationProperty &&
+        static_cast<PropFloat*>(p)->value == &ActiveObj->rotQuat.w) { v = 1.0f; return true; }
     if (ap == AnimPosition || ap == AnimRotation) { v = 0.0f; return true; }
     if (ap == AnimScale) { v = 1.0f; return true; }
     if (ap == AnimVisible || ap == AnimRender) { v = 1.0f; return true; }
@@ -14931,7 +15374,8 @@ static bool SystemNumber(float& v){
 }
 // pone 'v' en la fila como si se la editara (con su rango y su onChange), con Ctrl+Z si es del transform
 static void PropAssign(PropertieBase* p, const float* v){
-    const bool tr = PropIsTransform(p);
+    const bool ownRotationUndo = p->onBeforeChange == BeforeRotationProperty;
+    const bool tr = PropIsTransform(p) && !ownRotationUndo;
     if (tr) UndoTransformStart();
     if (p->GetType() == PropertyType::Float) {
         PropFloat* pf = (PropFloat*)p;
@@ -14941,7 +15385,10 @@ static void PropAssign(PropertieBase* p, const float* v){
         pb->Set(v[0] != 0.0f);
     } else if (p->GetType() == PropertyType::Color) {
         PropColor* pc = (PropColor*)p;
-        if (pc->value) for (int i = 0; i < 4; i++) pc->value[i] = v[i];
+        if (pc->value) {
+            for (int i = 0; i < 4; i++) pc->value[i] = v[i];
+            if (pc->onLiveColor) pc->onLiveColor(true);
+        }
     }
     if (tr) UndoTransformConfirm();
     PropertiesLayoutDirty = true; g_redraw = true;
@@ -15105,19 +15552,23 @@ static void ActionPropCtx(int id){
             break;
         }
         case PCTX_KEY_INSERT:
-            UndoKeyframesStart(); AnimChannelInsertKey(ActiveObj, ap, ac, CurrentFrame); UndoKeyframesConfirm(); break;
+            UndoKeyframesStart(); AnimChannelInsertKey(ActiveObj, ap, ac, PropertyFrame()); UndoKeyframesConfirm(); break;
         case PCTX_KEY_DELETE:
             UndoKeyframesStart(); AnimChannelDeleteAll(ActiveObj, ap, ac); UndoKeyframesConfirm(); break;
         case PCTX_KEY_COPY:
-            if (AnimChannelCopyKey(ActiveObj, ap, ac, CurrentFrame, gCarrierKeys)) Notify(T("Copied"), false);
+            if (AnimChannelCopyKey(ActiveObj, ap, ac, PropertyFrame(), gCarrierKeys)) Notify(T("Copied"), false);
             break;
         case PCTX_KEY_PASTE:
-            UndoKeyframesStart(); AnimChannelPasteKey(ActiveObj, ap, ac, CurrentFrame, gCarrierKeys); UndoKeyframesConfirm(); break;
+            UndoKeyframesStart(); AnimChannelPasteKey(ActiveObj, ap, ac, PropertyFrame(), gCarrierKeys); UndoKeyframesConfirm(); break;
     }
     PropertiesLayoutDirty = true; g_redraw = true;
 }
 // cuantas curvas tiene el canal de un rombo (un color: 3) -> el keyframe copiado se puede pegar ahi?
 static size_t ChannelCurves(int ap, int ac){
+    if (ap == AnimElement2D && MediaColorChannel(ac)) {
+        const W3dVideoModifier* m = W3dVideoChannel(ActiveObj, ac);
+        if (m && m->NumberColor(ac % MediaStride)) return 4;
+    }
     if (ap == AnimParticle && (ac == PartColorR || ac == PartEndColorR)) return 4;
     return (ap == AnimColor || ap == AnimAmbient || ap == AnimSpecular) ? 3 : 1;
 }
@@ -15152,12 +15603,16 @@ static int RowListIn(Properties* p, int mx, int my, PropListMeshParts** list, in
     PropListMeshParts* l = p->ListIn(my, &yF, &hF, &g);
     if (list) *list = l;
     if (!l || !g) return -1;
-    if (mx < p->x + p->PosX || mx > p->x + p->PosX + g->width + borderGS * 2) return -1;
+    if (mx < p->x + p->PosX || mx > p->x + p->PosX + g->width + borderGS * 2) {
+        if (list) *list = NULL;
+        return -1;
+    }
+    if (yTop) *yTop = yF;
+    if (group) *group = g;
     if (l->sideButtonsLeft && mx < p->x + p->PosX + borderGS * 2 + l->RowsXOffset()) return -1;
     if (my < yF + borderGS || my >= yF + hF - gapGS - borderGS - PropListMeshParts::Handle()) return -1;
     const int row = l->scrollRow + (my - yF - borderGS) / (RowHeightGS + gapGS);
     if (row < 0 || row >= l->ListCount()) return -1;
-    if (yTop) *yTop = yF; if (group) *group = g;
     return row;
 }
 // RENOMBRAR la fila en su lugar: el campo de la lista toma el lugar del texto (y el "Rename" de la tarjeta lo usa)
@@ -15184,7 +15639,7 @@ static PropListMeshParts* gMenuRowList = NULL;
 static Properties* gMenuRowPanel = NULL;
 static int gMenuRowRow = -1, gMenuRowY = 0;
 static GroupPropertie* gMenuRowGroup = NULL;
-enum { ROW_RENAME = 1, ROW_UPLOAD, ROW_LOWER, ROW_DELETE, ROW_CHANGE, ROW_APPLY_MODIFIER, ROW_EXTRA0 = 10 };
+enum { ROW_RENAME = 1, ROW_UPLOAD, ROW_LOWER, ROW_DELETE, ROW_CHANGE, ROW_APPLY_MODIFIER, ROW_PASTE, ROW_EXTRA0 = 10 };
 static int gMenuRowX = 0, gMenuRowY2 = 0;   // (donde se abrio: el menu de "cambiar" sale ahi)
 static void ActionMenuRow(int id) {
     PropListMeshParts* l = gMenuRowList;
@@ -15197,6 +15652,8 @@ static void ActionMenuRow(int id) {
     else if (id == ROW_DELETE && l->opDelete) l->opDelete();
     else if (id == ROW_CHANGE && l->opChange) { extern void PropsMenuMaterialsIn(int, int); PropsMenuMaterialsIn(gMenuRowX, gMenuRowY2); return; }
     else if (id == ROW_APPLY_MODIFIER && l->mode == 3 && l->mesh == ActiveObj) PropsApplyMeshModifier();
+    else if (id == ROW_PASTE && l->opPaste && (!l->opReadOnly || !l->opReadOnly()) &&
+             (!l->opCanPaste || l->opCanPaste())) l->opPaste();
     else if (id >= ROW_EXTRA0 && id < ROW_EXTRA0 + l->nExtras && l->extras[id - ROW_EXTRA0].action) l->extras[id - ROW_EXTRA0].action();
     l->FitWindow();
     PropertiesLayoutDirty = true; g_redraw = true;
@@ -15205,7 +15662,7 @@ static bool OpenMenuRow(Properties* p, PropListMeshParts* l, int row, int yTop, 
 static bool ListMenuRow(Properties* p, int mx, int my, int menuX, int menuY) {
     PropListMeshParts* l = NULL; int yTop = 0; GroupPropertie* g = NULL;
     const int row = RowListIn(p, mx, my, &l, &yTop, &g);
-    if (row < 0 || !l) return false;
+    if (!l || (row < 0 && !l->opPaste)) return false;
     return OpenMenuRow(p, l, row, yTop, g, mx, my, menuX, menuY);
 }
 static void ListRowMenu(Properties* p, PropListMeshParts* l, int row, int yTop, GroupPropertie* g, int menuX, int menuY) {
@@ -15216,32 +15673,38 @@ static void ListRename(Properties* p, PropListMeshParts* l, int row, int yTop, G
     if (!RenameActive()) ListRenameRow(p, l, row, yTop, g);
 }
 static bool OpenMenuRow(Properties* p, PropListMeshParts* l, int row, int yTop, GroupPropertie* g, int mx, int my, int menuX, int menuY) {
-    if (!l->opDelete && !l->opRename && !l->opUpload && !l->nExtras) return false;
+    const bool hasRow = row >= 0 && row < l->ListCount();
+    if (!l->opPaste && (!hasRow || (!l->opDelete && !l->opRename && !l->opUpload && !l->nExtras))) return false;
     PropsActive = p;
-    l->ListSelect(row);
+    if (hasRow) l->ListSelect(row);
     l->FitWindow();
     const bool ro = l->opReadOnly && l->opReadOnly();
     const int n = l->ListCount();
     if (!gMenuRow) { gMenuRow = new PopupMenu(); gMenuRow->action = ActionMenuRow; }
     gMenuRow->Clear();
-    gMenuRow->title = l->ListName(row);
-    static bool sYes = true, sRow = true, sUploads = true, sLow = true, sDeletes = true;
+    gMenuRow->title = hasRow ? l->ListName(row) : T("Modifiers");
+    static bool sYes = true, sRow = true, sUploads = true, sLow = true, sDeletes = true, sPaste = false;
     sRow = !ro; sUploads = !ro && row > 0; sLow = !ro && row < n - 1; sDeletes = !ro && n > l->minItems;
     MenuItem* it;
-    if (l->opChange) { it = gMenuRow->Add(T("Change Material"), ROW_CHANGE, (int)IconType::material); it->gray = &sRow; }
-    if (l->opRename) { it = gMenuRow->Add(T("Rename"), ROW_RENAME, (int)IconType::script); it->gray = &sRow; }
-    if (l->opUpload) { it = gMenuRow->Add(T("Move Up"), ROW_UPLOAD, (int)IconType::arrow); it->gray = &sUploads; }
-    if (l->opLower) { it = gMenuRow->Add(T("Move Down"), ROW_LOWER, (int)IconType::arrow); it->gray = &sLow; }
+    if (hasRow && l->opChange) { it = gMenuRow->Add(T("Change Material"), ROW_CHANGE, (int)IconType::material); it->gray = &sRow; }
+    if (hasRow && l->opRename) { it = gMenuRow->Add(T("Rename"), ROW_RENAME, (int)IconType::script); it->gray = &sRow; }
+    if (hasRow && l->opUpload) { it = gMenuRow->Add(T("Move Up"), ROW_UPLOAD, (int)IconType::arrow); it->gray = &sUploads; }
+    if (hasRow && l->opLower) { it = gMenuRow->Add(T("Move Down"), ROW_LOWER, (int)IconType::arrow); it->gray = &sLow; }
     if (l->mode == 3 && l->mesh && row >= 0 && row < (int)l->mesh->modifiers.size() &&
         l->mesh->modifiers[row]->type != ModifierType::CullingTri && !W3dMeshReadOnly(l->mesh, true)) {
         it = gMenuRow->Add(T("Apply Modifier"), ROW_APPLY_MODIFIER);
     }
-    if (l->opDelete) { it = gMenuRow->Add(T(l->DeleteLabel()), ROW_DELETE, (int)IconType::trash); it->gray = &sDeletes; }
+    if (hasRow && l->opDelete) { it = gMenuRow->Add(T(l->DeleteLabel()), ROW_DELETE, (int)IconType::trash); it->gray = &sDeletes; }
     bool first = true;
-    for (int k = 0; k < l->nExtras; k++) {
+    for (int k = 0; hasRow && k < l->nExtras; k++) {
         if (l->extras[k].onlyEdit && InteractionMode != EditMode) continue;   // (asignar / seleccionar: solo en Edicion)
         it = gMenuRow->Add(T(l->extras[k].text), ROW_EXTRA0 + k, l->extras[k].icon); it->gray = &sYes;
         if (first) { it->lineUp = true; first = false; }
+    }
+    if (l->opPaste) {
+        sPaste = !ro && (!l->opCanPaste || l->opCanPaste());
+        it = gMenuRow->Add(T("Paste Modifiers"), ROW_PASTE, IconType::paste);
+        it->gray = &sPaste;
     }
     gMenuRowList = l; gMenuRowPanel = p; gMenuRowRow = row; gMenuRowY = yTop; gMenuRowGroup = g;
     gMenuRowX = menuX >= 0 ? menuX : mx; gMenuRowY2 = menuY >= 0 ? menuY : my;
@@ -15364,7 +15827,7 @@ bool Properties::MenuContext(int mx, int my, int menuX, int menuY){
     const bool matCh = W3dIsMatChannel(ap);   // (un canal de MATERIAL: tambien en la fila de un mapa)
     if (ap >= 0 && ap != AnimCamActive && (matCh || (gCtxMap < 0 && ActiveObj))) {
         int cs[3];
-        const int est = matCh ? AnimMatChannelState(ActiveMaterialUI(), ap, ac, CurrentFrame) : AnimChannelState(ActiveObj, ap, ac, CurrentFrame);
+        const int est = matCh ? AnimMatChannelState(ActiveMaterialUI(), ap, ac, CurrentFrame) : AnimChannelState(ActiveObj, ap, ac, PropertyFrame());
         sKeyDelete = est != 0;
         sKeyCopy   = est == 2;
         sKeyPaste = !gCarrierKeys.empty() && gCarrierKeys.size() == (matCh ? (size_t)W3dMatChannelComps(ap, ac, cs) : ChannelCurves(ap, ac));
@@ -15414,11 +15877,11 @@ bool Properties::TouchSliderBuild(int mx, int my){
 void Properties::TouchSliderMove(int dx, int dy){
     if (TextureRampMove(*this, dx, true) || TextureCurveMove(*this, dx, dy, true)) return;
     if (gTouchMap) { gTouchMapX += dx; MapDragMove(gTouchMapX); return; }
-    if (gTouchSlide && gTouchSlide->value) gTouchSlide->Set(*gTouchSlide->value + dx * gTouchSlide->dragStep);
+    if (gTouchSlide && gTouchSlide->value) DragPropertyNumber(gTouchSlide, dx);
 }
 void Properties::TouchSliderRelease(){
     if (TextureRampRelease(*this) || TextureCurveRelease(*this)) return;
-    TextureParameterRelease(*this, gTouchSlide);
+    ReleasePropertyNumber(*this, gTouchSlide);
     gTouchSlide = NULL;
     if (gTouchMap) {   // (soltar el deslizador no lo deja escribir: eso es un toque)
         gTouchMap = false;
@@ -15440,6 +15903,7 @@ void Properties::key_down_return(){
 // animacion del objeto...: apuntan al ULTIMO panel construido, asi que en general no son de
 // este) y los gestos en curso (arrastre de un valor, scroll de una lista, color abierto).
 static void PropsForgetRow(PropertieBase* p) {
+    FinishRotationProperty(p);
     if (!p) return;
     if (p == gNumberKeys.row) LayoutPropertyArrowRelease();
     if (p->GetType() == PropertyType::Float) {
@@ -15483,6 +15947,8 @@ static void PropsForgetRow(PropertieBase* p) {
 }
 
 Properties::~Properties() {
+    W3dForgetStripProperties(*this);
+    ForgetVideoModifiersPanel(*this);
     if (gNumberKeys.panel == this) LayoutPropertyArrowRelease();
     gMeshPartPanels.erase(std::remove(gMeshPartPanels.begin(), gMeshPartPanels.end(), this), gMeshPartPanels.end());
     // si este panel era el ACTIVO, limpiar el puntero global: sino queda colgando
@@ -15509,6 +15975,7 @@ Properties::~Properties() {
     }
     GroupProperties.clear();
     FreeTextureModifierPanel(texModRows);
+    FreeTextureModifierPanel(postColorRows);
     // filas que BuildGroups arma pero no mete en ninguna tarjeta (hoy: el tilde "Smooth
     // Shading" de los propMatChk del material): son del panel igual
     for (int i = 0; i < 11; i++)

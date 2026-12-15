@@ -43,9 +43,9 @@ static void EUClose() { if (gEU) gEU->Close(); }
 static void EUExport();
 static void EUPickedFolder(const std::string& picked) {
     if (!picked.empty()) {
-        if (w3dFileSystem::IsDir(picked)) gEUFolder = picked;
+        if (w3dFileSystem::IsDir(picked)) gEUFolder = W3dOutputFolderFromPicker(picked);
         else {   // eligio un PNG: su carpeta + su nombre (sobrescribirlo)
-            gEUFolder = w3dFileSystem::ParentPath(picked);
+            gEUFolder = W3dOutputFolderFromPicker(w3dFileSystem::ParentPath(picked));
             const size_t sl = picked.find_last_of("/\\");
             gEUName = (sl == std::string::npos) ? picked : picked.substr(sl + 1);
         }
@@ -61,7 +61,7 @@ static void EUPickFolder() {
 
 ExportUVPopup::ExportUVPopup()
     : PopUpBase(T("Export UV Layout")), group(NULL), pName(NULL), pFolder(NULL), pWidth(NULL), pHeight(NULL),
-      pButtons(NULL), dragField(NULL), dragMoved(false), lastDragMx(0) {
+      pButtons(NULL) {
     group = new GroupPropertie(T("Export UV Layout"));
     group->valueWidth = 0.62f;
     group->arrow = false;   // ventana flotante: sin la flecha de plegar
@@ -97,28 +97,14 @@ void ExportUVPopup::ResizeGroup() {
     popUpWindow->Resize(w, group->height);
 }
 void ExportUVPopup::Relocate() {   // centrado; con el teclado en pantalla abierto ENCIMA, el formulario sube
-    x = (MenuScreenW - popUpWindow->width) / 2;
-    y = (MenuScreenH - group->height) / 2;
-    if (PopUpActive && PopUpActive != this && PopUpActive->y < y + group->height + gapGS * 2)
-        y = PopUpActive->y - group->height - gapGS * 2;
-    if (x < gapGS) x = gapGS; if (y < gapGS) y = gapGS;
-}
-int ExportUVPopup::RowY(int idx) const {
-    int yRow = borderGS + RowHeightGS + gapGS;
-    for (int j = 0; j < idx && j < (int)group->properties.size(); j++) yRow += group->properties[j]->Resize(group->width);
-    return yRow;
+    CenterForm(group->height);
 }
 
 void ExportUVPopup::Render() {
     if (!group) return;
     ResizeGroup(); Relocate();
     initView();
-    w3dEngine::PushMatrix();
-    group->Render();
-    w3dEngine::PopMatrix();
-    const float* green = ColorList[static_cast<int>(ColorID::accent)];
-    w3dEngine::Color4f(green[0], green[1], green[2], 1.0f);
-    group->card->RenderBorder(false);
+    DrawFormCard(*group);
     endView();
 }
 
@@ -128,57 +114,36 @@ bool ExportUVPopup::Click(int mx, int my) {
     const int boxStart = group->colLabel + 2 * borderGS;
     const int boxW = group->propertiBox->width - bordersGS;
     const int aw = RowHeightGS;
-    int yRow = borderGS + RowHeightGS + gapGS;
-    for (size_t j = 0; j < group->properties.size(); j++) {
-        PropertieBase* p = group->properties[j];
-        const int h = p->Resize(group->width);
-        if (p->Selectable() && myL >= yRow && myL < yRow + h) {
-            group->selectIndex = (int)j;
-            const PropertyType::Enum type = p->GetType();
-            if (type != PropertyType::Text) g_activeTextField = NULL;   // otro control: el nombre deja de editarse (queda lo escrito)
-            if (type == PropertyType::Float) {
-                PropFloat* pf = static_cast<PropFloat*>(p);
-                // flechas: mitad / doble (las texturas van por potencias de 2); el valor exacto se tipea
-                if (lx >= boxStart && lx < boxStart + aw) { pf->Set(*pf->value * 0.5f); g_redraw = true; return true; }
-                if (lx >= boxStart + boxW - aw && lx < boxStart + boxW) { pf->Set(*pf->value * 2.0f); g_redraw = true; return true; }
-                dragField = pf; dragMoved = false; lastDragMx = mx;
-            } else if (type == PropertyType::Text) {
-                g_activeTextField = NULL;
-                const bool isFolder = (p == pFolder);
-                p->EditPropertie();   // la carpeta abre el explorador (cierra este formulario); el nombre se edita
-                if (isFolder) return true;
-                #ifndef W3D_SYMBIAN
-                if (ToolbarUsesTouch()) KeyboardTextOpen();
-                #endif
-            } else if (type == PropertyType::ButtonRow) {
-                // las celdas por geometria (los botones no guardan su rect al dibujarse dentro del popup)
-                PropButtonRow* row = static_cast<PropButtonRow*>(p);
-                const int cw = row->CellWidth(group->width), x0 = boxStart - group->colLabel;
-                int cell = -1, vis = 0;
-                for (size_t b = 0; b < row->buttons.size(); b++) {
-                    if (!row->buttons[b]->visible) continue;
-                    const int cx = x0 + vis * (cw + gapGS);
-                    if (lx >= cx && lx < cx + cw) { cell = (int)b; break; }
-                    vis++;
-                }
-                if (cell >= 0) { row->active = cell; if (row->actions[(size_t)cell]) row->actions[(size_t)cell](); }
-                return true;
-            }
-            g_redraw = true;
-            return true;
-        }
-        yRow += h;
+    const int index = group->SelectableRowAt(myL);
+    if (index < 0) return true;
+    PropertieBase* p = group->properties[index];
+    group->selectIndex = index;
+    const PropertyType::Enum type = p->GetType();
+    if (type != PropertyType::Text) g_activeTextField = NULL;   // otro control: el nombre deja de editarse (queda lo escrito)
+    if (type == PropertyType::Float) {
+        PropFloat* pf = static_cast<PropFloat*>(p);
+        // flechas: mitad / doble (las texturas van por potencias de 2); el valor exacto se tipea
+        if (lx >= boxStart && lx < boxStart + aw) { pf->Set(*pf->value * 0.5f); g_redraw = true; return true; }
+        if (lx >= boxStart + boxW - aw && lx < boxStart + boxW) { pf->Set(*pf->value * 2.0f); g_redraw = true; return true; }
+        numberDrag.Begin(pf, mx);
+    } else if (type == PropertyType::Text) {
+        g_activeTextField = NULL;
+        const bool isFolder = (p == pFolder);
+        p->EditPropertie();   // la carpeta abre el explorador (cierra este formulario); el nombre se edita
+        if (isFolder) return true;
+        #ifndef W3D_SYMBIAN
+        if (ToolbarUsesTouch()) KeyboardTextOpen();
+        #endif
+    } else if (type == PropertyType::ButtonRow) {
+        PropButtonRow* row = static_cast<PropButtonRow*>(p);
+        row->Fire(row->CellAtX(lx - 2 * borderGS, group->width));
+        return true;
     }
-    return true;   // adentro pero fuera de un campo: consumir
+    g_redraw = true;
+    return true;
 }
 bool ExportUVPopup::Motion(int mx, int my) {
-    (void)my;
-    if (dragField && dragField->value) {
-        const int dmx = mx - lastDragMx; lastDragMx = mx;
-        if (dmx != 0) dragMoved = true;
-        dragField->Set(*dragField->value + dmx * dragField->dragStep);
-        g_redraw = true;
-    }
+    numberDrag.Move(mx);
     return true;
 }
 bool ExportUVPopup::Key(int key) {
@@ -220,13 +185,9 @@ bool ExportUVPopup::Key(int key) {
     return true;
 }
 void ExportUVPopup::Release() {
-    if (dragField && !dragMoved && dragField->value) {
-        dragField->StartEditText();            // mouse: se escribe directo en el campo
-        if (ToolbarUsesTouch()) KeyboardNumberOpen();       // tactil: ademas el teclado en pantalla (el formulario sube)
-    }
-    dragField = NULL;
+    numberDrag.Release();
 }
-bool ExportUVPopup::Dragging() { return dragField != NULL; }
+bool ExportUVPopup::Dragging() { return numberDrag.Active(); }
 void ExportUVPopup::Close() {
     g_activeTextField = NULL;
     PopUpBase::Close();
@@ -280,7 +241,7 @@ void OpenExportUVPopup() {
         int w = 512, h = 512; UVExportDefaultSize(t, w, h);
         gEUWidth = (float)w; gEUHeight = (float)h;
         gEUName = UVExportDefaultName(m, t);
-        if (gEUFolder.empty()) gEUFolder = w3dFileSystem::GetDefaultOutputDir();
+        if (gEUFolder.empty()) gEUFolder = ".";
     }
     gEUKeep = false;
     if (gEU) { if (PopUpActive == gEU) PopUpActive = NULL; delete gEU; gEU = NULL; }

@@ -17,7 +17,7 @@ extern bool g_redraw;
 static TimePopup* gTP = NULL;
 
 TimePopup::TimePopup(PropFloat* current, PropFloat* start, PropFloat* end, PropFloat* fps, int ax, int ay)
-    : PopUpBase(T("Timing")), group(NULL), dragField(NULL), dragMoved(false), lastDragMx(0), anchorX(ax), anchorY(ay) {
+    : PopUpBase(T("Timing")), group(NULL), anchorX(ax), anchorY(ay) {
     group = new GroupPropertie(T("Timing"));
     group->valueWidth = 0.6f;
     group->arrow = false;   // desplegable: sin la flecha de plegar
@@ -53,12 +53,7 @@ void TimePopup::Render() {
     popUpWindow->Resize(popUpWindow->width, group->height);
     Relocate();
     initView();
-    w3dEngine::PushMatrix();
-    group->Render();
-    w3dEngine::PopMatrix();
-    const float* green = ColorList[static_cast<int>(ColorID::accent)];
-    w3dEngine::Color4f(green[0], green[1], green[2], 1.0f);
-    group->card->RenderBorder(false);
+    DrawFormCard(*group);
     endView();
 }
 
@@ -68,32 +63,20 @@ bool TimePopup::Click(int mx, int my) {
     const int boxStart = group->colLabel + 2 * borderGS;
     const int boxW = group->propertiBox->width - bordersGS;
     const int aw = RowHeightGS;
-    int yRow = borderGS + RowHeightGS + gapGS;
-    for (size_t j = 0; j < group->properties.size(); j++) {
-        PropertieBase* p = group->properties[j];
-        const int h = p->Resize(group->width);
-        if (p->Selectable() && myL >= yRow && myL < yRow + h && p->GetType() == PropertyType::Float) {
-            group->selectIndex = (int)j;
-            PropFloat* pf = static_cast<PropFloat*>(p);
-            if (lx >= boxStart && lx < boxStart + aw)               { pf->Set(*pf->value - 1.0f); g_redraw = true; return true; }
-            if (lx >= boxStart + boxW - aw && lx < boxStart + boxW) { pf->Set(*pf->value + 1.0f); g_redraw = true; return true; }
-            dragField = pf; dragMoved = false; lastDragMx = mx;
-            g_redraw = true;
-            return true;
-        }
-        yRow += h;
-    }
-    return true;   // adentro pero fuera de un campo: consumir
+    const int index = group->SelectableRowAt(myL);
+    if (index < 0) return true;
+    PropertieBase* p = group->properties[index];
+    if (p->GetType() != PropertyType::Float) return true;
+    group->selectIndex = index;
+    PropFloat* pf = static_cast<PropFloat*>(p);
+    if (lx >= boxStart && lx < boxStart + aw)               { pf->Set(*pf->value - 1.0f); g_redraw = true; return true; }
+    if (lx >= boxStart + boxW - aw && lx < boxStart + boxW) { pf->Set(*pf->value + 1.0f); g_redraw = true; return true; }
+    numberDrag.Begin(pf, mx);
+    g_redraw = true;
+    return true;
 }
 bool TimePopup::Motion(int mx, int my) {
-    (void)my;
-    if (dragField && dragField->value) {
-        const int dmx = mx - lastDragMx;
-        // de a frames ENTEROS: se acumula hasta juntar uno
-        const float step = dragField->dragStep > 0.0f ? dragField->dragStep : 0.25f;
-        const int n = (int)((float)dmx * step);
-        if (n != 0) { lastDragMx = mx; dragMoved = true; dragField->Set(*dragField->value + (float)n); g_redraw = true; }
-    }
+    numberDrag.MoveWholeSteps(mx);
     return true;
 }
 bool TimePopup::Key(int key) {
@@ -118,13 +101,9 @@ bool TimePopup::Key(int key) {
     return true;
 }
 void TimePopup::Release() {
-    if (dragField && !dragMoved && dragField->value) {
-        dragField->StartEditText();            // mouse: se escribe directo en el campo
-        if (ToolbarUsesTouch()) KeyboardNumberOpen();       // tactil: ademas el teclado en pantalla
-    }
-    dragField = NULL;
+    numberDrag.Release();
 }
-bool TimePopup::Dragging() { return dragField != NULL; }
+bool TimePopup::Dragging() { return numberDrag.Active(); }
 void TimePopup::Close() {
     PopUpBase::Close();
     g_redraw = true;
@@ -142,8 +121,7 @@ bool TimePopupOpen() { return gTP && PopUpActive == gTP; }
 bool TimePopupField(int j, int& cx, int& cy, std::string& name) {
     if (!TimePopupOpen() || !gTP->group || j < 0 || j >= (int)gTP->group->properties.size()) return false;
     GroupPropertie* g = gTP->group;
-    int yRow = borderGS + RowHeightGS + gapGS;
-    for (int k = 0; k < j; k++) yRow += g->properties[k]->Resize(g->width);
+    const int yRow = g->RowTop(j);
     const int h = g->properties[j]->Resize(g->width);
     const int boxStart = g->colLabel + 2 * borderGS, boxW = g->propertiBox->width - bordersGS;
     cx = gTP->x + boxStart + boxW / 2; cy = gTP->y + yRow + h / 2;

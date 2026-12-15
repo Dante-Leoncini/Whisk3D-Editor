@@ -29,5 +29,7 @@ extern const int Cursor3DVertexSize;
 extern const int Cursor3DEdgesSize;
 extern const GLfloat Cursor3DVertices[];
 extern const GLushort Cursor3DEdges[];
+void W3dDrawCursorSprite();
+void W3dDrawCursor2D(float x, float y);
 
 #endif

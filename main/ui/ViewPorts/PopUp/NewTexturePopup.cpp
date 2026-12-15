@@ -64,7 +64,7 @@ static void NTsetType(int type) {
 
 NewTexturePopup::NewTexturePopup()
     : PopUpBase(T("New Texture")), group(NULL), pName(NULL), pWidth(NULL), pHeight(NULL), pColor(NULL), pAlpha(NULL),
-      pType(NULL), pButtons(NULL), dragField(NULL), dragMoved(false), lastDragMx(0),
+      pType(NULL), pButtons(NULL),
       pickerOpen(false), listOpen(false), listSel(0), list(NULL) {
     group = new GroupPropertie(T("New Texture"));
     group->valueWidth = 0.55f;
@@ -118,25 +118,14 @@ void NewTexturePopup::ResizeGroup() {
     popUpWindow->Resize(w, height);
 }
 void NewTexturePopup::Relocate() {   // centrado en la pantalla (por la tarjeta: el desplegable no la mueve)
-    x = (MenuScreenW - popUpWindow->width) / 2;
-    y = (MenuScreenH - group->height) / 2;
-    // con el teclado numerico (u otro popup) abierto ENCIMA, el formulario se corre hacia arriba para no quedar tapado
-    if (PopUpActive && PopUpActive != this && PopUpActive != colorPicker && PopUpActive->y < y + group->height + gapGS * 2)
-        y = PopUpActive->y - group->height - gapGS * 2;
-    if (x < gapGS) x = gapGS; if (y < gapGS) y = gapGS;
-}
-// y local del renglon idx (misma cuenta que el hit-test: titulo + filas anteriores)
-int NewTexturePopup::RowY(int idx) const {
-    int yRow = borderGS + RowHeightGS + gapGS;
-    for (int j = 0; j < idx && j < (int)group->properties.size(); j++) yRow += group->properties[j]->Resize(group->width);
-    return yRow;
+    CenterForm(group->height, false, colorPicker);
 }
 // el desplegable del tipo: pegado debajo de la fila Type, del ancho de la caja de valores
 void NewTexturePopup::ListRect(int& lx, int& ly, int& lw, int& lh) const {
-    int idx = 0; for (size_t j = 0; j < group->properties.size(); j++) if (group->properties[j] == pType) idx = (int)j;
+    const int idx = group->IndexOf(pType);
     lx = group->colLabel + 2 * borderGS;
     lw = group->propertiBox->width - bordersGS;
-    ly = RowY(idx) + RowHeightGS + gapGS;
+    ly = group->RowTop(idx) + RowHeightGS + gapGS;
     lh = TexGenTypes * (RowHeightGS + gapGS) + gapGS;
 }
 void NewTexturePopup::OpenList() { listOpen = !listOpen; listSel = gNTType; g_redraw = true; }
@@ -145,19 +134,14 @@ void NewTexturePopup::Render() {
     if (!group) return;
     ResizeGroup(); Relocate();
     initView();
-    w3dEngine::PushMatrix();
-    group->Render();
-    w3dEngine::PopMatrix();
-    const float* green = ColorList[static_cast<int>(ColorID::accent)];
-    w3dEngine::Color4f(green[0], green[1], green[2], 1.0f);
-    group->card->RenderBorder(false);
+    DrawFormCard(*group);
     if (listOpen) {   // el desplegable del tipo, encima de lo que haya debajo
         int lx, ly, lw, lh; ListRect(lx, ly, lw, lh);
         w3dEngine::PushMatrix();
         w3dEngine::Translatef((GLfloat)lx, (GLfloat)ly, 0);
         SetColorID(ColorID::headerColor, 1.0f);
         list->Resize(lw, lh); list->RenderObject(false);
-        w3dEngine::Color4f(green[0], green[1], green[2], 1.0f);
+        SetColorID(ColorID::accent, 1.0f);
         list->RenderBorder(false);
         for (int t = 0; t < TexGenTypes; t++) {
             const int ry = gapGS + t * (RowHeightGS + gapGS);
@@ -203,66 +187,45 @@ bool NewTexturePopup::Click(int mx, int my) {
     const int boxStart = group->colLabel + 2 * borderGS;
     const int boxW = group->propertiBox->width - bordersGS;
     const int aw = RowHeightGS;
-    int yRow = borderGS + RowHeightGS + gapGS;
-    for (size_t j = 0; j < group->properties.size(); j++) {
-        PropertieBase* p = group->properties[j];
-        const int h = p->Resize(group->width);
-        if (p->Selectable() && myL >= yRow && myL < yRow + h) {
-            group->selectIndex = (int)j;
-            const PropertyType::Enum type = p->GetType();
-            if (type != PropertyType::Text) g_activeTextField = NULL;   // otro control: el nombre deja de editarse (queda lo escrito)
-            if (type == PropertyType::Float) {
-                PropFloat* pf = static_cast<PropFloat*>(p);
-                // las flechas del tamano van por POTENCIAS DE 2 (8, 16, ... 4096): lo que se usa en texturas
-                if (lx >= boxStart && lx < boxStart + aw) { pf->Set(*pf->value * 0.5f); g_redraw = true; return true; }
-                if (lx >= boxStart + boxW - aw && lx < boxStart + boxW) { pf->Set(*pf->value * 2.0f); g_redraw = true; return true; }
-                dragField = pf; dragMoved = false; lastDragMx = mx;
-            } else if (type == PropertyType::Bool || type == PropertyType::Button) {
-                p->EditPropertie();   // el boton "Type" abre el desplegable (NTOpenList)
-            } else if (type == PropertyType::Text) {
-                g_activeTextField = NULL;
-                p->EditPropertie();
-                #ifndef W3D_SYMBIAN
-                if (ToolbarUsesTouch()) KeyboardTextOpen();
-                #endif
-            } else if (type == PropertyType::Color) {
-                if (!colorPicker) colorPicker = new ColorPicker();
-                // a la derecha del formulario si entra, sino encima. Open() lo hace popup activo: se
-                // vuelve a poner ESTE, que le reenvia los eventos mientras esta abierto
-                int px = x + popUpWindow->width + gapGS * 2;
-                if (px + 200 * GlobalScale > MenuScreenW) px = x + gapGS * 4;
-                colorPicker->Open(gNTcolor, px, y);
-                PopUpActive = this;
-                pickerOpen = true;
-            } else if (type == PropertyType::ButtonRow) {
-                // los botones no guardan su rect al dibujarse dentro del popup: se calcula la celda por geometria
-                // (misma cuenta que PropButtonRow::RenderPropertiBox: arrancan en el borde izquierdo del cuerpo)
-                PropButtonRow* row = static_cast<PropButtonRow*>(p);
-                const int cw = row->CellWidth(group->width), x0 = boxStart - group->colLabel;
-                int cell = -1; int vis = 0;
-                for (size_t b = 0; b < row->buttons.size(); b++) {
-                    if (!row->buttons[b]->visible) continue;
-                    const int cx = x0 + vis * (cw + gapGS);
-                    if (lx >= cx && lx < cx + cw) { cell = (int)b; break; }
-                    vis++;
-                }
-                if (cell >= 0) { row->active = cell; if (row->actions[(size_t)cell]) row->actions[(size_t)cell](); }
-            }
-            g_redraw = true;
-            return true;
-        }
-        yRow += h;
+    const int index = group->SelectableRowAt(myL);
+    if (index < 0) return true;
+    PropertieBase* p = group->properties[index];
+    group->selectIndex = index;
+    const PropertyType::Enum type = p->GetType();
+    if (type != PropertyType::Text) g_activeTextField = NULL;   // otro control: el nombre deja de editarse (queda lo escrito)
+    if (type == PropertyType::Float) {
+        PropFloat* pf = static_cast<PropFloat*>(p);
+        // las flechas del tamano van por POTENCIAS DE 2 (8, 16, ... 4096): lo que se usa en texturas
+        if (lx >= boxStart && lx < boxStart + aw) { pf->Set(*pf->value * 0.5f); g_redraw = true; return true; }
+        if (lx >= boxStart + boxW - aw && lx < boxStart + boxW) { pf->Set(*pf->value * 2.0f); g_redraw = true; return true; }
+        numberDrag.Begin(pf, mx);
+    } else if (type == PropertyType::Bool || type == PropertyType::Button) {
+        p->EditPropertie();   // el boton "Type" abre el desplegable (NTOpenList)
+    } else if (type == PropertyType::Text) {
+        g_activeTextField = NULL;
+        p->EditPropertie();
+        #ifndef W3D_SYMBIAN
+        if (ToolbarUsesTouch()) KeyboardTextOpen();
+        #endif
+    } else if (type == PropertyType::Color) {
+        if (!colorPicker) colorPicker = new ColorPicker();
+        // a la derecha del formulario si entra, sino encima. Open() lo hace popup activo: se
+        // vuelve a poner ESTE, que le reenvia los eventos mientras esta abierto
+        int px = x + popUpWindow->width + gapGS * 2;
+        if (px + 200 * GlobalScale > MenuScreenW) px = x + gapGS * 4;
+        colorPicker->Open(gNTcolor, px, y);
+        PopUpActive = this;
+        pickerOpen = true;
+    } else if (type == PropertyType::ButtonRow) {
+        PropButtonRow* row = static_cast<PropButtonRow*>(p);
+        row->Fire(row->CellAtX(lx - 2 * borderGS, group->width));
     }
-    return true;   // adentro pero fuera de un campo: consumir
+    g_redraw = true;
+    return true;
 }
 bool NewTexturePopup::Motion(int mx, int my) {
     if (pickerOpen && colorPicker) { colorPicker->Motion(mx, my); return true; }
-    if (dragField && dragField->value) {
-        const int dmx = mx - lastDragMx; lastDragMx = mx;
-        if (dmx != 0) dragMoved = true;
-        dragField->Set(*dragField->value + dmx * dragField->dragStep);
-        g_redraw = true;
-    }
+    numberDrag.Move(mx);
     return true;
 }
 bool NewTexturePopup::Key(int key) {
@@ -314,7 +277,7 @@ bool NewTexturePopup::Key(int key) {
             } else if (sel && (sel->GetType() == PropertyType::Text || sel->GetType() == PropertyType::Bool || sel->GetType() == PropertyType::Button)) {
                 sel->EditPropertie();
             } else if (sel && sel->GetType() == PropertyType::Color) {
-                Click(x + group->colLabel + 3 * borderGS, y + RowY(group->selectIndex) + 1);   // como un click en la fila: abre el selector
+                Click(x + group->colLabel + 3 * borderGS, y + group->RowTop(group->selectIndex) + 1);   // como un click en la fila: abre el selector
             } else NTCreate();   // OK sobre cualquier otro campo: crear
             break;
         }
@@ -330,13 +293,9 @@ bool NewTexturePopup::KeyRepeat(int key) {
 void NewTexturePopup::Wheel(int delta) { if (pickerOpen && colorPicker) colorPicker->Wheel(delta); }
 void NewTexturePopup::Release() {
     if (pickerOpen && colorPicker) { colorPicker->Release(); return; }
-    if (dragField && !dragMoved && dragField->value) {
-        dragField->StartEditText();            // mouse: se escribe directo en el campo
-        if (ToolbarUsesTouch()) KeyboardNumberOpen();       // tactil: ademas el teclado en pantalla (se abre abajo; el popup sube)
-    }
-    dragField = NULL;
+    numberDrag.Release();
 }
-bool NewTexturePopup::Dragging() { return (pickerOpen && colorPicker) ? colorPicker->Dragging() : (dragField != NULL); }
+bool NewTexturePopup::Dragging() { return (pickerOpen && colorPicker) ? colorPicker->Dragging() : numberDrag.Active(); }
 void NewTexturePopup::Close() {
     if (pickerOpen && colorPicker) { colorPicker->Close(); pickerOpen = false; }
     listOpen = false;

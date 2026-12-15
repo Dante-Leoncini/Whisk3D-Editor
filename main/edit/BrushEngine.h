@@ -80,7 +80,7 @@ struct BrushPreset {
     BrushPreset();
 };
 
-// UN DAB: lo que la superficie tiene que pintar (todo en px de pantalla)
+// UN DAB: lo que la superficie tiene que pintar, en las coordenadas de esa superficie
 struct BrushDab {
     float x, y, radius;
     float hardness;          // 0..1 (1 = borde duro)
@@ -166,12 +166,13 @@ float BrushDabMask(const BrushDab& d, float px, float py, const BrushStamp* text
 // origen y el pincel y los siguientes la mantienen (alineado). Todo en el espacio de la TEXTURA
 // (u, v de 0 a 1): pintando en el 3D tambien se clona de la imagen, no de lo que se ve en la pantalla
 void BrushCloneSetSource(float u, float v);
+void BrushCloneSetSource(float u, float v, int tileX, int tileY);
+bool BrushCloneSource(float& u, float& v, int* tileX = 0, int* tileY = 0);
 bool BrushCloneHasSource();
+bool BrushCloneSourceMode();
+void BrushCloneSetSourceMode(bool enabled);
 bool BrushCloneStroke(float u, float v);                          // empieza un trazo en (u, v): fija la distancia si hace falta
 bool BrushCloneOffset(float& du, float& dv);                      // la distancia fijada (origen - pincel); false = todavia no
-// donde va el circulo del ORIGEN (el de la cruz) con el cursor en (u, v): el origen elegido o, con la distancia fijada,
-// el cursor mas ella. false = no hay origen
-bool BrushCloneMarker(float u, float v, float& su, float& sv);
 
 // ---- EL TAMANIO DEL PINCEL CON SHIFT + ARRASTRAR (en cualquier modo de pintura: 3D y editor UV) ----
 // Arrastrar de costado cambia el radio (el pincel Pixel: su tamanio en texels); el circulo queda donde se apreto

@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>ar.com.whisk3d.Whisk3D</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>Whisk3D</name>
+  <summary>Retro 3D editor and game engine</summary>
+  <summary xml:lang="es">Editor 3D y motor de juegos retro</summary>
+  <developer id="ar.com.whisk3d">
+    <name>Dante Leoncini</name>
+  </developer>
+  <description>
+    <p>Whisk3D is a 3D editor for creating models, textures, animations and games. Edit meshes, sculpt with dynamic topology, paint textures and vertex colors, and animate scenes with a timeline and curve editor.</p>
+    <p xml:lang="es">Whisk3D es un editor 3D para crear modelos, texturas, animaciones y juegos. Editá mallas, esculpí con topología dinámica, pintá texturas y colores de vértice, y animá escenas con la línea de tiempo y el editor de curvas.</p>
+    <p>Use the built-in Lua editor to script objects and interactive scenes. The same project format is shared by the desktop, mobile and console versions.</p>
+    <p xml:lang="es">Usá el editor Lua integrado para programar objetos y escenas interactivas. El mismo formato de proyecto es compatible con las versiones de escritorio, dispositivos móviles y consolas.</p>
+  </description>
+  <launchable type="desktop-id">ar.com.whisk3d.Whisk3D.desktop</launchable>
+  <url type="homepage">https://whisk3d.com.ar/</url>
+  <url type="help">https://whisk3d.com.ar/manual.php</url>
+  <url type="bugtracker">https://github.com/Dante-Leoncini/Whisk3D-Editor/issues</url>
+  <url type="vcs-browser">https://github.com/Dante-Leoncini/Whisk3D-Editor</url>
+  <screenshots>
+    <screenshot type="default">
+      <caption>The 3D viewport and editing tools</caption>
+      <caption xml:lang="es">La vista 3D y las herramientas de edición</caption>
+      <image>https://whisk3d.com.ar/images/whisk3d/captura_editor.png</image>
+    </screenshot>
+  </screenshots>
+  <releases>
+    <release version="26.12.08" date="2026-12-08">
+      <description>
+        <ul>
+          <li>Improved touch gestures and painting in the UV and texture editor.</li>
+          <li xml:lang="es">Mejoras en los gestos táctiles y la pintura del editor UV y de texturas.</li>
+          <li>Per-axis and world-space position and rotation getters for Lua.</li>
+          <li xml:lang="es">Consultas Lua de posición y rotación global y por eje.</li>
+        </ul>
+      </description>
+    </release>
+  </releases>
+  <content_rating type="oars-1.1"/>
+</component>

@@ -2304,3 +2304,20 @@ with mipmaps	mipmap ile
 with transparency	saydamlıklı
 without mipmaps	mipmap'siz
 you want to select (Esc to cancel)	seçilecek (İptal için Esc)
+
+Set clone origin	Klonlama kaynağını seç
+Pan the UV view	UV görünümünü kaydır
+Base Texture	Temel doku
+Preview the texture mix	Doku karışımını önizle
+Could not open the texture	Doku açılamadı
+Where to split?	Nerede bölünsün?
+Inside the tab	Sekmenin içinde
+Outside the tab group	Sekme grubunun dışında
+Live texture modifiers	Gerçek zamanlı doku değiştiricileri
+Could not create folder	Klasör oluşturulamadı
+Folder not found	Klasör bulunamadı
+Add Bookmark	Yer imi ekle
+Remove Bookmark	Yer imini kaldır
+Could not rename the entry	Öğe yeniden adlandırılamadı
+Could not duplicate the entry	Öğe çoğaltılamadı
+Could not delete the entry	Öğe silinemedi

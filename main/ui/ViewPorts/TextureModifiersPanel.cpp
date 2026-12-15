@@ -1,4 +1,7 @@
 #include "ViewPorts/TextureModifiersPanel.h"
+#include "ViewPorts/VideoModifiersPanel.h"
+#include "objects/W3dVideoModifiers.h"
+#include "animation/Animation.h"
 #include "ViewPorts/Properties.h"
 #include "ViewPorts/PopUp/FalloffEditor.h"
 #include "ViewPorts/PopUp/FileBrowser.h"
@@ -6,8 +9,11 @@
 #include "ViewPorts/LayoutInput.h"
 #include "io/ProjectResources.h"
 #include "io/TextureModifiers.h"
+#include "WhiskUI/objects/Image2D.h"
 #include "io/Thumbnails.h"
+#include "variables.h"
 #include "objects/Textures.h"
+#include "objects/PostProcessObj.h"
 #include "WhiskUI/Propieties/GroupPropertie.h"
 #include "WhiskUI/Propieties/PropBool.h"
 #include "WhiskUI/Propieties/PropButton.h"
@@ -33,7 +39,7 @@ extern void (*g_propFloatTextFinished)(PropFloat*, bool);
 
 namespace {
 enum Parameter { Factor, Brightness, Contrast, Hue, Saturation, Value, Strength, RadiusX, RadiusY,
-                 BlurX, BlurY, BlockSize, Position, MixX, MixY, MixScaleX, MixScaleY, MixRotation, ParameterCount };
+                 BlurX, BlurY, BlockSize, Position, MixX, MixY, MixScaleX, MixScaleY, MixRotation, CurveX, CurveY, ParameterCount };
 const char* const methods[] = {"Sobel", "Prewitt", "Simple"};
 const char* const interpolations[] = {"Linear", "Constant", "Ease", "Cardinal", "B-Spline"};
 const char* const channels[] = {"Combined", "Red", "Green", "Blue"};
@@ -49,6 +55,8 @@ class TextureStackList;
 
 struct PropsTexModRows {
     GroupPropertie* card;
+    const Object* postOwner;
+    bool post, media;
     TextureStackList* list;
     PropButton *add, *points, *addPoint, *method, *interpolation, *channel, *mixSource, *blend, *fit;
     PropButtonRow *segmentButtons, *handleButtons;
@@ -58,24 +66,69 @@ struct PropsTexModRows {
     RampStrip* ramp;
     InlineTextureCurve* graph;
     std::string path;
+    Texture* imageTexture;
     int index, point, curveChannel;
     float blockSize;
     TextureModifier draft;
     TextureControlPoint pointDraft;
     W3dFalloff curve;
     TextureModifierStack editBefore;
-    bool previewChanged;
+    bool editLive, editChanged;
+    int editPoint;
     int graphIndex;
 
-    PropsTexModRows() : index(0), point(0), curveChannel(0), blockSize(8), previewChanged(false), graphIndex(-1) {}
+    explicit PropsTexModRows(bool postColor = false) : postOwner(NULL), post(postColor), media(false), imageTexture(NULL), index(0), point(0), curveChannel(0), blockSize(8),
+        editLive(false), editChanged(false), editPoint(0), graphIndex(-1) {
+        for (int i = 0; i < ParameterCount; ++i) params[i] = NULL;
+    }
     const std::vector<TextureControlPoint>& Stops() const { return draft.points[0]; }
 };
 
 namespace {
 PropsTexModRows* ActiveRows() { return PropsActive ? PropsActive->texModRows : NULL; }
+PropsTexModRows* ColorRows(const Properties& panel) {
+    if (panel.activeTab == 4) {
+        PropsTexModRows* media = MediaColorRows(panel);
+        if (media && media->postOwner) return media;
+    }
+    return panel.activeTab == 2 ? panel.postColorRows : panel.activeTab == 4 ? panel.texModRows : NULL;
+}
+PropsTexModRows* ActiveColorRows() { return PropsActive ? ColorRows(*PropsActive) : NULL; }
+W3dPostEffect* PostTarget(const PropsTexModRows& rows) {
+    if (!rows.postOwner || rows.postOwner != ActiveObj || ActiveObj->getType() != ObjectType::postProcess) return NULL;
+    W3dPostOptions& opts = static_cast<PostProcess*>(ActiveObj)->opt;
+    if (!opts.on || rows.index != opts.active || rows.index < 0 || rows.index >= (int)opts.effects.size()) return NULL;
+    W3dPostEffect& effect = opts.effects[rows.index];
+    const int type = rows.draft.type == TextureRGBCurve ? W3dPostColorCurve : W3dPostColorRamp;
+    return effect.type == type ? &effect : NULL;
+}
 Texture* CurrentTexture(PropsTexModRows* rows) {
-    Texture* texture = rows ? W3dActiveResourceTexture() : NULL;
-    return texture && W3dTextureKey(texture) == rows->path ? texture : NULL;
+    if (!rows) return NULL;
+    Texture* texture = W3dActiveResourceTexture();
+    if (texture && W3dTextureKey(texture) == rows->path) return texture;
+    if (!ActiveObj || ActiveObj->getType() != ObjectType::image2d) return NULL;
+    const Image2D* image = static_cast<Image2D*>(ActiveObj);
+    if (W3dTextureKey(image->texture) != rows->path) return NULL;
+    if (rows->imageTexture != W3dLoadedTextureOf(rows->path)) rows->imageTexture = NULL;
+    if (!rows->imageTexture) rows->imageTexture = TextureTake(image->texture);
+    return rows->imageTexture;
+}
+const W3dVideoModifier* MediaTarget(const PropsTexModRows& rows) {
+    if (!rows.media || !ActiveObj || rows.postOwner != ActiveObj) return NULL;
+    const W3dVideoModifierStack& stack = W3dVideoModifiers(ActiveObj);
+    if (rows.index < 0 || rows.index >= (int)stack.size()) return NULL;
+    return stack[rows.index].type == (rows.draft.type == TextureRGBCurve ? VideoCurve : VideoRamp)
+        ? &stack[rows.index] : NULL;
+}
+bool CanEditColor(PropsTexModRows* rows) {
+    if (rows && rows->media) return MediaTarget(*rows) != NULL;
+    return rows && (rows->post ? PostTarget(*rows) != NULL : CurrentTexture(rows) != NULL);
+}
+int SnapshotIndex(const PropsTexModRows& rows) { return rows.post || rows.media ? 0 : rows.index; }
+void ReleaseImageTexture(PropsTexModRows& rows) {
+    if (rows.imageTexture && rows.imageTexture == W3dLoadedTextureOf(rows.path))
+        TextureRelease(rows.imageTexture);
+    rows.imageTexture = NULL;
 }
 bool Commit(PropsTexModRows* rows, const TextureModifierStack& stack, bool undo = true) {
     Texture* texture = CurrentTexture(rows);
@@ -90,37 +143,90 @@ void RedrawRows() {
     g_redraw = true;
 }
 void BeginPreview(PropsTexModRows& rows) {
-    if (rows.editBefore.empty()) rows.editBefore = TexModsGet(rows.path);
-}
-void FinishPreview(PropsTexModRows& rows, bool cancel = false) {
-    if (rows.previewChanged) {
-        if (cancel) Commit(&rows, rows.editBefore, false);
-        else TexModsRecordUndo(rows.path, rows.editBefore);
-    }
-    rows.editBefore.clear();
-    rows.previewChanged = false;
+    if (!rows.editBefore.empty()) return;
+    if (rows.media) {
+        const W3dVideoModifier* m = MediaTarget(rows);
+        if (!m) return;
+        rows.editBefore.push_back(rows.draft);
+        static_cast<W3dColorMapping&>(rows.editBefore[0]) = m->mapping;
+    } else if (rows.post) {
+        W3dPostEffect* effect = PostTarget(rows);
+        if (!effect) return;
+        rows.editBefore.push_back(rows.draft);
+        static_cast<W3dColorMapping&>(rows.editBefore[0]) = effect->mapping;
+    } else rows.editBefore = TexModsGet(rows.path);
+    rows.editLive = rows.media || rows.post || cfg.liveTextureModifiers;
+    rows.editPoint = rows.point;
 }
 bool SaveDraft(PropsTexModRows& rows, bool preview = false) {
-    TextureModifierStack stack = TexModsGet(rows.path);
-    if (rows.index < 0 || rows.index >= (int)stack.size()) return false;
-    if (preview) BeginPreview(rows);
+    if (rows.media) {
+        if (!MediaTarget(rows)) return false;
+        if (preview) { BeginPreview(rows); rows.editChanged = true; }
+        return SaveMediaMapping(ActiveObj, rows.index, rows.draft, preview);
+    }
+    if (rows.post) {
+        W3dPostEffect* effect = PostTarget(rows);
+        if (!effect) return false;
+        if (preview) { BeginPreview(rows); rows.editChanged = true; }
+        effect->mapping = rows.draft;
+        g_redraw = true;
+        return true;
+    }
+    const TextureModifierStack& current = TexModsGet(rows.path);
+    if (rows.index < 0 || rows.index >= (int)current.size()) return false;
+    if (preview) {
+        BeginPreview(rows);
+        if (!rows.editLive) {
+            rows.editChanged = true;
+            g_redraw = true;
+            return true;
+        }
+    }
+    TextureModifierStack stack = current;
     stack[rows.index] = rows.draft;
     if (!Commit(&rows, stack, !preview)) return false;
-    if (preview) rows.previewChanged = true;
+    if (preview) rows.editChanged = true;
     return true;
+}
+void FinishPreview(PropsTexModRows& rows, bool cancel = false) {
+    if (rows.editBefore.empty()) return;
+    if (rows.media) {
+        if (MediaTarget(rows)) FinishMediaMapping(ActiveObj, rows.index, rows.editBefore[0], cancel);
+    } else if (rows.post) {
+        W3dPostEffect* effect = PostTarget(rows);
+        if (effect && cancel) effect->mapping = rows.editBefore[0];
+    } else if (rows.editChanged) {
+        if (rows.editLive) {
+            if (cancel) Commit(&rows, rows.editBefore, false);
+            else TexModsRecordUndo(rows.path, rows.editBefore);
+        } else if (!cancel) {
+            cancel = !SaveDraft(rows);
+        }
+    }
+    const int index = SnapshotIndex(rows);
+    if (cancel && index >= 0 && index < (int)rows.editBefore.size()) {
+        rows.draft = rows.editBefore[index];
+        rows.point = rows.editPoint;
+    }
+    rows.editBefore.clear();
+    rows.editChanged = false;
+    g_redraw = true;
 }
 bool TextureValuePreviewActive(const PropFloat* row) {
     return PropsNumberGestureActive(row) || row == g_propFloatEditing;
 }
-bool IsTextureNumber(PropFloat* row) {
-    PropsTexModRows* rows = ActiveRows();
-    if (!CurrentTexture(rows)) return false;
+PropsTexModRows* NumberRows(const PropertieBase* row) {
+    if (!row) return NULL;
+    PropsTexModRows* rows = ActiveColorRows();
+    if (!CanEditColor(rows)) return NULL;
     for (int i = 0; i < ParameterCount; ++i)
-        if (rows->params[i] == row) return true;
-    return false;
+        if (rows->params[i] == row) return rows;
+    return NULL;
 }
+bool IsTextureNumber(PropFloat* row) { return NumberRows(row) != NULL; }
 void FinishTextureNumber(PropFloat* row, bool cancel) {
-    if (IsTextureNumber(row)) FinishPreview(*ActiveRows(), cancel);
+    PropsTexModRows* rows = NumberRows(row);
+    if (rows) FinishPreview(*rows, cancel);
 }
 struct RegisterTextureNumbers {
     RegisterTextureNumbers() {
@@ -134,7 +240,7 @@ void SaveParameter() {
     if (rows->draft.type == TexturePixelate) rows->draft.blockSize = (int)rows->blockSize;
     bool dragging = false;
     for (int i = 0; i < ParameterCount; ++i)
-        if (TextureValuePreviewActive(rows->params[i])) { dragging = true; break; }
+        if (rows->params[i] && TextureValuePreviewActive(rows->params[i])) { dragging = true; break; }
     SaveDraft(*rows, dragging);
 }
 
@@ -168,16 +274,16 @@ void MoveStop(PropsTexModRows& rows, float x) {
     rows.pointDraft = stops[next];
 }
 void UpdatePosition() {
-    PropsTexModRows* rows = ActiveRows();
-    if (!CurrentTexture(rows)) return;
+    PropsTexModRows* rows = ActiveColorRows();
+    if (!CanEditColor(rows)) return;
     if (rows->point < 0 || rows->point >= (int)rows->Stops().size() ||
         rows->Stops()[rows->point].x == rows->pointDraft.x) return;
     MoveStop(*rows, rows->pointDraft.x);
     SaveDraft(*rows, TextureValuePreviewActive(rows->params[Position]));
 }
 void UpdateColor(bool finished) {
-    PropsTexModRows* rows = ActiveRows();
-    if (!CurrentTexture(rows) || rows->point < 0 || rows->point >= (int)rows->Stops().size()) return;
+    PropsTexModRows* rows = ActiveColorRows();
+    if (!CanEditColor(rows) || rows->point < 0 || rows->point >= (int)rows->Stops().size()) return;
     float* color = rows->draft.points[0][rows->point].rgba;
     const float* value = rows->pointDraft.rgba;
     if (!std::equal(value, value + 4, color)) {
@@ -185,7 +291,7 @@ void UpdateColor(bool finished) {
         SaveDraft(*rows, true);
     }
     if (finished && !rows->editBefore.empty()) {
-        const float* old = rows->editBefore[rows->index].points[0][rows->point].rgba;
+        const float* old = rows->editBefore[SnapshotIndex(*rows)].points[0][rows->point].rgba;
         FinishPreview(*rows, std::equal(value, value + 4, old));
     }
 }
@@ -214,7 +320,7 @@ public:
         const int n = (int)rows.Stops().size();
         if (!n) return;
         if (!editing) rows.point = (rows.point + direction + n) % n;
-        else if (CurrentTexture(&rows)) {
+        else if (CanEditColor(&rows)) {
             const float old = rows.Stops()[rows.point].x;
             MoveStop(rows, old + direction * 0.01f);
             if (rows.pointDraft.x != old) SaveDraft(rows, true);
@@ -235,7 +341,7 @@ public:
     }
     bool Start(Properties& panel, int mx, bool tap) {
         const int selected = Hit(panel, mx);
-        if (selected < 0 || !CurrentTexture(&rows)) return false;
+        if (selected < 0 || !CanEditColor(&rows)) return false;
         rows.point = selected;
         dragX = mx;
         left = Origin(panel);
@@ -349,6 +455,30 @@ void RemoveModifier() {
     Commit(rows, stack);
     RedrawRows();
 }
+TextureModifierStack textureClipboard;
+void CopyTextureModifiers(bool all) {
+    PropsTexModRows* rows = ActiveRows();
+    if (!CurrentTexture(rows)) return;
+    const TextureModifierStack& stack = TexModsGet(rows->path);
+    if (stack.empty()) return;
+    if (all) textureClipboard = stack;
+    else if (rows->index >= 0 && rows->index < (int)stack.size())
+        textureClipboard.assign(1, stack[rows->index]);
+    g_redraw = true;
+}
+void CopyTextureModifier() { CopyTextureModifiers(false); }
+void CopyAllTextureModifiers() { CopyTextureModifiers(true); }
+bool CanPasteTextureModifiers() { return !textureClipboard.empty(); }
+void PasteTextureModifiers() {
+    PropsTexModRows* rows = ActiveRows();
+    if (!CurrentTexture(rows) || textureClipboard.empty()) return;
+    TextureModifierStack stack = TexModsGet(rows->path);
+    const int first = (int)stack.size();
+    stack.insert(stack.end(), textureClipboard.begin(), textureClipboard.end());
+    if (Commit(rows, stack)) rows->list->ListSelect(first);
+    RedrawRows();
+}
+
 void DuplicateModifier() {
     PropsTexModRows* rows = ActiveRows();
     if (!CurrentTexture(rows)) return;
@@ -401,7 +531,7 @@ void OpenMethod() {
     if (rows) OpenChoices(rows->method, methods, 3, rows->draft.method, SetMethod);
 }
 void AssignMixSource(PropsTexModRows* rows, const std::string& path) {
-    if (!CurrentTexture(rows) || rows->draft.type != TextureMix) return;
+    if (!CurrentTexture(rows) || !TexModUsesSource(rows->draft.type)) return;
     if (!TexModsCanMix(rows->path, path)) {
         Notify(T("This texture would create a mix cycle"), true);
         return;
@@ -423,7 +553,7 @@ void MixFilePicked(const std::string& file) {
 
 void SetMixSource(int index) {
     PropsTexModRows* rows = ActiveRows();
-    if (!CurrentTexture(rows) || rows->draft.type != TextureMix || index < 0) return;
+    if (!CurrentTexture(rows) || !TexModUsesSource(rows->draft.type) || index < 0) return;
     if (index == 1) {
         mixLoadOwner = rows->path;
         mixLoadIndex = rows->index;
@@ -475,7 +605,7 @@ void OpenBlend() {
 }
 void SetFit(int index) {
     PropsTexModRows* rows = ActiveRows();
-    if (!rows || rows->draft.type != TextureMix || index < 0 || index >= TextureFitCount) return;
+    if (!rows || !TexModUsesSource(rows->draft.type) || index < 0 || index >= TextureFitCount) return;
     rows->draft.mixFit = index;
     SaveDraft(*rows);
 }
@@ -484,33 +614,35 @@ void OpenFit() {
     if (rows) OpenChoices(rows->fit, fits, TextureFitCount, rows->draft.mixFit, SetFit);
 }
 void SetInterpolation(int index) {
-    if (!ActiveRows()) return;
-    ActiveRows()->draft.interpolation = index;
-    SaveParameter();
+    PropsTexModRows* rows = ActiveColorRows();
+    if (!CanEditColor(rows)) return;
+    rows->draft.interpolation = index;
+    SaveDraft(*rows);
+    RedrawRows();
 }
 void OpenInterpolation() {
-    PropsTexModRows* rows = ActiveRows();
+    PropsTexModRows* rows = ActiveColorRows();
     if (rows) OpenChoices(rows->interpolation, interpolations, TextureInterpolationCount,
                           rows->draft.interpolation, SetInterpolation);
 }
 void SetChannel(int channel) {
-    if (!ActiveRows()) return;
-    ActiveRows()->curveChannel = channel;
-    ActiveRows()->graphIndex = -1;
+    if (!ActiveColorRows()) return;
+    ActiveColorRows()->curveChannel = channel;
+    ActiveColorRows()->graphIndex = -1;
     RedrawRows();
 }
 void OpenChannel() {
-    PropsTexModRows* rows = ActiveRows();
+    PropsTexModRows* rows = ActiveColorRows();
     if (rows) OpenChoices(rows->channel, channels, 4, rows->curveChannel, SetChannel);
 }
 void SetPoint(int index) {
-    if (!ActiveRows()) return;
-    ActiveRows()->point = index;
+    if (!ActiveColorRows()) return;
+    ActiveColorRows()->point = index;
     RedrawRows();
 }
 void OpenPoints() {
-    PropsTexModRows* rows = ActiveRows();
-    if (!CurrentTexture(rows)) return;
+    PropsTexModRows* rows = ActiveColorRows();
+    if (!CanEditColor(rows)) return;
     static PopupMenu* menu = new PopupMenu();
     menu->Clear();
     menu->title = rows->points->name;
@@ -522,14 +654,14 @@ void OpenPoints() {
     PropsOpenMenuUnderButton(menu, rows->points->button);
 }
 void AddRampPoint() {
-    PropsTexModRows* rows = ActiveRows();
-    if (!CurrentTexture(rows) || rows->Stops().size() < 2) return;
+    PropsTexModRows* rows = ActiveColorRows();
+    if (!CanEditColor(rows) || rows->Stops().size() < 2) return;
     const int right = (std::min)(rows->point + 1, (int)rows->Stops().size() - 1);
     AddStop(*rows, (rows->Stops()[right].x + rows->Stops()[right - 1].x) * 0.5f);
 }
 void DeleteRampPoint() {
-    PropsTexModRows* rows = ActiveRows();
-    if (!CurrentTexture(rows) || rows->Stops().size() <= 2) return;
+    PropsTexModRows* rows = ActiveColorRows();
+    if (!CanEditColor(rows) || rows->Stops().size() <= 2) return;
     rows->draft.points[0].erase(rows->draft.points[0].begin() + rows->point);
     SaveDraft(*rows);
     RedrawRows();
@@ -603,7 +735,7 @@ public:
         return -1;
     }
     bool Start(Properties& panel, int x, int y, int rowY, bool tap) {
-        if (!CurrentTexture(&rows)) return false;
+        if (!CanEditColor(&rows)) return false;
         const CurveGraph box = Box(panel, rowY);
         const int candidate = box.NearPoint(rows.curve, x, y);
         handle = candidate < 0 ? box.NearHandle(rows.curve, point, x, y) : -1;
@@ -641,7 +773,7 @@ public:
         return true;
     }
     bool Insert(const CurveGraph& box, int x, int y) {
-        if (!CurrentTexture(&rows) || box.NearPoint(rows.curve, x, y) >= 0 || rows.curve.points.size() >= 128) return false;
+        if (!CanEditColor(&rows) || box.NearPoint(rows.curve, x, y) >= 0 || rows.curve.points.size() >= 128) return false;
         float u, v; box.FromScreen(x, y, u, v);
         if (u <= 0.001f || u >= 0.999f) return false;
         point = rows.curve.CurveAdd(u, v);
@@ -673,7 +805,7 @@ private:
 };
 
 template<int Mode> void SetCurveSegment() {
-    PropsTexModRows* rows = ActiveRows();
+    PropsTexModRows* rows = ActiveColorRows();
     if (!rows || rows->graph->segment < 0) return;
     rows->curve.points[rows->graph->segment].segment = Mode;
     StoreCurve(*rows);
@@ -681,7 +813,7 @@ template<int Mode> void SetCurveSegment() {
 }
 
 template<int Mode> void SetCurveHandle() {
-    PropsTexModRows* rows = ActiveRows();
+    PropsTexModRows* rows = ActiveColorRows();
     if (!rows || rows->graph->point < 0) return;
     rows->curve.SetHandleMode(rows->graph->point, Mode);
     StoreCurve(*rows);
@@ -689,7 +821,7 @@ template<int Mode> void SetCurveHandle() {
 }
 
 void DeleteCurvePoint() {
-    PropsTexModRows* rows = ActiveRows();
+    PropsTexModRows* rows = ActiveColorRows();
     if (!rows || rows->graph->point <= 0 || rows->graph->point + 1 >= (int)rows->curve.points.size()) return;
     rows->curve.CurveDelete(rows->graph->point);
     rows->graph->point = -1;
@@ -727,53 +859,19 @@ PropBool* Toggle(PropsTexModRows& rows, const char* label) {
     rows.card->properties.push_back(row);
     return row;
 }
+
+void UpdateCurveCoordinates() {
+    PropsTexModRows* rows = ActiveColorRows();
+    if (!rows || !MediaTarget(*rows)) return;
+    const int i = rows->graph->point;
+    if (i < 0 || i >= (int)rows->curve.points.size()) return;
+    rows->curve.CurveMove(i, rows->pointDraft.x, rows->pointDraft.rgba[0]);
+    StoreCurve(*rows, TextureValuePreviewActive(rows->params[CurveX]) || TextureValuePreviewActive(rows->params[CurveY]));
 }
 
-void BuildTextureModifierPanel(Properties& panel) {
-    PropsTexModRows* rows = new PropsTexModRows();
-    panel.texModRows = rows;
-    rows->card = new GroupPropertie(T("Texture Modifiers"));
-    rows->card->icon = IconType::texture;
-    rows->card->valueWidth = 0.54f;
+void BuildColorRows(PropsTexModRows* rows) {
     rows->ramp = new RampStrip(*rows);
     rows->graph = new InlineTextureCurve(*rows);
-    rows->list = new TextureStackList(*rows);
-    rows->list->SetStackActions(MoveUp, MoveDown, RemoveModifier);
-    rows->list->AddExtra("Duplicate Modifier", DuplicateModifier, IconType::object, false);
-    rows->list->AddExtra("Apply Modifier", BakeSelected, IconType::texture, false);
-    rows->list->AddExtra("Apply All Modifiers", BakeAll, IconType::texture, false);
-    rows->card->properties.push_back(rows->list);
-    rows->add = ButtonRow(*rows, "Add Modifier", OpenAdd, true, IconType::plus);
-    rows->enabled = Toggle(*rows, "Enabled");
-    Number(*rows, Factor, "Factor", 0, 1);
-    Number(*rows, Brightness, "Brightness", -1, 1);
-    Number(*rows, Contrast, "Contrast", -1, 1);
-    Number(*rows, Hue, "Hue", 0, 1);
-    Number(*rows, Saturation, "Saturation", 0, 2);
-    Number(*rows, Value, "Value", 0, 2);
-    rows->method = Selector(*rows, "Method", OpenMethod);
-    Number(*rows, Strength, "Strength", 0, 32);
-    Number(*rows, RadiusX, "Horizontal Radius", 1, 32, true);
-    Number(*rows, RadiusY, "Vertical Radius", 1, 32, true);
-    Number(*rows, BlurX, "Horizontal Radius", 0, 64, true);
-    Number(*rows, BlurY, "Vertical Radius", 0, 64, true);
-    Number(*rows, BlockSize, "Block Size", 1, 256, true);
-    rows->mixSource = Selector(*rows, "Texture", OpenMixSource);
-    rows->blend = Selector(*rows, "Blend Mode", OpenBlend);
-    rows->fit = Selector(*rows, "Image Fit", OpenFit);
-    Number(*rows, MixX, "Position X", -10, 10);
-    Number(*rows, MixY, "Position Y", -10, 10);
-    Number(*rows, MixScaleX, "Scale X", 0.01f, 20);
-    Number(*rows, MixScaleY, "Scale Y", 0.01f, 20);
-    Number(*rows, MixRotation, "Rotation", -360, 360);
-    rows->params[MixRotation]->dragStep = 0.5f;
-    rows->params[MixRotation]->fineStep = 1;
-    rows->params[MixRotation]->thickStep = 15;
-    rows->mixRepeat = Toggle(*rows, "Repeat Texture");
-    rows->blurRepeat = Toggle(*rows, "Wrap Texture Edges");
-    rows->axes[0] = Toggle(*rows, "Invert X");
-    rows->axes[1] = Toggle(*rows, "Invert Y");
-    rows->axes[2] = Toggle(*rows, "Invert Z");
     rows->interpolation = Selector(*rows, "Interpolation", OpenInterpolation);
     rows->addPoint = ButtonRow(*rows, "Add Point", AddRampPoint, false, IconType::plus);
     rows->card->properties.push_back(rows->ramp);
@@ -785,6 +883,10 @@ void BuildTextureModifierPanel(Properties& panel) {
     rows->card->properties.push_back(rows->color);
     rows->channel = Selector(*rows, "Channel", OpenChannel);
     rows->card->properties.push_back(rows->graph);
+    if (rows->media) {
+        Number(*rows, CurveX, "Position", 0, 1, false, UpdateCurveCoordinates);
+        Number(*rows, CurveY, "Value", 0, 1, false, UpdateCurveCoordinates);
+    }
     rows->segmentButtons = new PropButtonRow();
     rows->segmentButtons->Add(T("Linear"), SetCurveSegment<CurveSegmentLinear>, IconType::interp_linear);
     rows->segmentButtons->Add(T("Bezier"), SetCurveSegment<CurveSegmentBezier>, IconType::interp_bezier);
@@ -797,58 +899,10 @@ void BuildTextureModifierPanel(Properties& panel) {
     rows->handleButtons->Add("", SetCurveHandle<CurveHandleVector>, IconType::handle_vector)->help = "Vector";
     rows->handleButtons->Add("", DeleteCurvePoint, IconType::trash)->help = "Delete Point";
     rows->card->properties.push_back(rows->handleButtons);
-    panel.GroupProperties.push_back(rows->card);
 }
 
-void UpdateTextureModifierPanel(Properties& panel, bool visible, const std::string& id) {
-    PropsTexModRows* rows = panel.texModRows;
-    if (!rows) return;
-    if (rows->card->visible != visible) PropsLayoutDirty();
-    rows->card->visible = visible;
-    if (!visible) {
-        rows->ramp->dragging = rows->ramp->editing = false;
-        rows->graph->Reset();
-        rows->graphIndex = -1;
-        FinishPreview(*rows);
-        return;
-    }
-    if (rows->path != id) {
-        FinishPreview(*rows);
-        rows->path = id;
-        rows->graphIndex = -1;
-        rows->ramp->dragging = rows->ramp->editing = false;
-        rows->index = rows->point = rows->curveChannel = 0;
-    }
-    const TextureModifierStack& stack = TexModsGet(id);
-    const bool has = !stack.empty();
-    rows->add->gray = !W3dActiveResourceTexture();
-    rows->index = has ? (std::max)(0, (std::min)(rows->index, (int)stack.size() - 1)) : 0;
-    rows->list->selectIndex = has ? rows->index : -1;
-    rows->list->FitWindow();
-    if (has && !rows->ramp->dragging) rows->draft = stack[rows->index];
-    rows->enabled->value = has ? &rows->draft.enabled : NULL;
-    const bool ramp = has && rows->draft.type == TextureColorRamp;
-    const bool curve = has && rows->draft.type == TextureRGBCurve;
-    const bool bc = has && rows->draft.type == TextureBrightnessContrast;
-    const bool hsv = has && rows->draft.type == TextureHueSaturationValue;
-    const bool normal = has && rows->draft.type == TextureHeightToNormal;
-    const bool blur = has && (rows->draft.type == TextureBlur || rows->draft.type == TextureGaussianBlur);
-    const bool sharpen = has && rows->draft.type == TextureSharpen;
-    const bool pixelate = has && rows->draft.type == TexturePixelate;
-    const bool mix = has && rows->draft.type == TextureMix;
-    if (rows->mixSource->hidden == mix) PropsLayoutDirty();
-    rows->mixSource->hidden = rows->blend->hidden = rows->fit->hidden = !mix;
-    rows->mixRepeat->value = mix ? &rows->draft.mixRepeat : NULL;
-    rows->blurRepeat->value = blur ? &rows->draft.blurRepeat : NULL;
-    if (mix) {
-        const std::string& source = rows->draft.mixSource;
-        rows->mixSource->button->text = source.empty() ? std::string(T("None")) : source.substr(source.find_last_of("/\\") + 1);
-        rows->blend->button->text = T(TexModBlendName(rows->draft.blend));
-        rows->fit->button->text = T(fits[rows->draft.mixFit]);
-    }
-    rows->blockSize = (float)rows->draft.blockSize;
-    rows->method->hidden = !normal;
-    rows->method->button->text = T(methods[rows->draft.method]);
+void UpdateColorRows(PropsTexModRows* rows, bool ramp, bool curve) {
+    if (rows->ramp->hidden == ramp) PropsLayoutDirty();
     rows->interpolation->hidden = rows->ramp->hidden = rows->points->hidden = !ramp;
     rows->interpolation->button->text = T(interpolations[rows->draft.interpolation]);
     rows->addPoint->hidden = !ramp;
@@ -892,7 +946,136 @@ void UpdateTextureModifierPanel(Properties& panel, bool visible, const std::stri
         rows->points->button->text = name;
         rows->points->extras[0]->visible = rows->Stops().size() > 2;
     }
+    if (rows->media) {
+        const W3dVideoModifier* m = MediaTarget(*rows);
+        const bool selected = m && curve && selectedPoint && point >= 0 && point < (int)rows->curve.points.size();
+        if (selected != (rows->params[CurveY]->value != NULL)) PropsLayoutDirty();
+        if (selected) {
+            rows->pointDraft.x = rows->curve.points[point].x;
+            rows->pointDraft.rgba[0] = rows->curve.points[point].y;
+        }
+        rows->params[CurveX]->value = selected && point > 0 && point + 1 < (int)rows->curve.points.size() ? &rows->pointDraft.x : NULL;
+        rows->params[CurveY]->value = selected ? rows->pointDraft.rgba : NULL;
+        if (m && (ramp || selected)) {
+            const int base = m->Channel(MediaPointField(ramp ? 0 : rows->curveChannel, ramp ? rows->point : point));
+            rows->params[Position]->animProp = rows->color->animProp = AnimElement2D;
+            rows->params[CurveX]->animProp = rows->params[CurveY]->animProp = AnimElement2D;
+            rows->params[Position]->animComp = rows->params[CurveX]->animComp = base;
+            rows->params[CurveY]->animComp = base + 1;
+            rows->color->animComp = base + 4;
+        }
+    }
     rows->color->value = ramp ? rows->pointDraft.rgba : NULL;
+    rows->params[Position]->value = ramp ? &rows->pointDraft.x : NULL;
+}
+
+}
+
+void BuildTextureModifierPanel(Properties& panel) {
+    PropsTexModRows* rows = new PropsTexModRows();
+    panel.texModRows = rows;
+    rows->card = new GroupPropertie(T("Texture Modifiers"));
+    rows->card->icon = IconType::texture;
+    rows->card->valueWidth = 0.54f;
+    rows->list = new TextureStackList(*rows);
+    rows->list->SetStackActions(MoveUp, MoveDown, RemoveModifier);
+    rows->list->AddExtra("Duplicate Modifier", DuplicateModifier, IconType::copy, false);
+    rows->list->AddExtra("Apply Modifier", BakeSelected, IconType::texture, false);
+    rows->list->AddExtra("Apply All Modifiers", BakeAll, IconType::texture, false);
+    rows->list->SetModifierClipboard(CopyTextureModifier, CopyAllTextureModifiers, PasteTextureModifiers, CanPasteTextureModifiers);
+    rows->card->properties.push_back(rows->list);
+    rows->add = ButtonRow(*rows, "Add Modifier", OpenAdd, true, IconType::plus);
+    rows->enabled = Toggle(*rows, "Enabled");
+    Number(*rows, Factor, "Factor", 0, 1);
+    Number(*rows, Brightness, "Brightness", -1, 1);
+    Number(*rows, Contrast, "Contrast", -1, 1);
+    Number(*rows, Hue, "Hue", 0, 1);
+    Number(*rows, Saturation, "Saturation", 0, 2);
+    Number(*rows, Value, "Value", 0, 2);
+    rows->method = Selector(*rows, "Method", OpenMethod);
+    Number(*rows, Strength, "Strength", 0, 32);
+    Number(*rows, RadiusX, "Horizontal Radius", 1, 32, true);
+    Number(*rows, RadiusY, "Vertical Radius", 1, 32, true);
+    Number(*rows, BlurX, "Horizontal Radius", 0, 64, true);
+    Number(*rows, BlurY, "Vertical Radius", 0, 64, true);
+    Number(*rows, BlockSize, "Block Size", 1, 256, true);
+    rows->mixSource = Selector(*rows, "Texture", OpenMixSource);
+    rows->blend = Selector(*rows, "Blend Mode", OpenBlend);
+    rows->fit = Selector(*rows, "Image Fit", OpenFit);
+    Number(*rows, MixX, "Position X", -10, 10);
+    Number(*rows, MixY, "Position Y", -10, 10);
+    Number(*rows, MixScaleX, "Scale X", 0.01f, 20);
+    Number(*rows, MixScaleY, "Scale Y", 0.01f, 20);
+    Number(*rows, MixRotation, "Rotation", -360, 360);
+    rows->params[MixRotation]->dragStep = 0.5f;
+    rows->params[MixRotation]->fineStep = 1;
+    rows->params[MixRotation]->thickStep = 15;
+    rows->mixRepeat = Toggle(*rows, "Repeat Texture");
+    rows->blurRepeat = Toggle(*rows, "Wrap Texture Edges");
+    rows->axes[0] = Toggle(*rows, "Invert X");
+    rows->axes[1] = Toggle(*rows, "Invert Y");
+    rows->axes[2] = Toggle(*rows, "Invert Z");
+    BuildColorRows(rows);
+    panel.GroupProperties.push_back(rows->card);
+}
+
+void UpdateTextureModifierPanel(Properties& panel, bool visible, const std::string& id) {
+    PropsTexModRows* rows = panel.texModRows;
+    if (!rows) return;
+    // The shared curve and ramp gestures have one target at a time.
+    PropsTexModRows* media = MediaColorRows(panel);
+    if (media && media->postOwner) visible = false;
+    if (rows->card->visible != visible) PropsLayoutDirty();
+    rows->card->visible = visible;
+    if (!visible) {
+        rows->ramp->dragging = rows->ramp->editing = false;
+        rows->graph->Reset();
+        rows->graphIndex = -1;
+        FinishPreview(*rows);
+        ReleaseImageTexture(*rows);
+        return;
+    }
+    if (rows->path != id) {
+        FinishPreview(*rows);
+        ReleaseImageTexture(*rows);
+        rows->path = id;
+        rows->graphIndex = -1;
+        rows->ramp->dragging = rows->ramp->editing = false;
+        rows->index = rows->point = rows->curveChannel = 0;
+    }
+    const TextureModifierStack& stack = TexModsGet(id);
+    const bool has = !stack.empty();
+    rows->add->gray = !CurrentTexture(rows);
+    rows->index = has ? (std::max)(0, (std::min)(rows->index, (int)stack.size() - 1)) : 0;
+    rows->list->selectIndex = has ? rows->index : -1;
+    rows->list->FitWindow();
+    if (has && rows->editBefore.empty()) rows->draft = stack[rows->index];
+    rows->enabled->value = has ? &rows->draft.enabled : NULL;
+    const bool ramp = has && rows->draft.type == TextureColorRamp;
+    const bool curve = has && rows->draft.type == TextureRGBCurve;
+    const bool bc = has && rows->draft.type == TextureBrightnessContrast;
+    const bool hsv = has && rows->draft.type == TextureHueSaturationValue;
+    const bool normal = has && rows->draft.type == TextureHeightToNormal;
+    const bool blur = has && (rows->draft.type == TextureBlur || rows->draft.type == TextureGaussianBlur);
+    const bool sharpen = has && rows->draft.type == TextureSharpen;
+    const bool pixelate = has && rows->draft.type == TexturePixelate;
+    const bool mix = has && TexModUsesSource(rows->draft.type);
+    const bool blend = mix && rows->draft.type == TextureMix;
+    if (rows->mixSource->hidden == mix || rows->blend->hidden == blend) PropsLayoutDirty();
+    rows->mixSource->hidden = rows->fit->hidden = !mix;
+    rows->blend->hidden = !blend;
+    rows->mixRepeat->value = mix ? &rows->draft.mixRepeat : NULL;
+    rows->blurRepeat->value = blur ? &rows->draft.blurRepeat : NULL;
+    if (mix) {
+        const std::string& source = rows->draft.mixSource;
+        rows->mixSource->button->text = source.empty() ? std::string(T("None")) : source.substr(source.find_last_of("/\\") + 1);
+        rows->blend->button->text = T(TexModBlendName(rows->draft.blend));
+        rows->fit->button->text = T(fits[rows->draft.mixFit]);
+    }
+    rows->blockSize = (float)rows->draft.blockSize;
+    rows->method->hidden = !normal;
+    rows->method->button->text = T(methods[rows->draft.method]);
+    UpdateColorRows(rows, ramp, curve);
     float* values[] = {has && !normal && !blur && !sharpen && !pixelate ? &rows->draft.factor : NULL,
         bc ? &rows->draft.brightness : NULL, bc ? &rows->draft.contrast : NULL,
         hsv ? &rows->draft.hue : NULL, hsv ? &rows->draft.saturation : NULL, hsv ? &rows->draft.value : NULL,
@@ -901,7 +1084,7 @@ void UpdateTextureModifierPanel(Properties& panel, bool visible, const std::stri
         blur ? &rows->draft.radiusY : NULL, pixelate ? &rows->blockSize : NULL,
         ramp ? &rows->pointDraft.x : NULL, mix ? &rows->draft.mixX : NULL, mix ? &rows->draft.mixY : NULL,
         mix ? &rows->draft.mixScaleX : NULL, mix ? &rows->draft.mixScaleY : NULL, mix ? &rows->draft.mixRotation : NULL};
-    for (int i = 0; i < ParameterCount; ++i) {
+    for (size_t i = 0; i < sizeof(values) / sizeof(values[0]); ++i) {
         if ((rows->params[i]->value != NULL) != (values[i] != NULL)) PropsLayoutDirty();
         rows->params[i]->value = values[i];
     }
@@ -910,31 +1093,92 @@ void UpdateTextureModifierPanel(Properties& panel, bool visible, const std::stri
     rows->axes[2]->value = normal ? &rows->draft.invertZ : NULL;
 }
 
+void BuildPostColorPanel(Properties& panel, GroupPropertie& card) {
+    panel.postColorRows = new PropsTexModRows(true);
+    panel.postColorRows->card = &card;
+    BuildColorRows(panel.postColorRows);
+    UpdateColorRows(panel.postColorRows, false, false);
+}
+
+PropsTexModRows* BuildMediaColorPanel(GroupPropertie& card) {
+    PropsTexModRows* rows = new PropsTexModRows();
+    rows->media = true;
+    rows->card = &card;
+    BuildColorRows(rows);
+    UpdateColorRows(rows, false, false);
+    return rows;
+}
+
+static void BindMapping(PropsTexModRows* rows, const Object* owner, int index, bool curve, bool ramp,
+                        const W3dColorMapping* mapping);
+
+void UpdateMediaColorPanel(PropsTexModRows* rows, Object* object, int index) {
+    const W3dVideoModifierStack& stack = W3dVideoModifiers(object);
+    const W3dVideoModifier* m = index >= 0 && index < (int)stack.size() ? &stack[index] : NULL;
+    const bool curve = m && m->type == VideoCurve, ramp = m && m->type == VideoRamp;
+    BindMapping(rows, curve || ramp ? object : NULL, index, curve, ramp, m ? &m->mapping : NULL);
+}
+
+void UpdatePostColorPanel(Properties& panel) {
+    PropsTexModRows* rows = panel.postColorRows;
+    const W3dPostEffect* effect = NULL;
+    int index = -1;
+    if (panel.activeTab == 2 && ActiveObj && ActiveObj->getType() == ObjectType::postProcess) {
+        const W3dPostOptions& options = static_cast<PostProcess*>(ActiveObj)->opt;
+        if (options.on && options.active >= 0 && options.active < (int)options.effects.size()) {
+            index = options.active;
+            effect = &options.effects[index];
+        }
+    }
+    const bool curve = effect && effect->type == W3dPostColorCurve;
+    const bool ramp = effect && effect->type == W3dPostColorRamp;
+    BindMapping(rows, curve || ramp ? ActiveObj : NULL, index, curve, ramp, effect ? &effect->mapping : NULL);
+}
+
+static void BindMapping(PropsTexModRows* rows, const Object* owner, int index, bool curve, bool ramp,
+                        const W3dColorMapping* mapping) {
+    const TextureModifierType kind = curve ? TextureRGBCurve : TextureColorRamp;
+    if (rows->postOwner != owner || rows->index != index || ((curve || ramp) && rows->draft.type != kind)) {
+        FinishPreview(*rows);
+        rows->graph->Reset();
+        rows->ramp->dragging = rows->ramp->editing = false;
+        rows->graphIndex = -1;
+        rows->postOwner = owner;
+        rows->index = index;
+        rows->point = rows->curveChannel = 0;
+        if (owner) rows->draft = TextureModifier(kind);
+    }
+    if (owner && mapping && rows->editBefore.empty())
+        static_cast<W3dColorMapping&>(rows->draft) = *mapping;
+    UpdateColorRows(rows, ramp, curve);
+}
+
 bool TextureRampRow(const Properties& panel, const PropertieBase* row) {
-    return panel.activeTab == 4 && panel.texModRows && row == panel.texModRows->ramp;
+    PropsTexModRows* rows = ColorRows(panel);
+    return rows && row == rows->ramp && !rows->ramp->hidden;
 }
 bool TextureRampStart(Properties& panel, int x, bool tap) {
-    return panel.texModRows && panel.texModRows->ramp->Start(panel, x, tap);
+    return ColorRows(panel) && ColorRows(panel)->ramp->Start(panel, x, tap);
 }
 bool TextureRampTouchHandle(const Properties& panel, int x) {
-    return panel.texModRows && panel.texModRows->ramp->Hit(panel, x) >= 0;
+    return ColorRows(panel) && ColorRows(panel)->ramp->Hit(panel, x) >= 0;
 }
 bool TextureRampMove(Properties& panel, int x, bool relative) {
-    RampStrip* ramp = panel.texModRows ? panel.texModRows->ramp : NULL;
+    RampStrip* ramp = ColorRows(panel) ? ColorRows(panel)->ramp : NULL;
     if (!ramp || !ramp->dragging) return false;
     ramp->dragX = relative ? ramp->dragX + x : x;
     ramp->Drag(ramp->dragX);
     return true;
 }
 bool TextureRampRelease(Properties& panel) {
-    RampStrip* ramp = panel.texModRows ? panel.texModRows->ramp : NULL;
+    RampStrip* ramp = ColorRows(panel) ? ColorRows(panel)->ramp : NULL;
     if (!ramp || !ramp->dragging) return false;
     ramp->Release();
     return true;
 }
 bool TextureRampInsert(Properties& panel, int x) {
-    PropsTexModRows* rows = panel.texModRows;
-    if (!rows || !CurrentTexture(rows)) return false;
+    PropsTexModRows* rows = ColorRows(panel);
+    if (!rows || !CanEditColor(rows)) return false;
     RampStrip& ramp = *rows->ramp;
     const int left = ramp.Origin(panel);
     const int w = ramp.Span();
@@ -943,7 +1187,8 @@ bool TextureRampInsert(Properties& panel, int x) {
 }
 
 bool TextureCurveRow(const Properties& panel, const PropertieBase* row) {
-    return panel.activeTab == 4 && panel.texModRows && row == panel.texModRows->graph;
+    PropsTexModRows* rows = ColorRows(panel);
+    return rows && row == rows->graph && !rows->graph->hidden;
 }
 
 static int TextureCurveRowY(Properties& panel) {
@@ -951,7 +1196,7 @@ static int TextureCurveRowY(Properties& panel) {
     for (size_t k = 0; k < panel.GroupProperties.size(); ++k) {
         GroupPropertie* card = panel.GroupProperties[k];
         if (!card->visible) continue;
-        if (card == panel.texModRows->card && card->open) {
+        if (card == ColorRows(panel)->card && card->open) {
             y += borderGS + RowHeightGS + gapGS;
             for (size_t i = 0; i < card->properties.size(); ++i) {
                 if (TextureCurveRow(panel, card->properties[i])) return y;
@@ -965,44 +1210,44 @@ static int TextureCurveRowY(Properties& panel) {
 
 bool TextureCurveHandleAt(Properties& panel, int x, int y) {
     if (!TextureCurveRow(panel, panel.PropInPoint(x, y))) return false;
-    InlineTextureCurve& graph = *panel.texModRows->graph;
+    InlineTextureCurve& graph = *ColorRows(panel)->graph;
     const CurveGraph box = graph.Box(panel, TextureCurveRowY(panel));
     return box.NearPoint(graph.rows.curve, x, y) >= 0 || box.NearHandle(graph.rows.curve, graph.point, x, y) >= 0;
 }
 
 bool TextureCurveStart(Properties& panel, int x, int y, bool tap) {
-    InlineTextureCurve* graph = panel.texModRows ? panel.texModRows->graph : NULL;
+    InlineTextureCurve* graph = ColorRows(panel) ? ColorRows(panel)->graph : NULL;
     return graph && graph->Start(panel, x, y, TextureCurveRowY(panel), tap) && graph->dragging;
 }
 
 bool TextureCurveMove(Properties& panel, int x, int y, bool relative) {
-    InlineTextureCurve* graph = panel.texModRows ? panel.texModRows->graph : NULL;
+    InlineTextureCurve* graph = ColorRows(panel) ? ColorRows(panel)->graph : NULL;
     if (!graph || !graph->dragging) return false;
     graph->Drag(relative ? graph->dragX + x : x, relative ? graph->dragY + y : y);
     return true;
 }
 
 bool TextureCurveRelease(Properties& panel) {
-    InlineTextureCurve* graph = panel.texModRows ? panel.texModRows->graph : NULL;
+    InlineTextureCurve* graph = ColorRows(panel) ? ColorRows(panel)->graph : NULL;
     if (!graph || !graph->dragging) return false;
     graph->Release();
     return true;
 }
 
 bool TextureCurveInsert(Properties& panel, int x, int y) {
-    InlineTextureCurve& graph = *panel.texModRows->graph;
+    InlineTextureCurve& graph = *ColorRows(panel)->graph;
     return graph.Insert(graph.Box(panel, TextureCurveRowY(panel)), x, y);
 }
 
 void TextureParameterRelease(Properties& panel, const PropertieBase* row) {
-    if (!row || !panel.texModRows) return;
-    for (int i = 0; i < ParameterCount; ++i) {
-        if (panel.texModRows->params[i] == row) { FinishPreview(*panel.texModRows); return; }
-    }
+    PropsTexModRows* rows = ColorRows(panel);
+    if (!row || !rows) return;
+    for (int i = 0; i < ParameterCount; ++i)
+        if (rows->params[i] == row) { FinishPreview(*rows); return; }
 }
 
 void FreeTextureModifierPanel(PropsTexModRows* rows) {
-    if (rows) FinishPreview(*rows);
+    if (rows) { FinishPreview(*rows); ReleaseImageTexture(*rows); }
     delete rows;
 }
 

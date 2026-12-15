@@ -1,0 +1,33 @@
+# El dedo elige un punto. El color original se conserva mientras se ajusta
+# el radio y si se cancela. Confirmar aplica el promedio de la zona.
+window 720 920
+scale 2
+brushcolor 0.8 0.15 0.15 1
+paintbar picker
+finger down 232 158
+finger up 232 158
+finger down 322 334
+finger move 300 10
+uishot /tmp/w3d_cuentagotas_tactil_borde.png
+finger move 313 367
+finger up 313 367
+finger down 270 892
+finger move 420 892
+finger up 420 892
+uishot /tmp/w3d_cuentagotas_tactil_radio.png
+brushcolor is 204 38 38 1
+finger down 690 892
+finger up 690 892
+brushcolor is 204 38 38 1
+finger down 232 158
+finger up 232 158
+finger down 313 367
+finger up 313 367
+finger down 420 892
+finger up 420 892
+finger down 647 892
+finger up 647 892
+# La captura ejecuta la lectura del framebuffer, igual que el render del editor.
+uishot /tmp/w3d_cuentagotas_tactil_confirmar.png
+brushcolor is 160 168 162 8
+paintbar pickerclose

@@ -6,6 +6,7 @@
 #include "ViewPorts/LayoutInput.h"          // LayoutKey
 #include "ViewPorts/TransformUI.h"          // ToolbarUsesTouch
 #include "NumPad.h"
+#include "WhiskUI/widgets/PopupMenu.h"
 
 PopUpBase* PopUpActive = NULL;
 
@@ -85,87 +86,132 @@ void PopUpBase::Close() {
     if (PopUpActive == this) PopUpActive = NULL;
 }
 
-// ---- CardPanel (ver el .h) ----
+void PopUpBase::CenterForm(int formHeight, bool upperThird, const PopUpBase* ignoredOverlay) {
+    x = (MenuScreenW - popUpWindow->width) / 2;
+    y = (MenuScreenH - formHeight) / (upperThird ? 3 : 2);
+    if (PopUpActive && PopUpActive != this && PopUpActive != ignoredOverlay &&
+        PopUpActive->y < y + formHeight + gapGS * 2) {
+        y = PopUpActive->y - formHeight - gapGS * 2;
+    }
+    if (x < gapGS) x = gapGS;
+    if (y < gapGS) y = gapGS;
+}
+
+void PopUpBase::DrawFormCard(GroupPropertie& form) {
+    w3dEngine::PushMatrix();
+    form.Render();
+    w3dEngine::PopMatrix();
+    SetColorID(ColorID::accent, 1.0f);
+    form.card->RenderBorder(false);
+}
+
 extern bool g_redraw;
-CardPanel::CardPanel() : PopUpBase(""), group(NULL), dragField(NULL), dragMoved(false), lastDragMx(0) {}
+
+NumberFieldDrag::NumberFieldDrag() : field(NULL), moved(false), lastX(0) {}
+
+void NumberFieldDrag::Begin(PropFloat* property, int mx) {
+    field = property;
+    moved = false;
+    lastX = mx;
+}
+
+void NumberFieldDrag::Cancel() {
+    field = NULL;
+    moved = false;
+}
+
+bool NumberFieldDrag::HasValue() const {
+    return field && field->value;
+}
+
+void NumberFieldDrag::StartMovingAt(int mx) {
+    moved = true;
+    lastX = mx;
+}
+
+void NumberFieldDrag::Apply(int mx, float change) {
+    StartMovingAt(mx);
+    field->Set(*field->value + change);
+    g_redraw = true;
+}
+
+void NumberFieldDrag::Move(int mx) {
+    if (HasValue() && mx != lastX) Apply(mx, (mx - lastX) * field->dragStep);
+}
+
+void NumberFieldDrag::MoveWholeSteps(int mx) {
+    if (!HasValue()) return;
+    const float step = field->dragStep > 0.0f ? field->dragStep : 0.25f;
+    const int steps = static_cast<int>((mx - lastX) * step);
+    // El desplazamiento se acumula hasta completar un paso entero.
+    if (steps != 0) Apply(mx, static_cast<float>(steps));
+}
+
+bool NumberFieldDrag::Release() {
+    if (!Active()) return false;
+    PropFloat* edit = (!moved && HasValue()) ? field : NULL;
+    Cancel();
+    if (edit) {
+        edit->StartEditText();
+        if (ToolbarUsesTouch()) KeyboardNumberOpen();
+    }
+    return true;
+}
+
+// ---- CardPanel (ver el .h) ----
+CardPanel::CardPanel() : PopUpBase(""), group(NULL) {}
 bool CardPanel::Collapsed() { return group && !group->open; }
 void CardPanel::Expand(bool open) { if (group) group->open = open; }
-int CardPanel::RowY(int idx) const {
-    int yRow = borderGS + RowHeightGS + gapGS;
-    for (int j = 0; j < idx && j < (int)group->properties.size(); j++) yRow += group->properties[j]->Resize(group->width);
-    return yRow;
-}
 void CardPanel::ClickRow(int mx, int my, bool onlyBuild) {
     const int myL = my - y + dz.scroll, lx = mx - x;
-    const int boxStart = group->colLabel + 2 * borderGS;
-    int yRow = borderGS + RowHeightGS + gapGS;
-    for (size_t j = 0; j < group->properties.size(); j++) {
-        PropertieBase* p = group->properties[j];
-        const int h = p->Resize(group->width);
-        if (p->Selectable() && myL >= yRow && myL < yRow + h) {
-            const PropertyType::Enum type = p->GetType();
-            if (type == PropertyType::Float) {
-                group->selectIndex = (int)j;
-                g_activeTextField = NULL;
-                dragField = static_cast<PropFloat*>(p); dragMoved = false; lastDragMx = mx;
-                g_redraw = true;
-                return;
-            }
-            if (onlyBuild) return;
-            group->selectIndex = (int)j;
-            g_activeTextField = NULL;
-            if (type == PropertyType::Bool || type == PropertyType::Button) {
-                p->EditPropertie();
-            } else if (type == PropertyType::ButtonRow) {
-                PropButtonRow* row = static_cast<PropButtonRow*>(p);
-                const int cw = row->CellWidth(group->width), x0 = boxStart - group->colLabel;
-                int cell = -1, vis = 0;
-                for (size_t b = 0; b < row->buttons.size(); b++) {
-                    if (!row->buttons[b]->visible) continue;
-                    const int cx = x0 + vis * (cw + gapGS);
-                    if (lx >= cx && lx < cx + cw) { cell = (int)b; break; }
-                    vis++;
-                }
-                if (cell >= 0) { row->active = cell; if (row->actions[(size_t)cell]) row->actions[(size_t)cell](); }
-                return;
-            }
-            g_redraw = true;
-            return;
-        }
-        yRow += h;
+    const int index = group->SelectableRowAt(myL);
+    if (index < 0) return;
+    PropertieBase* p = group->properties[index];
+    const PropertyType::Enum type = p->GetType();
+    if (type == PropertyType::Float) {
+        group->selectIndex = index;
+        g_activeTextField = NULL;
+        numberDrag.Begin(static_cast<PropFloat*>(p), mx);
+        g_redraw = true;
+        return;
     }
+    if (onlyBuild) return;
+    group->selectIndex = index;
+    g_activeTextField = NULL;
+    if (type == PropertyType::Bool || type == PropertyType::Button) {
+        p->EditPropertie();
+    } else if (type == PropertyType::ButtonRow) {
+        PropButtonRow* row = static_cast<PropButtonRow*>(p);
+        row->Fire(row->CellAtX(lx - 2 * borderGS, group->width));
+        return;
+    }
+    g_redraw = true;
+    return;
 }
 bool CardPanel::Motion(int mx, int my) {
-    // arrastre VERTICAL en un panel desplazable: desplaza (y suelta el valor que estaba por arrastrarse)
-    if (!dragMoved && dz.Move(mx, my)) { dragField = NULL; g_redraw = true; return true; }
-    if (dz.scrolling) return true;
-    if (dragField && dragField->value) {
-        // desplazable: el valor recien se arrastra cuando el gesto se va claramente de costado
-        if (dz.Scrollable() && !dragMoved) {
-            const int threshold = 6 * (GlobalScale > 0 ? GlobalScale : 1);
-            if (mx - dz.pressX < threshold && dz.pressX - mx < threshold) return true;
-            lastDragMx = mx;
-        }
-        const int dmx = mx - lastDragMx; lastDragMx = mx;
-        if (dmx != 0 || (dz.Scrollable() && !dragMoved)) dragMoved = true;
-        if (dmx != 0) { dragField->Set(*dragField->value + dmx * dragField->dragStep); g_redraw = true; }
+    if (!numberDrag.MovingField() && dz.Move(mx, my)) {
+        numberDrag.Cancel();
+        g_redraw = true;
+        return true;
     }
+    if (dz.scrolling || !numberDrag.HasValue()) return true;
+    // Esperar un gesto claramente horizontal si el panel también se puede desplazar.
+    if (dz.Scrollable() && !numberDrag.MovingField()) {
+        const int threshold = 6 * (GlobalScale > 0 ? GlobalScale : 1);
+        if (mx - dz.pressX < threshold && dz.pressX - mx < threshold) return true;
+        numberDrag.StartMovingAt(mx);
+        return true;
+    }
+    numberDrag.Move(mx);
     return true;
 }
 void CardPanel::Release() {
     const bool touch = dz.Up();
-    if (dragField) {
-        if (!dragMoved && dragField->value) {
-            dragField->StartEditText();            // mouse: se escribe el valor exacto
-            if (ToolbarUsesTouch()) KeyboardNumberOpen();       // tactil: el teclado numerico en pantalla
-        }
-        dragField = NULL;
-        return;
-    }
+    if (numberDrag.Release()) return;
     if (touch && dz.Scrollable()) ClickRow(dz.pressX, dz.pressY, false);   // fue un toque: el click de verdad
 }
 void CardPanel::Wheel(int delta) { dz.Wheel(delta); g_redraw = true; }
-bool CardPanel::Dragging() { return dragField != NULL || dz.pressed; }
+bool CardPanel::Dragging() { return numberDrag.Active() || dz.pressed; }
 bool CardPanel::KeyRows(int key) {
     const int n = (int)group->properties.size();
     PropertieBase* sel = (group->selectIndex >= 0 && group->selectIndex < n) ? group->properties[group->selectIndex] : NULL;
@@ -176,7 +222,7 @@ bool CardPanel::KeyRows(int key) {
             int s = group->selectIndex; if (s < 0) s = (dir > 0) ? -1 : 0;
             for (int k = 0; k < n; k++) { s += dir; if (s < 0) s = n - 1; if (s >= n) s = 0; if (group->properties[s]->Selectable()) break; }
             group->selectIndex = s;
-            dz.ToView(RowY(s), group->properties[(size_t)s]->Resize(group->width));   // la fila elegida, a la vista
+            dz.ToView(group->RowTop(s), group->properties[(size_t)s]->Resize(group->width));   // la fila elegida, a la vista
             break;
         }
         case LayoutKey::Left:

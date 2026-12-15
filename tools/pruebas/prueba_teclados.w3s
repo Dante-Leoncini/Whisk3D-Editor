@@ -22,6 +22,10 @@ tick
 propclick New Material
 tick
 tick
+# La rugosidad se edita en el shader PBR.
+propclick Shader
+menupick Special (PBR)
+tick
 matshow roughness 0.5
 wait 600
 

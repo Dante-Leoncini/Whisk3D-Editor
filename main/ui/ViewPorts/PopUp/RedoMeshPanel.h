@@ -29,9 +29,7 @@ class RedoMeshPanel : public PopUpBase {
 
     private:
         GroupPropertie* group;
-        PropFloat* dragField; // campo bajo el toque: si se ARRASTRA cambia el valor; si es un TAP abre el teclado
-        bool dragMoved;       // el dedo/mouse se movio (arrastre) -> no abrir el teclado al soltar
-        int lastDragMx;       // X del ultimo evento (el popup no warpea el mouse)
+        NumberFieldDrag numberDrag;
         Viewport3D* vpCreator;  // el viewport3D que creo la forma (se lee su rect ACTUAL)
         int panelWidth;
         void ResizeGroup();

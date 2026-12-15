@@ -8,8 +8,16 @@
 #include "w3dGraphics.h"
 #include <string.h>
 
-#if !defined(W3D_SYMBIAN)
-#include <SDL2/SDL.h>
+#include "app/controls.h"
+#include "config/W3dLang.h"
+#include "ViewPorts/TransformUI.h"
+#include "WhiskUI/core/UI.h"
+#include "WhiskUI/theme/colors.h"
+#include "WhiskUI/text/bitmapText.h"
+#include "WhiskUI/widgets/Button.h"
+#include "objects/Textures.h"
+#include <algorithm>
+#include <cstdio>
 #include "base/W3dInteractionState.h"     // TexturePaint / VertexPaint
 #include "ViewPorts/UVEditor.h"           // uvMode == UVModeTexture: un editor UV pintando la textura
 #include "ViewPorts/ViewPorts.h"          // rootViewport / FindViewportUnderMouse
@@ -41,7 +49,7 @@ bool WP3DEyedropTexel(Viewport3D* vp, int mx, int my, float rgba[4], unsigned st
 bool UVEyedropTexel(UVEditor* uv, int mx, int my, float rgba[4]);                       // (UVEditor.cpp)
 static bool TexelAt(int mx, int my, float rgba[4]) {
     if (!rootViewport) return false;
-    if (PopUpActive && PopUpActive->Contains(mx, my)) return false;
+    if (PopUpActive && !EyedropHidesPicker() && PopUpActive->Contains(mx, my)) return false;
     if (OpenMenu && OpenMenu->open && OpenMenu->Contains(mx, my)) return false;
     ViewportBase* vp = FindViewportUnderMouse(rootViewport, mx, my);
     if (!vp || !vp->isLeaf() || vp->OnBar(mx, my) || vp->OnToolbar(mx, my) || vp->OnBrushBar(mx, my)) return false;
@@ -52,7 +60,21 @@ static bool TexelAt(int mx, int my, float rgba[4]) {
 static const float kMinRadius = 4.0f;     // menos que esto (px de pantalla) es un click: el pixel
 static float gSample[4] = { 0, 0, 0, 1 };
 static bool  gHasSample = false;
-static bool  gCursorOn = false;
+enum PickInput { PickMouse, PickTouch, PickKeypad };
+enum PickPhase { Locate, Trace, Adjust };
+static PickInput gInput = PickMouse;
+static PickPhase gPhase = Locate;
+static int gRadius = 0;
+static bool gTouchDown = false;
+static SDL_FingerID gFinger = 0;
+enum TouchControl { NoControl, RadiusControl, AcceptControl, CancelControl };
+static TouchControl gControl = NoControl;
+#ifdef W3D_SYMBIAN
+static bool gSavedCursorVisible = false;
+extern bool W3dSymbianMouseBT();
+#endif
+extern int MenuScreenW, MenuScreenH;
+extern int W3dActiveFingers();
 
 // Ctrl ARMA el cuentagotas solo con el mouse sobre una vista que esta PINTANDO (el 3D en Texture o Vertex Paint, un
 // editor UV pintando la textura). Despues, sin soltar Ctrl, se puede ir a cualquier otra. (Asi un Ctrl+click en el
@@ -66,61 +88,216 @@ static bool PaintContext() {
 }
 bool EyedropActive() { return gCtrlArmed || gPickTarget != NULL || gPicking || gApplyPending; }
 bool EyedropPickerArmed() { return gPickTarget != NULL; }
-void EyedropArmPicker(float* target, void (*done)()) { gPickTarget = target; gPickDone = done; g_redraw = true; }
-void EyedropCancel() { gPickTarget = NULL; gPickDone = NULL; gPicking = false; gApplyPending = false; gCtrlArmed = false; gPx = gPy = -1; }
+bool EyedropHidesPicker() { return gPickTarget && gInput != PickMouse; }
 
-// EL CURSOR NO CAMBIA. Lo que avisa que se va a tomar un color es la MUESTRA al lado del cursor (EyedropAfterRender)
-static void CursorUpdate(bool on) { gCursorOn = on; }
+static int ClampPixel(int pixel, int size) {
+    return (std::max)(0, (std::min)(size - 1, pixel));
+}
+
+void EyedropCancel() {
+#ifdef W3D_SYMBIAN
+    if (gPickTarget && gInput == PickKeypad) mouseVisible = gSavedCursorVisible;
+#endif
+    gPickTarget = NULL;
+    gPickDone = NULL;
+    gPicking = gApplyPending = gCtrlArmed = gTouchDown = false;
+    gInput = PickMouse;
+    gPhase = Locate;
+    gControl = NoControl;
+    gRadius = 0;
+    gPx = gPy = -1;
+    g_redraw = true;
+}
+
+void EyedropArmPicker(float* target, void (*done)()) {
+    EyedropCancel();
+    if (!target) return;
+    gPickTarget = target;
+    gPickDone = done;
+    if (W3dActiveFingers() > 0) {
+        gInput = PickTouch;
+        gMx = gMy = -1;
+        return;
+    }
+    SDL_GetMouseState(&gMx, &gMy);
+#ifdef W3D_SYMBIAN
+    if (!W3dSymbianMouseBT()) {
+        gInput = PickKeypad;
+        gSavedCursorVisible = mouseVisible;
+        if (!mouseVisible) {
+            gMx = MenuScreenW / 2;
+            gMy = MenuScreenH / 2;
+        }
+        mouseX = (GLshort)gMx;
+        mouseY = (GLshort)gMy;
+        mouseVisible = true;
+    }
+#endif
+}
+
+static int MaxRadius() {
+    return (std::max)(1, (std::min)(128, (std::min)(MenuScreenW, MenuScreenH) / 3));
+}
+
+static void LockSample() {
+    gPx = gMx;
+    gPy = gMy;
+    gPhase = Adjust;
+    gRadius = 0;
+    g_redraw = true;
+}
+
+bool EyedropKey(int key) {
+    if (!gPickTarget) return false;
+    if (key == SDLK_ESCAPE || key == SDLK_BACKSPACE) {
+        EyedropCancel();
+        return true;
+    }
+    if (gInput == PickMouse) return false;
+    if (key == SDLK_RETURN || key == SDLK_KP_ENTER) {
+        if (gPhase == Adjust) gApplyPending = true;
+        else if (gInput == PickKeypad) LockSample();
+    } else {
+        const int dx = (key == SDLK_RIGHT) - (key == SDLK_LEFT);
+        const int dy = (key == SDLK_DOWN) - (key == SDLK_UP);
+        if (gPhase == Adjust && dx) {
+            gRadius = (std::max)(0, (std::min)(MaxRadius(), gRadius + dx));
+        } else if (gInput == PickKeypad && gPhase == Locate && (dx || dy)) {
+            const int step = 3 * GlobalScale;
+            gMx = ClampPixel(gMx + dx * step, MenuScreenW);
+            gMy = ClampPixel(gMy + dy * step, MenuScreenH);
+#ifdef W3D_SYMBIAN
+            mouseX = (GLshort)gMx;
+            mouseY = (GLshort)gMy;
+#endif
+        }
+    }
+    g_redraw = true;
+    return true;
+}
+
+struct AdjustBar {
+    int left, right, top, bottom, acceptX, cancelX;
+    AdjustBar(int width, int height) {
+        const int padding = gapGS;
+        left = padding;
+        bottom = height - padding;
+        top = bottom - UIButtonHeight();
+        cancelX = width - padding - UIButtonHeight();
+        acceptX = cancelX - padding - UIButtonHeight();
+        right = acceptX - padding;
+    }
+    TouchControl At(int x, int y) const {
+        if (y < top || y >= bottom) return NoControl;
+        if (x >= left && x < right) return RadiusControl;
+        if (x >= acceptX && x < cancelX - gapGS) return AcceptControl;
+        if (x >= cancelX && x < cancelX + UIButtonHeight()) return CancelControl;
+        return NoControl;
+    }
+};
+static void SetRadiusFromPointer(int x, const AdjustBar& bar) {
+    const int width = bar.right - bar.left;
+    if (width <= 1) return;
+    const int pixel = ClampPixel(x - bar.left, width);
+    gRadius = (pixel * MaxRadius() + (width - 1) / 2) / (width - 1);
+}
+
+bool EyedropFinger(const SDL_Event& event, int x, int y, bool firstFinger) {
+    const bool down = event.type == SDL_FINGERDOWN, up = event.type == SDL_FINGERUP;
+    if (!gPickTarget) return false;
+    if (!gTouchDown && !down) return false; // Soltar el boton que activo el cuentagotas.
+    if (down && (!firstFinger || gTouchDown)) return true;
+    if (!down && gFinger != event.tfinger.fingerId) return true;
+
+    const AdjustBar bar(MenuScreenW, MenuScreenH);
+    if (down) {
+#ifdef W3D_SYMBIAN
+        if (gInput == PickKeypad) mouseVisible = false;
+#endif
+        gInput = PickTouch;
+        gFinger = event.tfinger.fingerId;
+        gTouchDown = true;
+        gControl = gPhase == Adjust ? bar.At(x, y) : NoControl;
+        if (gPhase != Adjust) gPhase = Trace;
+    }
+    if (gPhase == Trace) {
+        gMx = ClampPixel(x, MenuScreenW);
+        gMy = ClampPixel(y, MenuScreenH);
+        if (up) LockSample();
+    } else if (gControl == RadiusControl) {
+        SetRadiusFromPointer(x, bar);
+    } else if (up && bar.At(x, y) == gControl) {
+        if (gControl == AcceptControl) gApplyPending = true;
+        if (gControl == CancelControl) EyedropCancel();
+    }
+    if (up) {
+        gTouchDown = false;
+        gControl = NoControl;
+    }
+    g_redraw = true;
+    return true;
+}
 
 static void CtrlTick() {
     const bool ctrl = (SDL_GetModState() & KMOD_CTRL) != 0;
     // con el boton del MEDIO (o el derecho) apretado no se esta tomando un color: Ctrl + medio es el zoom
     const bool otherButton = (SDL_GetMouseState(NULL, NULL) & (SDL_BUTTON(SDL_BUTTON_MIDDLE) | SDL_BUTTON(SDL_BUTTON_RIGHT))) != 0;
-    if (!ctrl || (otherButton && !gPicking)) gCtrlArmed = false;
+    if (gPickTarget || !ctrl || (otherButton && !gPicking)) gCtrlArmed = false;
     else if (BrushActive().kind == BrushKindClone) gCtrlArmed = false;   // (el CLONADO usa Ctrl + click: elegir de donde)
     else if (!gCtrlArmed && !gPicking && PaintContext()) gCtrlArmed = true;   // (empieza en un modo de pintura)
 }
 
 bool EyedropEvent(SDL_Event& e) {
+    if (e.type == SDL_WINDOWEVENT && e.window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
+        if (EyedropActive()) EyedropCancel();
+        return false;
+    }
     if (e.type == SDL_KEYDOWN || e.type == SDL_KEYUP) {
+        if (e.type == SDL_KEYDOWN && EyedropKey(e.key.keysym.sym)) return true;
+        if (e.type == SDL_KEYDOWN && e.key.keysym.sym == SDLK_ESCAPE && gPicking) {
+            EyedropCancel();
+            return true;
+        }
         const bool before = EyedropActive();
         CtrlTick();
-        if (before != EyedropActive()) { CursorUpdate(EyedropActive()); g_redraw = true; }
-        if (e.type == SDL_KEYDOWN && e.key.keysym.sym == SDLK_ESCAPE && (gPickTarget || gPicking)) { EyedropCancel(); CursorUpdate(false); g_redraw = true; return true; }
+        if (before != EyedropActive()) g_redraw = true;
         return false;
     }
     if (e.type == SDL_MOUSEMOTION) {
-        if (e.motion.which == SDL_TOUCH_MOUSEID) return false;
-        gMx = e.motion.x; gMy = e.motion.y;
+        if (e.motion.which == SDL_TOUCH_MOUSEID) return EyedropPickerArmed();
+        if (EyedropHidesPicker()) return true;
+        gMx = (int)e.motion.x;
+        gMy = (int)e.motion.y;
         CtrlTick();
-        if (!EyedropActive()) { if (gCursorOn) CursorUpdate(false); return false; }
-        CursorUpdate(true);
-        g_redraw = true;            // (la muestra sigue al cursor)
-        return gPicking;            // tomando: nadie mas ve el movimiento (no se pinta, no se arrastra)
+        if (!EyedropActive()) return false;
+        g_redraw = true;
+        return gPicking;
+    }
+    if (e.type != SDL_MOUSEBUTTONDOWN && e.type != SDL_MOUSEBUTTONUP) return false;
+    if (e.button.which == SDL_TOUCH_MOUSEID) return EyedropPickerArmed();
+    if (EyedropHidesPicker()) return true;
+    if (e.button.button != SDL_BUTTON_LEFT) {
+        if (e.type == SDL_MOUSEBUTTONDOWN && gCtrlArmed && !gPicking) {
+            gCtrlArmed = false;
+            g_redraw = true;
+        }
+        return false;
     }
     if (e.type == SDL_MOUSEBUTTONDOWN) {
-        if (e.button.which == SDL_TOUCH_MOUSEID) return false;
-        if (e.button.button != SDL_BUTTON_LEFT) {   // (el medio -el zoom con Ctrl- o el derecho: no es tomar un color)
-            if (gCtrlArmed && !gPicking) { gCtrlArmed = false; g_redraw = true; }
-            return false;
-        }
         CtrlTick();
         if (!gCtrlArmed && !gPickTarget) return false;
-        gMx = e.button.x; gMy = e.button.y;
-        gPx = gMx; gPy = gMy;   // (el centro del circulo si se arrastra)
-        gPicking = true; g_redraw = true;
-        CursorUpdate(true);
-        return true;
-    }
-    if (e.type == SDL_MOUSEBUTTONUP) {
-        if (e.button.which == SDL_TOUCH_MOUSEID || e.button.button != SDL_BUTTON_LEFT || !gPicking) return false;
-        gMx = e.button.x; gMy = e.button.y;
+        gPx = gMx = (int)e.button.x;
+        gPy = gMy = (int)e.button.y;
+        gPicking = true;
+    } else {
+        if (!gPicking) return false;
+        gMx = (int)e.button.x;
+        gMy = (int)e.button.y;
         gPicking = false;
-        gApplyPending = true;   // el proximo cuadro lee el pixel de ahi y lo aplica
-        g_redraw = true;
-        return true;
+        gApplyPending = true;
     }
-    return false;
+    g_redraw = true;
+    return true;
 }
 
 bool EyedropLastWasTexel() { return gLastTexel; }
@@ -135,6 +312,7 @@ bool EyedropSampleNow(int mx, int my, int screenH, float rgba[4]) {
 
 // el radio del circulo de ahora (0 = un click: el pixel)
 static float PickRadius() {
+    if (gInput != PickMouse) return gPhase == Adjust ? (float)gRadius : 0.0f;
     if (!(gPicking || gApplyPending) || gPx < 0) return 0.0f;
     const float dx = (float)(gMx - gPx), dy = (float)(gMy - gPy), r = sqrtf(dx * dx + dy * dy);
     return r < kMinRadius ? 0.0f : r;
@@ -180,7 +358,7 @@ static void Apply() {
         BrushState& br = BrushGet();
         if (gPickTarget == br.color) { br.palIdx = -1; PaintColorUsed(br.color); }   // (el selector sobre el pincel: igual)
         void (*done)() = gPickDone;
-        gPickTarget = NULL; gPickDone = NULL;
+        EyedropCancel();
         if (done) done();
     } else {
         BrushState& br = BrushGet();
@@ -197,15 +375,32 @@ static void Apply() {
 
 // la muestra al lado del cursor: un cuadrado con el color que va a tomar (borde negro y blanco). Arrastrando, tambien
 // el CIRCULO que se promedia (negro y blanco, para verlo sobre cualquier fondo)
-static void DrawSwatch(int screenW, int screenH, float radius) {
-    const int gs = 2, sz = 14 * gs, ox = gMx + 10 * gs, oy = gMy + 10 * gs;
+static void OverlayProjection(int screenW, int screenH) {
     gfx::Viewport(0, 0, screenW, screenH);
     gfx::Disable(gfx::ScissorTest);
     gfx::MatrixMode(gfx::Projection); gfx::LoadIdentity(); gfx::Ortho(0, screenW, screenH, 0, -1, 1);
     gfx::MatrixMode(gfx::ModelView); gfx::LoadIdentity();
-    gfx::Disable(gfx::DepthTest); gfx::Disable(gfx::Lighting); gfx::Disable(gfx::Blend); gfx::Disable(gfx::Texture2D);
+    gfx::Disable(gfx::DepthTest); gfx::Disable(gfx::Lighting); gfx::Disable(gfx::Fog);
+    gfx::Disable(gfx::Blend); gfx::Disable(gfx::Texture2D);
     gfx::DisableArray(gfx::TexCoordArray); gfx::DisableArray(gfx::ColorArray); gfx::DisableArray(gfx::NormalArray);
     gfx::EnableArray(gfx::VertexArray);
+}
+
+static void DrawSwatch(int screenW, int screenH, int cx, int cy, float radius) {
+    const int gs = GlobalScale, sz = 18 * gs;
+    const int offset = 12 * gs + (gPhase == Adjust ? (int)ceilf(radius) : 0);
+    int ox, oy;
+    if (gInput == PickTouch) {
+        ox = cx - sz / 2;
+        oy = cy - offset - sz;
+        if (oy < 0) oy = cy + offset;
+    } else {
+        ox = gMx + offset;
+        oy = gMy + offset;
+    }
+    const int contentBottom = gPhase == Adjust ? AdjustBar(screenW, screenH).top - RowHeightGS : screenH;
+    ox = ClampPixel(ox, screenW - sz + 1);
+    oy = ClampPixel(oy, contentBottom - sz + 1);
     float q[12] = { (float)ox, (float)oy, (float)(ox + sz), (float)oy, (float)(ox + sz), (float)(oy + sz),
                     (float)ox, (float)oy, (float)(ox + sz), (float)(oy + sz), (float)ox, (float)(oy + sz) };
     gfx::VertexPointer2f(0, q);
@@ -215,53 +410,93 @@ static void DrawSwatch(int screenW, int screenH, float radius) {
     gfx::VertexPointer2f(0, b);
     gfx::LineWidth(3.0f); gfx::Color4f(0, 0, 0, 1); gfx::DrawLineStrip(5);
     gfx::LineWidth(1.0f); gfx::Color4f(1, 1, 1, 1); gfx::DrawLineStrip(5);
-    if (radius > 0.0f) {
-        static float c[2 * 65];
+    if (radius > 0.0f || gPhase == Adjust) {
+        const float outlineRadius = radius > 0.0f ? radius + 0.5f : 1.5f * gs;
+        float c[2 * 65];
         for (int i = 0; i <= 64; i++) {
             const float a = (float)i / 64.0f * 6.2831853f;
-            c[i * 2] = (float)gPx + cosf(a) * radius; c[i * 2 + 1] = (float)gPy + sinf(a) * radius;
+            c[i * 2] = cx + cosf(a) * outlineRadius;
+            c[i * 2 + 1] = cy + sinf(a) * outlineRadius;
         }
         gfx::VertexPointer2f(0, c);
         gfx::LineWidth(3.0f); gfx::Color4f(0, 0, 0, 1); gfx::DrawLineStrip(65);
         gfx::LineWidth(1.0f); gfx::Color4f(1, 1, 1, 1); gfx::DrawLineStrip(65);
     }
-    gfx::Enable(gfx::Texture2D); gfx::EnableArray(gfx::TexCoordArray);
-    gfx::Invalidate();
+}
+
+static void DrawButton(Button& button, int x, int y, int width) {
+    button.Resize(width);
+    gfx::PushMatrix();
+    gfx::Translatef((float)x, (float)y, 0);
+    button.Render();
+    gfx::PopMatrix();
+}
+
+static void DrawAdjustBar(int screenW, int screenH) {
+    const AdjustBar bar(screenW, screenH);
+    const int infoTop = bar.top - RowHeightGS;
+    Rec2D background;
+    background.SetSize(0, infoTop, screenW, screenH - infoTop);
+    SetColorID(ColorID::headerColor);
+    background.RenderObject(false);
+
+    gfx::Enable(gfx::Texture2D);
+    gfx::EnableArray(gfx::TexCoordArray);
+    gfx::Enable(gfx::Blend); gfx::BlendAlpha();
+    gfx::BindTexture(Textures[0]->iID);
+    gfx::PushMatrix();
+    gfx::Translatef((float)bar.left, (float)(infoTop + (RowHeightGS - LetterHeightGS) / 2), 0);
+    SetColorID(ColorID::white);
+    RenderBitmapText(T(gInput == PickKeypad ? "Arrows: radius. OK: accept" : "Adjust the area and confirm"),
+                     textAlign::left, screenW - 2 * bar.left);
+    gfx::PopMatrix();
+
+    static Button radius("");
+    static Button accept("", IconType::notifOk);
+    static Button cancel("", IconType::notifError);
+    radius.adapt = false;
+    radius.centered = true;
+    radius.bar = (float)gRadius / MaxRadius();
+    char radiusText[24];
+    snprintf(radiusText, sizeof radiusText, "%d px", gRadius);
+    radius.text = std::string(T("Radius")) + " " + radiusText;
+    accept.square = cancel.square = accept.centered = cancel.centered = true;
+    accept.tint = TbGreenBg();
+    accept.textColor = ColorList[ColorID::accent];
+    cancel.tint = TbRedBg();
+    cancel.textColor = TbRed();
+    if (bar.right > bar.left) DrawButton(radius, bar.left, bar.top, bar.right - bar.left);
+    DrawButton(accept, bar.acceptX, bar.top, UIButtonHeight());
+    DrawButton(cancel, bar.cancelX, bar.top, UIButtonHeight());
+    gfx::Disable(gfx::Blend);
 }
 
 void EyedropAfterRender(int screenW, int screenH) {
     CtrlTick();
-    const bool active = EyedropActive();
-    if (gCursorOn != active) CursorUpdate(active);
-    if (!active) return;
-    // (antes de dibujar la muestra: lo de abajo). Apretado: el centro es donde se apreto; arrastrando, el promedio. Lo
-    // que tiene que estar adentro de la ventana es ese centro (el circulo se puede soltar afuera)
-    const bool held = (gPicking || gApplyPending) && gPx >= 0;
-    const int ax = held ? gPx : gMx, ay = held ? gPy : gMy;
-    if (ax < 0 || ay < 0 || ax >= screenW || ay >= screenH) return;
+    if (!EyedropActive()) return;
+    const bool locked = gPhase == Adjust || (gInput == PickMouse && (gPicking || gApplyPending));
+    const int x = locked ? gPx : gMx, y = locked ? gPy : gMy;
     const float radius = PickRadius();
-    gStamp++;
-    if (radius > 0.0f) gHasSample = SampleCircle(gPx, gPy, radius, screenW, screenH, gSample);
-    else if (TexelAt(ax, ay, gSample)) { gHasSample = true; gLastTexel = true; }
-    else { gHasSample = EyedropSampleNow(ax, ay, screenH, gSample); gLastTexel = false; }
+    gHasSample = false;
+    if (x >= 0 && y >= 0 && x < screenW && y < screenH) {
+        gfx::DrawPending(); // El fondo completo debe estar disponible antes de leerlo.
+        gStamp++;
+        if (radius > 0.0f) gHasSample = SampleCircle(x, y, radius, screenW, screenH, gSample);
+        else if (TexelAt(x, y, gSample)) { gHasSample = true; gLastTexel = true; }
+        else { gHasSample = EyedropSampleNow(x, y, screenH, gSample); gLastTexel = false; }
+    }
     if (gApplyPending) {
         gApplyPending = false;
         Apply();
-        gPx = gPy = -1;
-        CtrlTick();
-        if (!EyedropActive()) CursorUpdate(false);
+        if (gPhase != Adjust) gPx = gPy = -1;
         g_redraw = true;
         return;
     }
-    DrawSwatch(screenW, screenH, radius);
+    if (!gHasSample && gPhase != Adjust) return;
+    OverlayProjection(screenW, screenH);
+    if (gHasSample) DrawSwatch(screenW, screenH, x, y, radius);
+    if (gPhase == Adjust) DrawAdjustBar(screenW, screenH);
+    gfx::Enable(gfx::Texture2D);
+    gfx::EnableArray(gfx::TexCoordArray);
+    gfx::Invalidate();
 }
-
-#else   // Symbian: sin cuentagotas por ahora
-void EyedropAfterRender(int, int) {}
-void EyedropArmPicker(float*, void (*)()) {}
-bool EyedropActive() { return false; }
-bool EyedropPickerArmed() { return false; }
-void EyedropCancel() {}
-bool EyedropSampleNow(int, int, int, float*) { return false; }
-bool EyedropLastWasTexel() { return false; }
-#endif

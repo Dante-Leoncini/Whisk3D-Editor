@@ -81,9 +81,9 @@ cd "native-${1:-x64}"
     --disable-ffplay --disable-avdevice --disable-network --disable-x86asm \
     --enable-protocol=file,pipe \
     --enable-demuxer=rawvideo,wav,mov,matroska \
-    --enable-muxer=mp4,matroska,flac,ipod,opus \
+    --enable-muxer=mp4,mov,matroska,flac,ipod,opus \
     --enable-decoder=rawvideo,pcm_s16le,mpeg4,aac,alac \
-    --enable-encoder=mpeg4,aac,alac,flac,opus,pcm_s16le \
+    --enable-encoder=mpeg4,prores_ks,aac,alac,flac,opus,pcm_s16le \
     --enable-filter=pad,scale,format,aformat,aresample,anull,null,trim,atrim,transpose,hflip,vflip \
     --enable-bsf=aac_adtstoasc \
     --extra-ldflags=-static "${compat[@]}"

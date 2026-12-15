@@ -5,6 +5,7 @@
 #include "W3dLang.h"
 #include "W3dNotice.h"
 #include "edit/MeshEdit.h"
+#include "edit/ModeMemory.h"
 #include "edit/WeightPaint.h"
 #include "objects/EditMesh.h"
 #include "objects/Mesh.h"
@@ -74,18 +75,99 @@ struct Triangle {
 
 float DistSq(float x, float y) { return x * x + y * y; }
 
+struct FaceCorner {
+    int face, corner;
+};
+
+// Packed one-rings by welded vertex. Render vertices on UV/normal seams share
+// a row, so the brush can find all incident faces without scanning the mesh.
+struct SculptTopology {
+    std::vector<int> offsets, editIndex, renderOffsets, renderVertices;
+    std::vector<FaceCorner> corners;
+
+    void Build(const Mesh& mesh);
+    void Clear() { offsets.clear(); editIndex.clear(); corners.clear(); renderOffsets.clear(); renderVertices.clear(); }
+    void IncidentTriangles(int vertex, const std::vector<int>& faceStart, std::vector<int>& out) const;
+};
+
+void SculptTopology::Build(const Mesh& mesh) {
+    offsets.assign(mesh.vertexSize + 1, 0);
+    for (size_t f = 0; f < mesh.faces3d.size(); ++f) {
+        const std::vector<int>& ring = mesh.faces3d[f].idx;
+        for (size_t k = 0; k < ring.size(); ++k) ++offsets[Rep(mesh, ring[k]) + 1];
+    }
+    for (size_t v = 1; v < offsets.size(); ++v) offsets[v] += offsets[v - 1];
+    corners.resize(offsets.back());
+    std::vector<int> next(offsets);
+    int corner = 0;
+    for (size_t f = 0; f < mesh.faces3d.size(); ++f) {
+        const std::vector<int>& ring = mesh.faces3d[f].idx;
+        for (size_t k = 0; k < ring.size(); ++k, ++corner) {
+            const FaceCorner incidence = {(int)f, corner};
+            corners[next[Rep(mesh, ring[k])]++] = incidence;
+        }
+    }
+    renderOffsets.assign(mesh.vertexSize + 1, 0);
+    renderVertices.resize(mesh.vertexSize);
+    for (int v = 0; v < mesh.vertexSize; ++v) ++renderOffsets[Rep(mesh, v) + 1];
+    for (size_t v = 1; v < renderOffsets.size(); ++v) renderOffsets[v] += renderOffsets[v - 1];
+    next = renderOffsets;
+    for (int v = 0; v < mesh.vertexSize; ++v) renderVertices[next[Rep(mesh, v)]++] = v;
+
+    editIndex.assign(mesh.vertexSize, -1);
+    if (mesh.edit) {
+        for (size_t n = 0; n < mesh.edit->editVerts.size(); ++n)
+            editIndex[mesh.edit->editVerts[n]] = (int)n;
+    }
+}
+
+void SculptTopology::IncidentTriangles(int vertex, const std::vector<int>& faceStart, std::vector<int>& out) const {
+    int previous = -1;
+    for (int i = offsets[vertex]; i < offsets[vertex + 1]; ++i) {
+        const int f = corners[i].face;
+        if (f == previous) continue;
+        previous = f;
+        for (int j = faceStart[f]; j < faceStart[f + 1]; ++j) out.push_back(j);
+    }
+}
+
 struct SculptSurface {
+    enum { CellSize = 64, WideThreshold = 16 };
+    struct Cells { int left, right, top, bottom; };
+
     std::vector<ScreenPoint> points;
     std::vector<Triangle> triangles;
     std::vector<int> faceStart;
-    std::vector<int> frontTriangles;
+    std::vector<std::vector<int> > cells;
+    std::vector<int> wideTriangles;
     Matrix4 world, inverse;
-    float pixelScale;
+    Viewport3D::Lens lens;
+    int width, height, columns, rows;
+    float pixelScale, orientation;
     bool ortho;
+    mutable SculptTopology topology;
 
-    SculptSurface() : pixelScale(0), ortho(false) {}
-    void Project(Mesh& mesh, Viewport3D& view, float x, float y, float radius);
+    SculptSurface() : width(0), height(0), columns(0), rows(0), pixelScale(0), orientation(1), ortho(false) {}
+    void Invalidate() {
+        points.clear();
+        triangles.clear();
+        faceStart.clear();
+        topology.Clear();
+    }
+    const SculptTopology& Topology(const Mesh& mesh) const {
+        if (topology.offsets.empty()) topology.Build(mesh);
+        return topology;
+    }
+    void Project(Mesh& mesh, Viewport3D& view);
+    void BuildTriangles(const Mesh& mesh);
+    void ProjectVertex(const Mesh& mesh, int v);
+    void UpdateTriangle(Triangle& t);
+    void MoveTriangles(const Mesh& mesh, const std::vector<int>& affected);
     void RemapRenderVertices(const Mesh& mesh);
+    void Candidates(float x, float y, float radius, std::vector<int>& out) const;
+
+    Cells Bounds(float left, float right, float top, float bottom) const;
+    void IndexTriangle(int index, bool insert);
 };
 
 struct Stroke {
@@ -101,11 +183,38 @@ struct Stroke {
     std::vector<GrabVertex> grab;
     std::vector<int> normalGroups, normalWritten;
     std::vector<Vector3> normalSums;
-    SculptSurface surface;
+    SculptSurface surface, live;
     Stroke() : mesh(NULL), view(NULL), serial(0), changed(false), hasPoint(false), positionsDirty(false),
                normalsDirty(false), x(0), y(0), refineTravel(0), dabTravel(0),
                brush(SculptDraw), grabbed(-1), geoVersion(0) {}
 } stroke;
+
+// Keep one projected surface for hover, independent of the surface frozen during a stroke.
+struct SculptHover {
+    SculptSurface surface;
+    unsigned meshSerial, geometry, renderGeometry;
+
+    SculptHover() : meshSerial(0), geometry(0), renderGeometry(0) {}
+
+    const SculptSurface& Project(Mesh& mesh, Viewport3D& view) {
+        if (meshSerial != mesh.serial || geometry != mesh.geoVersion ||
+            renderGeometry != mesh.skinGeomVersion) {
+            surface.Invalidate();
+            meshSerial = mesh.serial;
+            geometry = mesh.geoVersion;
+            renderGeometry = mesh.skinGeomVersion;
+        }
+        surface.Project(mesh, view);
+        return surface;
+    }
+};
+SculptHover* hover = NULL;
+
+void ReleaseSculptHover() {
+    delete hover;
+    hover = NULL;
+}
+W3D_MODE_MEMORY(W3D_MODE_BIT(SculptMode), ReleaseSculptHover);
 
 void Capture(Mesh* mesh) {
     if (stroke.changed) return;
@@ -129,7 +238,7 @@ struct Patch {
     float centerWeights[3];
     bool hit;
 
-    Patch(const SculptSurface& source, float x, float y, float radius);
+    Patch(const SculptSurface& source, float x, float y, float radius, bool sampleNeighbors = true);
     float FrontDepth(float x, float y, int* triangle = NULL, float* weights = NULL) const;
     bool IsVisible(int v, float tolerance) const;
     void BuildDepthGrid(float x, float y, float radius);
@@ -197,42 +306,147 @@ bool Patch::IsVisible(int v, float tolerance) const {
     return p.visible && p.z <= FrontDepth(p.x, p.y) + tolerance;
 }
 
-void SculptSurface::Project(Mesh& mesh, Viewport3D& view, float x, float y, float radius) {
-    points.clear();
-    triangles.clear();
-    faceStart.clear();
-    frontTriangles.clear();
-    pixelScale = 0.0f;
+bool SameVector(const Vector3& a, const Vector3& b) {
+    return a.x == b.x && a.y == b.y && a.z == b.z;
+}
+
+bool SameLens(const Viewport3D::Lens& a, const Viewport3D::Lens& b) {
+    return a.ortho == b.ortho && a.sx == b.sx && a.sy == b.sy && a.zoom == b.zoom &&
+           a.panX == b.panX && a.panY == b.panY && SameVector(a.pos, b.pos) &&
+           SameVector(a.fwd, b.fwd) && SameVector(a.right, b.right) && SameVector(a.arr, b.arr);
+}
+
+void SculptSurface::ProjectVertex(const Mesh& mesh, int v) {
+    ScreenPoint& p = points[v];
+    p.x = p.y = p.w = 0.0f;
+    p.world = world * Point(mesh, v);
+    const Vector3 relative = p.world - lens.pos;
+    p.z = relative.Dot(lens.fwd);
+    p.visible = p.z >= 0.0001f;
+    if (!p.visible) return;
+    p.w = lens.ortho ? 1.0f : p.z;
+    p.x = (1.0f + relative.Dot(lens.right) * (lens.zoom / lens.sx) / p.w + lens.panX) * (width * 0.5f);
+    p.y = (1.0f - relative.Dot(lens.arr) * (lens.zoom / lens.sy) / p.w - lens.panY) * (height * 0.5f);
+}
+
+void SculptSurface::UpdateTriangle(Triangle& t) {
+    const ScreenPoint& a = points[t.v[0]];
+    const ScreenPoint& b = points[t.v[1]];
+    const ScreenPoint& c = points[t.v[2]];
+    t.left = (std::min)(a.x, (std::min)(b.x, c.x));
+    t.right = (std::max)(a.x, (std::max)(b.x, c.x));
+    t.top = (std::min)(a.y, (std::min)(b.y, c.y));
+    t.bottom = (std::max)(a.y, (std::max)(b.y, c.y));
+    t.area = 0.0f;
+    if (!a.visible || !b.visible || !c.visible) return;
+    const Vector3 normal = Vector3::Cross(b.world - a.world, c.world - a.world) * orientation;
+    if (normal.Dot(ortho ? lens.fwd : a.world - lens.pos) >= 0.0f) return;
+    t.area = normal.Length();
+    if (t.area > 0.0f) t.normal = normal * (1.0f / t.area);
+}
+
+int SculptCell(float pixel, int count) {
+    return (int)(std::max)(0.0f, (std::min)((float)(count - 1), pixel / SculptSurface::CellSize));
+}
+
+SculptSurface::Cells SculptSurface::Bounds(float left, float right, float top, float bottom) const {
+    const Cells bounds = { SculptCell(left, columns), SculptCell(right, columns),
+                           SculptCell(top, rows), SculptCell(bottom, rows) };
+    return bounds;
+}
+
+void IndexEntry(std::vector<int>& entries, int index, bool insert) {
+    if (insert) entries.push_back(index);
+    else {
+        const std::vector<int>::iterator found = std::find(entries.begin(), entries.end(), index);
+        if (found != entries.end()) { *found = entries.back(); entries.pop_back(); }
+    }
+}
+
+void SculptSurface::IndexTriangle(int index, bool insert) {
+    const Triangle& t = triangles[index];
+    if (t.area <= 0.0f) return;
+    const Cells b = Bounds(t.left, t.right, t.top, t.bottom);
+    if ((b.right - b.left + 1) * (b.bottom - b.top + 1) > WideThreshold) {
+        IndexEntry(wideTriangles, index, insert);
+        return;
+    }
+    for (int y = b.top; y <= b.bottom; ++y)
+        for (int x = b.left; x <= b.right; ++x)
+            IndexEntry(cells[y * columns + x], index, insert);
+}
+
+void SculptSurface::Candidates(float x, float y, float radius, std::vector<int>& out) const {
+    if (points.empty() || cells.empty()) return;
+    const Cells b = Bounds(x - radius, x + radius, y - radius, y + radius);
+    out = wideTriangles;
+    for (int row = b.top; row <= b.bottom; ++row)
+        for (int col = b.left; col <= b.right; ++col) {
+            const std::vector<int>& bucket = cells[row * columns + col];
+            out.insert(out.end(), bucket.begin(), bucket.end());
+        }
+    std::sort(out.begin(), out.end());
+    out.erase(std::unique(out.begin(), out.end()), out.end());
+    size_t used = 0;
+    for (size_t i = 0; i < out.size(); ++i) {
+        const Triangle& t = triangles[out[i]];
+        if (t.left <= x + radius && t.right >= x - radius && t.top <= y + radius && t.bottom >= y - radius)
+            out[used++] = out[i];
+    }
+    out.resize(used);
+}
+
+void SculptSurface::MoveTriangles(const Mesh& mesh, const std::vector<int>& affected) {
+    for (size_t i = 0; i < affected.size(); ++i) {
+        const int index = affected[i];
+        Triangle& t = triangles[index];
+        IndexTriangle(index, false);
+        for (int k = 0; k < 3; ++k) {
+            ProjectVertex(mesh, t.v[k]);
+            const int rep = Rep(mesh, t.v[k]);
+            if (rep != t.v[k]) ProjectVertex(mesh, rep);
+        }
+        UpdateTriangle(t);
+        IndexTriangle(index, true);
+    }
+}
+
+void SculptSurface::Project(Mesh& mesh, Viewport3D& view) {
     view.BindView();
-    mesh.GetWorldMatrix(world);
+    const Viewport3D::Lens next = view.CurrentLens();
+    Matrix4 matrix;
+    mesh.GetWorldMatrix(matrix);
+    if (!points.empty() && width == view.width && height == view.height && SameLens(lens, next) &&
+        std::memcmp(matrix.m, world.m, sizeof world.m) == 0) return;
+    points.clear();
+    wideTriangles.clear();
+    pixelScale = 0.0f;
+    world = matrix;
     if (!Matrix4::InvertAffine(world, inverse)) return;
+    lens = next;
+    width = view.width;
+    height = view.height;
+    if (width <= 0 || height <= 0 || lens.zoom <= 0.0f || lens.sx <= 0.0f || lens.sy <= 0.0f) return;
     const Vector3 axisX(world.m[0], world.m[1], world.m[2]);
     const Vector3 axisY(world.m[4], world.m[5], world.m[6]);
     const Vector3 axisZ(world.m[8], world.m[9], world.m[10]);
-    const float orientation = Vector3::Cross(axisX, axisY).Dot(axisZ) < 0.0f ? -1.0f : 1.0f;
-    const Viewport3D::Lens lens = view.CurrentLens();
-    if (view.height <= 0 || lens.zoom <= 0.0f || lens.sx <= 0.0f || lens.sy <= 0.0f) return;
+    orientation = Vector3::Cross(axisX, axisY).Dot(axisZ) < 0.0f ? -1.0f : 1.0f;
     ortho = lens.ortho;
-    pixelScale = 2.0f * lens.sy / (lens.zoom * view.height);
-
-    // Same projection as the viewport, with the lens and its scales cached
-    // instead of recalculating the camera per vertex.
-    const float scaleX = lens.zoom / lens.sx, scaleY = lens.zoom / lens.sy;
-    const float halfWidth = view.width * 0.5f, halfHeight = view.height * 0.5f;
+    pixelScale = 2.0f * lens.sy / (lens.zoom * height);
+    columns = (width + CellSize - 1) / CellSize;
+    rows = (height + CellSize - 1) / CellSize;
+    cells.resize(columns * rows);
+    for (size_t i = 0; i < cells.size(); ++i) cells[i].clear();
     points.resize(mesh.vertexSize);
-    for (int i = 0; i < mesh.vertexSize; ++i) {
-        ScreenPoint& p = points[i];
-        p.x = p.y = p.w = 0.0f;
-        p.world = world * Point(mesh, i);
-        const Vector3 relative = p.world - lens.pos;
-        p.z = relative.Dot(lens.fwd);
-        p.visible = p.z >= 0.0001f;
-        if (!p.visible) continue;
-        p.w = lens.ortho ? 1.0f : p.z;
-        p.x = (1.0f + relative.Dot(lens.right) * scaleX / p.w + lens.panX) * halfWidth;
-        p.y = (1.0f - relative.Dot(lens.arr) * scaleY / p.w - lens.panY) * halfHeight;
+    for (int i = 0; i < mesh.vertexSize; ++i) ProjectVertex(mesh, i);
+    if (faceStart.empty()) BuildTriangles(mesh);
+    for (size_t i = 0; i < triangles.size(); ++i) {
+        UpdateTriangle(triangles[i]);
+        IndexTriangle((int)i, true);
     }
+}
 
+void SculptSurface::BuildTriangles(const Mesh& mesh) {
     std::vector<MeshIndex> indices;
     triangles.reserve(mesh.faces3d.size());
     faceStart.reserve(mesh.faces3d.size() + 1);
@@ -250,25 +464,6 @@ void SculptSurface::Project(Mesh& mesh, Viewport3D& view, float x, float y, floa
                 t.v[k] = ring.size() == 3 ? ring[k] : indices[i + k];
                 t.corner[k] = corner + (ring.size() == 3 ? k :
                     (int)(std::find(ring.begin(), ring.end(), t.v[k]) - ring.begin()));
-            }
-            const ScreenPoint& a = points[t.v[0]];
-            const ScreenPoint& b = points[t.v[1]];
-            const ScreenPoint& c = points[t.v[2]];
-            t.left = (std::min)(a.x, (std::min)(b.x, c.x));
-            t.right = (std::max)(a.x, (std::max)(b.x, c.x));
-            t.top = (std::min)(a.y, (std::min)(b.y, c.y));
-            t.bottom = (std::max)(a.y, (std::max)(b.y, c.y));
-            if (a.visible && b.visible && c.visible &&
-                (radius <= 0.0f || (t.left <= x + radius && t.right >= x - radius &&
-                                   t.top <= y + radius && t.bottom >= y - radius))) {
-                const Vector3 normal = Vector3::Cross(b.world - a.world, c.world - a.world) * orientation;
-                if (normal.Dot(lens.ortho ? lens.fwd : a.world - lens.pos) < 0.0f) {
-                    t.area = normal.Length();
-                    if (t.area > 0.0f) {
-                        t.normal = normal * (1.0f / t.area);
-                        frontTriangles.push_back((int)triangles.size());
-                    }
-                }
             }
             triangles.push_back(t);
         }
@@ -297,20 +492,15 @@ void SculptSurface::RemapRenderVertices(const Mesh& mesh) {
         }
     }
     points.swap(remapped);
+    topology.Clear();
 }
 
-Patch::Patch(const SculptSurface& source, float x, float y, float radius)
+Patch::Patch(const SculptSurface& source, float x, float y, float radius, bool sampleNeighbors)
     : surface(source), points(source.points), triangles(source.triangles), faceStart(source.faceStart),
       inverse(source.inverse), gridX(0), gridY(0), gridScale(0),
       depth(0), pixelSize(0), centerTriangle(-1), hit(false) {
-    nearTriangles.reserve(32);
-    for (size_t i = 0; i < source.frontTriangles.size(); ++i) {
-        const int index = source.frontTriangles[i];
-        const Triangle& t = triangles[index];
-        if (t.left <= x + radius && t.right >= x - radius && t.top <= y + radius && t.bottom >= y - radius)
-            nearTriangles.push_back(index);
-    }
-    BuildDepthGrid(x, y, radius);
+    source.Candidates(x, y, radius, nearTriangles);
+    if (sampleNeighbors) BuildDepthGrid(x, y, radius);
     depth = FrontDepth(x, y, &centerTriangle, centerWeights);
     if (centerTriangle < 0) return;
     const Triangle& triangle = triangles[centerTriangle];
@@ -372,11 +562,66 @@ struct EdgeFaces {
     }
 };
 
+// Transfer the existing corner storage during a topology rebuild.
+void TransferFace(MeshFace& source, std::vector<MeshFace>& faces) {
+    faces.push_back(MeshFace());
+    MeshFace& dst = faces.back();
+    dst.mat = source.mat;
+    dst.smooth = source.smooth;
+    dst.idx.swap(source.idx);
+}
+
 struct LongestEdge {
     EdgeKey edge;
     float lengthSq;
     LongestEdge() : edge(-1, -1), lengthSq(0.0f) {}
 };
+
+struct LongestEdges {
+    const Mesh& mesh;
+    const Patch& patch;
+    std::map<int, LongestEdge> cache;
+
+    LongestEdges(const Mesh& m, const Patch& p) : mesh(m), patch(p) {}
+
+    const LongestEdge& Get(int index) {
+        const std::pair<std::map<int, LongestEdge>::iterator, bool> entry =
+            cache.insert(std::make_pair(index, LongestEdge()));
+        LongestEdge& longest = entry.first->second;
+        if (!entry.second) return longest;
+        const Triangle& tri = patch.triangles[index];
+        for (int k = 0; k < 3; ++k) {
+            const EdgeKey edge = Edge(Rep(mesh, tri.v[k]), Rep(mesh, tri.v[(k + 1) % 3]));
+            if (edge.first == edge.second) continue;
+            const float size = (patch.points[edge.first].world - patch.points[edge.second].world).LengthSq();
+            if (size > longest.lengthSq || (size == longest.lengthSq && edge < longest.edge)) {
+                longest.edge = edge;
+                longest.lengthSq = size;
+            }
+        }
+        return longest;
+    }
+};
+
+EdgeFaces SculptEdgeFaces(const Mesh& mesh, const Patch& patch, const EdgeKey& edge, std::vector<int>& incident) {
+    incident.clear();
+    patch.surface.Topology(mesh).IncidentTriangles(edge.first, patch.faceStart, incident);
+    EdgeFaces faces;
+    for (size_t i = 0; i < incident.size(); ++i) {
+        const Triangle& tri = patch.triangles[incident[i]];
+        for (int k = 0; k < 3; ++k) {
+            if (Edge(Rep(mesh, tri.v[k]), Rep(mesh, tri.v[(k + 1) % 3])) == edge)
+                faces.Add(incident[i]);
+        }
+        if (faces.nonManifold) break;
+    }
+    return faces;
+}
+
+int SplitVertex(const std::map<int, int>& splits, int triangle) {
+    const std::map<int, int>::const_iterator found = splits.find(triangle);
+    return found == splits.end() ? -1 : found->second;
+}
 
 float ScreenSegmentDistance(const ScreenPoint& p, const ScreenPoint& q, float x, float y) {
     const float dx = q.x - p.x, dy = q.y - p.y;
@@ -388,34 +633,17 @@ float ScreenSegmentDistance(const ScreenPoint& p, const ScreenPoint& q, float x,
 
 bool SplitEdges(Mesh& mesh, const Patch& patch, float x, float y, float radius, float target, int budget) {
     const float threshold = target * target;
-    bool needsSplit = false;
-    for (size_t i = 0; i < patch.nearTriangles.size() && !needsSplit; ++i) {
-        const Triangle& tri = patch.triangles[patch.nearTriangles[i]];
-        if (tri.normal.Dot(patch.normal) < 0.35f) continue;
-        for (int k = 0; k < 3 && !needsSplit; ++k)
-            needsSplit = (patch.points[tri.v[k]].world - patch.points[tri.v[(k + 1) % 3]].world).LengthSq() >
-                         threshold;
-    }
-    if (!needsSplit) return false;
-    typedef std::map<EdgeKey, EdgeFaces> Adjacency;
-    typedef std::map<EdgeKey, Split> Splits;
-    Adjacency adjacency;
-    std::vector<LongestEdge> longest(patch.triangles.size());
-    for (size_t i = 0; i < patch.triangles.size(); ++i) {
-        const Triangle& tri = patch.triangles[i];
-        LongestEdge& maxEdge = longest[i];
-        for (int k = 0; k < 3; ++k) {
-            const EdgeKey key = Edge(Rep(mesh, tri.v[k]), Rep(mesh, tri.v[(k + 1) % 3]));
-            if (key.first == key.second) continue;
-            const float size = (patch.points[key.first].world - patch.points[key.second].world).LengthSq();
-            // Identical edges share the same length and tie-break across UV/normal splits.
-            if (size > threshold) adjacency[key].Add((int)i);
-            if (size > maxEdge.lengthSq || (size == maxEdge.lengthSq && key < maxEdge.edge)) {
-                maxEdge.edge = key;
-                maxEdge.lengthSq = size;
-            }
+    LongestEdges longest(mesh, patch);
+    if (longest.Get(patch.centerTriangle).lengthSq <= threshold) {
+        bool needsSplit = false;
+        for (size_t i = 0; i < patch.nearTriangles.size() && !needsSplit; ++i) {
+            const int index = patch.nearTriangles[i];
+            needsSplit = patch.triangles[index].normal.Dot(patch.normal) >= 0.35f &&
+                         longest.Get(index).lengthSq > threshold;
         }
+        if (!needsSplit) return false;
     }
+    typedef std::map<EdgeKey, Split> Splits;
 
     // Prefer the triangle actually hit. Other candidates must intersect the
     // footprint and lie on the same visible side of the surface.
@@ -423,7 +651,7 @@ bool SplitEdges(Mesh& mesh, const Patch& patch, float x, float y, float radius, 
     const float reach = radius * radius;
     for (size_t i = 0; i < patch.nearTriangles.size() && budget > 1; ++i) {
         const int index = patch.nearTriangles[i];
-        if (index == patch.centerTriangle || longest[index].lengthSq <= threshold) continue;
+        if (index == patch.centerTriangle || longest.Get(index).lengthSq <= threshold) continue;
         const Triangle& tri = patch.triangles[index];
         if (tri.normal.Dot(patch.normal) < 0.35f) continue;
         for (int k = 0; k < 3; ++k) {
@@ -439,23 +667,24 @@ bool SplitEdges(Mesh& mesh, const Patch& patch, float x, float y, float radius, 
     }
 
     const int oldCount = mesh.vertexSize;
-    std::vector<int> triangleEdge(patch.triangles.size(), -1);
+    std::map<int, int> triangleEdge;
+    std::vector<int> incident;
     Splits splits;
     for (size_t i = 0; i < targets.size() && (int)splits.size() < budget; ++i) {
         int current = targets[i];
         // Length and the edge-id tie-break strictly increase along this walk.
         // Bound the work if an imported mesh contains an unusually long chain.
         for (int step = 0; step < 32; ++step) {
-            const LongestEdge& edge = longest[current];
+            const LongestEdge& edge = longest.Get(current);
             if (edge.lengthSq <= threshold || splits.count(edge.edge)) break;
-            const EdgeFaces& faces = adjacency.find(edge.edge)->second;
+            const EdgeFaces faces = SculptEdgeFaces(mesh, patch, edge.edge, incident);
             if (faces.nonManifold) break;
             const int other = current == faces.first ? faces.second : faces.first;
-            if (other >= 0 && longest[other].edge != edge.edge) {
+            if (other >= 0 && longest.Get(other).edge != edge.edge) {
                 current = other;
                 continue;
             }
-            if (triangleEdge[current] >= 0 || (other >= 0 && triangleEdge[other] >= 0)) break;
+            if (triangleEdge.count(current) || (other >= 0 && triangleEdge.count(other))) break;
             Split split;
             split.a = edge.edge.first;
             split.b = edge.edge.second;
@@ -487,29 +716,32 @@ bool SplitEdges(Mesh& mesh, const Patch& patch, float x, float y, float radius, 
 
     std::vector<MeshFace> faces;
     std::vector<CornerSrc> corners;
+    faces.reserve(mesh.faces3d.size() + splits.size() * 4);
+    corners.reserve(mesh.CountCorners() + splits.size() * 8);
     int base = 0;
     for (size_t f = 0; f < mesh.faces3d.size(); ++f) {
-        const MeshFace& source = mesh.faces3d[f];
+        MeshFace& source = mesh.faces3d[f];
+        const int count = (int)source.idx.size();
         const int begin = patch.faceStart[f], end = patch.faceStart[f + 1];
         bool changed = false;
-        for (int i = begin; i < end; ++i) if (triangleEdge[i] >= 0) changed = true;
+        for (int i = begin; i < end; ++i) if (triangleEdge.count(i)) changed = true;
         if (!changed) {
-            faces.push_back(source);
-            for (size_t k = 0; k < source.idx.size(); ++k) corners.push_back(CornerSrc(base + (int)k));
+            TransferFace(source, faces);
+            for (int k = 0; k < count; ++k) corners.push_back(CornerSrc(base + k));
         } else {
             for (int i = begin; i < end; ++i) {
                 const Triangle& t = patch.triangles[i];
+                const int mid = SplitVertex(triangleEdge, i);
                 int side = 0;
-                if (triangleEdge[i] >= 0) {
+                if (mid >= 0) {
                     for (int k = 0; k < 3; ++k) {
                         const EdgeKey key = Edge(Rep(mesh, t.v[k]), Rep(mesh, t.v[(k + 1) % 3]));
                         Splits::const_iterator s = splits.find(key);
-                        if (s != splits.end() && s->second.index == triangleEdge[i]) { side = k; break; }
+                        if (s != splits.end() && s->second.index == mid) { side = k; break; }
                     }
                 }
                 const int j = (side + 1) % 3, k = (side + 2) % 3;
                 const CornerSrc a(t.corner[side]), b(t.corner[j]), c(t.corner[k]);
-                const int mid = triangleEdge[i];
                 if (mid >= 0) {
                     const CornerSrc center(a.a, b.a, 0.5f);
                     AddTriangle(source, t.v[side], mid, t.v[k], a, center, c, faces, corners);
@@ -519,7 +751,7 @@ bool SplitEdges(Mesh& mesh, const Patch& patch, float x, float y, float radius, 
                 }
             }
         }
-        base += (int)source.idx.size();
+        base += count;
     }
     delete[] mesh.vertex;
     mesh.vertex = positions;
@@ -555,12 +787,15 @@ bool TriangulatePatch(Mesh& mesh, const Patch& patch, float x, float y, float ra
     mesh.PopulateLayers();
     std::vector<MeshFace> faces;
     std::vector<int> corners;
+    faces.reserve(mesh.faces3d.size() + count);
+    corners.reserve(mesh.CountCorners() + 2 * count);
     int base = 0;
     for (size_t f = 0; f < mesh.faces3d.size(); ++f) {
-        const MeshFace& source = mesh.faces3d[f];
+        MeshFace& source = mesh.faces3d[f];
+        const int oldCorners = (int)source.idx.size();
         if (!triangulate[f]) {
-            faces.push_back(source);
-            for (size_t k = 0; k < source.idx.size(); ++k) corners.push_back(base + (int)k);
+            TransferFace(source, faces);
+            for (int k = 0; k < oldCorners; ++k) corners.push_back(base + k);
         } else {
             for (int i = patch.faceStart[f]; i < patch.faceStart[f + 1]; ++i) {
                 const Triangle& tri = patch.triangles[i];
@@ -572,7 +807,7 @@ bool TriangulatePatch(Mesh& mesh, const Patch& patch, float x, float y, float ra
                 corners.insert(corners.end(), tri.corner, tri.corner + 3);
             }
         }
-        base += (int)source.idx.size();
+        base += oldCorners;
     }
     CompactLayers(&mesh, corners);
     mesh.faces3d.swap(faces);
@@ -606,13 +841,21 @@ float TriangleQuality(const Vector3* p) {
     return sum > 0.0f ? 3.464101615f * Vector3::Cross(a, b).Length() / sum : 0.0f;
 }
 
+int StableCorner(const Mesh& mesh, const SculptTopology& topology, int v) {
+    const int begin = topology.offsets[v], end = topology.offsets[v + 1];
+    if (begin == end) return -1;
+    const int first = topology.corners[begin].corner;
+    for (int i = begin + 1; i < end; ++i)
+        if (!SameCornerAttributes(mesh, first, topology.corners[i].corner)) return -1;
+    return first;
+}
+
 bool CollapseEdge(Mesh& mesh, const Patch& patch, float x, float y, float radius, float detail) {
     if (!mesh.looseEdges.empty() || !mesh.looseVerts.empty() || !mesh.vertexGroups.empty() ||
         !mesh.uvGroups.empty()) return false;
     const bool hasMarks = !mesh.sharpEdges.empty() || !mesh.seamEdges.empty();
 
-    std::vector<int> firstCorner;
-    std::vector<char> attributeSeam;
+    std::vector<int> incident;
     std::set<EdgeKey> tried;
     const float minLength = patch.pixelSize * detail * 0.65f;
     for (size_t i = 0; i < patch.nearTriangles.size(); ++i) {
@@ -625,19 +868,10 @@ bool CollapseEdge(Mesh& mesh, const Patch& patch, float x, float y, float radius
             if (a == b || (p.world - q.world).LengthSq() >= minLength * minLength ||
                 DistSq(x - p.x, y - p.y) >= radius * radius ||
                 DistSq(x - q.x, y - q.y) >= radius * radius) continue;
-            if (attributeSeam.empty()) {
-                firstCorner.assign(mesh.vertexSize, -1);
-                attributeSeam.resize(mesh.vertexSize, 0);
-                int corner = 0;
-                for (size_t f = 0; f < mesh.faces3d.size(); ++f)
-                    for (size_t j = 0; j < mesh.faces3d[f].idx.size(); ++j, ++corner) {
-                        const int v = Rep(mesh, mesh.faces3d[f].idx[j]);
-                        if (firstCorner[v] < 0) firstCorner[v] = corner;
-                        else if (!attributeSeam[v] && !SameCornerAttributes(mesh, firstCorner[v], corner))
-                            attributeSeam[v] = 1;
-                    }
-            }
-            if (attributeSeam[a] || attributeSeam[b] || !tried.insert(Edge(a, b)).second) continue;
+            const SculptTopology& topology = patch.surface.Topology(mesh);
+            const int cornerA = StableCorner(mesh, topology, a);
+            if (cornerA < 0 || StableCorner(mesh, topology, b) < 0 ||
+                !tried.insert(Edge(a, b)).second) continue;
             if (tried.size() > 24) return false;
             if (!patch.IsVisible(a, patch.pixelSize) || !patch.IsVisible(b, patch.pixelSize)) continue;
 
@@ -645,7 +879,15 @@ bool CollapseEdge(Mesh& mesh, const Patch& patch, float x, float y, float radius
             std::map<int, int> aroundA, aroundB;
             std::set<int> opposite;
             bool safe = true;
-            for (size_t f = 0; f < mesh.faces3d.size() && safe; ++f) {
+            incident.clear();
+            for (int i = topology.offsets[a]; i < topology.offsets[a + 1]; ++i)
+                incident.push_back(topology.corners[i].face);
+            for (int i = topology.offsets[b]; i < topology.offsets[b + 1]; ++i)
+                incident.push_back(topology.corners[i].face);
+            std::sort(incident.begin(), incident.end());
+            incident.erase(std::unique(incident.begin(), incident.end()), incident.end());
+            for (size_t i = 0; i < incident.size() && safe; ++i) {
+                const int f = incident[i];
                 const MeshFace& face = mesh.faces3d[f];
                 const std::vector<int>& ring = face.idx;
                 bool hasA = false, hasB = false;
@@ -694,9 +936,12 @@ bool CollapseEdge(Mesh& mesh, const Patch& patch, float x, float y, float radius
             Capture(&mesh);
             std::vector<MeshFace> faces;
             std::vector<int> corners;
+            faces.reserve(mesh.faces3d.size() - 2);
+            corners.reserve(mesh.CountCorners());
             int base = 0;
             for (size_t f = 0; f < mesh.faces3d.size(); ++f) {
-                MeshFace face = mesh.faces3d[f];
+                MeshFace& face = mesh.faces3d[f];
+                const int count = (int)face.idx.size();
                 bool hasA = false, hasB = false;
                 for (size_t j = 0; j < face.idx.size(); ++j) {
                     const int v = Rep(mesh, face.idx[j]);
@@ -707,11 +952,11 @@ bool CollapseEdge(Mesh& mesh, const Patch& patch, float x, float y, float radius
                     for (size_t j = 0; j < face.idx.size(); ++j) {
                         const bool replace = Rep(mesh, face.idx[j]) == b;
                         if (replace) face.idx[j] = a;
-                        corners.push_back(replace ? firstCorner[a] : base + (int)j);
+                        corners.push_back(replace ? cornerA : base + (int)j);
                     }
-                    faces.push_back(face);
+                    TransferFace(face, faces);
                 }
-                base += (int)face.idx.size();
+                base += count;
             }
             CompactLayers(&mesh, corners);
             mesh.faces3d.swap(faces);
@@ -730,32 +975,36 @@ struct Sample {
     int index;
     float weight;
     Vector3 normal;
+
+    bool operator<(const Sample& rhs) const { return index < rhs.index; }
 };
 
 void SampleArea(const Mesh& mesh, const Patch& patch, float x, float y, float radius,
                 const Vector3& normal, float depth, float pixelSize, bool tangentDepth,
                 std::vector<Sample>& samples) {
-    const EditMesh& edit = *mesh.edit;
-    std::vector<Vector3> normals(mesh.vertexSize);
+    const SculptTopology& topology = patch.surface.Topology(mesh);
+    std::map<int, Vector3> normals;
     for (size_t i = 0; i < patch.nearTriangles.size(); ++i) {
         const Triangle& t = patch.triangles[patch.nearTriangles[i]];
         if (t.normal.Dot(normal) <= 0.0f) continue;
         const Vector3 areaNormal = t.normal * t.area;
         for (int k = 0; k < 3; ++k) normals[Rep(mesh, t.v[k])] += areaNormal;
     }
-    for (size_t i = 0; i < edit.editVerts.size(); ++i) {
-        const int v = edit.editVerts[i];
+    for (std::map<int, Vector3>::const_iterator it = normals.begin(); it != normals.end(); ++it) {
+        const int v = it->first, index = topology.editIndex[v];
+        if (index < 0 || it->second.LengthSq() <= 0.0f) continue;
         const ScreenPoint& p = patch.points[v];
         const float distance = DistSq(x - p.x, y - p.y);
-        if (distance >= radius * radius || normals[v].LengthSq() <= 0.0f) continue;
+        if (distance >= radius * radius) continue;
         // Camera depth varies quickly along a steep face even on a completely flat mesh.
         const float offset = tangentDepth ? (p.world - patch.center).Dot(normal) : p.z - depth;
         if (fabsf(offset) > pixelSize * radius || !patch.IsVisible(v, pixelSize * 1.5f)) continue;
         const float weight = BrushGet().falloff.Eval(sqrtf(distance) / radius);
         if (weight <= 0.0f) continue;
-        Sample sample = {(int)i, weight, normals[v].Normalized()};
+        Sample sample = {index, weight, it->second.Normalized()};
         samples.push_back(sample);
     }
+    std::sort(samples.begin(), samples.end());
 }
 
 Vector3 EditPoint(const EditMesh& edit, int index) {
@@ -775,12 +1024,15 @@ void Neighbors(const EditMesh& edit, std::vector<Vector3>& means, std::vector<in
     }
 }
 
-void PushSculptPositions(Mesh& mesh) {
-    mesh.UninstantiateData(W3DMD_POS);
-    mesh.edit->PushPositions();
+void SculptPositionsChanged(Mesh& mesh) {
     ++mesh.geoVersion;
     stroke.geoVersion = mesh.geoVersion;
     stroke.normalsDirty = true;
+}
+
+void PushSculptPositions(Mesh& mesh) {
+    mesh.edit->PushPositions();
+    SculptPositionsChanged(mesh);
 }
 
 void FlushSculpt(Mesh& mesh) {
@@ -801,6 +1053,7 @@ void FlushSculpt(Mesh& mesh) {
         stroke.geoVersion = mesh.geoVersion;
         stroke.normalGroups.clear();
         stroke.surface.RemapRenderVertices(mesh);
+        stroke.live.Invalidate();
         if (!handles.empty()) {
             mesh.EnsureEdit();
             size_t found = 0;
@@ -829,15 +1082,34 @@ void FlushSculpt(Mesh& mesh) {
     g_redraw = true;
 }
 
-float SafeDeformScale(const Mesh& mesh, const Patch& patch, const std::vector<Vector3>& moves) {
+typedef std::map<int, Vector3> SculptMoves;
+
+void PushSculptMoves(Mesh& mesh, const SculptTopology& topology, const SculptMoves& moves) {
+    W3dMoveVerts moving(&mesh); // COW y conserva las marcas de costuras y aristas.
+    for (SculptMoves::const_iterator it = moves.begin(); it != moves.end(); ++it) {
+        const int rep = it->first;
+        const GLfloat* pos = &mesh.edit->pos[topology.editIndex[rep] * 3];
+        for (int i = topology.renderOffsets[rep]; i < topology.renderOffsets[rep + 1]; ++i)
+            std::memcpy(mesh.vertex + topology.renderVertices[i] * 3, pos, 3 * sizeof(GLfloat));
+    }
+    SculptPositionsChanged(mesh);
+}
+
+Vector3 SculptMoveAt(const SculptMoves& moves, int vertex) {
+    const SculptMoves::const_iterator it = moves.find(vertex);
+    return it == moves.end() ? Vector3() : it->second;
+}
+
+float SafeDeformScale(const Mesh& mesh, const Patch& patch, const SculptMoves& moves,
+                      const std::vector<int>& affected) {
     float scale = 1.0f;
     for (int pass = 0; pass < 5; ++pass, scale *= 0.5f) {
         bool safe = true;
-        for (size_t i = 0; i < patch.triangles.size(); ++i) {
-            const Triangle& t = patch.triangles[i];
-            const Vector3& a = moves[Rep(mesh, t.v[0])];
-            const Vector3& b = moves[Rep(mesh, t.v[1])];
-            const Vector3& c = moves[Rep(mesh, t.v[2])];
+        for (size_t i = 0; i < affected.size(); ++i) {
+            const Triangle& t = patch.triangles[affected[i]];
+            const Vector3 a = SculptMoveAt(moves, Rep(mesh, t.v[0]));
+            const Vector3 b = SculptMoveAt(moves, Rep(mesh, t.v[1]));
+            const Vector3 c = SculptMoveAt(moves, Rep(mesh, t.v[2]));
             if (a.LengthSq() + b.LengthSq() + c.LengthSq() <= 0.0f) continue;
             const Vector3 before[] = { patch.points[t.v[0]].world, patch.points[t.v[1]].world, patch.points[t.v[2]].world };
             const Vector3 after[] = { before[0] + a * scale, before[1] + b * scale, before[2] + c * scale };
@@ -891,8 +1163,7 @@ void Deform(Mesh& mesh, const Patch& patch, float x, float y, float radius) {
                                       size * 0.18f;
     const float strength = BrushGet().force;
     bool changed = false;
-    std::vector<Vector3> moves;
-    if (adaptive) moves.resize(mesh.vertexSize);
+    SculptMoves moves;
     for (size_t i = 0; i < samples.size(); ++i) {
         const Sample& sample = samples[i];
         const int index = sample.index;
@@ -935,18 +1206,24 @@ void Deform(Mesh& mesh, const Patch& patch, float x, float y, float radius) {
         changed = true;
     }
     if (changed && adaptive) {
-        const float scale = SafeDeformScale(mesh, patch, moves);
+        const SculptTopology& topology = patch.surface.Topology(mesh);
+        std::vector<int> affected;
+        for (SculptMoves::const_iterator it = moves.begin(); it != moves.end(); ++it)
+            topology.IncidentTriangles(it->first, patch.faceStart, affected);
+        std::sort(affected.begin(), affected.end());
+        affected.erase(std::unique(affected.begin(), affected.end()), affected.end());
+        const float scale = SafeDeformScale(mesh, patch, moves, affected);
         if (scale <= 0.0f) return;
         Capture(&mesh);
-        for (size_t i = 0; i < samples.size(); ++i) {
-            const int index = samples[i].index;
-            const Vector3 local = LocalDirection(patch.inverse, moves[edit.editVerts[index]]) * scale;
+        for (SculptMoves::const_iterator it = moves.begin(); it != moves.end(); ++it) {
+            const int index = topology.editIndex[it->first];
+            const Vector3 local = LocalDirection(patch.inverse, it->second) * scale;
             for (int k = 0; k < 3; ++k) edit.pos[index * 3 + k] += local[k];
         }
-    }
-    if (changed) {
-        if (adaptive) PushSculptPositions(mesh);
-        else stroke.positionsDirty = true;
+        PushSculptMoves(mesh, topology, moves);
+        stroke.live.MoveTriangles(mesh, affected);
+    } else if (changed) {
+        stroke.positionsDirty = true;
     }
 }
 
@@ -982,7 +1259,7 @@ void GrabStart(Mesh& mesh, Viewport3D& view, float x, float y) {
     const float radius = BrushGet().radiusPx;
     if (radius <= 0.0f || !mesh.edit) return;
     SculptSurface surface;
-    surface.Project(mesh, view, x, y, 0.0f);
+    surface.Project(mesh, view);
     const Patch pick(surface, x, y, radius);
     const int selected = FindGrabVertex(pick, x, y, radius);
     if (selected < 0) return;
@@ -1054,13 +1331,15 @@ void Dab(Viewport3D& view, float x, float y, bool allowRefine) {
     const bool refine = allowRefine && adaptive && stroke.brush != SculptSmooth;
     // Pick against the surface at the start of a fixed-topology stroke.
     // The relief from one dab can otherwise hide the next dab on a grazing face.
-    SculptSurface live;
-    if (adaptive) stroke.surface.points.clear();
-    else if (stroke.surface.points.empty()) stroke.surface.Project(mesh, view, x, y, 0.0f);
+    if (adaptive) stroke.surface.Invalidate();
+    else {
+        stroke.live.Invalidate();
+        if (stroke.surface.points.empty()) stroke.surface.Project(mesh, view);
+    }
     bool split = false;
     for (int pass = 0; ; ++pass) {
-        if (adaptive) live.Project(mesh, view, x, y, radius);
-        const Patch patch(adaptive ? live : stroke.surface, x, y, radius);
+        if (adaptive) stroke.live.Project(mesh, view);
+        const Patch patch(adaptive ? stroke.live : stroke.surface, x, y, radius);
         if (!patch.hit) return;
         if (refine && pass == 0) {
             stroke.refineTravel = 0.0f;
@@ -1071,6 +1350,7 @@ void Dab(Viewport3D& view, float x, float y, bool allowRefine) {
             if (changed) {
                 stroke.geoVersion = mesh.geoVersion;
                 stroke.normalGroups.clear();
+                stroke.live.Invalidate();
                 stroke.normalsDirty = false;
                 g_redraw = true;
                 continue;
@@ -1082,6 +1362,7 @@ void Dab(Viewport3D& view, float x, float y, bool allowRefine) {
             SplitEdges(mesh, patch, x, y, radius, detail * 1.4f * patch.pixelSize, 1)) {
             stroke.geoVersion = mesh.geoVersion;
             stroke.normalGroups.clear();
+            stroke.live.Invalidate();
             stroke.normalsDirty = false;
             g_redraw = true;
             continue;
@@ -1098,14 +1379,22 @@ void SculptCursorProject(Viewport3D& view, int x, int y, SculptCursor& cursor) {
     const float radius = BrushGet().radiusPx;
     if (radius <= 0.0f || !mesh.vertex || mesh.faces3d.empty()) return;
     const float px = (float)(x - view.x), py = (float)(y - view.y);
-    SculptSurface live;
-    const bool useStrokeSurface = stroke.mesh == &mesh && stroke.view == &view &&
-        stroke.geoVersion == mesh.geoVersion && !SculptDyntopo() && !stroke.surface.points.empty();
-    if (!useStrokeSurface) live.Project(mesh, view, px, py, radius);
-    const Patch patch(useStrokeSurface ? stroke.surface : live, px, py, radius);
-    if (SculptCurrentBrush() == SculptGrab || (stroke.mesh == &mesh && stroke.brush == SculptGrab)) {
-        const bool grabbing = stroke.mesh == &mesh && stroke.view == &view && stroke.grabbed >= 0 &&
-                              stroke.geoVersion == mesh.geoVersion;
+    const bool inStroke = stroke.mesh == &mesh && stroke.serial == mesh.serial &&
+                          stroke.view == &view && stroke.geoVersion == mesh.geoVersion;
+    const SculptSurface* surface;
+    if (inStroke && !SculptDyntopo() && !stroke.surface.points.empty()) {
+        surface = &stroke.surface;
+    } else if (inStroke && SculptDyntopo() && stroke.brush != SculptGrab) {
+        stroke.live.Project(mesh, view);
+        surface = &stroke.live;
+    } else {
+        if (!hover) hover = new SculptHover();
+        surface = &hover->Project(mesh, view);
+    }
+    const bool grab = SculptCurrentBrush() == SculptGrab || (inStroke && stroke.brush == SculptGrab);
+    const Patch patch(*surface, px, py, radius, grab);
+    if (grab) {
+        const bool grabbing = inStroke && stroke.grabbed >= 0;
         const int v = grabbing ? stroke.grabbed : FindGrabVertex(patch, px, py, radius);
         if (v >= 0 && v < (int)patch.points.size() && patch.points[v].visible) {
             cursor.markerX = patch.points[v].x;

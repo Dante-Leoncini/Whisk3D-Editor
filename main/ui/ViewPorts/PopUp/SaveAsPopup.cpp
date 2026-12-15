@@ -112,22 +112,13 @@ void SaveAsPopup::ResizeGroup() {
     popUpWindow->Resize(w, height);
 }
 void SaveAsPopup::Relocate() {
-    x = (MenuScreenW - popUpWindow->width) / 2;
-    y = (MenuScreenH - group->height) / 2;
-    if (PopUpActive && PopUpActive != this && PopUpActive->y < y + group->height + gapGS * 2)
-        y = PopUpActive->y - group->height - gapGS * 2;   // el teclado en pantalla abierto encima: el formulario sube
-    if (x < gapGS) x = gapGS; if (y < gapGS) y = gapGS;
-}
-int SaveAsPopup::RowY(int idx) const {
-    int yRow = borderGS + RowHeightGS + gapGS;
-    for (int j = 0; j < idx && j < (int)group->properties.size(); j++) yRow += group->properties[j]->Resize(group->width);
-    return yRow;
+    CenterForm(group->height);
 }
 void SaveAsPopup::ListRect(int& lx, int& ly, int& lw, int& lh) const {
-    int idx = 0; for (size_t j = 0; j < group->properties.size(); j++) if (group->properties[j] == pFolder) idx = (int)j;
+    const int idx = group->IndexOf(pFolder);
     lx = group->colLabel + 2 * borderGS;
     lw = group->propertiBox->width - bordersGS;
-    ly = RowY(idx) + RowHeightGS + gapGS;
+    ly = group->RowTop(idx) + RowHeightGS + gapGS;
     lh = VisibleList() * (RowHeightGS + gapGS) + gapGS;
 }
 
@@ -136,19 +127,14 @@ void SaveAsPopup::Render() {
     SyncFolder();
     ResizeGroup(); Relocate();
     initView();
-    w3dEngine::PushMatrix();
-    group->Render();
-    w3dEngine::PopMatrix();
-    const float* green = ColorList[static_cast<int>(ColorID::accent)];
-    w3dEngine::Color4f(green[0], green[1], green[2], 1.0f);
-    group->card->RenderBorder(false);
+    DrawFormCard(*group);
     if (listOpen) {
         int lx, ly, lw, lh; ListRect(lx, ly, lw, lh);
         w3dEngine::PushMatrix();
         w3dEngine::Translatef((GLfloat)lx, (GLfloat)ly, 0);
         SetColorID(ColorID::headerColor, 1.0f);
         list->Resize(lw, lh); list->RenderObject(false);
-        w3dEngine::Color4f(green[0], green[1], green[2], 1.0f);
+        SetColorID(ColorID::accent, 1.0f);
         list->RenderBorder(false);
         const int vis = VisibleList();
         for (int r = 0; r < vis; r++) {
@@ -188,43 +174,28 @@ bool SaveAsPopup::Click(int mx, int my) {
         g_redraw = true;
     }
     if (!Contains(mx, my)) return false;
-    const int boxStart = group->colLabel + 2 * borderGS;
-    int yRow = borderGS + RowHeightGS + gapGS;
-    for (size_t j = 0; j < group->properties.size(); j++) {
-        PropertieBase* p = group->properties[j];
-        const int h = p->Resize(group->width);
-        if (p->Selectable() && myL >= yRow && myL < yRow + h) {
-            group->selectIndex = (int)j;
-            const PropertyType::Enum type = p->GetType();
-            if (type != PropertyType::Text) g_activeTextField = NULL;
-            if (type == PropertyType::Text) {
-                g_activeTextField = NULL;
-                p->EditPropertie();
-                #ifndef W3D_SYMBIAN
-                if (ToolbarUsesTouch()) KeyboardTextOpen();
-                #endif
-            } else if (type == PropertyType::Bool || type == PropertyType::Button) {
-                GCReadFields();
-                p->EditPropertie();   // el check llama a GCInternalChange; la carpeta abre la lista o el explorador
-                if (p == pFolder) return true;
-            } else if (type == PropertyType::ButtonRow) {
-                PropButtonRow* row = static_cast<PropButtonRow*>(p);
-                const int cw = row->CellWidth(group->width), x0 = boxStart - group->colLabel;
-                int cell = -1, vis = 0;
-                for (size_t b = 0; b < row->buttons.size(); b++) {
-                    if (!row->buttons[b]->visible) continue;
-                    const int cx = x0 + vis * (cw + gapGS);
-                    if (lx >= cx && lx < cx + cw) { cell = (int)b; break; }
-                    vis++;
-                }
-                if (cell >= 0) { row->active = cell; if (row->actions[(size_t)cell]) row->actions[(size_t)cell](); }
-                return true;
-            }
-            g_redraw = true;
-            return true;
-        }
-        yRow += h;
+    const int index = group->SelectableRowAt(myL);
+    if (index < 0) return true;
+    PropertieBase* p = group->properties[index];
+    group->selectIndex = index;
+    const PropertyType::Enum type = p->GetType();
+    if (type != PropertyType::Text) g_activeTextField = NULL;
+    if (type == PropertyType::Text) {
+        g_activeTextField = NULL;
+        p->EditPropertie();
+        #ifndef W3D_SYMBIAN
+        if (ToolbarUsesTouch()) KeyboardTextOpen();
+        #endif
+    } else if (type == PropertyType::Bool || type == PropertyType::Button) {
+        GCReadFields();
+        p->EditPropertie();   // el check llama a GCInternalChange; la carpeta abre la lista o el explorador
+        if (p == pFolder) return true;
+    } else if (type == PropertyType::ButtonRow) {
+        PropButtonRow* row = static_cast<PropButtonRow*>(p);
+        row->Fire(row->CellAtX(lx - 2 * borderGS, group->width));
+        return true;
     }
+    g_redraw = true;
     return true;
 }
 void SaveAsPopup::Wheel(int delta) {

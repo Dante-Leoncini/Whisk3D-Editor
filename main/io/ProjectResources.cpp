@@ -97,7 +97,7 @@ int W3dIconView(int v) {
         case W3D_VIEW_SOUNDS:     return (int)IconType::sound;
         case W3D_VIEW_SCRIPTS:     return (int)IconType::script;
         case W3D_VIEW_FONTS:     return (int)IconType::list;    // (el de un texto 2D)
-        case W3D_VIEW_VIDEOS:      return (int)IconType::video;
+        case W3D_VIEW_VIDEOS:      return (int)IconType::camera;
         case W3D_VIEW_SHADERS:     return (int)IconType::script;
         case W3D_VIEW_MISSING:      return (int)IconType::notifError;
     }
@@ -3437,8 +3437,7 @@ void W3dResourcesSavedView() {
 static std::string ExternalPathOnOpen(const std::string& j) {
     if (j.size() <= 4 || j.compare(0, 4, "ext:") != 0) return std::string();
     const std::string x = j.substr(4);
-    if (x[0] == '/' || (x.size() > 2 && x[1] == ':')) return x;
-    return g_w3dDirProject.empty() ? x : g_w3dDirProject + "/" + x;
+    return w3dFileSystem::IsAbsolutePath(x) ? x : w3dFileSystem::JoinPath(g_w3dDirProject, x);
 }
 
 void W3dResourcesViewReadJson(JVal* root) {

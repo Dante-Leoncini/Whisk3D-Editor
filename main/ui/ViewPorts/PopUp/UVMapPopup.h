@@ -29,13 +29,12 @@ class UVMapPopup : public PopUpBase {
 
         GroupPropertie* group;
         PropFloat* pIdxMat; PropBool* pUseMat; PropButton* pUV; PropFloat* pIdxObj; PropButtonRow* pButtons;
-        PropFloat* dragField; bool dragMoved; int lastDragMx;
+        NumberFieldDrag numberDrag;
         bool listOpen; int listScroll;   // el desplegable de las capas UV (con scroll: puede haber cientos)
         Card* list;
         void Sync();                    // que filas se ven (segun el tilde y lo elegido)
         void ResizeGroup();
         void Relocate();
-        int  RowY(int idx) const;
         void ListRect(int& lx, int& ly, int& lw, int& lh) const;
         int  RowList() const;                 // cuantas se ven a la vez
         int  ListTotal() const;               // "Use index" + las capas UV de la malla

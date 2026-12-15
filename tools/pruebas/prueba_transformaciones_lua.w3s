@@ -1,0 +1,30 @@
+# Correr desde tools/pruebas con ../../platform/linux/build/whisk3d --script prueba_transformaciones_lua.w3s
+openw3d prueba_rotacion_eje.w3d
+timeline pause
+add cube
+objname Padre
+parent Caja Padre
+simplay 1
+
+luarun "Caja" function cerca(valor, esperado) assert(math.abs(valor - esperado) < 0.01, tostring(valor) .. " != " .. esperado) end
+luarun "Caja" function xyz(x, y, z) cerca(x, 14); cerca(y, 18); cerca(z, 36) end
+luarun "Caja" setPosition(find("Padre"), 10, 20, 30); setScale(find("Padre"), 2); setRotation(find("Padre"), 0, 0, 90); setPosition(self(), 1, 2, 3); setRotation(self(), 0, 0, 0)
+
+luarun "Caja" local x, y, z = getLocalPosition(self()); assert(x == 1 and y == 2 and z == 3)
+luarun "Caja" assert(getPositionX(self()) == 1 and getPositionY(self()) == 2 and getPositionZ(self()) == 3)
+luarun "Caja" xyz(getGlobalPosition(self())); xyz(worldPoint(self())); xyz(worldPoint(self(), 0, 0, 0))
+luarun "Caja" xyz(getGlobalPositionX(self()), getGlobalPositionY(self()), getGlobalPositionZ(self()))
+luarun "Caja" local x, y, z = worldPoint(self(), 1); cerca(x, 14); cerca(y, 16); cerca(z, 36)
+luarun "Caja" local x, y, z = worldPoint(self(), nil, 2); cerca(x, 18); cerca(y, 18); cerca(z, 36)
+luarun "Caja" local x, y, z = worldPoint(self(), 1, 2, 3); cerca(x, 18); cerca(y, 16); cerca(z, 42)
+luarun "Caja" assert(not pcall(worldPoint, self(), false) and worldPoint(nil) == nil)
+
+luarun "Caja" cerca(getGlobalRotationZ(self()), 90)
+luarun "Caja" setRotationZ(find("Padre"), 30); setRotationZ(self(), 20); cerca(getRotationZ(self()), 20); cerca(getGlobalRotationZ(self()), 50)
+luarun "Caja" setRotation(find("Padre"), 0, 0, 0); setRotation(self(), 10, 20, 30)
+luarun "Caja" local x, y, z = getGlobalRotation(self()); cerca(x, 10); cerca(y, 20); cerca(z, 30)
+luarun "Caja" cerca(getGlobalRotationX(self()), 10); cerca(getGlobalRotationY(self()), 20); cerca(getGlobalRotationZ(self()), 30)
+luarun "Caja" setScale(find("Padre"), 2, 1, 1); setRotation(self(), 0, -45, 0); cerca(getGlobalRotationY(self()), -26.565)
+luarun "Caja" setScale(find("Padre"), 0, 1, 1); assert(getGlobalRotation(self()) == nil)
+luarun "Caja" setScale(find("Padre"), -1, 1, 1); assert(getGlobalRotationZ(self()) == nil)
+simstop

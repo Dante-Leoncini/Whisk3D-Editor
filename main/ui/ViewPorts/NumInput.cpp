@@ -13,6 +13,7 @@
 #include "ViewPorts/ViewPort3D.h"
 #include "ViewPorts/Outliner.h"
 #include "ViewPorts/Properties.h"
+#include "ViewPorts/PropertiesInternal.h"
 #include "ViewPorts/UVEditor.h"
 #include "ViewPorts/Timeline.h"
 #include "WhiskUI/draw/glesdraw.h"
@@ -52,55 +53,14 @@
 // ====================================================================
 // Mientras se mueve/rota/escala, el usuario puede TIPEAR un valor exacto en vez de
 // hacerlo a ojo con el mouse: numeros, punto decimal, parentesis y * / + (formulas
-// tipo "(3+10)/2"). El '-' alterna el signo (no es resta). Es PLATFORM-AGNOSTIC: el
+// tipo "(10-3)/2"). El guion bajo invierte el signo del resultado. El
 // nucleo (buffer + evaluador + apply) vive aca; cada SO alimenta los caracteres por
 // NumInputChar (PC desde SDL_TEXTINPUT; Symbian desde su teclado/keypad).
 static std::string gNumBuf;       // la expresion tipeada (sin el signo)
 static bool        gNumActive = false;
-static bool        gNumNegate = false; // el toggle del '-'
+static bool        gNumNegate = false; // invierte el signo del resultado
 static int         gNumCaret  = 0;     // posicion del caret en gNumBuf (para editar en el medio; teclado tactil ← →)
 
-// --- evaluador de expresiones (+ * / parentesis, numeros con punto). Parse de
-//     numero MANUAL (sin strtod) para no depender del locale (',' vs '.'). ---
-struct ExprP { const char* s; bool ok; };
-static float ExprExpr(ExprP& p);
-static void ExprSkip(ExprP& p){ while(*p.s==' ') p.s++; }
-static float ExprNum(ExprP& p){
-    ExprSkip(p);
-    if (*p.s=='('){ p.s++; float v=ExprExpr(p); ExprSkip(p); if(*p.s==')') p.s++; else p.ok=false; return v; }
-    if (*p.s=='+'){ p.s++; return ExprNum(p); }
-    if (*p.s=='-'){ p.s++; return -ExprNum(p); }
-    bool any=false; float ip=0;
-    while(*p.s>='0'&&*p.s<='9'){ ip=ip*10.0f+(float)(*p.s-'0'); p.s++; any=true; }
-    if (*p.s=='.'){ p.s++; float sc=1.0f; while(*p.s>='0'&&*p.s<='9'){ sc*=0.1f; ip+=(float)(*p.s-'0')*sc; p.s++; any=true; } }
-    if (!any){ p.ok=false; return 0.0f; }
-    return ip;
-}
-static float ExprTerm(ExprP& p){
-    float v=ExprNum(p);
-    for(;;){ ExprSkip(p); char c=*p.s;
-        if(c=='*'){ p.s++; v*=ExprNum(p); }
-        else if(c=='/'){ p.s++; float d=ExprNum(p); v = (d!=0.0f)? v/d : 0.0f; }
-        else break; }
-    return v;
-}
-static float ExprExpr(ExprP& p){
-    float v=ExprTerm(p);
-    for(;;){ ExprSkip(p); char c=*p.s;
-        if(c=='+'){ p.s++; v+=ExprTerm(p); }
-        else if(c=='-'){ p.s++; v-=ExprTerm(p); }
-        else break; }
-    return v;
-}
-static bool EvalExpr(const std::string& str, float& out){
-    if (str.empty()){ out=0.0f; return true; }
-    ExprP p; p.s=str.c_str(); p.ok=true;
-    float v=ExprExpr(p); ExprSkip(p);
-    if (!p.ok || *p.s!='\0') return false; // expresion incompleta/invalida
-    out=v; return true;
-}
-// mismo parser, expuesto: lo usa la entrada numerica del TIMELINE (mover/escalar keyframes con matematica)
-bool W3dEvalExpr(const std::string& str, float& out){ return EvalExpr(str, out); }
 // el Enter de un PropFloat evalua la cuenta con este mismo parser (WhiskUI no conoce al editor: va por puntero)
 extern bool (*g_propFloatEval)(const std::string&, float&);
 static struct HookPropFloatEval { HookPropFloatEval() { g_propFloatEval = W3dEvalExpr; } } sHookPropFloatEval;
@@ -115,12 +75,17 @@ extern void NumEditCancel();
 // gFocusOf = de que campo es (si el foco cambia, se vuelve a anotar).
 static TextField*  gFocusOf = NULL;
 static std::string gFocusText;
+static unsigned gFocusRenderGen = 0;
 TextField* g_restoredTextField = NULL;   // el que un Esc descarto en ESTE cuadro (ver TextField.h)
 void TextFieldFocus(TextField* f){
     g_activeTextField = f;
     g_restoredTextField = NULL;
-    gFocusOf = f;
-    gFocusText = f ? f->text : std::string();
+    if (f && f == gFocusOf) {
+        gFocusText = f->text;
+        gFocusRenderGen = g_renderGen;
+    } else {
+        TextFieldContinueFocus();
+    }
 }
 static void PreviewTypedNumber() {
     extern bool (*g_propFloatLiveText)(PropFloat*);
@@ -128,7 +93,7 @@ static void PreviewTypedNumber() {
     if (!input || &input->field != g_activeTextField || !input->value ||
         !g_propFloatLiveText || !g_propFloatLiveText(input) || input->field.text.empty()) return;
     float value;
-    if (!EvalExpr(input->field.text, value)) return;
+    if (!W3dEvalExpr(input->field.text, value)) return;
     if (input->integer) value = floorf(value + 0.5f);
     if (input->hasRange) value = (std::max)(input->minVal, (std::min)(input->maxVal, value));
     if (value != *input->value) input->Set(value);
@@ -140,9 +105,22 @@ void TextFieldFrameEnd(){
     g_restoredTextField = NULL;          // los duenos en vivo ya escribieron el texto restaurado
 }
 void TextFieldContinueFocus(){
-    if (g_activeTextField == gFocusOf) return;
+    if (g_activeTextField == gFocusOf && gFocusRenderGen == g_renderGen) return;
+    TextField* previous = gFocusOf;
+    std::string before;
+    before.swap(gFocusText);
+    const unsigned generation = gFocusRenderGen;
     gFocusOf = g_activeTextField;
     gFocusText = gFocusOf ? gFocusOf->text : std::string();
+    gFocusRenderGen = g_renderGen;
+    if (previous && generation == g_renderGen) PropsCommitDestinationText(previous, before);
+}
+void TextFieldCommitDestination(){
+    TextFieldContinueFocus();
+    if (gFocusOf && gFocusRenderGen == g_renderGen && PropsCommitDestinationText(gFocusOf, gFocusText)) {
+        g_activeTextField = NULL;
+        gFocusOf = NULL;
+    }
 }
 bool TextFieldCancel(){
     if (!g_activeTextField) return false;
@@ -207,7 +185,7 @@ void NumInputRight(){ if (gNumCaret<(int)gNumBuf.size()) { gNumCaret++; g_redraw
 bool NumInputNegated(){ return gNumNegate; }
 // valor actual (false si la expresion esta incompleta -> no aplicar todavia)
 bool NumInputValue(float& out){
-    float v; if (!EvalExpr(gNumBuf, v)) return false;
+    float v; if (!W3dEvalExpr(gNumBuf, v)) return false;
     out = gNumNegate ? -v : v; return true;
 }
 
@@ -216,6 +194,7 @@ bool NumInputValue(float& out){
 // entrada numerica va a SUS hooks (XformNumValue/Confirmar/Cancelar); si no, a los caminos
 // del 3D de siempre (que no cambian: el 3D es la referencia).
 static ViewportBase* NumInputVpXform(){
+    if (Timeline* timeline = TimelineTransformViewport()) return timeline;
     return (viewPortActive && viewPortActive->XformInProgress()) ? viewPortActive : NULL;
 }
 
@@ -246,9 +225,9 @@ bool NumInputChar(int c){
     if (c == 8){ // backspace: borra el char ANTES del caret (o el signo si esta vacio)
         if (gNumCaret > 0 && !gNumBuf.empty()) { gNumBuf.erase(gNumCaret-1, 1); gNumCaret--; }
         else if (gNumBuf.empty()) gNumNegate = false;
-    } else if (c == '-'){
+    } else if (c == '_' || (c == '-' && gNumBuf.empty())){
         gNumNegate = !gNumNegate; gNumActive = true;
-    } else if ((c>='0'&&c<='9') || c=='.' || c=='(' || c==')' || c=='*' || c=='/' || c=='+'){
+    } else if ((c>='0'&&c<='9') || c=='.' || c=='(' || c==')' || c=='*' || c=='/' || c=='+' || c=='-'){
         if (gNumCaret < 0) gNumCaret = 0; if (gNumCaret > (int)gNumBuf.size()) gNumCaret = (int)gNumBuf.size();
         gNumBuf.insert(gNumBuf.begin()+gNumCaret, (char)c); gNumCaret++; gNumActive = true; // inserta EN el caret
     } else {

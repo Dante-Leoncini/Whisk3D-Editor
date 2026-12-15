@@ -39,7 +39,6 @@ class SaveAsPopup : public PopUpBase {
         bool listOpen; int listSel; int listScroll; Card* list;
         void ResizeGroup();
         void Relocate();
-        int  RowY(int idx) const;
         void ListRect(int& lx, int& ly, int& lw, int& lh) const;
         int  VisibleList() const;
         void SyncFolder();

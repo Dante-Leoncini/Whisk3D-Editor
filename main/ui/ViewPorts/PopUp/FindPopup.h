@@ -38,7 +38,6 @@ class FindPopup : public PopUpBase {
         bool findFocused;   // el campo Buscar tenia el foco el cuadro anterior (para saber cuando se suelta)
         void Build();
         void Relocate();
-        int  RowY(int idx) const;
         void ClickInRow(int mx, int my);
         void Sync();    // lee los campos, busca de nuevo si cambio el texto, actualiza "3 de 7"
 };

@@ -25,6 +25,7 @@ class NumPad : public PopUpBase {
         bool IsKeyboard() const W3D_OVERRIDE { return true; }
 
         PopUpBase* prevPopup;        // popup a restaurar al cerrar (ej: el panel redo del loop cut). NULL = ninguno
+        bool IsTransform() const { return transformMode; }
         bool KeyCenter(const char* text, int& cx, int& cy);   // (NumPadKeyCenter)
 
         // un NUMERO SUELTO (un TextField que no es un PropFloat: el valor de un mapa del material): edita
@@ -35,6 +36,7 @@ class NumPad : public PopUpBase {
     private:
         Card* keyCard;              // tarjeta reusada para dibujar cada tecla
         int keyW, keyH, dispH;      // medidas calculadas en Relocate()
+        int focusedKey;             // navegación con las flechas
         bool transformMode;         // true = alimenta NumInput* (barra de estado); false = PropFloat
         TextField* FieldEdited();   // el TextField que se esta editando (el del PropFloat o el campo suelto)
         void CloseRestoring();      // cierra el numpad restaurando prevPopup (en vez de dejar PopUpActive en NULL)
@@ -53,6 +55,7 @@ bool NumPadKeyCenter(const char* text, int& cx, int& cy);
 // abre el teclado en modo TRANSFORM: edita directamente el transform de la barra de estado
 // (mover/rotar/escalar) como un teclado fisico en PC. Sin popup/textinput propio.
 void NumPadOpenTransform();
+bool NumPadTransformActive();
 // abre el teclado numerico para el TextField ENFOCADO (g_activeTextField) que es un numero suelto; 'etiqueta' va a la
 // izquierda del valor
 void NumPadOpenField(const std::string& label);
@@ -73,6 +76,7 @@ class QwertyPad : public PopUpBase {
         void Render() W3D_OVERRIDE;
         bool Click(int mx, int my) W3D_OVERRIDE;
         bool Key(int key) W3D_OVERRIDE; // Enter = Aceptar, Esc = Cancelar
+        bool KeyInText(bool enter) W3D_OVERRIDE { if (!enter) return false; Accept(); return true; }
         void Close() W3D_OVERRIDE;      // click AFUERA = commitea el texto
         bool IsKeyboard() const W3D_OVERRIDE { return true; }
         PopUpBase* prevPopup;           // popup a restaurar al cerrar (NULL = ninguno)

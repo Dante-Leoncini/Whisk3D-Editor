@@ -1832,6 +1832,8 @@ static const char* kSources3D[] = {
     "${CORE}/objects/ClipRegion.cpp",     // ClearZ / Recorte (composicion de la pantalla)
     "${CORE}/objects/PostProcessObj.cpp", // el objeto Postproceso (el arbol lo trae)
     "${CORE}/render/PostProcess.cpp",     // su pila de efectos
+    "${CORE}/render/ColorMapping.cpp",
+    "${CORE}/edit/W3dFalloff.cpp",
     "${CORE}/render/MotionVectors.cpp",  // el desenfoque de movimiento del postproceso (en la CPU)
     "${CORE}/objects/Hitbox.cpp",            // Hitbox: caja de deteccion (el motor esta en el Core)
     "${CORE}/objects/LightProbe.cpp",        // la sonda de luz: la luz indirecta horneada (el lector y el pase la usan)

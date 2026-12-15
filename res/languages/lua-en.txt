@@ -44,12 +44,24 @@ getColor	getColor(light) -> r, g, b	The color of a light.
 getConfig	getConfig(clave [, def]) -> text	Read and write game options (high score, volume...).
 getEnergy	getEnergy(light) -> e	Its brightness, from 0 to 1 (to make it flicker or fade out).
 getFog	getFog(obj)	Read and change the fog.
+getGlobalPosition	getGlobalPosition(obj) -> x, y, z	World position of the object origin, including its parent transforms.
+getGlobalPositionX	getGlobalPositionX(obj)	World position on a single axis.
+getGlobalPositionY	getGlobalPositionY(obj)	World position on a single axis.
+getGlobalPositionZ	getGlobalPositionZ(obj)	World position on a single axis.
+getGlobalRotation	getGlobalRotation(obj) -> x, y, z	World rotation in degrees, including parent transforms. Returns nil for a mirrored or collapsed transform.
+getGlobalRotationX	getGlobalRotationX(obj)	World rotation around a single axis in degrees.
+getGlobalRotationY	getGlobalRotationY(obj)	World rotation around a single axis in degrees.
+getGlobalRotationZ	getGlobalRotationZ(obj)	World rotation around a single axis in degrees.
 getLens	getLens(cam) -> fov, near, far	Field of view and clipping distances.
+getLocalPosition	getLocalPosition(obj) -> x, y, z	Local position relative to the parent.
 getMemory	getMemory(name, i)	Write and read memories (the index goes from 0 to 255).
 getName	getName(obj) -> text	The object's name.
-getPosition	getPosition(obj) -> x, y, z	Where it is.
+getPosition	getPosition(obj) -> x, y, z	Local position relative to the parent.
+getPositionX	getPositionX(obj)	Local position on a single axis.
+getPositionY	getPositionY(obj)	Local position on a single axis.
+getPositionZ	getPositionZ(obj)	Local position on a single axis.
 getPosPx	getPosPx(obj) -> x, y	Position of a 2D element (a nil leaves that axis unchanged).
-getRotation	getRotation(obj) -> x, y, z	Its rotation in degrees.
+getRotation	getRotation(obj) -> x, y, z	Local rotation in degrees, as shown in Transform.
 getRotationX	getRotationX(obj)	The rotation of a single axis. getRotationZ is the turn around the vertical.
 getRotationY	getRotationY(obj)	The rotation of a single axis. getRotationZ is the turn around the vertical.
 getRotationZ	getRotationZ(obj) -> degrees	The rotation of a single axis. getRotationZ is the turn around the vertical.
@@ -192,4 +204,4 @@ vertexPos	vertexPos(m, i)	Read and move vertices one by one.
 vibrate	vibrate(ms [, force])	Vibrates for ms milliseconds with force from 0 to 1: the phone's vibration motor (Android, the browser) and the gamepads' rumble motor (PC). On a phone the strength shortens the pulse. It does nothing where there's nothing to vibrate, or if the player turned vibration off.
 view	view() -> i, n	The view being drawn (1 or 2; 0 outside drawing) and how many there are.
 warning	warning(msg)	Info, warning or error messages in the log. error does not stop the script.
-worldPoint	worldPoint(obj, x, y, z) -> x, y, z	Converts a point of the object to world coordinates.
+worldPoint	worldPoint(obj [, x, y, z]) -> x, y, z	Converts a local point to world coordinates. Each omitted coordinate defaults to zero. worldPoint(obj) gives the world position of the object origin.

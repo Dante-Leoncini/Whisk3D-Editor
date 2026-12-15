@@ -1,0 +1,9 @@
+tabs toggle 5
+tabs add 5 6
+tabs click 7 0
+tabs count 5 2 0
+tabs split 5 rows cancel
+tabs split 5 columns inside
+# Se puede dividir por fuera incluso desde un panel de una pestaña ya dividida.
+tabs split 5 rows outside
+tabs split 1 columns direct

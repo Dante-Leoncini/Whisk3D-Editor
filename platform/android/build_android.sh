@@ -63,54 +63,29 @@ mkdir -p "$APROJECT_PATH/app/src/main/assets"   # assets/ esta gitignoreado (no 
 rm -rf "$APROJECT_PATH/app/src/main/assets/res"
 cp -r res "$APROJECT_PATH/app/src/main/assets/res"
 
-build_one() {
-	local abi="$1"
-
-	echo "[BUILD] $abi"
-
-	# jni/ vive en platform/android -> NDK_PROJECT_PATH ahi (libs/ y obj/ salen adentro
-	# de platform/android, no en la raiz del repo al lado de los submodulos).
-	"$NDK_BUILD" \
-		-j"${W3D_JOBS}" \
-		-s \
-		APP_ABI="$abi" \
-		NDK_PROJECT_PATH="$APROJECT_PATH" \
-		APP_BUILD_SCRIPT="$APROJECT_PATH/jni/Android.mk" \
-		NDK_APPLICATION_MK="$APROJECT_PATH/jni/Application.mk" \
-		>/dev/null
-
-	mkdir -p "$AAPK_PATH/$abi"
-	cp "$APROJECT_PATH/libs/$abi"/*.so "$AAPK_PATH/$abi"/
-
-	echo "[ OK ] $abi"
-}
-
-pids=()
+echo "[BUILD] ${abis[*]}"
+# Recompilar todos los objetos evita mezclar definiciones viejas y nuevas de
+# clases compartidas. Una sola invocacion aplica el limite de jobs a todas las ABI.
+"$NDK_BUILD" \
+	-B \
+	-j"${W3D_JOBS}" \
+	-s \
+	APP_ABI="${abis[*]}" \
+	NDK_PROJECT_PATH="$APROJECT_PATH" \
+	APP_BUILD_SCRIPT="$APROJECT_PATH/jni/Android.mk" \
+	NDK_APPLICATION_MK="$APROJECT_PATH/jni/Application.mk"
 
 for abi in "${abis[@]}"; do
-	build_one "$abi" &
-	pids+=($!)
+	mkdir -p "$AAPK_PATH/$abi"
+	cp "$APROJECT_PATH/libs/$abi"/*.so "$AAPK_PATH/$abi"/
 done
-
-failed=0
-
-for pid in "${pids[@]}"; do
-	wait "$pid" || failed=1
-done
-
-if [[ $failed -ne 0 ]]; then
-	echo
-	echo "Alguna compilación falló."
-	exit 1
-fi
 
 echo
-echo "Todo listo."
 echo "Bibliotecas copiadas a:"
 echo "  $AAPK_PATH"
 
 echo "Empaquetando con gradlew..."
-cd $APROJECT_PATH
+cd "$APROJECT_PATH"
 ./gradlew assembleDebug
 echo "Aplicación empaquetada con gradlew (firmada con el keystore de debug)."
 # El nombre del APK lo arma gradle (app/build.gradle: whisk3d-editor-<fecha>-<abis>.apk) y cambia con la

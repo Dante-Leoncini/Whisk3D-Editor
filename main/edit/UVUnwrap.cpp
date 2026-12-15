@@ -473,6 +473,62 @@ static void Relax(const std::vector<TriPlane>& tris, int nLoc, std::vector<doubl
     }
 }
 
+struct UVTriangle {
+    double x[3], y[3];
+    double minX, maxX, minY, maxY;
+    bool operator<(const UVTriangle& other) const { return minX < other.minX; }
+};
+
+// Con los triangulos orientados CCW, un lado separa sus interiores si todos los
+// vertices del otro quedan del lado de afuera. Los bordes compartidos son validos.
+static bool UVSeparatingEdge(const UVTriangle& a, const UVTriangle& b) {
+    for (int i = 0; i < 3; ++i) {
+        const int j = (i + 1) % 3;
+        const double dx = a.x[j] - a.x[i], dy = a.y[j] - a.y[i];
+        const double wx = b.maxX - b.minX, wy = b.maxY - b.minY;
+        const double tolerance = 1e-10 * (fabs(dx) + fabs(dy)) * (wx + wy);
+        double inside = 0.0;
+        for (int k = 0; k < 3; ++k) {
+            const double side = dx * (b.y[k] - a.y[i]) - dy * (b.x[k] - a.x[i]);
+            inside = std::max(inside, side);
+        }
+        if (inside <= tolerance) return true;
+    }
+    return false;
+}
+
+static bool UVChartValid(const std::vector<TriPlane>& tris, const std::vector<double>& uv) {
+    if (tris.empty()) return false;
+    std::vector<UVTriangle> bounds(tris.size());
+    for (size_t i = 0; i < tris.size(); ++i) {
+        UVTriangle& t = bounds[i];
+        for (int k = 0; k < 3; ++k) {
+            const size_t v = (size_t)tris[i].v[k] * 2;
+            t.x[k] = uv[v];
+            t.y[k] = uv[v + 1];
+        }
+        t.minX = *std::min_element(t.x, t.x + 3);
+        t.maxX = *std::max_element(t.x, t.x + 3);
+        t.minY = *std::min_element(t.y, t.y + 3);
+        t.maxY = *std::max_element(t.y, t.y + 3);
+        const double twiceArea = (t.x[1] - t.x[0]) * (t.y[2] - t.y[0]) -
+                                 (t.y[1] - t.y[0]) * (t.x[2] - t.x[0]);
+        const double span = std::max(t.maxX - t.minX, t.maxY - t.minY);
+        if (!(twiceArea > 1e-12 * span * span)) return false;
+    }
+
+    std::sort(bounds.begin(), bounds.end());
+    for (size_t i = 0; i < bounds.size(); ++i) {
+        const UVTriangle& a = bounds[i];
+        for (size_t j = i + 1; j < bounds.size() && bounds[j].minX < a.maxX; ++j) {
+            const UVTriangle& b = bounds[j];
+            if (b.minY >= a.maxY || b.maxY <= a.minY) continue;
+            if (!UVSeparatingEdge(a, b) && !UVSeparatingEdge(b, a)) return false;
+        }
+    }
+    return true;
+}
+
 // ---------------------------------------------------------------------------
 //  Empaquetado: cada isla se gira al angulo (de a 15 grados) que achica mas su caja, se ordena
 //  por alto y se acomoda en filas (estantes) dentro de [0,1]; la escala comun se busca por
@@ -599,21 +655,27 @@ bool W3dUnwrap(Mesh* m, int method, float margin, std::string& msg, int* islands
     SideTable T; BuildSides(M, T);
     std::vector<int> uvOf; const int nUV = AssignUVVerts(M, T, true, NULL, uvOf);
     std::vector<UVChart> cards; BuildCards(M, uvOf, nUV, cards);
-    // una isla CERRADA (sin borde: ningun lado libre ni costura) no se puede aplanar: colapsa. Si toda la
-    // seleccion es asi (un cubo o una esfera sin costuras), se avisa en vez de escribir basura.
+    // Cada isla necesita algun borde abierto (libre o con costura) para aplanarse.
     {   std::vector<unsigned char> open(cards.size(), 0);
         std::vector<int> cardOf(m->faces3d.size(), -1);
         for (size_t ci = 0; ci < cards.size(); ci++) for (size_t i = 0; i < cards[ci].faces.size(); i++) cardOf[(size_t)cards[ci].faces[i]] = (int)ci;
         for (SideTable::const_iterator it = T.begin(); it != T.end(); ++it) {
             const std::vector<Side>& ls = it->second;
-            const int ci = cardOf[(size_t)ls[0].f]; if (ci < 0) continue;
-            bool border = (ls.size() != 2);
-            if (!border) { const std::vector<int>& idx = m->faces3d[(size_t)ls[0].f].idx; const int cnt = (int)idx.size();
-                          border = IsSeam(M, idx[(size_t)ls[0].c], idx[(size_t)((ls[0].c + 1) % cnt)]); }
-            if (border) open[(size_t)ci] = 1;
+            const Side& first = ls[0];
+            const std::vector<int>& idx = m->faces3d[(size_t)first.f].idx;
+            const bool border = ls.size() != 2 ||
+                                IsSeam(M, idx[(size_t)first.c], idx[((size_t)first.c + 1) % idx.size()]);
+            if (!border) continue;
+            // Una costura abre las dos islas que toca, incluidas las tapas de un cilindro.
+            for (size_t i = 0; i < ls.size(); ++i) {
+                const int ci = cardOf[(size_t)ls[i].f];
+                if (ci >= 0) open[(size_t)ci] = 1;
+            }
         }
-        bool any = false; for (size_t ci = 0; ci < cards.size(); ci++) if (open[ci]) any = true;
-        if (!any) { msg = "Unwrap: closed surface, mark seams first"; return false; }
+        if (std::find(open.begin(), open.end(), 0) != open.end()) {
+            msg = "Unwrap: closed surface, mark seams first";
+            return false;
+        }
     }
     std::vector<int> lc((size_t)M.nC, -1);
     for (size_t ci = 0; ci < cards.size(); ci++) {
@@ -621,7 +683,15 @@ bool W3dUnwrap(Mesh* m, int method, float margin, std::string& msg, int* islands
         for (size_t i = 0; i < C.corners.size(); i++) lc[(size_t)C.corners[i]] = C.local[i];
         std::vector<TriPlane> tris; TrianglesCard(M, C, lc, tris);
         FlattenConformal(tris, C.nLoc, C.p3, C.uv);
-        if (method != W3dUnwrapConformal) Relax(tris, C.nLoc, C.uv, method);
+        if (!UVChartValid(tris, C.uv)) {
+            msg = "Unwrap: overlapping or collapsed UVs, mark more seams";
+            return false;
+        }
+        if (method != W3dUnwrapConformal) {
+            std::vector<double> relaxed = C.uv;
+            Relax(tris, C.nLoc, relaxed, method);
+            if (UVChartValid(tris, relaxed)) C.uv.swap(relaxed);
+        }
         for (size_t i = 0; i < C.corners.size(); i++) lc[(size_t)C.corners[i]] = -1;
     }
     Pack(cards, margin);

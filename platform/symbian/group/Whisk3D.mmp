@@ -87,7 +87,7 @@ SOURCE          w3dsdlminimo.cpp // lo poco de SDL que lee controls.cpp (reloj, 
 SOURCEPATH      ..\..\..\main\ui\ViewPorts
 SOURCE          ExternalScreens.cpp // el popup clonar/viewport y el dibujo de cada pantalla externa (compartido)
 SOURCE          PaintBar.cpp // la barra de pintura: pincel, vista del texel, historial de colores y paletas
-SOURCE          Eyedropper.cpp // el cuentagotas (Ctrl en los modos de pintura / boton del selector); en Symbian: stubs
+SOURCE          Eyedropper.cpp // cuentagotas con teclado, tactil o mouse
 
 // motor compartido (Whisk3DCore / libs\Whisk3DCore): texturas + estado de graficos + log
 SOURCEPATH      ..\..\..\libs\Whisk3DCore\graphics
@@ -161,7 +161,7 @@ SOURCEPATH      ..\..\..\main\ui\ViewPorts
 SOURCE          ViewPorts.cpp WithBorder.cpp ScrollBar.cpp Outliner.cpp Properties.cpp TextureModifiersPanel.cpp ViewPort3D.cpp UVEditor.cpp LayoutInput.cpp
 SOURCE          PoseTransform.cpp // Pose Mode: transform de huesos (extraido de LayoutInput, Fase 2)
 SOURCE          Notifications.cpp // toasts (extraido de LayoutInput, Fase 2)
-SOURCE          NumInput.cpp // entrada numerica/formulas (extraido de LayoutInput, Fase 2)
+SOURCE          NumInput.cpp NumericExpression.cpp
 SOURCE          Parent.cpp // emparentar/desemparentar (extraido de LayoutInput, Fase 2)
 SOURCE          Pick3D.cpp // pick/seleccion 3D + loop cut (extraido de LayoutInput, Fase 2)
 SOURCE          ViewPort3D_Toolbar.cpp // barra de herramientas tactil (extraido de ViewPort3D, Fase 2)
@@ -190,8 +190,8 @@ SOURCE          Proportional.cpp // proportional editing (tecla O): pesos por di
 SOURCE          BoxSelect.cpp // B: caja de seleccion (compartida por 3D/UV/2D)
 SOURCE          CircleSelect.cpp // C: el pincel de seleccion
 SOURCE          Stencil.cpp // el stencil de la pintura de textura
-SOURCE          W3dFalloff.cpp // curvas de falloff del pincel (pesos + vertex color)
 SOURCEPATH      ..\..\..\libs\Whisk3DCore\edit
+SOURCE          W3dFalloff.cpp // curvas de pincel, textura y postprocesado
 SOURCE          BooleanMod.cpp // modificador booleano (C++03, compila en Symbian)
 SOURCE          ScatterMod.cpp // modificador Scatter: copias de otros objetos sobre la malla (C++03)
 SOURCE          Decimate.cpp
@@ -320,7 +320,7 @@ SOURCEPATH      ..\..\..\main\objects
 SOURCEPATH      ..\..\..\main\render
 SOURCE          RayTracer.cpp Denoiser.cpp RTGpu.cpp UpscalingFSR.cpp
 SOURCEPATH      ..\..\..\libs\Whisk3DCore\render
-SOURCE          MotionVectors.cpp PostProcess.cpp
+SOURCE          MotionVectors.cpp PostProcess.cpp ColorMapping.cpp
 SOURCEPATH      ..\..\..\libs\WhiskUI\render
 SOURCE          UIOverlay.cpp
 SOURCEPATH      ..\..\..\main\render
@@ -543,6 +543,9 @@ SOURCE Armature.cpp              // clase Armature (PuntoFoco/RadioFoco/RenderOb
 
 SOURCEPATH ..\..\..\main\ui\ViewPorts
 SOURCE Timeline.cpp              // viewport Timeline (los metodos SDL van #ifndef W3D_SYMBIAN; el resto compila)
+SOURCE StripEditor.cpp
+SOURCE VideoModifiersPanel.cpp
+SOURCE VideoPicker.cpp
 SOURCE PropsHitbox.cpp           // tarjeta "Hitbox" del panel de propiedades
 SOURCE PropsLightProbe.cpp         // tarjeta "Light Probe" (la sonda de luz) del panel de propiedades
 SOURCE PropsReflectionProbe.cpp     // tarjeta "Reflection Probe" (la sonda de reflejo) del panel de propiedades

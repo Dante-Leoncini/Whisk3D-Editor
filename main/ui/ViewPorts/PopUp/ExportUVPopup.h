@@ -23,10 +23,9 @@ class ExportUVPopup : public PopUpBase {
 
         GroupPropertie* group;
         PropText* pName; PropText* pFolder; PropFloat* pWidth; PropFloat* pHeight; PropButtonRow* pButtons;
-        PropFloat* dragField; bool dragMoved; int lastDragMx;
+        NumberFieldDrag numberDrag;
         void ResizeGroup();
         void Relocate();
-        int  RowY(int idx) const;
 };
 // abre el formulario con los valores por defecto (textura mostrada / 256 en el N95 / 512)
 void OpenExportUVPopup();

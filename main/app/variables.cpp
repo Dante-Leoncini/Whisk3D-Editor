@@ -15,7 +15,6 @@ int axisSelect = X;
 int transformOrientation = GlobalOrient;
 bool gTrackballCap = false;
 
-float fovDeg = 45.0f;
 
 int nextLightId = GL_LIGHT1;
 

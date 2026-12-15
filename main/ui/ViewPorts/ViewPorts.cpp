@@ -2,8 +2,13 @@
 #include "ViewPorts/ViewportTabs.h"   // W3dViewCacheRender3D: la pestania activa pegada al contenido
 #include "render/RenderOptions.h"   // RenderType / g_redraw: son del editor
 #include "ViewPorts/ViewPorts.h"
+#include "ViewPorts/ViewportDrawing.h"
+#include "WhiskUI/draw/glesdraw.h"
+#include "WhiskUI/theme/colors.h"
+#include "objects/ObjectMode.h"
 #include "ViewPorts/LayoutTree.h" // aviso de destruccion + borrar un arbol entero
 #include "W3dLang.h"   // T(): los textos salen en el idioma del sistema
+#include <algorithm>
 #include <math.h>
 
 // -----------------------------
@@ -30,6 +35,33 @@ bool ViewportBase::isLeaf() const { return true; }
 void ViewportBase::Resize(int newW, int newH) {
     width = newW;
     height = newH;
+}
+
+int BeginViewport2D(const ViewportBase& viewport) {
+    namespace gfx = w3dEngine;
+    const int bottom = W3dScreenHeight - viewport.y - viewport.height;
+    gfx::Enable(gfx::ScissorTest);
+    gfx::Scissor(viewport.x, bottom, viewport.width, viewport.height);
+    const float* background = ColorList[static_cast<int>(ColorID::background)];
+    gfx::ClearColor(background[0], background[1], background[2], background[3]);
+    gfx::Clear(gfx::ColorBuffer | gfx::DepthBuffer);
+
+    gfx::Viewport(viewport.x, bottom, viewport.width, viewport.height);
+    gfx::MatrixMode(gfx::Projection);
+    gfx::LoadIdentity();
+    gfx::Ortho(0, viewport.width, viewport.height, 0, -1, 1);
+    gfx::MatrixMode(gfx::ModelView);
+    gfx::LoadIdentity();
+
+    gfx::Disable(gfx::DepthTest);
+    gfx::Disable(gfx::Lighting);
+    gfx::Disable(gfx::Fog);
+    gfx::Disable(gfx::CullFace);
+    gfx::Disable(gfx::Blend);
+    gfx::DisableArray(gfx::NormalArray);
+    gfx::DisableArray(gfx::ColorArray);
+    gfx::EnableArray(gfx::VertexArray);
+    return bottom;
 }
 
 // ---- AVISO DE DESTRUCCION (ver LayoutTree.h) ----
@@ -118,17 +150,21 @@ void ViewportBase::mouse_button_up(int button) {}
 void ViewportBase::event_finger_gesture(float zoomDelta, float panDx, float panDy){} // base: no-op (los paneles no zoomean/panean)
 bool ViewportBase::event_finger_scroll(int px, int py, int dx, int dy){ return false; } // base: no scrollea (el viewport 3D orbita)
 
-// scroll HORIZONTAL de la barra superior (botones + pestañas), unificado rueda/touch en todos los viewports.
-extern bool g_redraw;
-bool ViewportBase::BarScrollHorizontal(int px, int py, int delta){
-    if (!barCard || (BarButtons.empty() && BarTabs.empty())) return false; // no hay barra
-    int barH = BarHeight();
-    int yBar = barDown ? (y + height - barH) : y;
-    if (px < x || px >= x + width || py < yBar || py >= yBar + barH) return false; // el evento no cae en la barra
-    barScrollManual -= delta; // delta>0 (rueda arriba / dedo a la derecha) = mostrar lo de la izquierda
-    if (barScrollManual < 0) barScrollManual = 0;
-    UpdateBar(); // re-clampea contra el ancho total (deja el maximo si te pasas)
+// El teclado centra el botón enfocado. Al desplazar la barra a mano se libera ese foco.
+static void ScrollMenuBar(ViewportBase& vp, int delta) {
+    if (!delta) return;
+    vp.barFocusIndex = -1;
+    vp.barScrollManual = (std::max)(0, vp.barScrollManual - delta);
+    vp.UpdateBar();
     g_redraw = true;
+}
+
+bool ViewportBase::BarScrollHorizontal(int px, int py, int delta){
+    if (!barCard || (BarButtons.empty() && BarTabs.empty())) return false;
+    const int barH = BarHeight();
+    const int yBar = barDown ? (y + height - barH) : y;
+    if (px < x || px >= x + width || py < yBar || py >= yBar + barH) return false;
+    ScrollMenuBar(*this, delta);
     return true;
 }
 
@@ -153,10 +189,7 @@ bool ViewportBase::OnBar(int px, int py){
 void ViewportBase::BarScrollBy(int delta){
     if (toolGesture){ ToolbarScrollBy(delta); return; }
     if (!barCard || (BarButtons.empty() && BarTabs.empty())) return;
-    barScrollManual -= delta;
-    if (barScrollManual < 0) barScrollManual = 0;
-    UpdateBar();
-    g_redraw = true;
+    ScrollMenuBar(*this, delta);
 }
 
 // ------------------ Constructor / Destructor ------------------
@@ -533,6 +566,11 @@ void SetGlobalScale(int scale){
     }*/
 }
 
+static bool KeepCameraRollCursor(const ViewportBase* vp) {
+    return vp && vp->ViewportKind() == 1 && state == rotation &&
+        axisSelect == ViewAxis && TransformingViewedCamera();
+}
+
 #ifndef W3D_SYMBIAN
 // el movimiento que se esta procesando es de un DEDO (controls.cpp lo marca en cada motion): un dedo no se puede
 // teletransportar como el cursor del mouse, asi que no se envuelve en el borde. Queda el delta real y el gesto (orbitar,
@@ -540,7 +578,7 @@ void SetGlobalScale(int scale){
 bool g_cursorIsFinger = false;
 void CheckWarpMouseInViewport(int mx, int my, const ViewportBase* vp) {
     if (!vp) return;
-    if (g_cursorIsFinger) {
+    if (g_cursorIsFinger || KeepCameraRollCursor(vp)) {
         dx = mx - lastMouseX; dy = my - lastMouseY;
         lastMouseX = mx; lastMouseY = my;
         return;
@@ -600,7 +638,7 @@ void CheckWarpMouseInViewport(int mx, int my, const ViewportBase* vp) {
 #include "app/W3dMouseEditor.h"
 bool g_cursorIsFinger = false;   // (lo marca controls.cpp; aca decide W3dEventMouse: el dedo nunca se envuelve)
 void CheckWarpMouseInViewport(int mx, int my, const ViewportBase* vp) {
-    if (vp && W3dEventMouse() && W3dMouseTeleport) {
+    if (vp && W3dEventMouse() && W3dMouseTeleport && !KeepCameraRollCursor(vp)) {
         const int left = vp->x + borderGS, right = vp->x + vp->width - borderGS;
         const int top = vp->y + borderGS, bottom = vp->y + vp->height - borderGS;
         bool warped = false;
@@ -852,7 +890,6 @@ bool ViewportBase::BarClick(int mx, int my){
 //  LOS PANELES GUARDADOS MIENTRAS SE NAVEGA (ver ViewPorts.h)
 // ============================================================================
 #include "graphics/w3dTexture.h"     // UploadRGBA / UpdateRGBA: la imagen guardada
-#include "WhiskUI/draw/glesdraw.h"   // W3dDrawStrip4
 #include "base/w3dlog.h"            // w3dLogfW
 #include "ViewPorts/LayoutInput.h"   // LayoutMenuOpen
 #include "ViewPorts/Notifications.h" // NotificationsVisible
@@ -863,6 +900,7 @@ bool ViewportBase::BarClick(int mx, int my){
 #include "importers/import_obj.h"    // PendingTextures
 #include <vector>
 extern int g_pureGame;   // (render/RenderOptions.h: el modo juego puro no tiene paneles)
+bool W3dTimelineScrubbing();
 namespace {
 bool gCacheNav = false, gCacheChanged = false, gCacheValid = false;
 #if defined(_WIN32) && !defined(_WIN64)
@@ -872,8 +910,30 @@ bool gCacheOff = true;
 bool gCacheOff = false;   // (la lectura de la pantalla volvio negra: en esta GPU no se guarda, se dibuja todo)
 #endif
 int gCacheW = 0, gCacheH = 0, gCacheTexW = 0, gCacheTexH = 0;
+int gCacheFrame = 0;
+unsigned gCacheCurvesGen = 0;
 unsigned int gCacheTex = 0;
 std::vector<unsigned char> gCachePx;
+#if (defined(__linux__) && !defined(__ANDROID__)) || defined(__APPLE__) || defined(_WIN64)
+#define W3D_TIMELINE_VIEW_SNAPSHOT 1
+unsigned gTimelineViewTexture = 0;
+int gTimelineViewWidth = 0, gTimelineViewHeight = 0;
+bool gTimelineViewValid = false, gTimelineVisible = false;
+
+bool HasTimelineViewport(const ViewportBase* node) {
+    if (!node) return false;
+    if (node->isLeaf()) return node->ViewportKind() == 5;
+    if (node->ContainerKind() == 1) {
+        const ViewportRow* row = static_cast<const ViewportRow*>(node);
+        return HasTimelineViewport(row->childA) || HasTimelineViewport(row->childB);
+    }
+    if (node->ContainerKind() == 2) {
+        const ViewportColumn* column = static_cast<const ViewportColumn*>(node);
+        return HasTimelineViewport(column->childA) || HasTimelineViewport(column->childB);
+    }
+    return false;
+}
+#endif
 int PowerOfTwo(int v) { int p = 1; while (p < v) p <<= 1; return p; }
 // lo que tambien cambia la pantalla mientras se navega: ahi se dibuja todo
 bool CacheQuiet() {
@@ -909,7 +969,13 @@ static void CacheRect(int x, int y, int rw, int rh, int h) {
 }
 
 bool W3dViewCacheBegin(ViewportBase* root, int w, int h) {
+#ifdef W3D_TIMELINE_VIEW_SNAPSHOT
+    gTimelineVisible = !g_pureGame && HasTimelineViewport(root);
+    if (!gTimelineVisible || w != gTimelineViewWidth || h != gTimelineViewHeight) gTimelineViewValid = false;
+    if (gTimelineVisible && W3dTimelineScrubbing()) return false;
+#endif
     if (gCacheOff || !gCacheValid || !gCacheNav || gCacheChanged || !gCacheTex || w != gCacheW || h != gCacheH ||
+        CurrentFrame != gCacheFrame || g_animCurvesGen != gCacheCurvesGen ||
         !CacheQuiet())
         return false;
     namespace gfx = w3dEngine;
@@ -942,6 +1008,39 @@ bool W3dViewCacheBegin(ViewportBase* root, int w, int h) {
     gfx::Enable(gfx::DepthTest);
     g_viewCacheFrames++;
     return true;
+}
+
+bool W3dDrawLastTimelineViewport(const ViewportBase& vp, int screenHeight) {
+#ifdef W3D_TIMELINE_VIEW_SNAPSHOT
+    if (!gTimelineVisible || !gTimelineViewValid || !W3dTimelineScrubbing() || vp.width <= 0 || vp.height <= 0 ||
+        vp.x < 0 || vp.y < 0 || vp.x + vp.width > gTimelineViewWidth || vp.y + vp.height > screenHeight) return false;
+    namespace gfx = w3dEngine;
+    gfx::Viewport(vp.x, screenHeight - vp.y - vp.height, vp.width, vp.height);
+    gfx::Disable(gfx::ScissorTest);
+    gfx::MatrixMode(gfx::Projection); gfx::PushMatrix(); gfx::LoadIdentity();
+    gfx::Ortho(0, vp.width, vp.height, 0, -1, 1);
+    gfx::MatrixMode(gfx::ModelView); gfx::PushMatrix(); gfx::LoadIdentity();
+    gfx::Disable(gfx::DepthTest); gfx::Disable(gfx::Lighting); gfx::Disable(gfx::Fog); gfx::Disable(gfx::CullFace);
+    gfx::Disable(gfx::Blend); gfx::Enable(gfx::Texture2D);
+    gfx::EnableArray(gfx::VertexArray); gfx::EnableArray(gfx::TexCoordArray);
+    gfx::DisableArray(gfx::NormalArray); gfx::DisableArray(gfx::ColorArray);
+    gfx::Color4f(1, 1, 1, 1);
+    gfx::BindTexture(gTimelineViewTexture);
+    const float u0 = vp.x / (float)gTimelineViewWidth, u1 = (vp.x + vp.width) / (float)gTimelineViewWidth;
+    float v0 = (screenHeight - vp.y) / (float)gTimelineViewHeight;
+    float v1 = (screenHeight - vp.y - vp.height) / (float)gTimelineViewHeight;
+    if (gfx::CopyScreenFlipped()) { v0 = 1 - v0; v1 = 1 - v1; }
+    const GLshort verts[] = { 0, 0, (GLshort)vp.width, 0, 0, (GLshort)vp.height, (GLshort)vp.width, (GLshort)vp.height };
+    const GLfloat uv[] = { u0, v0, u1, v0, u0, v1, u1, v1 };
+    W3dDrawStrip4(verts, uv);
+    gfx::BindTexture(0);
+    gfx::MatrixMode(gfx::Projection); gfx::PopMatrix();
+    gfx::MatrixMode(gfx::ModelView); gfx::PopMatrix();
+    return true;
+#else
+    (void)vp; (void)screenHeight;
+    return false;
+#endif
 }
 
 void W3dViewCacheRender3D(ViewportBase* node) {
@@ -977,10 +1076,25 @@ static void CacheSave(int w, int h) {
         gCacheTex = gfx::UploadRGBA(&empty[0], tw, th, false, false, false, false);
         gCacheTexW = tw; gCacheTexH = th;
     }
-    if (gCacheTex && gfx::UpdateRGBA(gCacheTex, 0, 0, w, h, &gCachePx[0], false)) { gCacheValid = true; gCacheW = w; gCacheH = h; }
+    if (gCacheTex && gfx::UpdateRGBA(gCacheTex, 0, 0, w, h, &gCachePx[0], false)) {
+        gCacheValid = true; gCacheW = w; gCacheH = h;
+        gCacheFrame = CurrentFrame; gCacheCurvesGen = g_animCurvesGen;
+    }
 }
 
 void W3dViewCacheEnd(int w, int h, bool only3D) {
+#ifdef W3D_TIMELINE_VIEW_SNAPSHOT
+    if (gTimelineVisible && !W3dTimelineScrubbing() && w > 0 && h > 0) {
+        if (!gTimelineViewTexture || w != gTimelineViewWidth || h != gTimelineViewHeight) {
+            gTimelineViewTexture = w3dEngine::ReserveScreen(gTimelineViewTexture, w, h);
+            gTimelineViewWidth = w; gTimelineViewHeight = h;
+        }
+        if (gTimelineViewTexture) {
+            w3dEngine::CopyScreen(gTimelineViewTexture, 0, 0, w, h);
+            gTimelineViewValid = true;
+        }
+    }
+#endif
     if (!only3D) {
         // un cuadro entero: si arranco una navegacion se guarda (la imagen de los paneles para los cuadros que siguen);
         // si no, la guardada ya no vale

@@ -19,7 +19,8 @@ def hasUploadKey = project.hasProperty('W3D_UPLOAD_STORE_FILE') && file(project.
 // Las mismas ABIs que compila jni/Application.mk (no 'x86': no se genera .so).
 // Una sola fuente de verdad: se usan para abiFilters Y para el nombre del APK, asi
 // el nombre siempre lista las arquitecturas que este APK universal (fat) trae dentro.
-def supportedAbis = ['arm64-v8a', 'armeabi-v7a', 'x86_64']
+def arm64MediaJni = findProperty('w3dArm64MediaJni')
+def supportedAbis = arm64MediaJni ? ['arm64-v8a'] : ['arm64-v8a', 'armeabi-v7a', 'x86_64']
 
 android {
     // 36 = Android 16: Google Play lo pide para apps nuevas y actualizaciones desde el 31/08/2026. Desde la 35 la
@@ -61,6 +62,10 @@ android {
     }
     namespace 'com.whisk3d'
     sourceSets.main.java.srcDir '../shared/src'
+    if (arm64MediaJni) {
+        sourceSets.main.jniLibs.setSrcDirs([file(arm64MediaJni)])
+        packagingOptions.jniLibs.useLegacyPackaging = true
+    }
 
     // UN solo APK universal (fat), ya firmado y con nombre que lista las 3 ABIs que
     // trae adentro: whisk3d-editor-<fecha>-arm64-v8a_armeabi-v7a_x86_64.apk

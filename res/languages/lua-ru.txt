@@ -44,12 +44,24 @@ getColor	getColor(light) -> r, g, b	Цвет источника света.
 getConfig	getConfig(clave [, def]) -> text	Читать и записывать настройки игры (рекорд, громкость...).
 getEnergy	getEnergy(light) -> e	Его яркость, от 0 до 1 (чтобы он мерцал или постепенно гас).
 getFog	getFog(obj)	Чтение и изменение тумана.
+getGlobalPosition	getGlobalPosition(obj) -> x, y, z	Мировая позиция начала координат объекта с учётом трансформаций родителей.
+getGlobalPositionX	getGlobalPositionX(obj)	Мировая позиция по одной оси.
+getGlobalPositionY	getGlobalPositionY(obj)	Мировая позиция по одной оси.
+getGlobalPositionZ	getGlobalPositionZ(obj)	Мировая позиция по одной оси.
+getGlobalRotation	getGlobalRotation(obj) -> x, y, z	Мировое вращение в градусах с учётом трансформаций родителей. Возвращает nil при зеркальном преобразовании или вырожденной оси.
+getGlobalRotationX	getGlobalRotationX(obj)	Мировое вращение по одной оси в градусах.
+getGlobalRotationY	getGlobalRotationY(obj)	Мировое вращение по одной оси в градусах.
+getGlobalRotationZ	getGlobalRotationZ(obj)	Мировое вращение по одной оси в градусах.
 getLens	getLens(cam) -> fov, near, far	Угол обзора и расстояния отсечения.
+getLocalPosition	getLocalPosition(obj) -> x, y, z	Локальная позиция относительно родителя.
 getMemory	getMemory(name, i)	Запись и чтение памяти (индекс от 0 до 255).
 getName	getName(obj) -> text	Имя объекта.
-getPosition	getPosition(obj) -> x, y, z	Где находится объект.
+getPosition	getPosition(obj) -> x, y, z	Локальная позиция относительно родителя.
+getPositionX	getPositionX(obj)	Локальная позиция по одной оси.
+getPositionY	getPositionY(obj)	Локальная позиция по одной оси.
+getPositionZ	getPositionZ(obj)	Локальная позиция по одной оси.
 getPosPx	getPosPx(obj) -> x, y	Положение 2D-элемента (nil оставляет эту ось без изменений).
-getRotation	getRotation(obj) -> x, y, z	Его вращение в градусах.
+getRotation	getRotation(obj) -> x, y, z	Локальное вращение в градусах, как в панели «Трансформация».
 getRotationX	getRotationX(obj)	Поворот по одной оси. getRotationZ - поворот вокруг вертикали.
 getRotationY	getRotationY(obj)	Поворот по одной оси. getRotationZ - поворот вокруг вертикали.
 getRotationZ	getRotationZ(obj) -> градусы	Поворот по одной оси. getRotationZ - поворот вокруг вертикали.
@@ -192,4 +204,4 @@ vertexPos	vertexPos(m, i)	Читать и перемещать вершины п
 vibrate	vibrate(ms [, force])	Вибрация длительностью ms миллисекунд с силой force от 0 до 1: вибромотор телефона (Android, браузер) и моторы геймпадов (ПК). На телефоне сила укорачивает импульс. Ничего не делает, если вибрировать нечем или если игрок отключил вибрацию.
 view	view() -> i, n	Вид, который сейчас рисуется (1 или 2; 0 вне рисования), и сколько всего видов.
 warning	warning(msg)	Информационные сообщения, предупреждения или ошибки в журнале. error не прерывает скрипт.
-worldPoint	worldPoint(obj, x, y, z) -> x, y, z	Переводит точку объекта в мировые координаты.
+worldPoint	worldPoint(obj [, x, y, z]) -> x, y, z	Переводит локальную точку в мировые координаты. Каждая пропущенная координата равна нулю. worldPoint(obj) возвращает мировую позицию начала координат объекта.

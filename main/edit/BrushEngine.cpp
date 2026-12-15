@@ -171,6 +171,7 @@ bool BrushParseMyb(const char* json, size_t len, BrushPreset& out) {
 static std::vector<BrushPreset> gPresets;
 static bool gPresetsLoaded = false;
 static int  gActive = 0;
+static bool gCloneSourceMode = false;
 static BrushPreset gSelectedBrush;
 static std::string gPresetsDir;   // "" = res/brushes
 
@@ -283,6 +284,7 @@ int  BrushActiveIndex() { EnsurePresets(); return gActive; }
 void BrushSetActive(int i) {
     EnsurePresets();
     if (i < 0 || i >= (int)gPresets.size()) return;
+    if (i != gActive) gCloneSourceMode = false;
     gActive = i;
     gSelectedBrush = gPresets[i];
     const BrushPreset& preset = gSelectedBrush;
@@ -1038,8 +1040,24 @@ void BrushPreviewPixels(std::vector<unsigned char>& pixels, int w, int h, bool s
 // ---------------------------------------------------------------------------------------------------- el clonado ----
 static bool  gCloneHas = false, gCloneAligned = false;
 static float gCloneU = 0.0f, gCloneV = 0.0f, gCloneDU = 0.0f, gCloneDV = 0.0f;
-void BrushCloneSetSource(float u, float v) { gCloneHas = true; gCloneAligned = false; gCloneU = u; gCloneV = v; }
+static int gCloneTileX = 0, gCloneTileY = 0;
+void BrushCloneSetSource(float u, float v) { BrushCloneSetSource(u, v, 0, 0); }
+void BrushCloneSetSource(float u, float v, int tileX, int tileY) {
+    gCloneHas = true;
+    gCloneAligned = false;
+    gCloneU = u; gCloneV = v;
+    gCloneTileX = tileX; gCloneTileY = tileY;
+}
+bool BrushCloneSource(float& u, float& v, int* tileX, int* tileY) {
+    if (!gCloneHas) return false;
+    u = gCloneU; v = gCloneV;
+    if (tileX) *tileX = gCloneTileX;
+    if (tileY) *tileY = gCloneTileY;
+    return true;
+}
 bool BrushCloneHasSource() { return gCloneHas; }
+bool BrushCloneSourceMode() { return gCloneSourceMode && BrushActive().kind == BrushKindClone; }
+void BrushCloneSetSourceMode(bool enabled) { gCloneSourceMode = enabled; }
 bool BrushCloneStroke(float u, float v) {
     if (!gCloneHas) return false;
     if (!gCloneAligned) { gCloneDU = gCloneU - u; gCloneDV = gCloneV - v; gCloneAligned = true; }
@@ -1048,11 +1066,6 @@ bool BrushCloneStroke(float u, float v) {
 bool BrushCloneOffset(float& du, float& dv) {
     if (!gCloneHas || !gCloneAligned) return false;
     du = gCloneDU; dv = gCloneDV;
-    return true;
-}
-bool BrushCloneMarker(float u, float v, float& su, float& sv) {
-    if (!gCloneHas) return false;
-    if (gCloneAligned) { su = u + gCloneDU; sv = v + gCloneDV; } else { su = gCloneU; sv = gCloneV; }
     return true;
 }
 

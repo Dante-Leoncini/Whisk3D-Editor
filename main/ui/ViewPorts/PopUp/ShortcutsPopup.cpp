@@ -314,31 +314,16 @@ bool ShortcutsPopup::Click(int mx, int my) {
         g_redraw = true;
         return true;
     }
-    const int boxStart = group->colLabel + 2 * borderGS;
-    int yRow = borderGS + RowHeightGS + gapGS;
-    for (size_t j = 0; j < group->properties.size(); j++) {
-        PropertieBase* p = group->properties[j];
-        const int h = p->Resize(group->width);
-        if (p->Selectable() && myL >= yRow && myL < yRow + h) {
-            const PropertyType::Enum type = p->GetType();
-            if (type == PropertyType::Button) p->EditPropertie();
-            else if (type == PropertyType::ButtonRow) {
-                PropButtonRow* row = static_cast<PropButtonRow*>(p);
-                const int cw = row->CellWidth(group->width), x0 = boxStart - group->colLabel;
-                int cell = -1, vis = 0;
-                for (size_t b = 0; b < row->buttons.size(); b++) {
-                    if (!row->buttons[b]->visible) continue;
-                    const int cx = x0 + vis * (cw + gapGS);
-                    if (lxL >= cx && lxL < cx + cw) { cell = (int)b; break; }
-                    vis++;
-                }
-                if (cell >= 0) { row->active = cell; if (row->actions[(size_t)cell]) row->actions[(size_t)cell](); }
-            }
-            g_redraw = true;
-            return true;
-        }
-        yRow += h;
+    const int index = group->SelectableRowAt(myL);
+    if (index < 0) return true;
+    PropertieBase* p = group->properties[index];
+    const PropertyType::Enum type = p->GetType();
+    if (type == PropertyType::Button) p->EditPropertie();
+    else if (type == PropertyType::ButtonRow) {
+        PropButtonRow* row = static_cast<PropButtonRow*>(p);
+        row->Fire(row->CellAtX(lxL - 2 * borderGS, group->width));
     }
+    g_redraw = true;
     return true;
 }
 void ShortcutsPopup::Wheel(int delta) {

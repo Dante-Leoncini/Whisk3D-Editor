@@ -49,6 +49,7 @@ static ColorPickerHook g_colorPickerHook;
 // desreferencia nada (el dueno se esta destruyendo): ni captura el paso de undo del color,
 // que necesitaria leer 'target'.
 void ColorPicker::ForgetOwner(){
+    if (EyedropPickerArmed()) EyedropCancel();
     onCommit = NULL;
     onLiveColor = NULL;
     target = NULL; palRef = NULL; palObj = NULL; onPaletteChange = NULL;
@@ -303,6 +304,7 @@ void ColorPicker::ToRGB() {
 }
 
 void ColorPicker::Open(GLfloat* Target, int px, int py) {
+    if (EyedropPickerArmed()) EyedropCancel();
     onCommit = NULL;
     onLiveColor = NULL;
     target = Target;
@@ -400,6 +402,7 @@ void ColorPicker::Reflow() {
 // Ctrl+Z: al cerrar (acepta O cancela), captura el cambio de color. Cancelar restaura 'original' ANTES de
 // llamar Cerrar -> target == original -> UndoCaptureColor no pushea. Aceptar deja target cambiado -> pushea.
 void ColorPicker::Close() {
+    if (EyedropPickerArmed()) EyedropCancel();
     void (*commit)() = onCommit;
     void (*live)(bool) = onLiveColor;
     if (target && live) live(true);
@@ -452,7 +455,7 @@ static void FrameFocus(Rec2D* r, int x, int y, int w, int h, int thickness) {
 }
 
 void ColorPicker::Render() {
-    if (!target) return;
+    if (!target || EyedropHidesPicker()) return;
     initView();
     w3dEngine::BindTexture(Textures[0]->iID);
 
@@ -589,6 +592,7 @@ void ColorPicker::Render() {
         for (int i = 0; i < 3; i++) eyeGreen[i] = acc[i] * 0.4f;
         btnEyedrop->tint = EyedropPickerArmed() ? eyeGreen : NULL;
         btnEyedrop->textColor = EyedropPickerArmed() ? acc : NULL;
+        btnEyedrop->focusMenu = row == -4;
         w3dEngine::PushMatrix(); w3dEngine::Translatef((GLfloat)prevX, (GLfloat)(circY + circSide - eyeH), 0);
         // (con la TEXTURA prendida: la vista previa de arriba se dibuja sin ella y el icono salia como un cuadrado gris)
         w3dEngine::Enable(w3dEngine::Texture2D);
@@ -1258,12 +1262,12 @@ bool ColorPicker::Key(int key) {
     switch (key) {
         case LayoutKey::Up:
             holdDir = holdCount = 0;
-            row--; if (row < -3) row = rowOk;   // wrap: arriba del circulo -> OK/Cancel
+            row--; if (row < -4) row = rowOk;   // wrap: arriba del circulo -> OK/Cancel
             PalEnsureVisible();                 // pestania Paleta: la lista sigue al foco
             return true;
         case LayoutKey::Down:
             holdDir = holdCount = 0;
-            row++; if (row > rowOk) row = -3;   // wrap: abajo de OK/Cancel -> circulo
+            row++; if (row > rowOk) row = -4;   // wrap: abajo de OK/Cancel -> circulo
             PalEnsureVisible();
             return true;
         case LayoutKey::Left:
@@ -1293,7 +1297,9 @@ bool ColorPicker::Key(int key) {
         }
         case LayoutKey::Accept:
         case LayoutKey::Enter:
-            if (row == -3) {                       // CIRCULO: OK = entrar a editar (flechas mueven H/S)
+            if (row == -4) {
+                if (target) EyedropArmPicker(target, ColorPickerEyedropDone);
+            } else if (row == -3) {                       // CIRCULO: OK = entrar a editar (flechas mueven H/S)
                 editCircle = true;
             } else if (row == -2) {                // BARRA VALUE: OK = entrar a editar (arr/aba ajustan v)
                 editValue = true;

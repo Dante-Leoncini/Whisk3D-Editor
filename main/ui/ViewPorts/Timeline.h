@@ -101,7 +101,9 @@ class Timeline : public ViewportBase, public WithBorder, public Scrollable, publ
         int numY, barH2;   // barra negra de numeros (Y y alto = alto del menu)
         int curBtnX, curBtnW; // rect del boton VERDE del frame actual (para click -> editar)
 
-        bool scrubbing;    // tocando/arrastrando en la BARRA DE NUMEROS -> mueve el frame
+        bool scrubbing, frameButtonPressed, playheadHover;
+        int scrubStartX, scrubStartFrame; // ancla para arrastrar cualquiera de los dos bordes
+        bool scrubRelative;
         int  lastMx, lastMy;
 
         Timeline();
@@ -172,7 +174,8 @@ class Timeline : public ViewportBase, public WithBorder, public Scrollable, publ
         void PanFrames(float dFrames);  // corre la vista N frames
         void PanValue(float dValue);    // curvas: corre la vista N unidades de valor
         float MinView() const;          // tope de paneo hacia el lado negativo (comodo)
-        void SetFrameFromX(int localX); // scrub
+        void SetFrameFromX(int localX);
+        void ScrubTo(int localX);
 
         float FrameToX(float f) const;
         float XToFrame(float localX) const;
@@ -279,8 +282,13 @@ class Timeline : public ViewportBase, public WithBorder, public Scrollable, publ
         void DopeCycleAxis(int axis);        // DOPE_AXIS_X / DOPE_AXIS_Y: limita a un eje (de nuevo = libera)
         void DopeXformApply();               // re-aplica desde el snapshot (mouse o valor numerico)
         void HandleXformApply();             // con UN solo keyframe elegido, 'r'/'s' rotan/alargan sus HANDLES
-        void DopeNumApply();                 // aplica el valor numerico tipeado (acepta matematica)
-        bool DopeNumChar(int c);             // tecla durante el transform: arma el valor numerico. true si la consumio
+        bool XformInProgress() const W3D_OVERRIDE;
+        bool NoWrapCursor() const W3D_OVERRIDE;
+        void XformNumValue(float value) W3D_OVERRIDE;
+        void XformConfirm() W3D_OVERRIDE;
+        void XformCancel() W3D_OVERRIDE;
+        void XformToggleAxis(int axis) W3D_OVERRIDE;
+        std::string XformTextBar() W3D_OVERRIDE;
         void DopeMoveConfirm(); void DopeMoveCancel();
         void DestroyTimelineState();       // ~Timeline: apaga el transform/handle a medio hacer
         void DopeSetPivot(int p);          // menu Pivot: 0 = Center, 1 = Current Frame, 2 = Median Point, 3 = Active Keyframe
@@ -381,9 +389,7 @@ class Timeline : public ViewportBase, public WithBorder, public Scrollable, publ
         int  TickStep() const; // paso "redondo" de la regla segun el zoom
 };
 
-// Entrada numerica del transform de keyframes ('g'/'s' del dope sheet). Gemela de NumInputChar: cada plataforma
-// le pasa los caracteres tipeados. true = los consumio (hay un transform de keyframes en curso).
-bool DopeNumInputChar(int c);
+Timeline* TimelineTransformViewport();
 
 // LAS INTERPOLACIONES en un menu: Constant / Linear / Bezier | las de easing por fuerza | las de efecto, separadas
 // con una linea, cada una con su icono. id de cada fila = idBase + KfConstant...KfElastic. Lo comparten el timeline

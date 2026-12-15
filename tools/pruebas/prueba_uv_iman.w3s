@@ -7,7 +7,15 @@ texassign
 vpkind 5 3
 vpmenutype 4
 menupick Maximize
+uvui bar snap 1
+uvopt bar snap
+menuitem Enable
+menupick UV Origin
+uvopt snapTargetIs 1
+uvopt bar snap
+menupick Vertex
 uvopt mode edit
+uvui bar snap 1
 uvopt syncSelection 0
 uvopt showGizmo 0
 selmode face
@@ -17,12 +25,12 @@ uvopt bar vert
 uvopt click 0 0
 
 uvopt bar uv
-menuitem Snap
 menuitem Cursor
-menupick Snap
-key Return
+uvopt bar snap
+menupick Enable
 key Escape
 uvopt is snapEnabled 1
+uvui bar snap 1
 
 # Enganche por proximidad a otro vértice y al origen UV.
 uvopt movecheck 0 0.99 0.005 1 0
@@ -46,3 +54,7 @@ openw3d /tmp/w3d_prueba_uv_iman.w3d
 uvopt is snapEnabled 1
 uvopt is snapClosest 0
 uvopt snapTargetIs 3
+uvopt mode texture
+uvui bar snap 0
+uvopt mode object
+uvui bar snap 1

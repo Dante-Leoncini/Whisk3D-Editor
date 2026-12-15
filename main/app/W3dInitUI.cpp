@@ -64,8 +64,17 @@ void W3dInitUI(const std::string& skinDir) {
     unsigned texAtlas = 0; int aw = 0, ah = 0;
     bool atlasDynamic = SkinAtlasBuild(skinDir, &texAtlas, &aw, &ah, rectsAtlas);
     if (atlasDynamic) {
+        if (Textures[0]->iID) w3dEngine::DeleteTexture(Textures[0]->iID);
         Textures[0]->iID = texAtlas;
         atlasW = aw; atlasH = ah;
+    }
+    // La fuente, los iconos y los bordes comparten el atlas del editor.
+    const unsigned int skinTexture = Textures[0]->iID;
+    if (skinTexture) {
+        w3dEngine::TexSetNearest(skinTexture, true);
+        w3dEngine::BindTexture(skinTexture);
+        w3dEngine::TexFilter(false);
+        w3dEngine::BindTexture(0);
     }
 
     // ESTAS 5 SON DE LA UI y medio editor las indexa por POSICION (Textures[0],

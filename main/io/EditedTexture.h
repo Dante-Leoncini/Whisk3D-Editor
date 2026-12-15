@@ -36,6 +36,7 @@ struct TextureEditable {
     bool inMemory;                    // interna que todavia no esta en ningun contenedor/disco
     std::vector<unsigned char> savedPng;   // "Save" sin contenedor montado: la version guardada, hasta guardar el proyecto
     bool mipsPending;                // se subio durante un trazo sin rehacer los mipmaps (TexEditEndStroke los rehace)
+    unsigned rawPreview;             // copia en GPU de la imagen sin modificadores, cuando se pide en el UV
     int  pins;                       // cuantos guardan punteros a rgba ahora (un horneado en curso): no se suelta
     bool pinnedRT;                   // el trazado de rayos guardo punteros a rgba (su escena): no se suelta mas
     TexEditTiles* rec;               // grabando el antes de un trazo (TexEditRecordStart); NULL = no se graba
@@ -47,8 +48,9 @@ struct TextureEditable {
     std::vector<unsigned char> index;
     std::string palette;
     bool inProjectSave;               // sus pixeles entraron en el guardado del proyecto en curso (TexEditSavedProject: guardada)
-    TextureEditable() : tex(0), w(0), h(0), alpha(false), modified(false), inMemory(false), mipsPending(false),
+    TextureEditable() : tex(0), w(0), h(0), alpha(false), modified(false), inMemory(false), mipsPending(false), rawPreview(0),
                         pins(0), pinnedRT(false), rec(0), inProjectSave(false) {}
+    ~TextureEditable();
 };
 
 TextureEditable* TexEditFind(Texture* t);                      // NULL si no esta en edicion
@@ -60,6 +62,8 @@ Texture* TexEditCreate(const std::string& name, const std::vector<unsigned char>
 // es la textura entera cada vez); TexEditEndStroke los rehace una sola vez al soltar.
 void TexEditUpload(TextureEditable* te, int x0, int y0, int x1, int y1, bool stroke = false);
 void TexEditEndStroke(TextureEditable* te);
+unsigned TexEditRawPreview(Texture* t);
+void TexEditDropRawPreview(TextureEditable* te);
 bool TexEditIsExternal(const Texture* t);
 bool TexEditSave(TextureEditable* te, std::string& msg);
 bool TexEditMakeExternal(TextureEditable* te, const std::string& diskPath, std::string& msg);

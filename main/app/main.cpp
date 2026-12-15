@@ -1,3 +1,5 @@
+#include "io/VideoProxy.h"
+#include "objects/Sound.h"
 #ifndef _WIN32
 #include <sys/stat.h>   // mkdir (la carpeta temporal del usuario en --script)
 #endif
@@ -448,6 +450,7 @@ static void W3dCaptureFrame(SDL_Window* w) {
 #include "objects/Textures.h"
 #include "objects/Materials.h"
 #include "animation/Animation.h"
+#include "objects/W3dStrip.h"
 #include "animation/VertexAnimation.h"
 #include "animation/Armature2DAnimation.h" // kind 4: evaluar el clip del armature 2D en el playhead
 #include "ViewPorts/ViewPorts.h"
@@ -659,8 +662,12 @@ Config loadConfig(const std::string& filename) {
         if (lineStream >> key >> eq >> value && eq == "=") {
             if (key == "fullscreen") cfg.fullscreen = (value == "true");
             else if (key == "enableAntialiasing") cfg.enableAntialiasing = (value == "true");
+            else if (key == "viewportAAOpenGL") cfg.viewportAntialias[w3dEngine::BackendOpenGL] = atoi(value.c_str());
+            else if (key == "viewportAAGLES2") cfg.viewportAntialias[w3dEngine::BackendGLES2] = atoi(value.c_str());
+            else if (key == "viewportAAVulkan") cfg.viewportAntialias[w3dEngine::BackendVulkan] = atoi(value.c_str());
             else if (key == "mipmaps") { cfg.mipmaps = (value == "true" || value == "1");
                                          w3dEngine::SetMipmapsGlobal(cfg.mipmaps); }
+            else if (key == "liveTextureModifiers") cfg.liveTextureModifiers = (value == "true" || value == "1");
             else if (key == "width") cfg.width = std::stoi(value);
             else if (key == "height") cfg.height = std::stoi(value);
             else if (key == "displayIndex") cfg.displayIndex = std::stoi(value);
@@ -686,7 +693,7 @@ Config loadConfig(const std::string& filename) {
                 // "auto" (o ausente) = seguir al sistema. Cualquier otra cosa FUERZA ese idioma.
                 g_languageForced = value != "auto" && !value.empty();
                 if (g_languageForced) g_language = W3dLanguageOf(value.c_str());
-            }
+            } else W3dThemeReadVideoColor(key, value);
         }
     }
 
@@ -984,18 +991,25 @@ static void ProcessEvent(SDL_Event& e) {
 #endif
 #if !defined(__ANDROID__) && !defined(__EMSCRIPTEN__)
     // un ARCHIVO soltado desde el explorador del sistema (Windows / Linux / Mac): al viewport que queda bajo el puntero
-    // (el 3D importa el modelo o le pone la imagen a la malla; la biblioteca lo guarda en el proyecto: ver
-    // UI/ViewPorts/DropResource.cpp). Durante el arrastre del sistema la ventana no recibe el movimiento: la posicion
-    // sale del mouse global menos la ventana
+    // (ver UI/ViewPorts/DropResource.cpp). Wayland entrega la posicion local al soltar. Los otros
+    // drivers de escritorio permiten leer la posicion global y restarle el origen de la ventana.
     if (e.type == SDL_DROPFILE) {
         if (e.drop.file) {
-            int gx = 0, gy = 0, wx = 0, wy = 0;
-            SDL_GetGlobalMouseState(&gx, &gy);
-            SDL_GetWindowPosition(window, &wx, &wy);
+            int mx = 0, my = 0;
+            const char* driver = SDL_GetCurrentVideoDriver();
+            if (driver && SDL_strcmp(driver, "wayland") == 0) {
+                SDL_GetMouseState(&mx, &my);
+            } else {
+                int wx = 0, wy = 0;
+                SDL_GetGlobalMouseState(&mx, &my);
+                SDL_GetWindowPosition(window, &wx, &wy);
+                mx -= wx;
+                my -= wy;
+            }
             extern bool W3dReleaseFile(const std::string& path, int mx, int my, std::string* that);
             extern void Notify(const std::string& msg, bool error);
             std::string that;
-            const bool ok = W3dReleaseFile(e.drop.file, gx - wx, gy - wy, &that);
+            const bool ok = W3dReleaseFile(e.drop.file, mx, my, &that);
             if (!that.empty()) Notify(that, !ok);
             SDL_free(e.drop.file);
         }
@@ -1072,6 +1086,7 @@ static void MainLoopFrame() {
     // carga diferida de texturas) lo vuelven a PRENDER si generan cambios este frame -> el idle-block de abajo lo ve el
     // frame SIGUIENTE (toasts/import fluidos) y en reposo REAL (nada prende g_redraw) bloquea en eventos (0% CPU).
     W3dPhotoTextureTick();
+    W3dVideoProxyTick();
     bool _needRender = g_redraw; g_redraw = false;
 
     // dt REAL del frame (el gameplay y las animaciones son proporcionales al
@@ -1279,6 +1294,7 @@ static void MainLoopFrame() {
         W3dScriptCapturedMouseSet(mouseCaptured);
     }
     // Animación
+    extern bool W3dTimelineScrubbing();
     Uint32 now = SDL_GetTicks();
     // el avance de frames va al ritmo de AnimFPS (default 30), independiente de los fps de la UI (que puede ir a 60).
     // Asi la animacion NO va "muy rapido": un frame de animacion dura 1000/AnimFPS ms aunque se dibuje 2 veces.
@@ -1286,7 +1302,19 @@ static void MainLoopFrame() {
     // el MODO JUEGO va a 60 fps fijo (la fisica de los scripts se siente fluida);
     // el timeline de animacion normal conserva su AnimFPS
     if (AnimIsGame && PlayAnimation) animMs = 1000 / 60;
-    if (now - lastAnimTime >= animMs) {
+    static Uint32 lastStripTime = 0, stripFrameRemainder = 0;
+    static int previousStripFPS = 0;
+    const int stripFPS = PlayAnimation && !AnimIsGame && W3dStripAny() && !W3dTimelineScrubbing()
+                       ? (AnimFPS > 0 ? AnimFPS : 30) : 0;
+    Uint64 steps = now - lastAnimTime >= animMs ? 1 : 0;
+    if (stripFPS && stripFPS == previousStripFPS) {
+        const Uint64 elapsed = (Uint64)(now - lastStripTime) * stripFPS + stripFrameRemainder;
+        steps = elapsed / 1000;
+        stripFrameRemainder = (Uint32)(elapsed % 1000);
+    } else stripFrameRemainder = 0;
+    previousStripFPS = stripFPS;
+    lastStripTime = now;
+    if (steps) {
         lastAnimTime = now;
         // juego en PAUSA (partida cargada sin Play): el mixer se congela (la musica no sigue sonando de fondo);
         // SimTickPlay lo despausa al reanudar y SimStop corta todo
@@ -1314,19 +1342,32 @@ static void MainLoopFrame() {
                 // MODO JUEGO hacia adelante: el playhead lo lleva la simulacion
                 // (sin AnimTick: no hay Fin ni loop)
                 SimTickPlay(dtSim);
-            } else {
-                // animacion NORMAL: reproduce con su loop de siempre, sin tocar el juego
-                AnimTick();
+            } else if (!W3dEditorAudioDrivesTimeline()) {
+                // Keep the edit in time when a viewport takes longer than one frame to draw.
+                if (steps > 1 && EndFrame > StartFrame && CurrentFrame >= StartFrame && CurrentFrame <= EndFrame) {
+                    const int range = EndFrame - StartFrame + 1;
+                    const int step = (int)(steps % (unsigned)range) * AnimPlayDir;
+                    CurrentFrame = StartFrame + (CurrentFrame - StartFrame + step + range) % range;
+                } else AnimTick();
             }
             g_redraw = true;
         }
         // Actualizar frame
     }
     // LOS SONIDOS de la escena (objetos Sonido): suenan con el Play del timeline, en segundos (libs/Whisk3DCore/objects/Sound.cpp)
-    { extern void W3dSoundsTickEditor(); W3dSoundsTickEditor(); }
+    {
+        extern bool W3dSetEditorAudioAsync(bool);
+        const bool previous = W3dSetEditorAudioAsync(true);
+        W3dSoundsTickEditor();
+        W3dSetEditorAudioAsync(previous);
+    }
     // ANIMACION DE OBJETOS (transform pos/rot/escala): aplica los keyframes al frame actual (play o scrub del timeline).
     // Guard interno: solo trabaja al CAMBIAR de frame -> editar/keyframear un objeto en un frame fijo no lo resnapea.
-    { extern void ApplyAnimationObjects(); ApplyAnimationObjects(); }
+    {
+        extern void ApplyAnimationObjects(), ApplyObjectAnimationPose();
+        if (W3dTimelineScrubbing()) ApplyObjectAnimationPose();
+        else ApplyAnimationObjects();
+    }
     if (PlayAnimation && ActiveAnimKind == 2) {
         extern void W3dParticlesTick(float); W3dParticlesTick(dtFrame);
     }
@@ -1494,6 +1535,44 @@ static bool W3dOutsideScreenFbo(int w, int h) { return w3dEngine::CaptureBegin(w
 static void W3dOutsideScreenFboEnd() { w3dEngine::CaptureFinish(); }
 #endif
 
+#ifdef __ANDROID__
+// Lee el versionName y el versionCode del APK. El .so puede venir de un build incremental anterior.
+static void AndroidPackageVersion(JNIEnv* env, jobject activity, jclass type) {
+    if (env->PushLocalFrame(8) != 0) {
+        env->ExceptionClear();
+        return;
+    }
+
+    const jmethodID getManager = env->GetMethodID(type, "getPackageManager", "()Landroid/content/pm/PackageManager;");
+    const jmethodID getName = env->GetMethodID(type, "getPackageName", "()Ljava/lang/String;");
+    if (getManager && getName) {
+        const jobject manager = env->CallObjectMethod(activity, getManager);
+        if (manager) {
+            const jstring name = (jstring)env->CallObjectMethod(activity, getName);
+            const jclass managerType = name ? env->GetObjectClass(manager) : NULL;
+            const jmethodID getInfo = managerType ? env->GetMethodID(managerType, "getPackageInfo",
+                "(Ljava/lang/String;I)Landroid/content/pm/PackageInfo;") : NULL;
+            const jobject info = getInfo ? env->CallObjectMethod(manager, getInfo, name, 0) : NULL;
+            if (info) {
+                const jclass infoType = env->GetObjectClass(info);
+                const jfieldID versionName = env->GetFieldID(infoType, "versionName", "Ljava/lang/String;");
+                const jfieldID versionCode = env->GetFieldID(infoType, "versionCode", "I");
+                const jstring version = versionName ? (jstring)env->GetObjectField(info, versionName) : NULL;
+                if (version && versionCode) {
+                    const char* label = env->GetStringUTFChars(version, NULL);
+                    if (label) {
+                        W3dSetPackageVersion(label, env->GetIntField(info, versionCode));
+                        env->ReleaseStringUTFChars(version, label);
+                    }
+                }
+            }
+        }
+    }
+    if (env->ExceptionCheck()) env->ExceptionClear();
+    env->PopLocalFrame(NULL);
+}
+#endif
+
 int main(int argc, char* argv[]) {
 #ifdef _WIN32
     const UINT previousErrorMode = SetErrorMode(SEM_FAILCRITICALERRORS);
@@ -1624,6 +1703,9 @@ int main(int argc, char* argv[]) {
     {
     #ifdef W3D_DREAMCAST
         w3dFileSystem::SetUserDataDir("/ram");   // la Dreamcast: lo unico escribible es el disco en RAM
+    #elif defined(W3D_3DS)
+        extern void W3d3dsInitStorage();
+        W3d3dsInitStorage();
     #elif defined(W3D_PSP)
         // la PSP: la carpeta del EBOOT.PBP (la carpeta actual al arrancar). El SDL_GetPrefPath de la PSP arma dos
         // carpetas una adentro de la otra y crea solo la ultima: no existia
@@ -1643,6 +1725,7 @@ int main(int argc, char* argv[]) {
         jobject activity = (jobject)SDL_AndroidGetActivity();
         if (env && activity) {
             jclass clazz = env->GetObjectClass(activity);
+            AndroidPackageVersion(env, activity, clazz);
             jmethodID mid = env->GetMethodID(clazz, "getAssets", "()Landroid/content/res/AssetManager;");
             jobject amJava = env->CallObjectMethod(activity, mid);
             AAssetManager* am = AAssetManager_fromJava(env, amJava);
@@ -1774,7 +1857,7 @@ int main(int argc, char* argv[]) {
     #ifdef __ANDROID__
         window = CreateWindowGL("Whisk3D Pre-Alpha", winW, winH,
                                 SDL_WINDOW_OPENGL | SDL_WINDOW_SHOWN | SDL_WINDOW_RESIZABLE,
-                                cfg.enableAntialiasing, &glContext);
+                                cfg.ViewportAA(w3dEngine::BackendGLES2) == W3dViewportMSAA, &glContext);
         if (window) W3dFullscreenAuto(window);   // sin notch: pantalla completa (la barra de arriba ocupa espacio valioso)
     #else
         // fullscreen -> maximizada; sino respeta width/height del config (util para
@@ -1801,7 +1884,8 @@ int main(int argc, char* argv[]) {
         }
         if (!window)
 #endif
-        window = CreateWindowGL("Whisk3D Pre-Alpha", winW, winH, windowFlags, cfg.enableAntialiasing, &glContext);
+        window = CreateWindowGL("Whisk3D Pre-Alpha", winW, winH, windowFlags,
+                                cfg.ViewportAA(W3dViewportAABackend()) == W3dViewportMSAA, &glContext);
         #if !defined(__EMSCRIPTEN__) && !defined(_WIN32)
         // ULTIMO RESPALDO: en una sesion Wayland, SDL abre por X11 (XWayland) y ahi puede no haber GLX usable.
         // Si nada abrio, se reintenta con el driver Wayland, que crea el contexto por EGL y no necesita GLX.
@@ -1812,7 +1896,8 @@ int main(int argc, char* argv[]) {
                 SDL_QuitSubSystem(SDL_INIT_VIDEO);
                 SDL_setenv("SDL_VIDEODRIVER", "wayland", 1);
                 if (SDL_InitSubSystem(SDL_INIT_VIDEO) == 0)
-                    window = CreateWindowGL("Whisk3D Pre-Alpha", winW, winH, windowFlags, cfg.enableAntialiasing, &glContext);
+                    window = CreateWindowGL("Whisk3D Pre-Alpha", winW, winH, windowFlags,
+                                            cfg.ViewportAA(W3dViewportAABackend()) == W3dViewportMSAA, &glContext);
                 else
                     w3dLogfW("Wayland no inicio: %s", SDL_GetError());
             }

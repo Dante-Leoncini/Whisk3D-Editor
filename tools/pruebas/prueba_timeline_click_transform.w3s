@@ -5,13 +5,24 @@ keyobj 1 0
 keyobj 20 2
 tl curves
 
-# La barra del Timeline recibe el clic de confirmación durante el movimiento.
+# El clic en la barra permite escribir con el teclado físico.
 tl selframe 1
 mouse move 450 694
 key g
-tl value 3
 mouse down 16 642
 mouse up 16 642
+keyboardopen none
+text (5-2)*2_
+key Return
+tlframes -5 20
+undo
+tlframes 1 20
+
+tl selframe 1
+mouse move 450 694
+key g
+text (5-2)
+key Return
 tlframes 4 20
 undo
 tlframes 1 20

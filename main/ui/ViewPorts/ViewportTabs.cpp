@@ -16,8 +16,21 @@
 #include "objects/Textures.h"            // Textures[0]: el atlas de la UI
 #include "render/RenderOptions.h"        // g_redraw
 #include "app/variables.h"               // leftMouseDown / ViewPortClickDown (arrastrar una pestania)
+#include <algorithm>
 
 namespace gfx = w3dEngine;
+
+static ViewportTabStrip* draggedTabStrip = NULL;
+
+bool LayoutTabsDragMotion(int x, int y) {
+    if (!draggedTabStrip) return false;
+    draggedTabStrip->event_mouse_motion(x, y);
+    return true;
+}
+
+void LayoutTabsDragRelease() {
+    if (draggedTabStrip) draggedTabStrip->mouse_button_up(1);
+}
 
 // ---------------------------------------------------------------------------------------------- las etiquetas ----
 static ViewportBase* FirstLeaf(ViewportBase* v) {
@@ -51,18 +64,17 @@ int ViewportTabIcon(ViewportBase* content) {
 }
 
 // -------------------------------------------------------------------------------------------------- la tira ----
-ViewportTabStrip::ViewportTabStrip(ViewportTabs* o) : owner(o), plus(NULL), hoverClose(-1), dragIndex(-1), dragStartX(0), dragging(false) {
+ViewportTabStrip::ViewportTabStrip(ViewportTabs* o) : owner(o), plus(NULL), dragIndex(-1), dragStartX(0), dragging(false) {
     plus = new Button("", (int)IconType::plus);
     plus->centered = true; plus->square = true; plus->help = "New tab";
 }
 ViewportTabStrip::~ViewportTabStrip() {
+    if (draggedTabStrip == this) LayoutTabsDragRelease();
     for (size_t i = 0; i < tabs.size(); i++) delete tabs[i];
     delete plus;
 }
-int ViewportTabStrip::CloseSize() const { return IconSizeGS; }
-
 // el reparto: el "+" a la derecha; el resto se lo dividen las pestanias (cada una lo que necesita, hasta su parte). Sin
-// lugar para el nombre queda el icono (y la cruz)
+// lugar para el nombre queda el icono.
 void ViewportTabStrip::Layout() {
     const int n = owner ? owner->Count() : 0;
     while ((int)tabs.size() < n) tabs.push_back(new Tab(""));
@@ -71,8 +83,6 @@ void ViewportTabStrip::Layout() {
     const int plusW = plus->width > 0 ? plus->width : RowHeightGS;
     const int x0 = x + gapGS;
     const int avail = width - gapGS * 3 - plusW;
-    const bool withClose = n > 1;
-    const int closeW = withClose ? CloseSize() + gapGS : 0;
     const int each = (n > 0) ? avail / n - gapGS : 0;
     int cx = x0;
     for (int i = 0; i < n; i++) {
@@ -81,11 +91,11 @@ void ViewportTabStrip::Layout() {
         t->icon = ViewportTabIcon(c);
         t->text = ViewportTabLabel(c);
         t->active = (i == owner->active);
-        // sin lugar para el nombre (el icono, 3 letras y la cruz): solo el icono
-        const int minText = IconSizeGS + gapGS * 3 + CharacterWidthGS * 3 + closeW;
+        // sin lugar para el icono y tres letras: solo el icono
+        const int minText = IconSizeGS + gapGS * 3 + CharacterWidthGS * 3;
         if (each < minText) t->text.clear();
-        const int contentW = each - closeW > RowHeightGS ? each - closeW : RowHeightGS;
-        // el NOMBRE que no entra se corta con ".." (sino seguia por debajo de la cruz)
+        const int contentW = (std::max)(each, RowHeightGS);
+        // el nombre que no entra se corta con ".."
         if (!t->text.empty()) {
             const int maxChars = (contentW - gapGS * 2 - (t->icon >= 0 ? IconSizeGS + gapGS : 0)) / (CharacterWidthGS > 0 ? CharacterWidthGS : 1);
             if (UTF8_Length(t->text) > maxChars) {
@@ -99,24 +109,16 @@ void ViewportTabStrip::Layout() {
             }
         }
         t->Resize(contentW);
-        t->width += closeW;
         t->sx = cx; t->sy = y + (height - t->height);
         cx += t->width + gapGS;
     }
     plus->sx = cx; plus->sy = y + (height - plus->height) / 2;
 }
-int ViewportTabStrip::TabAt(int mx, int my, bool* onClose) const {
-    if (onClose) *onClose = false;
+int ViewportTabStrip::TabAt(int mx, int my) const {
+    if (my < y || my >= y + height) return -1;
     for (size_t i = 0; i < tabs.size(); i++) {
         const Tab* t = tabs[i];
-        if (mx >= t->sx && mx < t->sx + t->width && my >= y && my < y + height) {
-            if (onClose && owner && owner->Count() > 1) {
-                const int cs = CloseSize();
-                const int cx0 = t->sx + t->width - gapGS - cs;
-                if (mx >= cx0 - gapGS) *onClose = true;   // (la cruz, con un poco de margen para el dedo)
-            }
-            return (int)i;
-        }
+        if (mx >= t->sx && mx < t->sx + t->width) return (int)i;
     }
     return -1;
 }
@@ -127,12 +129,14 @@ bool ViewportTabStrip::OnPlus(int mx, int my) const {
 void ViewportTabStrip::DragStart(int i, int mx) {
     dragIndex = i; dragStartX = mx; dragging = false;
     barFocusIndex = i;
-    viewPortActive = this; ViewPortClickDown = true;   // (los movimientos y el soltar vienen a la tira)
+    draggedTabStrip = this;
+    ViewPortClickDown = true;
 }
 void ViewportTabStrip::mouse_button_up(int button) {
     (void)button;
     const bool was = (dragIndex >= 0);
     dragIndex = -1; dragging = false;
+    if (draggedTabStrip == this) draggedTabStrip = NULL;
     if (!was) return;
     ViewPortClickDown = false;
     if (owner) barFocusIndex = owner->active;
@@ -154,11 +158,8 @@ void ViewportTabStrip::event_mouse_motion(int mx, int my) {
         }
         return;
     }
-    bool onClose = false;
-    const int i = TabAt(mx, my, &onClose);
-    const int hc = onClose ? i : -1;
-    bool changed = (hc != hoverClose);
-    hoverClose = hc;
+    const int i = TabAt(mx, my);
+    bool changed = false;
     for (size_t k = 0; k < tabs.size(); k++) { const bool h = ((int)k == i); if (tabs[k]->hover != h) { tabs[k]->hover = h; changed = true; } }
     const bool hp = OnPlus(mx, my);
     if (plus->hover != hp) { plus->hover = hp; changed = true; }
@@ -241,14 +242,6 @@ void ViewportTabStrip::Render() {
                 RenderBitmapText(t->text, textAlign::left, t->width - gapGS * 2);
             }
             gfx::PopMatrix();
-        }
-        // la CRUZ (cerrar), a la derecha adentro de la pestania (no con una sola: siempre queda una)
-        if (owner && owner->Count() > 1) {
-            const int cs = CloseSize();
-            gfx::Translatef((GLfloat)(t->width - gapGS - cs), (GLfloat)((t->height - cs) / 2), 0);
-            const float* c = ((int)i == hoverClose) ? white : grayUI;
-            gfx::Color4f(c[0], c[1], c[2], 1.0f);
-            W3dDrawStrip4(IconMesh, IconsUV[static_cast<size_t>(IconType::close)]->uvs);
         }
         gfx::PopMatrix();
     }

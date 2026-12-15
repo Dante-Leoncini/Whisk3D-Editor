@@ -46,60 +46,35 @@ void NamePopup::Relocate() {   // al medio; con el teclado en pantalla abierto E
     if (w > maxW) w = maxW;
     group->Resize(w, 0);
     popUpWindow->Resize(w, group->height);
-    x = (MenuScreenW - popUpWindow->width) / 2;
-    y = (MenuScreenH - group->height) / 3;
-    if (PopUpActive && PopUpActive != this && PopUpActive->y < y + group->height + gapGS * 2)
-        y = PopUpActive->y - group->height - gapGS * 2;
-    if (x < gapGS) x = gapGS;
-    if (y < gapGS) y = gapGS;
+    CenterForm(group->height, true);
 }
 
 void NamePopup::Render() {
     Relocate();
     initView();
-    w3dEngine::PushMatrix();
-    group->Render();
-    w3dEngine::PopMatrix();
-    const float* green = ColorList[static_cast<int>(ColorID::accent)];
-    w3dEngine::Color4f(green[0], green[1], green[2], 1.0f);
-    group->card->RenderBorder(false);
+    DrawFormCard(*group);
     endView();
 }
 
 bool NamePopup::Click(int mx, int my) {
     if (!Contains(mx, my)) return false;   // afuera -> el caller lo cierra (cancela)
     const int myL = my - y, lx = mx - x;
-    const int boxStart = group->colLabel + 2 * borderGS;
-    int yRow = borderGS + RowHeightGS + gapGS;
-    for (size_t j = 0; j < group->properties.size(); j++) {
-        PropertieBase* p = group->properties[j];
-        const int h = p->Resize(group->width);
-        if (p->Selectable() && myL >= yRow && myL < yRow + h) {
-            group->selectIndex = (int)j;
-            if (p == pName) {
-                pName->EditPropertie();
-                if (!pName->field.numeric && ToolbarUsesTouch()) KeyboardTextOpen();
-            } else if (p == pButtons) {
-                // las celdas por geometria (los botones no guardan su rect al dibujarse dentro del popup)
-                const int cw = pButtons->CellWidth(group->width), x0 = boxStart - group->colLabel;
-                int vis = 0;
-                for (size_t b = 0; b < pButtons->buttons.size(); b++) {
-                    if (!pButtons->buttons[b]->visible) continue;
-                    const int cx = x0 + vis * (cw + gapGS);
-                    if (lx >= cx && lx < cx + cw) {
-                        pButtons->active = (int)b;
-                        if (pButtons->actions[b]) pButtons->actions[b]();
-                        return true;
-                    }
-                    vis++;
-                }
-            }
-            g_redraw = true;
+    const int index = group->SelectableRowAt(myL);
+    if (index < 0) return true;
+    PropertieBase* p = group->properties[index];
+    group->selectIndex = index;
+    if (p == pName) {
+        pName->EditPropertie();
+        if (!pName->field.numeric && ToolbarUsesTouch()) KeyboardTextOpen();
+    } else if (p == pButtons) {
+        const int cell = pButtons->CellAtX(lx - 2 * borderGS, group->width);
+        if (cell >= 0) {
+            pButtons->Fire(cell);
             return true;
         }
-        yRow += h;
     }
-    return true;   // adentro pero fuera de un campo: consumir
+    g_redraw = true;
+    return true;
 }
 
 bool NamePopup::Key(int key) {

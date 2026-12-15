@@ -1,0 +1,48 @@
+window 1240 1000
+scale 1
+scenedefault
+add camera
+objname GiroCuaternion
+objrot 0
+propstab 1
+drawframe
+
+# El modo y los cuatro componentes participan del historial de la rotación.
+propclick Mode
+menupick Quaternion (WXYZ)
+propvalue 1 Rotation W
+propclick Rotation W
+text 0
+key Return
+propvalue 1 Rotation W
+objroteuler 0 0 0
+propclick X
+text 0.75
+key Return
+propvalue 0.8 Rotation W
+keyreal props Ctrl+Z
+propvalue 1 Rotation W
+keyreal props Ctrl+Y
+propvalue 0.8 Rotation W
+
+# El arrastre parte del mismo quaternion en todos los eventos.
+propdrag -64 Rotation W
+propvalue 0.624695 Rotation W
+keyreal props Ctrl+Z
+propvalue 0.8 Rotation W
+keyreal props Ctrl+Y
+propvalue 0.624695 Rotation W
+keyreal props Ctrl+Z
+
+propfingerdrag -64 Rotation W
+propvalue 0.624695 Rotation W
+keyreal props Ctrl+Z
+propvalue 0.8 Rotation W
+
+keyreal props Ctrl+Z
+propvalue 1 Rotation W
+keyreal props Ctrl+Z
+propvalue 0 Rotation X
+objroteuler 0 0 0
+keyreal props Ctrl+Y
+propvalue 1 Rotation W

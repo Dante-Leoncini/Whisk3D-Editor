@@ -6,6 +6,7 @@
 // ============================================================================
 #include "io/Thumbnails.h"
 #include "io/TextureModifiers.h"
+#include "io/Video2DCache.h"
 #include "W3dLang.h"   // T(): el aviso de que no hay memoria para las vistas previas
 #include "io/ProjectResources.h"
 #include "io/ProjectChanges.h"         // la version de lo editado (una escena se rehace si se toco)
@@ -76,7 +77,7 @@ static bool HasMemoryForThumbnails() {
         if (gNoMemory) { gNoMemory = false; g_redraw = true; }
         return true;
     }
-    static const int order[] = { W3D_VIEW_SOUNDS, W3D_VIEW_TEXTURES, W3D_VIEW_MESHES, W3D_VIEW_MATERIALS,
+    static const int order[] = { W3D_VIEW_SOUNDS, W3D_VIEW_VIDEOS, W3D_VIEW_TEXTURES, W3D_VIEW_MESHES, W3D_VIEW_MATERIALS,
                                  W3D_VIEW_PREFABS, W3D_VIEW_SCENES };
     for (size_t k = 0; k < sizeof(order) / sizeof(order[0]) && free < kFreeMiniMinKB; k++) {
         ReleaseType(order[k]);
@@ -486,7 +487,13 @@ static std::string Signature(int type, const std::string& id) {
     return std::string("-");
 }
 
+static bool HasVideoThumbnail(int type, const std::string& id) {
+    return type == W3D_VIEW_VIDEOS && id.compare(0, 4, "lib:") != 0 && W3dViewRecLocation(type, id) == 1;
+}
+
 bool W3dThumbnailPixels(int type, const std::string& id, std::vector<unsigned char>& rgba, int& w, int& h) {
+    if (HasVideoThumbnail(type, id))
+        return W3dVideoFirstFrame(id, W3D_THUMBNAIL_SIDE, rgba, w, h) == W3dFirstFrameReady;
     Canvas L(W3D_THUMBNAIL_SIDE);
     bool ok = false;
     switch (type) {
@@ -527,8 +534,9 @@ bool W3dThumbnailPixels(int type, const std::string& id, std::vector<unsigned ch
 }
 
 unsigned int W3dThumbnail(int type, const std::string& id, int* w, int* h) {
+    const bool video = HasVideoThumbnail(type, id);
     if (type != W3D_VIEW_MESHES && type != W3D_VIEW_MATERIALS && type != W3D_VIEW_TEXTURES &&
-        type != W3D_VIEW_SCENES && type != W3D_VIEW_PREFABS) return 0;   // (el icono del tipo)
+        type != W3D_VIEW_SCENES && type != W3D_VIEW_PREFABS && !video) return 0;   // (el icono del tipo)
     const std::string key       = W3dBibKey(type, id);
     const std::string signature = Signature(type, id);
     std::map<std::string, Mini>::iterator it = gCache.find(key);
@@ -553,10 +561,18 @@ unsigned int W3dThumbnail(int type, const std::string& id, int* w, int* h) {
     if (!HasMemoryForThumbnails()) return 0;   // (sin memoria: el icono del tipo)
     gBudget--;
     std::vector<unsigned char> px; int pw = 0, ph = 0;
+    bool ok;
+    if (video) {
+        const W3dFirstFrameState state = W3dVideoFirstFrame(id, W3D_THUMBNAIL_SIDE, px, pw, ph);
+        if (state == W3dFirstFramePending) return 0;
+        ok = state == W3dFirstFrameReady;
+    } else {
+        ok = W3dThumbnailPixels(type, id, px, pw, ph);
+    }
     Mini& m = gCache[key];
     if (m.own && m.tex) w3dEngine::DeleteTexture(m.tex);
     m.tex = 0; m.own = false; m.signature = signature; m.w = m.h = 0;
-    if (W3dThumbnailPixels(type, id, px, pw, ph) && !px.empty()) {
+    if (ok && !px.empty()) {
         m.tex = w3dEngine::UploadRGBA(&px[0], pw, ph, true, false);
         m.own = (m.tex != 0);
         m.w = pw; m.h = ph;

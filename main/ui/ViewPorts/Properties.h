@@ -1,6 +1,7 @@
 #ifndef PROPERTIES_H
 #define PROPERTIES_H
 
+#include <map>
 #include <vector>
 #include "render/RenderOptions.h"   // RenderType / g_redraw: son del editor
 #ifndef W3D_SYMBIAN
@@ -95,7 +96,7 @@ std::string W3dOutputPathFields(const std::string& dir, const std::string& name,
 struct Rows2D {
     PropText* name; PropFloat* posX; PropFloat* posY; PropFloat* posZ; PropBool* posAbs; PropFloat* weight;
     PropFloat* width; PropFloat* height; PropButton* unit;
-    PropFloat* rot; PropButton* anchor; PropFloat* opac;
+    PropFloat* rot; PropFloat* scaleX; PropFloat* scaleY; PropButton* anchor; PropFloat* opac; PropButton* mix;
 };
 
 struct PropertiesRows {
@@ -301,6 +302,9 @@ struct PropertiesRows {
     PropButton* propLightAreaShape; // la de area: la forma (cuadrado / rectangulo / disco / elipse)
     PropFloat*  propLightAreaX;     // la de area: el ancho en metros ("Size" en el cuadrado y el disco)
     PropFloat*  propLightAreaY;     // la de area: el alto en metros (rectangulo y elipse)
+    GroupPropertie* propComposition;
+    PropBool* propCompositionGuide[CameraComposition::Count];
+    PropColor* propCompositionColor;
     GroupPropertie* propCamera;  // pestania de camara: lente (fov/orto) + target (look-at)
     PropBool*   propActiveCamChk; // "Camara activa": la misma pista que la tarjeta Camara activa (animable)
     PropBool*   propCamOrtho;    // proyeccion ortografica vs perspectiva
@@ -417,6 +421,7 @@ struct PropertiesRows {
     GroupPropertie* propShadows;
     PropBool*   propShadowOn;
     PropBool*   propShadowRenderOnly;
+    PropFloat*  propShadowMinDist;
     PropFloat*  propShadowDist;
     PropFloat*  propShadowCascades;
     PropFloat*  propShadowCut[3];
@@ -648,6 +653,11 @@ struct PropertiesRows {
     PropBool*  propArrConstOn; PropFloat* propArrConstX; PropFloat* propArrConstY; PropFloat* propArrConstZ;
     PropButton* propArrTarget;
     PropBool*  propArrMerge; PropFloat* propArrMergeDist;
+    PropButton* propDeformCurveTarget;
+    PropButton* propDeformCurveAxis;
+    PropBool* propDeformCurveBounds;
+    PropBool* propDeformCurveStretch;
+    PropBool* propDeformCurveRadius;
     // Boolean: la operacion (fila Intersect | Union | Difference, la activa en verde) + el objeto
     PropButtonRow* propBoolOp;
     PropButton*    propBoolTarget;
@@ -789,7 +799,7 @@ struct PropertiesRows {
     PropButton* propRenderAntialias;   // el antialiasing del render rasterizado (sin trazado de rayos)
     unsigned renderSeenGen;   // la g_renderGen de las filas de la tarjeta Render (otra = se abrio un proyecto: rearmarlas)
     // VECTORES DE MOVIMIENTO (el pase _vectores) y el DESENFOQUE DE MOVIMIENTO del beauty (render/MotionVectors.h)
-    PropBool* propRenderVectors; PropBool* propRenderBlur; PropFloat* propRenderShutter;
+    PropBool* propRenderVectors;
     PropBool*  propRT;           // "Ray Tracing": el pase Rendered se traza por CPU (render/RayTracer)
     PropFloat* propRTRays; PropFloat* propRTSamples; PropFloat* propRTPasses; // solo visibles con Ray Tracing tildado
     PropFloat* propRTLayers;  // las capas transparentes que atraviesa un rayo
@@ -807,6 +817,8 @@ struct PropertiesRows {
     PropFloat* propPostGrainInt; PropFloat* propPostGrainSize; PropBool* propPostGrainColor;
     PropFloat* propPostFocusDist; PropFloat* propPostFocusRange; PropFloat* propPostFocusBlur; PropBool* propPostFocusCam;
     PropFloat* propPostMovObt;
+    PropFloat* propPostColorFactor;
+    PropsTexModRows* postColorRows;
     PropFloat* propPostBloom[6]; PropColor* propPostBloomColor; PropBool* propPostFastBloom;   // (BLOOM: v[0..5])
     PropButton* propRTUpscaler;  // COMO se agranda (g_rt.upscaler: lineal o FSR 1); solo con el reescalado puesto
     PropButton* propRTScale;     // el reescalado del viewport (g_rt.scale: Off, x2, x3, x4)       // DONDE se traza: CPU o la GPU (render/RTGpu.h); solo si hay una GPU con Vulkan
@@ -994,7 +1006,7 @@ class Properties : public ViewportBase, public WithBorder, public Scrollable, pu
         // -- de hecho ahi es donde mas sirve, que es donde no hay un editor de texto para tocar el .ini a mano.
         GroupPropertie* propSettings;
         PropButton* propSettingsLanguage;   // dropdown de idioma
-        PropBool*   propSettingsAntialias;
+        PropButton* propSettingsAntialias;
         PropButton* propSettingsBackend;  // dropdown del backend grafico
         PropButton* propSettingsTheme;    // paleta activa, incluida la vista previa
 #ifdef _WIN32
@@ -1014,7 +1026,8 @@ class Properties : public ViewportBase, public WithBorder, public Scrollable, pu
         void ClickIn(int mx, int my);
         // la fila bajo (mx,my) (NULL = cabecera / hueco / afuera) y su MENU CONTEXTUAL (mantener apretado o click
         // derecho): restablecer / copiar / pegar y, si es animable, los keyframes. false = ahi no hay una fila de valor
-        PropertieBase* PropInPoint(int mx, int my);
+        PropertieBase* PropInPoint(int mx, int my, GroupPropertie** group = NULL);
+        bool ScrollTextAt(int mx, int my, int dx);
         // (menuX/menuY: donde abrir el menu, si no es en el punto: la pulsacion larga lo abre arriba del dedo)
         bool MenuContext(int mx, int my, int menuX = -1, int menuY = -1);
         // el MISMO menu, de la fila elegida con el TECLADO (el OK mantenido del N95): en el medio de esa fila
@@ -1044,6 +1057,18 @@ class Properties : public ViewportBase, public WithBorder, public Scrollable, pu
         void ListGrabRelease(int mx, int my, int menuX, int menuY);
 
         void key_down_return();
+
+    private:
+        struct ViewedProperties {
+            int tab;
+            std::map<int, int> scrollByTab;
+            ViewedProperties() : tab(1) {}
+        };
+        std::map<unsigned, ViewedProperties> viewedProperties;
+        unsigned displayedObject;
+        int displayedTab, restoredScroll;
+        bool restoringScroll;
+        void UpdateViewedProperties(unsigned objectSerial);
 };
 
 // limpia el latch del scroll tactil de listas (lo llama controls.cpp al soltar el dedo). Definida en Properties.cpp.

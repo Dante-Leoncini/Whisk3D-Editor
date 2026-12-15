@@ -2304,3 +2304,20 @@ with mipmaps	с mipmap
 with transparency	с прозрачностью
 without mipmaps	без mipmap
 you want to select (Esc to cancel)	для выделения (Esc — отмена)
+
+Set clone origin	Выбрать источник клонирования
+Pan the UV view	Переместить вид UV
+Base Texture	Базовая текстура
+Preview the texture mix	Предпросмотр смешивания текстур
+Could not open the texture	Не удалось открыть текстуру
+Where to split?	Где разделить?
+Inside the tab	Внутри вкладки
+Outside the tab group	За пределами группы вкладок
+Live texture modifiers	Модификаторы текстур в реальном времени
+Could not create folder	Не удалось создать папку
+Folder not found	Папка не найдена
+Add Bookmark	Добавить закладку
+Remove Bookmark	Удалить закладку
+Could not rename the entry	Не удалось переименовать элемент
+Could not duplicate the entry	Не удалось дублировать элемент
+Could not delete the entry	Не удалось удалить элемент

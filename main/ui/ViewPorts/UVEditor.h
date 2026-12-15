@@ -12,6 +12,7 @@
 #include "ViewPorts/Gizmo.h"     // Gizmo2DClient: el gizmo 2D sobre los UVs elegidos
 
 class Mesh; // pick UV (la seleccion vive en Mesh::uvSelVert)
+class Texture;
 
 // ROLES estables de los botones de la barra del UV editor. El dispatch (LayoutClickBarUV) y la
 // visibilidad (SyncBar) los buscan por ROL (BarRoleBtn), NO por indice -> agregar/reordenar
@@ -23,7 +24,7 @@ enum BarRoleUV {
     BRUV_View,      // checkboxes (Sync Selection / Repeat Texture / Chrome UV) + Frame Selected / Frame All
     BRUV_SelMode,   // VERTICE (solo icono). Con BRUV_SelEdge / BRUV_SelFace: los tres de un click, como el 3D
     BRUV_Pivot,     // Transform Pivot (solo icono, = el del 3D)
-    BRUV_Snap,      // menu "UV": transformaciones, iman y cursor 2D
+    BRUV_UV,        // menu "UV": transformaciones y cursor 2D
     BRUV_Texture,   // dropdown: que textura/parte ver
     BRUV_Mipmap,    // dropdown: inspector de la piramide de la textura mostrada (Auto / un nivel)
     BRUV_Animation, // menu Animation: keyframes de la VERTEX ANIM activa (icono keyframe, como BR_Animation)
@@ -36,7 +37,8 @@ enum BarRoleUV {
                     // los huesos 2D. Oculto en pintura de pesos (ahi no hay seleccion que operar).
     BRUV_UVMap,     // dropdown: QUE mapa UV de la malla se ve y se edita (el activo, en verde) + "New UV Map"
     BRUV_SelEdge,   // ARISTA (un click; ver BRUV_SelMode)
-    BRUV_SelFace    // CARA (un click)
+    BRUV_SelFace,   // CARA (un click)
+    BRUV_Snap       // imán y opciones de ajuste del editor UV
 };
 
 // MODO del editor UV. Es un estado PROPIO del viewport, NO el InteractionMode global del 3D:
@@ -55,7 +57,7 @@ enum UVEditorMode {
                         // cursor (armature 2D si le pegas a un hueso, si no la geometria) y Tab
                         // entra a editar la seleccionada. Ver uvObjArm mas abajo.
     UVModeTexture = 5   // PINTURA DE TEXTURA (boton "Edit" de la barra): el pincel pinta los pixeles de la
-                        // textura mostrada (io/EditedTexture.h). El selector de textura y el mipmap se esconden;
+                        // textura base o de una entrada Mix (io/EditedTexture.h);
                         // abajo, la fila radio/valor + el color y la curva del pincel.
 };
 
@@ -82,12 +84,11 @@ enum ToolbarRoleUV {
                          // (sus pestanias dan color libre, y la de Paleta el color POR INDICE)
     TBR_ShowHidden,     // EL OJO de la pintura (solo 3D): cerrado = lo oculto con H en Edit Mode sigue oculto (no se
                          // ve ni se pinta); abierto = se ve (g_w3dPaintShowHidden)
-    TBR_UVMapSel = 40,  // EDITOR UV: el MAPA UV que se ve, se edita y se pinta (icono de malla). Va abajo, con cualquier
-                         // malla (antes estaba arriba y solo editando)
-    TBR_UVOnlySel,      // EDITOR UV, Edit Mode: el CUADRADO PUNTEADO. Prendido = solo se ven las caras seleccionadas en el
+    TBR_UVOnlySel = 41, // EDITOR UV, Edit Mode: el CUADRADO PUNTEADO. Prendido = solo se ven las caras seleccionadas en el
                          // 3D; apagado (el de fabrica) = todo el mapa (uvOnlySel)
     TBR_UVShowHidden,   // EDITOR UV, Edit Mode: EL OJO. Abierto (el de fabrica) = se ve tambien lo oculto con H; cerrado =
                          // no (uvShowHidden). Como el de la pintura, al reves de fabrica
+    TBR_UVMixPreview,    // resultado de los modificadores o imagen original de la entrada seleccionada
     // acciones de HUESO 2D (solo visibles en UVModeBones), pensadas para pantallas tactiles
     TBR_BoneExtrude = 30, // E: hueso nuevo desde el tail del activo
     TBR_BoneDup,          // Shift+D: duplicar los seleccionados (sueltos)
@@ -114,6 +115,14 @@ class UVEditor : public ViewportBase, public WithBorder, public Gizmo2DClient {
         void ResetPinchRotation() { pinchRotation = 0; pinchRotating = false; }
         void RotateCanvas(float degrees, float localX, float localY);
         float panX, panY;    // desplazamiento en pixeles (paneo)
+        bool uvTextureNavigation, uvCloneDragging;
+        bool uvMixPreview;
+        int EditMixSlot(Mesh* m) const;
+        void SelectEditTexture(Mesh* m, int slot);
+        Texture* EditTexture(Mesh* m) const;
+        unsigned PreviewTextureId(Mesh* m) const;
+        std::string uvMixOwner, uvMixSource;
+        int uvMixSlot;
         // ================= SYNC SELECTION =================
         // El toggle vive en el menu "View" de la barra del UV (checkbox "Sync Selection").
         //
@@ -161,6 +170,9 @@ class UVEditor : public ViewportBase, public WithBorder, public Gizmo2DClient {
         // del warp (el cursor se envuelve en los bordes, como el 3D). Las cuentas usan esto,
         // nunca la posicion real (mismo esquema que los acum* del Editor 2D).
         float uvXCurU, uvXCurV;
+        bool uvXformNavigation, uvXformTouchStyle;
+        bool uvTouchTransform, uvTouchRayReady;
+        float uvTouchRayX, uvTouchRayY, uvTouchBaseScale;
         // valores APLICADOS del transform (post-lock), para la barra de INFO: delta U/V del
         // mover, angulo (grados) del rotar, factor del escalar. Los setea ApplyXformValues.
         float uvXValU, uvXValV, uvXValAng, uvXValFac;
@@ -249,7 +261,7 @@ class UVEditor : public ViewportBase, public WithBorder, public Gizmo2DClient {
         // Escribe Mesh::uvSelVert. Compartido (PC lo llama desde button_left; Symbian desde OK).
         // FUERA de sync el pick es POR RENDER-VERT: toca EXACTAMENTE el vert/borde/cara UV que
         // clickeaste, sin expandir a las otras copias de la costura ni tocar la seleccion del 3D.
-        void PickUV(Mesh* m, int lx, int ly, bool add);
+        void PickUV(Mesh* m, int lx, int ly, bool add, bool touch = false);
         // SYNC SELECTION: en sync, uvSelVert es un ESPEJO de la seleccion del 3D. Esto la re-deriva
         // (Mesh::VertsSelByMode) para que seleccionar una cara/vert/borde en el viewport 3D quede
         // resaltada/editable en el UV. No-op fuera de sync (ahi uvSelVert es independiente).
@@ -275,8 +287,8 @@ class UVEditor : public ViewportBase, public WithBorder, public Gizmo2DClient {
         void ApplyXform(Mesh* m, float curU, float curV); // deriva delta/angulo/factor del cursor y aplica
         // nucleo del apply (el lock de eje se aplica ADENTRO): lo comparten el mouse (ApplyXform)
         // y la entrada numerica exacta (XformNumValue), sin duplicar los loops.
-        void ApplyXformValues(Mesh* m, float dU, float dV, float ang, float f, bool snapMove = false);
-        void SnapMove(Mesh* m, float& dU, float& dV);
+        void ApplyXformValues(Mesh* m, float dU, float dV, float ang, float f, bool snapMove = false, int touchAxis = 0);
+        void SnapMove(Mesh* m, float& dU, float& dV, int touchAxis);
         void ApplySlide(Mesh* m, float dU, float dV, const float* fraction);
         void ConfirmXform();                          // fija el cambio
         void CancelXform(Mesh* m);                    // restaura los uv originales
@@ -285,6 +297,10 @@ class UVEditor : public ViewportBase, public WithBorder, public Gizmo2DClient {
         // numerica, warp del cursor y tilde/cruz/X/Y de la toolbar. Cubren el G/R/S de UVs
         // (uvXform) y el transform modal de huesos 2D de ESTE editor. ----
         bool XformInProgress() const W3D_OVERRIDE;
+        bool XformTouchModal() const;
+        void XformTouchBegin(int mx, int my);
+        void XformTouchMove(int mx, int my);
+        void XformTouchEnd();
         void XformNumValue(float v) W3D_OVERRIDE;           // valor exacto tipeado (1.0 = un tile UV)
         void XformConfirm() W3D_OVERRIDE;                   // gate: expresion invalida NO confirma
         void XformCancel() W3D_OVERRIDE;

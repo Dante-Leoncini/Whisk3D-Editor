@@ -2,6 +2,9 @@
 #include "W3dLang.h"   // T()
 #include "w3dGraphics.h" // abstraccion de graficos (independencia de OpenGL)
 #include "FileBrowser.h"
+#include "ViewPorts/PopUp/NumPad.h"
+#include "ViewPorts/MenuText.h"
+#include "WhiskUI/widgets/PopupMenu.h"
 #include "ViewPorts/LayoutInput.h" // LayoutKey
 #include "WhiskUI/core/UI.h"
 #include "WhiskUI/text/bitmapText.h"
@@ -23,10 +26,17 @@
 #include <algorithm>
 #include <cstring>
 #include <map>
+#include <cmath>
+#include "app/W3dKeyboard.h"
 
 extern bool leftMouseDown;
 extern bool ViewPortClickDown; // lo usa Scrollable para el verde al arrastrar
 extern bool MouseWheel;        // lo usa Scrollable::ScrollY (rama de la rueda)
+
+namespace {
+    enum BrowserAction { FBOpen = 1, FBSelect, FBRename, FBDuplicate, FBDelete, FBBookmark, FBRemoveBookmark, FBBmUp, FBBmDown };
+    PopupMenu* gFBContext = NULL;
+}
 
 static const float kFolder[3] = { 0.86f, 0.68f, 0.30f };
 
@@ -170,18 +180,6 @@ static void WrapText(const std::string& s, int maxChars, int maxLines,
 // ViewportBase minimo: el Scrollable necesita uno (su ctor es liviano)
 namespace { class FBPane : public ViewportBase { public: void Render() {} }; }
 
-// para el drag del scroll: ultimo Y del mouse
-static int gDragMy = 0;
-
-// Tap vs arrastre en la LISTA (para el tactil): al presionar una entrada NO se abre;
-// se guarda y se abre al SOLTAR si fue un tap. Si el dedo se arrastra mas que el umbral,
-// se scrollea la lista y ya no se abre. En mouse funciona igual (click sin mover = abre).
-static bool gListPressed    = false; // hubo press dentro del area de la lista
-static int  gListPressEntry = -1;    // entrada bajo el press (se abre al soltar si fue tap)
-static int  gListPressY     = 0;     // Y del press (umbral tap/arrastre)
-static int  gListLastY      = 0;     // ultimo Y para el delta de scroll
-static bool gListDragging   = false;
-
 // la MINIATURA de la entrada i: del disco (imagenes, videos, fuentes) o, en el proyecto por dentro, la de la biblioteca
 static const FBThumb* FBThumbOf(const FileBrowser* fb, int i) {
     if (i < 0 || i >= (int)fb->entries.size() || fb->entries[(size_t)i].isDir) return 0;
@@ -216,7 +214,15 @@ FileBrowser::FileBrowser(const std::string& title, const std::string& newActionL
     withName = false; confirming = false; nameX = nameY = nameW = nameH = 0;
     projectView = -1;
     histPos = -1; selected = -1; hover = -1; hoverBm = -1; selBm = -1; hoverRec = -1; dragSplit = false;
-    gridView  = true; horizontal = true;
+    gridView = true; horizontal = true;
+    gridZoom = 1.0f; gridIconSize = 0;
+    pathX = pathY = pathW = 0; creatingFolder = deletingEntry = false;
+    editX = editY = editW = editH = 0;
+    entryEdit = bmPressed = contextEntry = contextBookmark = -1;
+    bmScrollRow = bmPressX = bmPressY = 0;
+    bmDragging = false;
+    dragMy = listPressY = listLastY = 0;
+    listPressEntry = -1; listPressed = listDragging = false;
     focusZone = FZ_NONE; focusIdx = 0;
     topH = botH = 0; panelX = panelY = panelW = panelH = 0;
     fileX = fileY = fileW = fileH = 0; cellW = cellH = cols = 0; bmCols = 1;
@@ -229,6 +235,7 @@ FileBrowser::FileBrowser(const std::string& title, const std::string& newActionL
     btnUp   = new Button("", (int)IconType::arrow, false);      btnUp->iconFlip = 2; btnUp->centered = true;
     btnRefresh = new Button("", (int)IconType::reload, false); btnRefresh->centered = true;
     btnView = new Button("", (int)IconType::list, false);      btnView->centered = true;
+    btnNewFolder = new Button("", (int)IconType::folder, false); btnNewFolder->centered = true;
     btnBmAdd = new Button("+", -1, false); btnBmAdd->centered = true;
     btnBmDel = new Button("-", -1, false); btnBmDel->centered = true;
     btnCancel = new Button(T("Cancel"), -1, false); btnCancel->centered = true;
@@ -243,10 +250,10 @@ FileBrowser::FileBrowser(const std::string& title, const std::string& newActionL
 
 FileBrowser::~FileBrowser() {
     delete card; delete pane;
-    delete btnBack; delete btnFwd; delete btnUp; delete btnRefresh; delete btnView;
+    delete btnBack; delete btnFwd; delete btnUp; delete btnRefresh; delete btnView; delete btnNewFolder;
     delete btnBmAdd; delete btnBmDel; delete btnCancel; delete btnAction;
     delete btnOverwrite; delete btnNotOverwrite;
-    if (g_activeTextField == &fileName) g_activeTextField = NULL;   // (la barra del nombre se va con el explorador)
+    if (g_activeTextField == &fileName || g_activeTextField == &pathField || g_activeTextField == &entryName) g_activeTextField = NULL;
 }
 
 bool FileBrowser::fileSelected() const {
@@ -317,7 +324,6 @@ const std::vector<std::string>& W3dRecentFolders() { return RecentList(); }
 void W3dRecentFolderAdd(const std::string& folderOrFile) {
     if (folderOrFile.empty()) return;
     std::string d = w3dFileSystem::IsDir(folderOrFile) ? folderOrFile : w3dFileSystem::ParentPath(folderOrFile);
-    while (d.size() > 1 && (d[d.size()-1] == '/' || d[d.size()-1] == '\\')) d.erase(d.size()-1);
     if (d.empty() || !w3dFileSystem::IsDir(d)) return;
     std::vector<std::string>& v = RecentList();
     for (size_t i = 0; i < v.size(); i++) if (v[i] == d) { v.erase(v.begin() + (long)i); break; }
@@ -332,7 +338,11 @@ static std::string StartFolder() {
     if (!w3dPath.empty()) { const std::string d = w3dFileSystem::ParentPath(w3dPath); if (w3dFileSystem::IsDir(d)) return d; }
     const std::vector<std::string>& r = RecentList();
     for (size_t i = 0; i < r.size(); i++) if (w3dFileSystem::IsDir(r[i])) return r[i];
+#ifdef W3D_3DS
+    return w3dFileSystem::GetDefaultOutputDir();
+#else
     return w3dFileSystem::GetHomeDir();
+#endif
 }
 std::string W3dFileBrowserStartFolder() { return StartFolder(); }
 static float gFBSplit = 0.5f;   // la proporcion recientes / accesos (se recuerda mientras corre el editor)
@@ -426,14 +436,18 @@ void FileBrowser::Update() {
     FBFreeThumbs();   // (las miniaturas se rehacen: una imagen editada afuera se ve como quedo)
     Reload();         // (deja selected = -1 y el scroll arriba)
     for (int i = 0; i < (int)entries.size(); i++) if (!picked.empty() && entries[i].name == picked) { selected = i; break; }
-    const int maxY = ContentH() - fileH;
-    PosY = (y < 0) ? 0 : (maxY > 0 && y > maxY) ? maxY : (maxY <= 0 ? 0 : y);
+    PosY = y;
+    Layout();
+    ScrollByTouch(0, 0);
 }
 void FileBrowser::Navigate(const std::string& dir, bool pushHistory) {
     std::vector<w3dFileSystem::DirEntry> test;
     if (!Virtual() && !w3dFileSystem::ListDir(dir, test)) return;
     FBFreeThumbs(); // cambiar de carpeta libera TODAS las miniaturas (no acumular RAM/VRAM)
     currentPath = dir;
+    selBm = hoverBm = -1;
+    if (focusZone == FZ_BOOKMARKS) focusZone = FZ_NONE;
+    pathField.SetText(DisplayPath());
     if (pushHistory) {
         while ((int)history.size() > histPos + 1) history.pop_back();
         history.push_back(dir); histPos = (int)history.size() - 1;
@@ -540,23 +554,59 @@ void FileBrowser::Accept() {
     if (!Virtual()) W3dRecentFolderAdd(full);
     Close(); if (cb) cb(full);
 }
-void FileBrowser::AddBookmark() {
-    if (Virtual()) return;   // (el proyecto por dentro: sus accesos no son del disco)
-    w3dFileSystem::Bookmark b; size_t s = currentPath.find_last_of('/');
-    b.name = (s == std::string::npos) ? currentPath : currentPath.substr(s + 1);
-    if (b.name.empty()) b.name = currentPath;
-    b.path = currentPath; b.user = true; // del usuario -> se persiste
-    for (size_t i = 0; i < bookmarks.size(); i++) if (bookmarks[i].path == b.path) return; // ya esta
+void FileBrowser::AddBookmark(const std::string& path) {
+    if (Virtual()) return;
+    w3dFileSystem::Bookmark b;
+    b.name = RecentLabel(path);
+    b.path = path; b.user = true;
+    for (size_t i = 0; i < bookmarks.size(); i++) if (bookmarks[i].path == path) return;
     bookmarks.push_back(b);
-    w3dFileSystem::SaveUserBookmarks(bookmarks); // queda guardado en disco (entre sesiones)
+    w3dFileSystem::SaveUserBookmarks(bookmarks);
+    ScrollBookmarks((int)bookmarks.size());
 }
 void FileBrowser::RemoveBookmark() {
     if (Virtual()) return;
+    if (selBm < 0) {
+        for (int i = 0; i < (int)bookmarks.size(); ++i)
+            if (bookmarks[i].user && bookmarks[i].path == currentPath) { selBm = i; break; }
+    }
     if (selBm >= 0 && selBm < (int)bookmarks.size()) {
         if (!bookmarks[selBm].user) return; // Home/drives/carpetas NO se borran (se regeneran)
         bookmarks.erase(bookmarks.begin() + selBm); selBm = -1;
         w3dFileSystem::SaveUserBookmarks(bookmarks);
     }
+}
+
+void FileBrowser::MoveBookmark(int direction) {
+    if (selBm < 0 || selBm >= (int)bookmarks.size() || !bookmarks[selBm].user) return;
+    const int other = selBm + direction;
+    if (other < 0 || other >= (int)bookmarks.size() || !bookmarks[other].user) return;
+    std::swap(bookmarks[selBm], bookmarks[other]);
+    selBm = other;
+    EnsureBookmarkVisible(selBm);
+    w3dFileSystem::SaveUserBookmarks(bookmarks);
+}
+
+void FileBrowser::EnsureBookmarkVisible(int index) {
+    if (index < 0) return;
+    int recTop, divY, bmTop, bmBottom; PanelZones(recTop, divY, bmTop, bmBottom);
+    const int visible = (std::max)(1, (bmBottom - bmTop) / (RowHeightGS + bordersGS));
+    const int row = index / bmCols;
+    if (row < bmScrollRow) ScrollBookmarks(row - bmScrollRow);
+    else if (row >= bmScrollRow + visible) ScrollBookmarks(row - (bmScrollRow + visible - 1));
+}
+
+bool FileBrowser::BookmarksUnder(int mx, int my) const {
+    int recTop, divY, bmTop, bmBottom; PanelZones(recTop, divY, bmTop, bmBottom);
+    return mx >= panelX && mx < panelX + panelW && my >= bmTop && my < bmBottom;
+}
+
+void FileBrowser::ScrollBookmarks(int rows) {
+    int recTop, divY, bmTop, bmBottom; PanelZones(recTop, divY, bmTop, bmBottom);
+    const int visibleRows = (std::max)(1, (bmBottom - bmTop) / (RowHeightGS + bordersGS));
+    const int totalRows = ((int)bookmarks.size() + bmCols - 1) / bmCols;
+    const int next = (std::max)(0, (std::min)(bmScrollRow + rows, totalRows - visibleRows));
+    if (next != bmScrollRow) { bmScrollRow = next; g_redraw = true; }
 }
 
 int FileBrowser::ContentH() const {
@@ -571,6 +621,13 @@ void FileBrowser::Layout() {
     horizontal = (winW >= winH);
     int barH = RowHeightGS + bordersGS, m = gapGS;
     topH = barH + 2 * m; botH = barH + 2 * m;
+    pathY = m;
+    pathX = m + NavCount() * (barH + m);
+    pathW = winW - pathX - m;
+    if (pathW < 12 * CharacterWidthGS) {
+        pathX = m; pathY = barH + 2 * m; pathW = winW - 2 * m;
+        topH += barH + m;
+    }
     if (withName) botH += barH + m;   // (guardar como: la barra del NOMBRE arriba de los botones)
     int bodyY = topH, bodyH = winH - topH - botH;
     int pmin = 80 * GlobalScale;
@@ -587,15 +644,11 @@ void FileBrowser::Layout() {
     // ancho util: reservar el area de la barra de scroll a la derecha + un gap
     int contentW = fileW - (borderGS + 9 * GlobalScale) - gapGS;
     // alto: icono (26) + hasta 3 renglones de nombre
-    cellW = 74 * GlobalScale;
-    cellH = 26 * GlobalScale + gapGS * 2 + 3 * (LetterHeightGS + GlobalScale) + gapGS;
-    cols = contentW / cellW;
-#ifdef W3D_SYMBIAN
-    // pantalla angosta (~240px): forzar al menos 3 columnas. cellW se achica
-    // (contentW/3): items mas chicos para que entren las 3 en vertical y horizontal.
-    if (cols < 3) cols = 3;
-#endif
-    if (cols < 1) cols = 1; cellW = contentW / cols;
+    cellW = (int)(74 * GlobalScale * gridZoom);
+    cols = (std::max)(1, contentW / cellW);
+    cellW = (std::max)(1, contentW / cols);
+    gridIconSize = (std::min)((int)(26 * GlobalScale * gridZoom), (std::max)(1, cellW - 2 * gapGS));
+    cellH = gridIconSize + 3 * gapGS + 3 * (LetterHeightGS + GlobalScale);
 
     // accesos: en horizontal el panel es angosto -> 1 columna (lista). En
     // vertical es ancho y bajo -> varias columnas para que entren todas las
@@ -604,8 +657,16 @@ void FileBrowser::Layout() {
     bmCols = horizontal ? 1 : (panelW - 2 * gapGS) / bmChipMin;
     if (bmCols < 1) bmCols = 1;
 
+    if (EditingEntry()) {
+        int covered = W3dKeyboardCovered();
+        QwertyPad* keyboard = dynamic_cast<QwertyPad*>(PopUpActive);
+        if (keyboard && keyboard->prevPopup == this) covered = keyboard->Height();
+        if (covered > 0) fileH = (std::max)(RowHeightGS, (std::min)(fileH, winH - covered - fileY));
+    }
     pane->x = fileX; pane->y = fileY; pane->width = fileW; pane->height = fileH;
     ResizeScrollbar(fileW, fileH, 0, -ContentH(), 0);
+    if (EditingEntry()) EnsureVisible(entryEdit);
+    ScrollBookmarks(0);
 }
 
 // dibuja una Card (9-patch) en (x,y,w,h)
@@ -637,15 +698,16 @@ void FileBrowser::Render() {
     // como hover; el accent de archivos/accesos solo se ve en su zona (o con
     // el mouse). Asi solo hay UNA cosa resaltada donde apuntan las flechas.
     if (focusZone == FZ_TOP) {
-        Button* nav[5] = { btnBack, btnFwd, btnUp, btnRefresh, btnView };
-        if (focusIdx >= 0 && focusIdx < 5) nav[focusIdx]->hover = true;
+        Button* nav[] = { btnBack, btnFwd, btnUp, btnRefresh, btnView, btnNewFolder };
+        if (focusIdx >= 0 && focusIdx < NavCount()) nav[focusIdx]->hover = true;
     } else if (focusZone == FZ_BMBTN) {
         (focusIdx == 0 ? btnBmAdd : btnBmDel)->hover = true;
     } else if (focusZone == FZ_BOTTOM) {
         (focusIdx == 0 ? btnCancel : btnAction)->hover = true;
     }
     bool showSelFile = (focusZone == FZ_FILES || focusZone == FZ_NONE);
-    bool showSelBm   = (focusZone == FZ_BOOKMARKS || focusZone == FZ_NONE);
+    const bool showBmFocus = focusZone == FZ_BOOKMARKS;
+    const bool bookmarkMenu = contextBookmark >= 0 && gFBContext && OpenMenu == gFBContext && gFBContext->open;
 
     // fondo normal (gris): toda la ventana es una card gris
     CardIn(0, 0, winW, winH, gray, NULL);
@@ -653,9 +715,9 @@ void FileBrowser::Render() {
     // --- barra superior: nav + toggle + URL ---
     int m = gapGS, navSz = RowHeightGS + bordersGS, ny = m;
     bool canBack = histPos > 0, canForward = histPos + 1 < (int)history.size();
-    Button* nav[5] = { btnBack, btnFwd, btnUp, btnRefresh, btnView };
+    Button* nav[] = { btnBack, btnFwd, btnUp, btnRefresh, btnView, btnNewFolder };
     int nx = m;
-    for (int k = 0; k < 5; k++) {
+    for (int k = 0; k < NavCount(); k++) {
         Button* b = nav[k];
         b->Resize(navSz); b->width = navSz; b->height = navSz; b->card->Resize(navSz, navSz);
         b->sx = nx; b->sy = ny;
@@ -663,15 +725,15 @@ void FileBrowser::Render() {
         w3dEngine::PushMatrix(); w3dEngine::Translatef((GLfloat)nx, (GLfloat)ny, 0); b->Render(); w3dEngine::PopMatrix();
         nx += navSz + m;
     }
-    // URL en una Card
-    int urlX = nx, urlW = winW - urlX - m;
-    CardIn(urlX, ny, urlW, navSz, background, grayUI);
-    w3dEngine::PushMatrix();
-    w3dEngine::Translatef((GLfloat)(urlX + gapGS + borderGS), (GLfloat)(ny + (navSz - LetterHeightGS) / 2), 0);
-    w3dEngine::Color4f(white[0], white[1], white[2], 1.0f);
-    RenderBitmapText(!libBrowse.empty() ? libBrowse + ".w3d/" + currentPath : projectView >= 0 ? ProjectNameUrl() + "/" + currentPath : currentPath,
-                     textAlign::left, urlW - 2 * (gapGS + borderGS));
-    w3dEngine::PopMatrix();
+    const bool pathFocused = g_activeTextField == &pathField;
+    CardIn(pathX, pathY, pathW, navSz, background, pathFocused ? accent : grayUI);
+    if (pathW > 2 * (gapGS + borderGS)) {
+        w3dEngine::PushMatrix();
+        w3dEngine::Translatef((GLfloat)(pathX + gapGS + borderGS), (GLfloat)(pathY + (navSz - LetterHeightGS) / 2), 0);
+        w3dEngine::Color4fv(white);
+        RenderTextField(pathField, pathFocused, textAlign::left, pathW - 2 * (gapGS + borderGS));
+        w3dEngine::PopMatrix();
+    }
 
     // --- panel de bookmarks (card oscura con margen) + items ---
     CardIn(panelX, panelY, panelW, panelH, background, NULL);
@@ -706,15 +768,16 @@ void FileBrowser::Render() {
         const float* lc = dragSplit ? accent : grayUI;
         CardIn(panelX + gapGS, divY + gapGS / 2 - GlobalScale, panelW - 2 * gapGS, 2 * GlobalScale, lc, NULL);
     }
-    for (int i = 0; i < (int)bookmarks.size(); i++) {
-        int col = i % bmCols, row = i / bmCols;
+    for (int i = bmScrollRow * bmCols; i < (int)bookmarks.size(); i++) {
+        int col = i % bmCols, row = i / bmCols - bmScrollRow;
         int bx = panelX + gapGS + col * bmChipW;
         int by = bmTop + row * bmH;
         if (by + bmH > bmBottom) break; // no entra (mas filas que alto)
         int cw = bmChipW - gapGS;
         // sin recuadro normal: solo hover (gris) o seleccionado (accent)
-        if (showSelBm && i == selBm) CardIn(bx, by, cw, bmH - gapGS / 2, accentDark, accent);
-        else if (i == hoverBm) CardIn(bx, by, cw, bmH - gapGS / 2, hov, NULL);
+        const bool active = bookmarkMenu ? i == contextBookmark : bookmarks[i].path == currentPath;
+        if (active) CardIn(bx, by, cw, bmH - gapGS / 2, accentDark, accent);
+        else if (i == hoverBm || (showBmFocus && i == selBm)) CardIn(bx, by, cw, bmH - gapGS / 2, hov, NULL);
         w3dEngine::PushMatrix();
         w3dEngine::Translatef((GLfloat)(bx + gapGS), (GLfloat)(by + (bmH - gapGS / 2 - LetterHeightGS) / 2), 0);
         w3dEngine::Color4f(white[0], white[1], white[2], 1.0f);
@@ -742,6 +805,7 @@ void FileBrowser::Render() {
     int rowPitch = RowHeightGS + GlobalScale; // 1px de gap entre renglones
     int contentW = fileW - (borderGS + 9 * GlobalScale) - gapGS; // sin pisar el scroll
     gFBThumbsFrame = 0; // limite de miniaturas nuevas por frame (se rearma cada frame)
+    editW = 0;
     for (int i = 0; i < (int)entries.size(); i++) {
         int cx, cy, cw, ch;
         if (gridView) { cx = fileX + borderGS + (i % cols) * cellW; cy = baseY + (i / cols) * cellH; cw = cellW; ch = cellH; }
@@ -754,13 +818,13 @@ void FileBrowser::Render() {
         int ex, ey, ew, eh;
         if (gridView) { ex = cx + gapGS / 2; ey = cy + gapGS / 2; ew = cw - gapGS; eh = ch - gapGS; }
         else { ex = cx; ey = cy; ew = cw; eh = ch; }
-        if (showSelFile && i == selected) CardIn(ex, ey, ew, eh, accentDark, accent);
+        if ((showSelFile && i == selected) || i == entryEdit) CardIn(ex, ey, ew, eh, accentDark, accent);
         else if (i == hover) CardIn(ex, ey, ew, eh, hov, NULL);
 
         const float* iconCol = entries[i].isDir ? kFolder : grayUI;
         int iconIdx = (i < (int)iconsEntry.size() && iconsEntry[(size_t)i] >= 0) ? iconsEntry[(size_t)i] : IconEntry(entries[i]);
         if (gridView) {
-            int isz = 26 * GlobalScale, ix = cx + (cw - isz) / 2, iy = cy + gapGS * 2;
+            int isz = gridIconSize, ix = cx + (cw - isz) / 2, iy = cy + gapGS * 2;
             const FBThumb* thmb = FBThumbOf(this, i);
             if (thmb) FBDrawThumb(thmb, ix, iy, isz);
             else
@@ -770,6 +834,12 @@ void FileBrowser::Render() {
                 W3dDrawStrip4(v, IconsUV[iconIdx]->uvs);
             }
             // nombre: hasta 3 renglones, cada uno CENTRADO en la celda
+            if (i == entryEdit) {
+                editW = (std::min)(fileW - 2 * gapGS, (std::max)(20 * CharacterWidthGS, cw - 2 * gapGS));
+                editX = (std::max)(fileX + gapGS, (std::min)(cx + (cw - editW) / 2, fileX + fileW - editW - gapGS));
+                editY = iy + isz + gapGS; editH = RowHeightGS;
+                continue;
+            }
             int textW = cw - 2 * gapGS, maxChars = textW / CharacterWidthGS;
             std::vector<std::string> lines; WrapText(entries[i].name, maxChars, 3, lines);
             int lineH = LetterHeightGS + GlobalScale, ty = iy + isz + gapGS;
@@ -791,6 +861,10 @@ void FileBrowser::Render() {
                 w3dEngine::Color4f(iconCol[0], iconCol[1], iconCol[2], 1.0f);
                 W3dDrawStrip4(v, IconsUV[iconIdx]->uvs);
             }
+            if (i == entryEdit) {
+                editX = ix + isz + gapGS; editY = cy; editW = cw - isz - 3 * gapGS; editH = ch;
+                continue;
+            }
             w3dEngine::PushMatrix();
             w3dEngine::Translatef((GLfloat)(ix + isz + gapGS), (GLfloat)(cy + (ch - LetterHeightGS) / 2), 0);
             w3dEngine::Color4f(white[0], white[1], white[2], 1.0f);
@@ -798,6 +872,7 @@ void FileBrowser::Render() {
             w3dEngine::PopMatrix();
         }
     }
+    if (EditingEntry() && editW > 0) RenderEntryName(editX, editY, editW, editH);
     w3dEngine::Disable(w3dEngine::ScissorTest);
     // la barra de scroll REAL (misma textura/comportamiento que el outliner)
     w3dEngine::PushMatrix(); w3dEngine::Translatef((GLfloat)fileX, (GLfloat)fileY, 0); DrawScrollbar(pane); w3dEngine::PopMatrix();
@@ -823,8 +898,9 @@ void FileBrowser::Render() {
     }
     // --- barra inferior: Cancelar (50%) + Accion (50%, verde si valida) ---
     int by = winH - botH + m + (withName ? RowHeightGS + bordersGS + m : 0), botW = (winW - 2 * m - m) / 2;
-    if (modeSave) btnAction->text = LabelAction(); // "Usar carpeta actual" / la accion
-    if (selectionValid()) { // listo: verde, texto negro, borde normal
+    const bool acceptsPath = g_activeTextField == &pathField;
+    btnAction->text = EditingEntry() ? T(creatingFolder ? "Create Folder" : "Rename") : acceptsPath ? T("Open") : LabelAction();
+    if (EditingEntry() || acceptsPath || selectionValid()) { // listo: verde, texto negro, borde normal
         btnAction->tint = accent; btnAction->textColor = COL(ColorID::black); btnAction->borderColor = NULL;
     } else {                 // apagado: gris plano, borde = el mismo fondo (sin remarcar)
         btnAction->tint = grayUI; btnAction->textColor = gray; btnAction->borderColor = grayUI;
@@ -840,7 +916,8 @@ void FileBrowser::Render() {
     if (confirming) {
         const int barH = RowHeightGS + bordersGS;
         std::string arch = pathOverwrite; { const size_t b = arch.find_last_of("/\\"); if (b != std::string::npos) arch = arch.substr(b + 1); }
-        const std::string tit = T("Overwrite file?");
+        const std::string tit = T(deletingEntry ? "Delete selected?" : "Overwrite file?");
+        btnOverwrite->text = T(deletingEntry ? "Delete" : "Overwrite");
         int cw = (CharCount(arch) > CharCount(tit) ? CharCount(arch) : CharCount(tit)) * CharacterWidthGS + 6 * gapGS;
         if (cw < 200 * GlobalScale) cw = 200 * GlobalScale;
         if (cw > winW - 4 * m) cw = winW - 4 * m;
@@ -856,7 +933,9 @@ void FileBrowser::Render() {
         const int bw = (cw - 3 * 2 * gapGS) / 2, bby = cy + ch - barH - 2 * gapGS;
         btnNotOverwrite->Resize(bw); btnNotOverwrite->width = bw; btnNotOverwrite->card->Resize(bw, btnNotOverwrite->height);
         btnOverwrite->Resize(bw); btnOverwrite->width = bw; btnOverwrite->card->Resize(bw, btnOverwrite->height);
-        btnOverwrite->tint = accent; btnOverwrite->textColor = COL(ColorID::black);
+        static const float danger[3] = { 0.77f, 0.21f, 0.17f };
+        btnOverwrite->tint = deletingEntry ? danger : accent;
+        btnOverwrite->textColor = deletingEntry ? white : COL(ColorID::black);
         btnNotOverwrite->sx = cx + 2 * gapGS; btnNotOverwrite->sy = bby;
         btnOverwrite->sx = cx + cw - 2 * gapGS - bw; btnOverwrite->sy = bby;
         w3dEngine::PushMatrix(); w3dEngine::Translatef((GLfloat)btnNotOverwrite->sx, (GLfloat)bby, 0); btnNotOverwrite->Render(); w3dEngine::PopMatrix();
@@ -868,7 +947,8 @@ void FileBrowser::Render() {
 
 // ---------------------------------------------------------------- input
 int FileBrowser::EntryAt(int mx, int my) {
-    if (mx < fileX || mx >= fileX + fileW || my < fileY || my >= fileY + fileH) return -1;
+    if (mx < fileX + borderGS || mx >= fileX + fileW - 9 * GlobalScale - gapGS ||
+        my < fileY || my >= fileY + fileH) return -1;
     int rel = my - (fileY + borderGS + PosY);
     if (rel < 0) return -1;   // franja del borde superior: -3/40 daba 0 y "clickeaba" el item 0
     int idx;
@@ -909,36 +989,51 @@ int FileBrowser::BookmarkAt(int mx, int my) {
     int bmChipW = (panelW - 2 * gapGS) / bmCols;
     int col = (mx - (panelX + gapGS)) / bmChipW; if (col < 0 || col >= bmCols) return -1;
     int row = (my - bmTop) / bmH;
-    int idx = row * bmCols + col;
+    if (bmTop + (row + 1) * bmH > bmBottom) return -1;
+    int idx = (row + bmScrollRow) * bmCols + col;
     return (idx >= 0 && idx < (int)bookmarks.size()) ? idx : -1;
 }
 
 bool FileBrowser::Click(int mx, int my) {
     // el cartel de sobrescribir: solo sus dos botones
     if (confirming) {
-        if (btnOverwrite->Contains(mx, my)) { Accept(); return true; }
-        if (btnNotOverwrite->Contains(mx, my)) {   // (Cancelar: de vuelta a la barra, con el nombre elegido para cambiarlo)
-            confirming = false; TextFieldFocus(&fileName); fileName.SelectAll(); return true;
-        }
+        if (btnOverwrite->Contains(mx, my)) ConfirmEntry(true);
+        else if (btnNotOverwrite->Contains(mx, my)) ConfirmEntry(false);
         return true;
     }
-    // la caja del nombre: la enfoca (adentro de ella, el cursor lo pone controles: TextFieldMouseDown)
-    if (withName && mx >= nameX && mx < nameX + nameW && my >= nameY && my < nameY + nameH) {
-        if (g_activeTextField != &fileName) { TextFieldFocus(&fileName); fileName.SelectAll(); }
+    if (TextAt(mx, my)) {
+#ifdef W3D_3DS
+        EditTextAt(mx, my, true);
+#else
+        EditTextAt(mx, my, false);
+#endif
         return true;
     }
-    if (withName && g_activeTextField == &fileName) g_activeTextField = NULL;   // (tocar otra cosa suelta la barra)
+    if (EditingEntry()) {
+        if (btnAction->Contains(mx, my)) FinishEntryName(true);
+        else if (btnCancel->Contains(mx, my)) FinishEntryName(false);
+        return true;
+    }
+    if (g_activeTextField == &pathField) {
+        if (btnAction->Contains(mx, my)) return KeyInText(true);
+        if (btnCancel->Contains(mx, my)) return KeyInText(false);
+        g_activeTextField = NULL;
+        pathField.SetText(DisplayPath());
+    }
+    if (g_activeTextField == &fileName) g_activeTextField = NULL;
     if (btnBack->Contains(mx, my)) { Back(); return true; }
     if (btnFwd->Contains(mx, my)) { Forward(); return true; }
     if (btnUp->Contains(mx, my)) { Up(); return true; }
     if (btnRefresh->Contains(mx, my)) { Update(); return true; }
+    if (NavCount() == 6 && btnNewFolder->Contains(mx, my)) { BeginFolder(); return true; }
     if (btnView->Contains(mx, my)) { gridView = !gridView; PosY = 0; return true; }
     if (btnCancel->Contains(mx, my)) { Close(); return true; }
     if (btnAction->Contains(mx, my)) { Accept(); return true; }
-    if (btnBmAdd->Contains(mx, my)) { AddBookmark(); return true; }
+    if (btnBmAdd->Contains(mx, my)) { AddBookmark(currentPath); return true; }
     if (btnBmDel->Contains(mx, my)) { RemoveBookmark(); return true; }
     // arrastre del scroll
-    if (mouseOverScrollY) { mouseOverScrollYpress = true; gDragMy = my; return true; }
+    ScrollMouseOver(pane, mx - fileX, my - fileY);
+    if (mouseOverScrollY) { mouseOverScrollYpress = true; dragMy = my; return true; }
     // el DIVISOR recientes / accesos: se agarra cerca de la linea
     if (!Virtual() && mx >= panelX && mx < panelX + panelW) {
         int recTop, divY, bmTop, bmBottom; PanelZones(recTop, divY, bmTop, bmBottom);
@@ -947,16 +1042,24 @@ bool FileBrowser::Click(int mx, int my) {
     int rc = RecentAt(mx, my);
     if (rc >= 0) { const std::string d = W3dRecentFolders()[(size_t)rc]; if (d != currentPath && w3dFileSystem::IsDir(d)) Navigate(d, true); return true; }
     int bm = BookmarkAt(mx, my);
-    if (bm >= 0) { selBm = bm; if (bookmarks[bm].path != currentPath) Navigate(bookmarks[bm].path, true); return true; }
+    if (BookmarksUnder(mx, my)) {
+        bmPressed = bm; bmPressX = mx; bmPressY = my; bmDragging = true;
+        return true;
+    }
     // Press dentro del area de la lista: NO abrir ahora. Se guarda y se abre al SOLTAR
     // (si fue un tap). Si el dedo se arrastra, Motion() lo convierte en scroll y no abre.
     int e = EntryAt(mx, my);
-    gListPressed = true; gListPressEntry = e;
-    gListPressY = my; gListLastY = my; gListDragging = false;
+    listPressed = InFiles(mx, my); listPressEntry = e;
+    listPressY = my; listLastY = my; listDragging = false;
     return true;
 }
 
 bool FileBrowser::Motion(int mx, int my) {
+    return Motion(mx, my, false);
+}
+
+bool FileBrowser::Motion(int mx, int my, bool touch) {
+    if (touch) ClearHoverMouse();
     focusZone = FZ_NONE; // el mouse se movio: manda el mouse, no las flechas
     if (dragSplit && leftMouseDown) {   // (arrastrando el divisor: la proporcion entre recientes y accesos)
         ViewPortClickDown = true;
@@ -965,29 +1068,42 @@ bool FileBrowser::Motion(int mx, int my) {
         if (bottom > top) { float f = (float)(my - top) / (float)(bottom - top); if (f < 0.1f) f = 0.1f; if (f > 0.9f) f = 0.9f; gFBSplit = f; }
         return true;
     }
+    if (bmDragging && leftMouseDown) {
+        const int dy = bmPressY - my;
+        if (abs(mx - bmPressX) + abs(dy) >= 8 * GlobalScale) bmPressed = -1;
+        const int line = RowHeightGS + bordersGS;
+        const int rows = dy / line;
+        if (rows) {
+            ScrollBookmarks(rows);
+            bmPressY -= rows * line;
+        }
+        return true;
+    }
     ScrollMouseOver(pane, mx - fileX, my - fileY);
     if (leftMouseDown && mouseOverScrollYpress) {
         ViewPortClickDown = true;
-        int d = my - gDragMy; gDragMy = my;
+        int d = my - dragMy; dragMy = my;
         ScrollY(d);
         return true;
     }
     // arrastre con el dedo/mouse SOBRE LA LISTA -> scrollear (y cancelar el tap: no abre)
-    if (leftMouseDown && gListPressed) {
-        if (!gListDragging && abs(my - gListPressY) > 8 * GlobalScale) gListDragging = true;
-        if (gListDragging) {
+    if (leftMouseDown && listPressed) {
+        if (!listDragging && abs(my - listPressY) > 8 * GlobalScale) listDragging = true;
+        if (listDragging) {
             ViewPortClickDown = true;
             // arrastre del CONTENIDO 1:1 (ScrollY solo mueve sobre la barra o con la rueda)
-            ScrollByTouch(0, my - gListLastY); gListLastY = my;
+            ScrollByTouch(0, my - listLastY); listLastY = my;
             return true;
         }
     }
+    if (touch) return true;
     hover = EntryAt(mx, my);
     hoverBm = BookmarkAt(mx, my);
     hoverRec = RecentAt(mx, my);
     btnBack->hover = btnBack->Contains(mx, my); btnFwd->hover = btnFwd->Contains(mx, my);
     btnUp->hover = btnUp->Contains(mx, my); btnView->hover = btnView->Contains(mx, my);
     btnRefresh->hover = btnRefresh->Contains(mx, my);
+    btnNewFolder->hover = NavCount() == 6 && btnNewFolder->Contains(mx, my);
     btnBmAdd->hover = btnBmAdd->Contains(mx, my); btnBmDel->hover = btnBmDel->Contains(mx, my);
     btnCancel->hover = btnCancel->Contains(mx, my); btnAction->hover = btnAction->Contains(mx, my);
     btnOverwrite->hover = confirming && btnOverwrite->Contains(mx, my); btnNotOverwrite->hover = confirming && btnNotOverwrite->Contains(mx, my);
@@ -995,6 +1111,7 @@ bool FileBrowser::Motion(int mx, int my) {
 }
 
 void FileBrowser::Wheel(int delta) {
+    if (EditingEntry() || confirming) return;
     MouseWheel = true;
     ScrollY(delta * 6 * GlobalScale); // mismo paso que el outliner
     MouseWheel = false;
@@ -1003,8 +1120,343 @@ void FileBrowser::Wheel(int delta) {
 void FileBrowser::Release() {
     mouseOverScrollYpress = false; ViewPortClickDown = false; dragSplit = false;
     // fue un TAP (press + soltar sin arrastrar) sobre una entrada -> recien ahi se abre
-    if (gListPressed && !gListDragging && gListPressEntry >= 0) OpenEntry(gListPressEntry);
-    gListPressed = false; gListPressEntry = -1; gListDragging = false;
+    const int entry = listPressed && !listDragging ? listPressEntry : -1;
+    const int bookmark = bmPressed;
+    CancelPress();
+    if (bookmark >= 0 && bookmark < (int)bookmarks.size()) {
+        if (bookmarks[bookmark].path != currentPath) Navigate(bookmarks[bookmark].path, true);
+    } else if (entry >= 0) OpenEntry(entry);
+}
+
+void FileBrowser::CancelPress() {
+    mouseOverScrollYpress = false;
+    dragSplit = bmDragging = false;
+    listPressed = listDragging = false;
+    listPressEntry = bmPressed = -1;
+}
+
+int FileBrowser::NavCount() const { return libBrowse.empty() ? 6 : 5; }
+
+std::string FileBrowser::DisplayPath() const {
+    if (!libBrowse.empty()) return libBrowse + ".w3d/" + currentPath;
+    if (projectView >= 0) return ProjectNameUrl() + "/" + currentPath;
+    return currentPath;
+}
+
+bool FileBrowser::InFiles(int mx, int my) const {
+    return !EditingEntry() && !confirming &&
+        mx >= fileX && mx < fileX + fileW && my >= fileY && my < fileY + fileH;
+}
+
+void FileBrowser::ZoomGrid(float factor, int mx, int my) {
+    if (!gridView || EditingEntry() || confirming || factor <= 0.0f) return;
+    const float next = (std::max)(0.6f, (std::min)(2.7f, gridZoom * factor));
+    if (next == gridZoom) return;
+    Layout();
+    if (!InFiles(mx, my)) { mx = fileX + borderGS; my = fileY + borderGS; }
+    int entry = EntryAt(mx, my);
+    if (entry < 0) entry = (std::min)((int)entries.size() - 1, (-PosY / cellH) * cols);
+    const float rowOffset = entry < 0 ? 0.0f :
+        (float)(my - fileY - borderGS - PosY - (entry / cols) * cellH) / cellH;
+    gridZoom = next;
+    Layout();
+    if (entry >= 0) {
+        PosY = my - fileY - borderGS - (entry / cols) * cellH - (int)(rowOffset * cellH);
+        ScrollByTouch(0, 0);
+    }
+    g_redraw = true;
+}
+
+void FileBrowser::WheelAt(int delta, int mx, int my, bool ctrl) {
+    if (TextAt(mx, my) && !ctrl) ScrollText(mx, my, delta * CharacterWidthGS * 3);
+    else if (ctrl) ZoomGrid(powf(1.15f, (float)delta), mx, my);
+    else if (BookmarksUnder(mx, my)) ScrollBookmarks(-delta);
+    else Wheel(delta);
+}
+
+TextField* FileBrowser::FieldAt(int mx, int my) {
+    if (EditingEntry()) {
+        return mx >= editX && mx < editX + editW && my >= editY && my < editY + editH ? &entryName : NULL;
+    }
+    if (mx >= pathX && mx < pathX + pathW && my >= pathY && my < pathY + RowHeightGS + bordersGS) return &pathField;
+    if (withName && mx >= nameX && mx < nameX + nameW && my >= nameY && my < nameY + nameH)
+        return &fileName;
+    return NULL;
+}
+
+bool FileBrowser::TextAt(int mx, int my) {
+    return !confirming && FieldAt(mx, my) != NULL;
+}
+
+bool FileBrowser::ScrollText(int mx, int my, int dx) {
+    TextField* field = FieldAt(mx, my);
+    if (!field || confirming) return false;
+    const int width = field == &pathField ? pathW - 2 * (gapGS + borderGS) :
+        field == &entryName ? editW - 2 * borderGS : nameW - 4 * gapGS;
+    ScrollTextField(*field, -dx, width);
+    return true;
+}
+
+void FileBrowser::EditTextAt(int mx, int my, bool keyboard) {
+    TextField* field = FieldAt(mx, my);
+    if (!field || confirming || (field == &pathField && Virtual())) return;
+    if (g_activeTextField != field) { TextFieldFocus(field); field->SelectAll(); }
+    else { TextFieldMouseDown(mx, my, false, false); TextFieldMouseUp(); }
+    if (keyboard) KeyboardTextOpen();
+}
+
+bool FileBrowser::CanContextAt(int mx, int my) {
+    if (confirming) return false;
+    TextField* field = FieldAt(mx, my);
+    if (field) return field != &pathField || !Virtual();
+    return !EditingEntry() && (BookmarkAt(mx, my) >= 0 || EntryAt(mx, my) >= 0);
+}
+
+bool FileBrowser::ClickRight(int mx, int my) {
+    if (!CanContextAt(mx, my)) return false;
+    if (TextField* field = FieldAt(mx, my)) {
+        if (g_activeTextField != field) { TextFieldFocus(field); field->SelectAll(); }
+        return MenuTextForActiveField(mx, my);
+    }
+    const int bookmark = BookmarkAt(mx, my);
+    ContextMenu(bookmark >= 0 ? -1 : EntryAt(mx, my), bookmark, mx, my);
+    return true;
+}
+
+bool FileBrowser::CanContextFocus() const {
+    return !EditingEntry() && !confirming &&
+        ((focusZone == FZ_FILES && selected >= 0 && selected < (int)entries.size()) ||
+         (focusZone == FZ_BOOKMARKS && selBm >= 0 && selBm < (int)bookmarks.size()));
+}
+
+bool FileBrowser::ContextFocus() {
+    if (!CanContextFocus()) return false;
+    Layout();
+    if (focusZone == FZ_BOOKMARKS) ContextMenu(-1, selBm, panelX + panelW / 2, panelY + panelH / 2);
+    else {
+        EnsureVisible(selected);
+        const int pitch = gridView ? cellH : RowHeightGS + GlobalScale;
+        const int col = gridView ? selected % cols : 0;
+        const int row = gridView ? selected / cols : selected;
+        ContextMenu(selected, -1, fileX + borderGS + col * cellW + gapGS,
+                    fileY + borderGS + PosY + row * pitch + pitch / 2);
+    }
+    return true;
+}
+
+void FileBrowser::ContextMenu(int entry, int bookmark, int mx, int my) {
+    CancelPress();
+    contextEntry = entry; contextBookmark = bookmark;
+    if (g_activeTextField == &pathField) { g_activeTextField = NULL; pathField.SetText(DisplayPath()); }
+    if (g_activeTextField == &fileName) g_activeTextField = NULL;
+    if (!gFBContext) gFBContext = new PopupMenu();
+    PopupMenu* menu = gFBContext;
+    if (OpenMenu) OpenMenu->Close();
+    menu->Clear();
+    menu->action = ContextPicked;
+    if (bookmark >= 0) {
+        menu->title = T(bookmarks[bookmark].name.c_str());
+        menu->Add(T("Open"), FBOpen, (int)IconType::folder);
+        if (bookmarks[bookmark].user) {
+            menu->Add(T("Remove Bookmark"), FBRemoveBookmark, (int)IconType::minus);
+            if (bookmark > 0 && bookmarks[bookmark - 1].user)
+                menu->Add(T("Move Up"), FBBmUp);
+            if (bookmark + 1 < (int)bookmarks.size() && bookmarks[bookmark + 1].user)
+                menu->Add(T("Move Down"), FBBmDown);
+        }
+    } else {
+        const w3dFileSystem::DirEntry& item = entries[entry];
+        menu->title = item.name;
+        if (item.isDir) menu->Add(T("Open"), FBOpen, (int)IconType::folder);
+        else if (onAccept && PassesFilter(item)) menu->Add(T("Select"), FBSelect, (int)IconType::selection);
+        if (!Virtual()) {
+            menu->Add(T("Rename"), FBRename);
+            menu->Add(T("Duplicate"), FBDuplicate, (int)IconType::copy);
+            menu->Add(T("Delete"), FBDelete, (int)IconType::trash);
+            if (item.isDir) menu->Add(T("Add Bookmark"), FBBookmark, (int)IconType::plus);
+        }
+    }
+    if (menu->items.empty()) return;
+    ClearHoverMouse();
+    if (bookmark >= 0) {
+        focusZone = FZ_BOOKMARKS;
+        selBm = bookmark;
+    } else {
+        focusZone = FZ_FILES;
+        if (withName && selected != entry && !entries[entry].isDir) fileName.SetText(entries[entry].name);
+        selected = entry;
+    }
+    menu->Open(mx, my, MenuScreenW, MenuScreenH);
+    OpenMenu = menu;
+    g_redraw = true;
+}
+
+void FileBrowser::ContextPicked(int action) {
+    if (FileBrowser* browser = dynamic_cast<FileBrowser*>(PopUpActive)) browser->ContextAction(action);
+}
+
+void FileBrowser::ContextAction(int action) {
+    if (contextBookmark >= 0 && contextBookmark < (int)bookmarks.size()) {
+        const int index = contextBookmark;
+        if (action == FBOpen) {
+            if (bookmarks[index].path != currentPath) Navigate(bookmarks[index].path, true);
+        } else {
+            selBm = index;
+            if (action == FBRemoveBookmark) RemoveBookmark();
+            else if (action == FBBmUp || action == FBBmDown) MoveBookmark(action == FBBmUp ? -1 : 1);
+        }
+        g_redraw = true;
+        return;
+    }
+    if (contextEntry < 0 || contextEntry >= (int)entries.size()) return;
+    const int index = contextEntry;
+    const w3dFileSystem::DirEntry item = entries[index];
+    const std::string path = Join(currentPath, item.name);
+    if (action == FBOpen && item.isDir) OpenEntry(index);
+    else if (action == FBSelect && !item.isDir && PassesFilter(item) && onAccept) {
+        selected = index;
+        if (withName) fileName.SetText(item.name);
+        Accept();
+        return;
+    } else if (!Virtual()) {
+        if (action == FBRename) BeginEntryName(index, false);
+        else if (action == FBBookmark && item.isDir) AddBookmark(path);
+        else if (action == FBDelete) {
+            confirming = deletingEntry = true;
+            pathOverwrite = path;
+        } else if (action == FBDuplicate) {
+            const std::string copy = AvailableName(item.name, item.isDir);
+            if (w3dFileSystem::DiskDuplicate(path, Join(currentPath, copy))) SelectEntryNamed(copy);
+            else Notify(T("Could not duplicate the entry"), true);
+        }
+    }
+    g_redraw = true;
+}
+
+std::string FileBrowser::AvailableName(const std::string& name, bool folder) const {
+    const size_t dot = folder ? std::string::npos : name.find_last_of('.');
+    const std::string base = dot != std::string::npos && dot != 0 ? name.substr(0, dot) : name;
+    const std::string ext = dot != std::string::npos && dot != 0 ? name.substr(dot) : std::string();
+    std::string candidate = name;
+    for (unsigned suffix = 1; ; ++suffix) {
+        bool occupied = !Virtual() && w3dFileSystem::DiskEntryExists(Join(currentPath, candidate));
+        for (size_t i = 0; i < entries.size() && !occupied; ++i) occupied = entries[i].name == candidate;
+        if (!occupied) return candidate;
+        char serial[24];
+        snprintf(serial, sizeof(serial), ".%03u", suffix);
+        candidate = base + serial + ext;
+    }
+}
+
+void FileBrowser::BeginFolder() {
+    w3dFileSystem::DirEntry draft;
+    draft.name = AvailableName(T("New Folder"), true);
+    draft.isDir = true;
+    int index = 0;
+    while (index < (int)entries.size() && entries[index].isDir && entries[index].name < draft.name) ++index;
+    entries.insert(entries.begin() + index, draft);
+    if (projectView >= 0) idsProject.insert(idsProject.begin() + index, std::string());
+    BeginEntryName(index, true);
+}
+
+void FileBrowser::BeginEntryName(int entry, bool create) {
+    entryEdit = selected = entry;
+    creatingFolder = create;
+    focusZone = FZ_FILES;
+    entryName.SetText(entries[entry].name);
+    TextFieldFocus(&entryName);
+    entryName.SelectAll();
+    Layout();
+    extern bool ToolbarUsesTouch();
+    if (ToolbarUsesTouch()) KeyboardTextOpen();
+    g_redraw = true;
+}
+
+void FileBrowser::RenderEntryName(int x, int y, int w, int h) {
+    CardIn(x, y, w, h, COL(ColorID::background), COL(ColorID::accent));
+    w3dEngine::PushMatrix();
+    w3dEngine::Translatef((GLfloat)(x + borderGS), (GLfloat)(y + (h - LetterHeightGS) / 2), 0);
+    w3dEngine::Color4fv(COL(ColorID::white));
+    RenderTextField(entryName, g_activeTextField == &entryName, textAlign::left, w - 2 * borderGS);
+    w3dEngine::PopMatrix();
+}
+
+void FileBrowser::FinishEntryName(bool confirm) {
+    if (!EditingEntry()) return;
+    const std::string old = entries[entryEdit].name;
+    std::string name = old;
+    if (confirm) {
+        const size_t first = entryName.text.find_first_not_of(" \t");
+        const size_t last = entryName.text.find_last_not_of(" \t");
+        name = first == std::string::npos ? std::string() : entryName.text.substr(first, last - first + 1);
+        bool ok = !name.empty() && name[0] != '.' && name.find_first_of("/\\:") == std::string::npos;
+        if (ok && creatingFolder && projectView >= 0) {
+            std::string path;
+            ok = W3dNewFolder(currentPath, name, &path);
+            if (ok) name = W3dFolderLeaf(path);
+        } else if (ok && creatingFolder) {
+            ok = w3dFileSystem::DiskCreateDirectory(Join(currentPath, name));
+        } else if (ok && name != old) {
+            ok = w3dFileSystem::DiskRename(Join(currentPath, old), Join(currentPath, name));
+            if (ok && entries[entryEdit].isDir) {
+                const std::string source = Join(currentPath, old), dest = Join(currentPath, name);
+                bool changed = false;
+                for (size_t i = 0; i < bookmarks.size(); ++i) {
+                    if (!bookmarks[i].user) continue;
+                    std::string& path = bookmarks[i].path;
+                    if (path == source || path.compare(0, source.size() + 1, source + "/") == 0) {
+                        if (path == source) bookmarks[i].name = name;
+                        path = dest + path.substr(source.size());
+                        changed = true;
+                    }
+                }
+                if (changed) w3dFileSystem::SaveUserBookmarks(bookmarks);
+            }
+        }
+        if (!ok) {
+            Notify(T(creatingFolder ? "Could not create folder" : "Could not rename the entry"), true);
+            entryName.SelectAll();
+            g_redraw = true;
+            return;
+        }
+    }
+    if (!confirm && creatingFolder) name.clear();
+    creatingFolder = false;
+    entryEdit = -1;
+    if (g_activeTextField == &entryName) g_activeTextField = NULL;
+    SelectEntryNamed(name);
+    g_redraw = true;
+}
+
+void FileBrowser::SelectEntryNamed(const std::string& name) {
+    const int oldY = PosY;
+    FBFreeThumbs();
+    Reload();
+    for (int i = 0; i < (int)entries.size(); ++i)
+        if (entries[i].name == name) { selected = i; break; }
+    PosY = oldY;
+    Layout();
+    if (selected >= 0) {
+        focusZone = FZ_FILES;
+        EnsureVisible(selected);
+    }
+}
+
+void FileBrowser::ConfirmEntry(bool confirm) {
+    if (!confirming) return;
+    if (deletingEntry) {
+        deletingEntry = confirming = false;
+        if (confirm) {
+            if (!w3dFileSystem::DiskDelete(pathOverwrite)) Notify(T("Could not delete the entry"), true);
+            Update();
+        }
+    } else if (confirm) Accept();
+    else {
+        confirming = false;
+        TextFieldFocus(&fileName);
+        fileName.SelectAll();
+    }
+    g_redraw = true;
 }
 
 void FileBrowser::EnsureVisible(int idx) {
@@ -1013,16 +1465,17 @@ void FileBrowser::EnsureVisible(int idx) {
     if (gridView) { int c = (cols < 1) ? 1 : cols; int row = idx / c; top = row * cellH; bottom = top + cellH; } // cols=0 antes del 1er Resize -> /0
     else { int rh = RowHeightGS + GlobalScale; top = idx * rh; bottom = top + rh; } // MISMO paso que el render/hit-test (antes usaba bordersGS y el foco quedaba fuera de vista)
     if (top + PosY < 0) PosY = -top;
-    if (bottom + PosY > fileH) PosY = fileH - bottom;
+    if (bottom + borderGS + PosY > fileH) PosY = fileH - borderGS - bottom;
     if (PosY > 0) PosY = 0; if (MaxPosY > PosY) PosY = MaxPosY;
 }
 
 // limpia todos los hovers de mouse (las flechas toman el control del foco)
 void FileBrowser::ClearHoverMouse() {
-    hover = -1; hoverBm = -1;
+    hover = hoverBm = hoverRec = -1;
+    btnOverwrite->hover = btnNotOverwrite->hover = false;
     btnBack->hover = btnFwd->hover = btnUp->hover = btnRefresh->hover = btnView->hover = false;
     btnBmAdd->hover = btnBmDel->hover = false;
-    btnCancel->hover = btnAction->hover = false;
+    btnCancel->hover = btnAction->hover = btnNewFolder->hover = false;
 }
 
 // mueve el foco con las flechas. Salta entre zonas segun la orientacion:
@@ -1049,7 +1502,7 @@ void FileBrowser::MoveFocus(int dir) {
     switch (focusZone) {
     case FZ_TOP:
         if (dir == LayoutKey::Left)       { if (focusIdx > 0) focusIdx--; }
-        else if (dir == LayoutKey::Right) { if (focusIdx < 4) focusIdx++; }
+        else if (dir == LayoutKey::Right) { if (focusIdx < NavCount() - 1) focusIdx++; }
         else if (dir == LayoutKey::Down) {
             if (horizontal && focusIdx == 0) { focusZone = FZ_BOOKMARKS; selBm = bookmarks.empty() ? -1 : 0; }
             else { focusZone = FZ_FILES; if (selected < 0) selected = 0; EnsureVisible(selected); }
@@ -1104,6 +1557,7 @@ void FileBrowser::MoveFocus(int dir) {
         break;
     default: break;
     }
+    if (focusZone == FZ_BOOKMARKS) EnsureBookmarkVisible(selBm);
 }
 
 // Enter / OK: activa el elemento enfocado (abre carpeta, importa archivo,
@@ -1115,13 +1569,14 @@ void FileBrowser::ActivateFocus() {
         else if (focusIdx == 1) Forward();
         else if (focusIdx == 2) Up();
         else if (focusIdx == 3) Update();
+        else if (focusIdx == 5) BeginFolder();
         else { gridView = !gridView; PosY = 0; }
         break;
     case FZ_BOOKMARKS:
         if (selBm >= 0 && selBm < (int)bookmarks.size()) Navigate(bookmarks[selBm].path, true);
         break;
     case FZ_BMBTN:
-        if (focusIdx == 0) AddBookmark(); else RemoveBookmark();
+        if (focusIdx == 0) AddBookmark(currentPath); else RemoveBookmark();
         break;
     case FZ_BOTTOM:
         if (focusIdx == 0) Close(); else Accept();
@@ -1136,7 +1591,38 @@ void FileBrowser::ActivateFocus() {
     }
 }
 
+bool FileBrowser::KeyZoom(int key, bool repeat) {
+    if (!gridView || (key != LayoutKey::Up && key != LayoutKey::Down)) return false;
+    const float factor = repeat ? 1.025f : 1.15f;
+    ZoomGrid(key == LayoutKey::Up ? factor : 1.0f / factor, fileX + fileW / 2, fileY + fileH / 2);
+    return true;
+}
+
+bool FileBrowser::KeyRepeat(int key) {
+#ifdef W3D_SYMBIAN
+    extern bool W3dSymbianZeroHeld();
+    return W3dSymbianZeroHeld() && !g_activeTextField && KeyZoom(key, true);
+#else
+    (void)key;
+    return false;
+#endif
+}
+
 bool FileBrowser::Key(int key) {
+    if (confirming) {
+        if (key == LayoutKey::Cancel) ConfirmEntry(false);
+        else if (key == LayoutKey::Enter || key == LayoutKey::Accept) ConfirmEntry(true);
+        return true;
+    }
+    if (EditingEntry()) {
+        if (key == LayoutKey::Cancel) FinishEntryName(false);
+        else if (key == LayoutKey::Enter || key == LayoutKey::Accept) FinishEntryName(true);
+        return true;
+    }
+#ifdef W3D_SYMBIAN
+    extern bool W3dSymbianZeroHeld();
+    if (W3dSymbianZeroHeld() && !g_activeTextField && KeyZoom(key)) return true;
+#endif
     if (key == LayoutKey::Up || key == LayoutKey::Down ||
         key == LayoutKey::Left || key == LayoutKey::Right) { MoveFocus(key); return true; }
     if (key == LayoutKey::Enter)  { ActivateFocus(); return true; }
@@ -1147,12 +1633,34 @@ bool FileBrowser::Key(int key) {
 
 // Enter en la barra del nombre = guardar; Esc = cerrar el explorador
 bool FileBrowser::KeyInText(bool enter) {
+    if (g_activeTextField == &entryName && EditingEntry()) {
+        FinishEntryName(enter);
+        return true;
+    }
+    if (g_activeTextField == &pathField) {
+        if (enter) {
+            const std::string path = w3dFileSystem::IsAbsolutePath(pathField.text) ?
+                pathField.text : w3dFileSystem::JoinPath(currentPath, pathField.text);
+            std::vector<w3dFileSystem::DirEntry> test;
+            if (pathField.text.empty() || !w3dFileSystem::ListDir(path, test)) {
+                Notify(T("Folder not found"), true);
+                pathField.SelectAll();
+                return true;
+            }
+            if (path != currentPath) Navigate(path);
+        }
+        g_activeTextField = NULL;
+        pathField.SetText(DisplayPath());
+        return true;
+    }
     if (!withName || g_activeTextField != &fileName) return false;
     if (enter) Accept(); else Close();
     return true;
 }
 
 void FileBrowser::Close() {
+    if (OpenMenu == gFBContext && gFBContext) gFBContext->Close();
+    if (MenuTextOpen() && (g_activeTextField == &fileName || g_activeTextField == &pathField || g_activeTextField == &entryName)) OpenMenu->Close();
     FBFreeThumbs(); // cerrar el explorador libera TODAS las miniaturas
     if (PopUpActive == this) { PopUpActive = NULL; delete this; }
 }
@@ -1262,19 +1770,15 @@ static std::string CleanName(const std::string& name) {
     return base;
 }
 
-// una ruta es ABSOLUTA: empieza en '/' (unix) o es "C:..." (windows)
-static bool IsPathAbsolute(const std::string& r) {
-    if (r.empty()) return false;
-    if (r[0] == '/' || r[0] == '\\') return true;
-    return (r.size() > 1 && r[1] == ':');
-}
-
 std::string W3dFolderBaseOutput() {
     // con un proyecto abierto, "al lado del proyecto" es lo que espera el usuario
     // (tipear "renders" guarda en <carpeta del .w3d>/renders, no en el CWD del editor)
-    const std::string projectDir = w3dFileSystem::ParentPath(w3dPath);
-    if (!projectDir.empty()) return projectDir;
+    if (!w3dPath.empty()) return w3dFileSystem::AbsoluteDiskPath(w3dFileSystem::ParentPath(w3dPath));
     return w3dFileSystem::GetDefaultOutputDir();
+}
+
+std::string W3dOutputFolderFromPicker(const std::string& folder) {
+    return w3dPath.empty() ? folder : w3dFileSystem::RelativeDiskPath(folder, W3dFolderBaseOutput());
 }
 
 std::string W3dPathInFolder(const std::string& folder, const std::string& name,
@@ -1285,7 +1789,7 @@ std::string W3dPathInFolder(const std::string& folder, const std::string& name,
     // carpeta RELATIVA tipeada a mano ("renders", "../salida"): se resuelve contra la
     // carpeta del PROYECTO abierto (o la de salida por defecto si no hay ninguno). Antes
     // colgaba del CWD del editor y el archivo aparecia dentro del arbol de Whisk3D.
-    else if (!IsPathAbsolute(dir)) dir = w3dFileSystem::JoinPath(W3dFolderBaseOutput(), dir);
+    else if (!w3dFileSystem::IsAbsolutePath(dir)) dir = w3dFileSystem::JoinPath(W3dFolderBaseOutput(), dir);
     // JoinPath normaliza: nunca quedan barras duplicadas ni "./"
     std::string path = w3dFileSystem::JoinPath(dir, CleanName(name));
     if (!ext.empty() && !FinishesIn(path, ext.c_str())) path += ext;
@@ -1302,7 +1806,7 @@ std::string W3dOutputPath(const std::string& picked, const std::string& name,
     std::string path = picked;
     // ... pero si vino RELATIVO (tipeado, no del explorador) se resuelve igual que una carpeta
     // relativa: contra el proyecto abierto, nunca contra el CWD del editor
-    if (!IsPathAbsolute(path)) path = w3dFileSystem::JoinPath(W3dFolderBaseOutput(), path);
+    if (!w3dFileSystem::IsAbsolutePath(path)) path = w3dFileSystem::JoinPath(W3dFolderBaseOutput(), path);
     if (!ext.empty() && !FinishesIn(path, ext.c_str())) path += ext;
     return path;
 }

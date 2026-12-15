@@ -68,6 +68,7 @@ static void ActionMenuAddModifier(){
         MenuAddModifier->Add(T("Screw"),               ModifierType::Screw);
         MenuAddModifier->Add(T("Mirror"),              ModifierType::Mirror);
         MenuAddModifier->Add(T("Array"),               ModifierType::Array);
+        MenuAddModifier->Add(T("Curve"),               ModifierType::Curve);
         MenuAddModifier->Add(T("Subdivision Surface"), ModifierType::SubdivisionSurface);
         MenuAddModifier->Add(T("Decimate"),            ModifierType::Decimate);
         MenuAddModifier->Add(T("Wireframe"),           ModifierType::Wireframe);
@@ -101,6 +102,77 @@ static void ActionModifierDown(){
     UndoModMove((Mesh*)ActiveObj, +1); // baja en el stack
     SelInModifierList();
     PropsLayoutDirty();
+}
+
+void W3dUndoModAppend(Mesh* mesh, std::vector<Modifier*>& incoming);
+
+namespace {
+struct CopiedMeshModifier {
+    Modifier modifier;
+    unsigned targetSerial;
+    explicit CopiedMeshModifier(const Modifier& source)
+        : modifier(source), targetSerial(W3dObjectLive(source.target) ? source.target->serial : 0) {
+        const std::string imagePath = modifier.displaceImage.path;
+        modifier.displaceImage = DisplaceImage();
+        modifier.displaceImage.path = imagePath;
+        modifier.pvsSectors.clear();
+        modifier.visSet = VisSet();
+        modifier.visList.clear();
+        modifier.pvsLoaded = false;
+        modifier.appliedPvs = -1;
+        modifier.pvsFacesBase = -1;
+        modifier.boolTargetGeoVer = 0;
+    }
+
+    Modifier* Instantiate(Mesh* owner) const {
+        Modifier* copy = new Modifier(modifier);
+        if (!targetSerial || !W3dObjectLive(copy->target) || copy->target->serial != targetSerial ||
+            copy->target == owner) copy->target = NULL;
+        if (!copy->displaceImage.path.empty()) {
+            const std::string path = copy->displaceImage.path;
+            W3dDisplaceSetTexture(*copy, path);
+        }
+        return copy;
+    }
+};
+std::vector<CopiedMeshModifier> meshClipboard;
+
+void CaptureMeshModifiers(bool all) {
+    Mesh* mesh = MaterialMesh();
+    if (!mesh || mesh->modifiers.empty()) return;
+    if (!all && (mesh->activeModifier < 0 || mesh->activeModifier >= (int)mesh->modifiers.size())) return;
+    meshClipboard.clear();
+    if (all) {
+        for (size_t i = 0; i < mesh->modifiers.size(); ++i)
+            if (mesh->modifiers[i]) meshClipboard.push_back(CopiedMeshModifier(*mesh->modifiers[i]));
+    } else if (mesh->modifiers[mesh->activeModifier]) {
+        meshClipboard.push_back(CopiedMeshModifier(*mesh->modifiers[mesh->activeModifier]));
+    }
+    g_redraw = true;
+}
+
+void CopyMeshModifier() { CaptureMeshModifiers(false); }
+void CopyAllMeshModifiers() { CaptureMeshModifiers(true); }
+
+void AppendMeshModifiers(Mesh* mesh, const std::vector<CopiedMeshModifier>& copied) {
+    if (!mesh || copied.empty() || W3dReadOnlyMeshNotice(mesh, false)) return;
+    std::vector<Modifier*> incoming;
+    for (size_t i = 0; i < copied.size(); ++i) incoming.push_back(copied[i].Instantiate(mesh));
+    W3dUndoModAppend(mesh, incoming);
+    SelInModifierList();
+    PropsLayoutDirty();
+}
+
+bool CanPasteMeshModifiers() { return !meshClipboard.empty(); }
+
+void PasteMeshModifiers() { AppendMeshModifiers(MaterialMesh(), meshClipboard); }
+
+void DuplicateMeshModifier() {
+    Mesh* mesh = MaterialMesh();
+    if (!mesh || mesh->activeModifier < 0 || mesh->activeModifier >= (int)mesh->modifiers.size()) return;
+    const Modifier* mod = mesh->modifiers[mesh->activeModifier];
+    if (mod) AppendMeshModifiers(mesh, std::vector<CopiedMeshModifier>(1, CopiedMeshModifier(*mod)));
+}
 }
 
 // ===== props del modificador MIRROR (tarjeta de abajo): helper + acciones (param change / target / apply) =====
@@ -346,7 +418,9 @@ static void ActionMenuModTarget(){
     // el MISMO menu para el target del Mirror y el objeto del Boolean: se ancla al boton del
     // modificador que esta activo (los dos escriben mod->target)
     Modifier* modA = ActiveModUI();
-    PropButton* anchor = (modA && modA->type == ModifierType::Boolean) ? PropsActive->propBoolTarget
+    const bool isCurve = modA && modA->type == ModifierType::Curve;
+    PropButton* anchor = isCurve ? PropsActive->propDeformCurveTarget
+                      : (modA && modA->type == ModifierType::Boolean) ? PropsActive->propBoolTarget
                       : (modA && modA->type == ModifierType::Array)   ? PropsActive->propArrTarget
                                                                        : PropsActive->propMirTarget;
     if (!anchor) return;
@@ -354,10 +428,37 @@ static void ActionMenuModTarget(){
     MenuModTarget->Clear();
     MenuModTarget->Add(T("None"), 0);
     gModTargetCandidates.clear(); PropsCollectObjectTargets(SceneCollection, gModTargetCandidates);
+    if (isCurve) {
+        std::vector<Object*> curves;
+        for (size_t i = 0; i < gModTargetCandidates.size(); ++i)
+            if (gModTargetCandidates[i]->getType() == ObjectType::curve) curves.push_back(gModTargetCandidates[i]);
+        gModTargetCandidates.swap(curves);
+    }
     for (size_t i=0;i<gModTargetCandidates.size();i++)
         MenuModTarget->Add(gModTargetCandidates[i]->name, 1+(int)i, (int)ObjectIcon(gModTargetCandidates[i]));
     PropsOpenMenuUnderButton(MenuModTarget, anchor->button);
 }
+static const char* const kDeformCurveAxes[] = { "+X", "+Z", "+Y", "-X", "-Z", "-Y" };
+
+static void ActionSetDeformCurveAxis(int axis) {
+    Modifier* modifier = ActiveModUI();
+    if (!modifier || modifier->type != ModifierType::Curve) return;
+    modifier->curve.axis = axis;
+    ActionModParamChanged();
+}
+
+static void ActionMenuDeformCurveAxis() {
+    if (!PropsActive || !PropsActive->propDeformCurveAxis) return;
+    static PopupMenu* menu = NULL;
+    if (!menu) {
+        menu = new PopupMenu();
+        menu->action = ActionSetDeformCurveAxis;
+        const int order[] = { 0, 2, 1, 3, 5, 4 };
+        for (int i = 0; i < 6; ++i) menu->Add(kDeformCurveAxes[order[i]], order[i]);
+    }
+    PropsOpenMenuUnderButton(menu, PropsActive->propDeformCurveAxis->button);
+}
+
 // Boolean: elegir la operacion (fila de 3 botones). Cambiarla regenera.
 static void ActionBoolOp(int op){ Modifier* mod = ActiveModUI(); if (!mod) return; mod->boolOp = op; ActionModParamChanged(); }
 static void ActionBoolIntersect(){ ActionBoolOp(0); }
@@ -743,6 +844,8 @@ void Properties::BuildMeshModifierGroups() {
     propListModifiers->mode = 3;                              // 3 = stack de modificadores (mesh->modifiers)
     propListModifiers->SetStackActions(ActionModifierUp, ActionModifierDown, ActionRemoveModifier);
     propListModifiers->opReadOnly = ModifierStackReadOnly;
+    propListModifiers->AddExtra("Duplicate Modifier", DuplicateMeshModifier, IconType::copy, false);
+    propListModifiers->SetModifierClipboard(CopyMeshModifier, CopyAllMeshModifiers, PasteMeshModifiers, CanPasteMeshModifiers);
     propModifiers->properties.push_back(propListModifiers);
     propRowMod = new PropButtonRow();
     Button* bAddMod = propRowMod->Add(T("Add"), ActionMenuAddModifier, (int)IconType::plus);
@@ -796,6 +899,23 @@ void Properties::BuildMeshModifierGroups() {
     propArrMergeDist = new PropFloat(T("Merge Distance"), "m"); propArrMergeDist->SetRange(0.0f, 100.0f);
     propArrMergeDist->fineStep = 0.001f; propArrMergeDist->thickStep = 0.01f; propArrMergeDist->dragStep = 0.0005f; propArrMergeDist->onChange = ActionModParamChanged;
     propModifierProps->properties.push_back(propArrMergeDist);
+
+    propDeformCurveTarget = new PropButton(T("Curve"), IconType::curve);
+    propDeformCurveAxis = new PropButton(T("Deform Axis"));
+    propDeformCurveTarget->withLabel = propDeformCurveAxis->withLabel = true;
+    propDeformCurveTarget->button->dropdown = propDeformCurveAxis->button->dropdown = true;
+    propDeformCurveTarget->action = ActionMenuModTarget;
+    propDeformCurveAxis->action = ActionMenuDeformCurveAxis;
+    propModifierProps->properties.push_back(propDeformCurveTarget);
+    propModifierProps->properties.push_back(propDeformCurveAxis);
+    propDeformCurveBounds = new PropBool(T("Use Mesh Bounds"));
+    propDeformCurveStretch = new PropBool(T("Stretch to Curve"));
+    propDeformCurveRadius = new PropBool(T("Use Curve Radius"));
+    PropBool* curveOptions[] = { propDeformCurveBounds, propDeformCurveStretch, propDeformCurveRadius };
+    for (size_t i = 0; i < sizeof(curveOptions)/sizeof(curveOptions[0]); ++i) {
+        curveOptions[i]->onChange = ActionModParamChanged;
+        propModifierProps->properties.push_back(curveOptions[i]);
+    }
     // Boolean: la operacion como fila de 3 (la activa se pinta en verde, como un toggle) + el objeto
     propBoolOp = new PropButtonRow();
     propBoolOp->Add(T("Intersect"),  ActionBoolIntersect);
@@ -1030,6 +1150,7 @@ void Properties::UpdateMeshModifierGroups(bool modsTab) {
         if (propModShowEdit)     propModShowEdit->value     = hasSel ? &mod->showEdit : NULL;
         bool isBool   = (mod && mod->type == ModifierType::Boolean);
         bool isArray  = (mod && mod->type == ModifierType::Array);
+        const bool isCurve = mod && mod->type == ModifierType::Curve;
         const bool isScat = (mod && mod->type == ModifierType::Scatter);
         const bool isDecimate = mod && mod->type == ModifierType::Decimate;
         WireframeOptions* wire = mod && mod->type == ModifierType::Wireframe ? &mod->wireframe : NULL;
@@ -1141,6 +1262,14 @@ void Properties::UpdateMeshModifierGroups(bool modsTab) {
             if (isArray) propArrTarget->button->text = mod->target ? mod->target->name : std::string(T("None")); }
         if (propArrMerge)     propArrMerge->value     = isArray ? &mod->arrMerge : NULL;
         if (propArrMergeDist) propArrMergeDist->value = (isArray && mod->arrMerge) ? &mod->arrMergeDist : NULL;
+        propDeformCurveTarget->hidden = propDeformCurveAxis->hidden = !isCurve;
+        if (isCurve) {
+            propDeformCurveTarget->button->text = mod->target ? mod->target->name : std::string(T("None"));
+            propDeformCurveAxis->button->text = kDeformCurveAxes[mod->curve.axis];
+        }
+        propDeformCurveBounds->value = isCurve ? &mod->curve.bounds : NULL;
+        propDeformCurveStretch->value = isCurve ? &mod->curve.stretch : NULL;
+        propDeformCurveRadius->value = isCurve ? &mod->curve.radius : NULL;
         // Boolean: la fila de operacion (visible solo aca; la activa con tinte verde) + el objeto
         if (propBoolOp) {   // una fila de botones se oculta ocultando sus botones
             for (size_t k = 0; k < propBoolOp->buttons.size(); k++) {
@@ -1229,7 +1358,9 @@ void Properties::UpdateMeshModifierGroups(bool modsTab) {
         // ni sus propiedades). Hornear uno (Apply) toca la geometria: tampoco con una malla de una libreria
         const bool roMods = W3dMeshReadOnly(mm, false);
         HiddenIfChanges(propLblModsLib, !roMods);
-        if (propRowMod && !propRowMod->buttons.empty()) VisibleIfChanges(propRowMod->buttons[0], !roMods);
+        if (propRowMod && propRowMod->buttons.size() >= 2) {
+            VisibleIfChanges(propRowMod->buttons[0], !roMods);
+        }
         if (roMods) {
             if (propModifierProps) propModifierProps->visible = false;
         }

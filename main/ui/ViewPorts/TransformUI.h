@@ -40,9 +40,12 @@ std::string TransformUIText2D(int mode, float d1, float d2, float ang, float fac
                                int axisLock, const char* axisA, const char* axisB,
                                const char* unitName);
 
+// Guia del pivote al puntero, en pixeles locales del viewport.
+void DrawDashedLine2D(float ax, float ay, float bx, float by);
+
 // tap/click sobre la BARRA DE INFO durante un transform del viewport -> abre el teclado
 // numerico en modo transform (NumPadOpenTransform). true = el toque era de la barra.
-bool TransformUIClickBar(ViewportBase* vp, int mx, int my);
+bool TransformUIClickBar(ViewportBase* vp, int mx, int my, bool touch = true);
 
 // false si hay una expresion tipeada INVALIDA (ej "1/"): el transform NO se confirma
 // (la barra ya muestra "= ?" como feedback). Lo usan los confirmar del UV y el 2D.

@@ -89,6 +89,7 @@ enum {
 #define SDLK_LALT      W3D_SDLK_SC(226)
 #define SDLK_RCTRL     W3D_SDLK_SC(228)
 #define SDLK_RSHIFT    W3D_SDLK_SC(229)
+#define SDLK_RALT      W3D_SDLK_SC(230)
 
 enum {
     KMOD_NONE = 0, KMOD_LSHIFT = 0x1, KMOD_RSHIFT = 0x2, KMOD_LCTRL = 0x40, KMOD_RCTRL = 0x80,

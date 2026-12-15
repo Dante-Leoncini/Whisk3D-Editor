@@ -116,19 +116,20 @@ void ViewportBase::RenderBarInfo(const std::string& text){
 // tap/click sobre la franja de la barra de info durante un transform del viewport -> teclado
 // numerico en modo transform (edita el valor exacto, como tipear en PC). Mismo criterio que
 // el ClickBarTransform del 3D, pero via los hooks compartidos (UV / Editor 2D).
-bool TransformUIClickBar(ViewportBase* vp, int mx, int my){
+bool TransformUIClickBar(ViewportBase* vp, int mx, int my, bool touch){
     if (!vp || !vp->XformInProgress()) return false;
     int barH = vp->BarHeight();
     int yBar = vp->barDown ? (vp->y + vp->height - barH) : vp->y;
     if (mx < vp->x || mx >= vp->x + vp->width || my < yBar || my >= yBar + barH) return false;
-    NumPadOpenTransform();
+    if (touch) NumPadOpenTransform();
+    else NumInputBegin();
     return true;
 }
 
 // una expresion tipeada INVALIDA (no vacia y que no parsea, ej "1/") no deja confirmar:
 // la barra ya muestra "= ?" como feedback. Sin entrada activa siempre se puede.
 bool TransformUICanConfirm(){
-    if (!NumInputActive()) return true;
+    if (NumInputBuffer().empty() && !NumInputNegated()) return true;
     float v; return NumInputValue(v);
 }
 
@@ -167,10 +168,10 @@ const float* TbGreenBg(){
 // crea tilde / cruz / X / Y (ocultos) al final de B. Mismos iconos y roles que el 3D.
 void ToolbarCreateTransform2D(std::vector<Button*>& B){
     Button* b;
-    b = new Button("", (int)IconType::notifOk);    b->role = TBR_Accept;  b->centered = true; b->visible = false; B.push_back(b);
-    b = new Button("", (int)IconType::notifError); b->role = TBR_Cancel; b->centered = true; b->visible = false; B.push_back(b);
-    b = new Button("X"); b->role = TBR_AxisX; b->centered = true; b->square = true; b->visible = false; B.push_back(b);
-    b = new Button("Y"); b->role = TBR_AxisY; b->centered = true; b->square = true; b->visible = false; B.push_back(b);
+    b = new Button("", (int)IconType::notifOk);    b->role = TBR_Accept;  b->help = "Confirm"; b->centered = true; b->visible = false; B.push_back(b);
+    b = new Button("", (int)IconType::notifError); b->role = TBR_Cancel; b->help = "Cancel"; b->centered = true; b->visible = false; B.push_back(b);
+    b = new Button("X"); b->role = TBR_AxisX; b->help = "Axis X"; b->centered = true; b->square = true; b->visible = false; B.push_back(b);
+    b = new Button("Y"); b->role = TBR_AxisY; b->help = "Axis Y"; b->centered = true; b->square = true; b->visible = false; B.push_back(b);
 }
 
 // visibilidad + colores durante un G/R/S propio de un editor 2D. Mismas reglas que el 3D:

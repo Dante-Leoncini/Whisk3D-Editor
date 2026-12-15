@@ -32,6 +32,15 @@ vpstate orbit 0 0
 vpstate camera equal
 vpstate lock no
 
+# R inclina el encuadre aunque el padre tenga escala no uniforme.
+selobj CamaraHija
+mouseview3d 100 0
+keyreal 3d R
+mouseview3d 0 100
+checkcameraworld -2 3 -19 0 0 1 1 0 0
+keyreal 3d Esc
+vpstate camera equal
+
 # Un padre también puede ser el objetivo de la cámara.
 camlooktarget Padre
 checkcameraworld -2 3 -19 0 -3 20

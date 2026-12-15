@@ -4,7 +4,7 @@
 //  PaintBar.h - LA BARRA DE PINTURA: en la barra de HERRAMIENTAS (abajo), en Texture Paint del 3D y en la pintura de
 //  textura del editor UV (el tamaño del pincel Pixel va en la fila del radio, ToolbarBase.cpp)
 //
-//     [Pincel: Pencil v] [Texel] | [Stencil v] [mover] [Mezcla v] | [Historial v] [c][c][c][c]... [+]
+//     [Miniatura del pincel] [Texel] | [Stencil v] [mover] [Mezcla v] | [Historial v] [c][c][c][c]... [+]
 //  - STENCIL: la imagen que el pincel pinta a traves (edit/Stencil.h): una cuadricula con las texturas del proyecto;
 //    el tilde de MOVERLO (gizmo / G R S / 1 2 3) y como MEZCLA su color (mezclar, multiplicar, oscurecer, aclarar...)
 //  - los menus del pincel y del stencil son CUADRICULAS con su vista previa. Las de los pinceles viven en la memoria
@@ -24,11 +24,12 @@ class Button; class ViewportBase;
 
 // (el STENCIL -edit/Stencil.h-: su selector, el tilde de moverlo y su mezcla; van antes de los colores)
 enum { PB_Brush = 600, PB_Texel, PB_Source, PB_Swatch0, PB_SwatchLast = PB_Swatch0 + 31, PB_Add,
-       PB_Stencil, PB_StencilEdit, PB_StencilMix, PB_Falloff, PB_Stamp, PB_BrushEditor };
+       PB_Stencil, PB_StencilEdit, PB_StencilMix, PB_Falloff, PB_Stamp, PB_BrushEditor, PB_CloneOrigin };
 enum { PB_MaxSwatches = 32 };
 
 void PaintBarCreate(std::vector<Button*>& bar);              // agrega sus botones (ocultos) a la barra de herramientas
 void PaintBarSync(std::vector<Button*>& bar, bool visible);   // cada cuadro: visibles, textos y colores
+void PaintBarDrawBrushPreview(const Button& button);
 // la fila del radio muestra (y edita) el TAMAÑO del pincel Pixel en vez del radio: pintando la textura con ese pincel
 bool PaintBarPixelSizeOn(const ViewportBase* vp);
 bool PaintBarBlendOn(const ViewportBase* vp);

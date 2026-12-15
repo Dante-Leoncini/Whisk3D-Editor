@@ -1,0 +1,32 @@
+# La barra lista solo la base y las dos entradas Mix. La primera entrada está
+# desplazada, escalada e invertida, para distinguir lienzo y fuente al pintar.
+add cube
+selobj Cubo.001
+newtex uv_mix_base 64 64 blank
+texassign
+vpkind 5 3
+uvedit
+uvkeypad maximize
+uvui bar uvmap 1
+uvui tool brush 1
+uvmix setup
+uvmix pick 1
+uvkeypad preview 0.75 0.5 239 191 127
+brushradius 15
+brushcolor 1 0 0 1 1
+uvkeypad cursor 0.75 0.5
+uvkeypad down
+uvkeypad preview 0.75 0.5 0 255 255
+uvkeypad up
+uvmix toggle
+uvkeypad preview 0.5 0.5 255 0 0
+uvkeypad preview 0.25 0.25 16 64 128
+undo
+uvkeypad preview 0.5 0.5 16 64 128
+uvmix pick 2
+uvkeypad preview 0.5 0.5 16 64 128
+uvmix pick 0
+uvkeypad preview 0.5 0.5 128 128 128
+uvmix toggle
+uvkeypad preview 0.75 0.5 239 191 127
+uvstencilscale

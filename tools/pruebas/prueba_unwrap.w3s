@@ -82,3 +82,16 @@ uvcheck inrange noflips
 fail unwrap conformal
 uvcheck inrange noflips angmax 1
 mode object
+
+# Dos caras recorren la arista comun en el mismo sentido. El unwrap se plegaria
+# sobre si mismo. Se rechaza y se conservan las dos islas anteriores.
+import prueba_unwrap_orientacion.obj
+selobj UVTest
+mode edit
+selmode face
+select all
+lightmap
+uvcheck islands 2 inrange noflips
+fail unwrap angle
+uvcheck islands 2 inrange noflips
+mode object

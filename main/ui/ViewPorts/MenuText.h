@@ -10,6 +10,7 @@ class IDE;
 bool MenuTextClickRight(int mx, int my);
 // sobre el campo enfocado, en (menuX, menuY) (la pulsacion larga de Properties: el menu donde estaba el circulo)
 bool MenuTextInField(int mx, int my, int menuX, int menuY);
+bool MenuTextForActiveField(int mx, int my);
 // sobre el IDE (la lupa se solto sin mover, o el click derecho): el cursor va ahi si no cae en la seleccion
 bool MenuTextIDE(IDE* ide, int mx, int my);
 // el menu del texto esta abierto (un click en el no tiene que confirmar el numero que se esta tipeando)

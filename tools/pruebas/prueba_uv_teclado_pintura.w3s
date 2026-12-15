@@ -39,6 +39,11 @@ uvkeypad cursor 0.5 0.625
 uvkeypad down
 uvkeypad up
 texpixel 0.5 0.625 255 0 0 20
+texpixel 0.625 0.625 128 128 128 1
+uvkeypad clonecontrols
+texpixel 0.625 0.625 255 0 0 20
+undo
+texpixel 0.625 0.625 128 128 128 1
 uvkeypad palette
 uvkeypad dismiss
 uvkeypad key 7

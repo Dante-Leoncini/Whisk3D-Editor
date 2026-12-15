@@ -12,8 +12,6 @@
 #include "WhiskUI/widgets/card.h"
 #include "WhiskUI/text/bitmapText.h"
 #include "ViewPorts/LayoutInput.h"          // LayoutKey
-#include "ViewPorts/TransformUI.h"          // ToolbarUsesTouch
-#include "NumPad.h"
 #include "objects/Mesh.h"
 #include "objects/Materials.h"
 #include "undo/Undo.h"
@@ -99,7 +97,7 @@ static std::string SelName() {
 
 UVMapPopup::UVMapPopup(const std::string& title)
     : PopUpBase(T("UV Map")), group(NULL), pIdxMat(NULL), pUseMat(NULL), pUV(NULL), pIdxObj(NULL), pButtons(NULL),
-      dragField(NULL), dragMoved(false), lastDragMx(0), listOpen(false), listScroll(0), list(NULL) {
+      listOpen(false), listScroll(0), list(NULL) {
     group = new GroupPropertie(title);
     group->valueWidth = 0.5f;
     group->arrow = false;
@@ -147,24 +145,15 @@ void UVMapPopup::ResizeGroup() {
     popUpWindow->Resize(w, height);
 }
 void UVMapPopup::Relocate() {
-    x = (MenuScreenW - popUpWindow->width) / 2;
-    y = (MenuScreenH - group->height) / 2;
-    if (PopUpActive && PopUpActive != this && PopUpActive->y < y + group->height + gapGS * 2)
-        y = PopUpActive->y - group->height - gapGS * 2;   // (el teclado numerico abajo: el popup sube)
-    if (x < gapGS) x = gapGS; if (y < gapGS) y = gapGS;
-}
-int UVMapPopup::RowY(int idx) const {
-    int yRow = borderGS + RowHeightGS + gapGS;
-    for (int j = 0; j < idx && j < (int)group->properties.size(); j++) yRow += group->properties[j]->Resize(group->width);
-    return yRow;
+    CenterForm(group->height);
 }
 int UVMapPopup::ListTotal() const { return 1 + (gUVmesh ? (int)gUVmesh->uvMaps.size() : 0); }
 int UVMapPopup::RowList() const { const int t = ListTotal(); return t < 10 ? t : 10; }
 void UVMapPopup::ListRect(int& lx, int& ly, int& lw, int& lh) const {
-    int idx = 0; for (size_t j = 0; j < group->properties.size(); j++) if (group->properties[j] == pUV) idx = (int)j;
+    const int idx = group->IndexOf(pUV);
     lx = group->colLabel + 2 * borderGS;
     lw = group->propertiBox->width - bordersGS;
-    ly = RowY(idx) + RowHeightGS + gapGS;
+    ly = group->RowTop(idx) + RowHeightGS + gapGS;
     lh = RowList() * (RowHeightGS + gapGS) + gapGS;
 }
 
@@ -172,19 +161,14 @@ void UVMapPopup::Render() {
     if (!group) return;
     Sync(); ResizeGroup(); Relocate();
     initView();
-    w3dEngine::PushMatrix();
-    group->Render();
-    w3dEngine::PopMatrix();
-    const float* green = ColorList[static_cast<int>(ColorID::accent)];
-    w3dEngine::Color4f(green[0], green[1], green[2], 1.0f);
-    group->card->RenderBorder(false);
+    DrawFormCard(*group);
     if (listOpen) {   // "Use index" y, debajo de una linea, las capas UV de la malla (con scroll: la rueda)
         int lx, ly, lw, lh; ListRect(lx, ly, lw, lh);
         w3dEngine::PushMatrix();
         w3dEngine::Translatef((GLfloat)lx, (GLfloat)ly, 0);
         SetColorID(ColorID::headerColor, 1.0f);
         list->Resize(lw, lh); list->RenderObject(false);
-        w3dEngine::Color4f(green[0], green[1], green[2], 1.0f);
+        SetColorID(ColorID::accent, 1.0f);
         list->RenderBorder(false);
         const int total = ListTotal(), rows = RowList();
         for (int f = 0; f < rows; f++) {
@@ -233,47 +217,30 @@ bool UVMapPopup::Click(int mx, int my) {
     const int boxStart = group->colLabel + 2 * borderGS;
     const int boxW = group->propertiBox->width - bordersGS;
     const int aw = RowHeightGS;
-    int yRow = borderGS + RowHeightGS + gapGS;
-    for (size_t j = 0; j < group->properties.size(); j++) {
-        PropertieBase* p = group->properties[j];
-        const int h = p->Resize(group->width);
-        if (h > 0 && p->Selectable() && myL >= yRow && myL < yRow + h) {
-            group->selectIndex = (int)j;
-            const PropertyType::Enum type = p->GetType();
-            g_activeTextField = NULL;
-            if (type == PropertyType::Float) {
-                PropFloat* pf = static_cast<PropFloat*>(p);
-                if (lx >= boxStart && lx < boxStart + aw) { pf->Set(*pf->value - 1.0f); g_redraw = true; return true; }
-                if (lx >= boxStart + boxW - aw && lx < boxStart + boxW) { pf->Set(*pf->value + 1.0f); g_redraw = true; return true; }
-                dragField = pf; dragMoved = false; lastDragMx = mx;
-            } else if (type == PropertyType::Bool || type == PropertyType::Button) {
-                p->EditPropertie();
-                Sync();
-            } else if (type == PropertyType::ButtonRow) {
-                PropButtonRow* row = static_cast<PropButtonRow*>(p);
-                const int cw = row->CellWidth(group->width), x0 = boxStart - group->colLabel;
-                int cell = -1, vis = 0;
-                for (size_t b = 0; b < row->buttons.size(); b++) {
-                    if (!row->buttons[b]->visible) continue;
-                    const int cx = x0 + vis * (cw + gapGS);
-                    if (lx >= cx && lx < cx + cw) { cell = (int)b; break; }
-                    vis++;
-                }
-                if (cell >= 0) { row->active = cell; if (row->actions[(size_t)cell]) row->actions[(size_t)cell](); return true; }
-            }
-            g_redraw = true;
-            return true;
-        }
-        yRow += h;
+    const int index = group->SelectableRowAt(myL);
+    if (index < 0) return true;
+    PropertieBase* p = group->properties[index];
+    group->selectIndex = index;
+    const PropertyType::Enum type = p->GetType();
+    g_activeTextField = NULL;
+    if (type == PropertyType::Float) {
+        PropFloat* pf = static_cast<PropFloat*>(p);
+        if (lx >= boxStart && lx < boxStart + aw) { pf->Set(*pf->value - 1.0f); g_redraw = true; return true; }
+        if (lx >= boxStart + boxW - aw && lx < boxStart + boxW) { pf->Set(*pf->value + 1.0f); g_redraw = true; return true; }
+        numberDrag.Begin(pf, mx);
+    } else if (type == PropertyType::Bool || type == PropertyType::Button) {
+        p->EditPropertie();
+        Sync();
+    } else if (type == PropertyType::ButtonRow) {
+        PropButtonRow* row = static_cast<PropButtonRow*>(p);
+        const int cell = row->CellAtX(lx - 2 * borderGS, group->width);
+        if (cell >= 0) { row->Fire(cell); return true; }
     }
+    g_redraw = true;
     return true;
 }
 bool UVMapPopup::Motion(int mx, int my) {
-    (void)my;
-    if (dragField && dragField->value) {   // ARRASTRAR el valor (como en el panel de propiedades)
-        const int dmx = mx - lastDragMx;
-        if (dmx != 0) { dragMoved = true; lastDragMx = mx; dragField->Set(*dragField->value + dmx * dragField->dragStep); g_redraw = true; }
-    }
+    numberDrag.Move(mx);
     return true;
 }
 bool UVMapPopup::Key(int key) {
@@ -332,13 +299,9 @@ void UVMapPopup::Wheel(int delta) {
     g_redraw = true;
 }
 void UVMapPopup::Release() {
-    if (dragField && !dragMoved && dragField->value) {   // un click sin arrastrar: se ESCRIBE el valor
-        dragField->StartEditText();
-        if (ToolbarUsesTouch()) KeyboardNumberOpen();
-    }
-    dragField = NULL;
+    numberDrag.Release();
 }
-bool UVMapPopup::Dragging() { return dragField != NULL; }
+bool UVMapPopup::Dragging() { return numberDrag.Active(); }
 void UVMapPopup::Close() {
     listOpen = false;
     g_activeTextField = NULL;

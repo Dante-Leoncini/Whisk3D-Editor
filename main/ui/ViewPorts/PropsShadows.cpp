@@ -9,6 +9,7 @@
 #include "WhiskUI/widgets/PopupMenu.h"   // el desplegable de la resolucion
 #include "render/RealTimeShadows.h"
 #include "W3dLang.h"   // T(): los textos salen en el idioma del sistema
+#include <algorithm>
 #include <stdio.h>
 
 extern void PropsLayoutDirty();   // (las filas cambiaron: rearmar la tarjeta)
@@ -28,9 +29,10 @@ static void ActionBlur() { g_shadows.blur = (gBlurPct < 0.0f ? 0.0f : gBlurPct) 
 static void ActionInt() { g_shadows.intensity = (gIntPct < 0.0f ? 0.0f : gIntPct) * 0.01f; g_redraw = true; }
 // LA RESOLUCION: un desplegable con las de siempre (texeles de cada cascada)
 static PopupMenu* gMenuRes = NULL;
-static const int kRes[5] = { 256, 512, 1024, 2048, 4096 };
+static const int kRes[] = { 256, 512, 1024, 2048, 4096, 8192 };
+static const int kResCount = sizeof(kRes) / sizeof(kRes[0]);
 static void ActionPickedRes(int id) {
-    if (id < 0 || id >= 5) return;
+    if (id < 0 || id >= kResCount) return;
     g_shadows.resolution = kRes[id];
     g_redraw = true;
 }
@@ -39,7 +41,7 @@ static void ActionMenuRes() {
     if (!gMenuRes) { gMenuRes = new PopupMenu(); gMenuRes->action = ActionPickedRes; }
     gMenuRes->Clear();
     gMenuRes->title = T("Resolution");
-    for (int i = 0; i < 5; i++) {
+    for (int i = 0; i < kResCount; i++) {
         char b[16]; snprintf(b, sizeof(b), "%d", kRes[i]);
         MenuItem* it = gMenuRes->Add(b, i);
         if (it) it->green = (g_shadows.resolution == kRes[i]);
@@ -65,6 +67,8 @@ void PropsShadowsBuild(Properties* p) {
     p->propShadowRenderOnly = new PropBool(T("Only during render"));
     p->propShadowRenderOnly->onChange = Change;
     p->propShadows->properties.push_back(p->propShadowRenderOnly);
+    p->propShadowMinDist = RowMeters("Min shadow distance", 0.0f, 100000.0f);
+    p->propShadows->properties.push_back(p->propShadowMinDist);
     p->propShadowDist = RowMeters("Max distance", 0.5f, 100000.0f);
     p->propShadows->properties.push_back(p->propShadowDist);
     p->propShadowCascades = new PropFloat(T("Cascades"));
@@ -136,6 +140,9 @@ void PropsShadowsUpdate(Properties* p, bool visible) {
     if (g_propFloatEditing != p->propShadowCascades) gCascades = (float)n;
     if (g_propFloatEditing != p->propShadowBlur) gBlurPct = g_shadows.blur * 100.0f;
     if (g_propFloatEditing != p->propShadowInt) gIntPct = g_shadows.intensity * 100.0f;
+    p->propShadowMinDist->SetRange(0.0f, (std::max)(0.0f, g_shadows.distance - 0.01f));
+    p->propShadowDist->SetRange((std::max)(0.5f, g_shadows.minDistance + 0.01f), 100000.0f);
+    Bind(p->propShadowMinDist, on ? &g_shadows.minDistance : NULL);
     Bind(p->propShadowDist, on ? &g_shadows.distance : NULL);
     Bind(p->propShadowCascades, on ? &gCascades : NULL);
     for (int i = 0; i < 3; i++) Bind(p->propShadowCut[i], (on && i < n - 1) ? &g_shadows.cuts[i] : NULL);
@@ -150,10 +157,12 @@ void PropsShadowsUpdate(Properties* p, bool visible) {
         char b[16]; snprintf(b, sizeof(b), "%d", g_shadows.resolution);
         if (p->propShadowRes->button->text != b) { p->propShadowRes->button->text = b; g_redraw = true; }
     }
-    // EL AVISO: sin luz solar no hay sombras; sin shaders las hace la CPU (no en tiempo real)
+    // El aviso distingue la falta de una fuente compatible del renderizador fijo.
     if (p->propShadowState) {
         std::string t;
-        if (on && W3dShadowsState() == 1) t = T("No sun light in the scene: shadows come from the first sun light");
+        if (on && W3dShadowsState() == 1) t = W3dShadowsWithShaders()
+            ? T("No active light casts shadows")
+            : T("No sun light in the scene: shadows come from the first sun light");
         else if (on && !W3dShadowsWithShaders()) t = T("OpenGL ES 1.1: the GPU and the CPU compute them (not real time)");
         const bool hidden = t.empty();
         if (p->propShadowState->hidden != hidden || p->propShadowState->name != t) {

@@ -19,6 +19,7 @@
 #include "WhiskUI/draw/glesdraw.h"
 #include "WhiskUI/draw/rectangle.h" // el velo del modo foco
 #include "objects/Objects.h"
+#include "objects/W3dStrip.h"
 #include "objects/Mesh.h"
 #include "objects/MeshResource.h" // W3dMeshFacesView: la seleccion por caja de una malla de un recurso
 #include "objects/Materials.h" // Material (mat->texture) para el dropdown "Texture" del UV editor
@@ -97,7 +98,7 @@ struct ScenePickOptions {
 };
 
 static bool PickBranchVisible(Object* obj, const ScenePickOptions& options) {
-    if (!obj || !obj->visible) return false;
+    if (!obj || !obj->visible || !W3dStripVisible(obj)) return false;
     const Viewport3D* vp = options.view;
     return !vp || !vp->localViewActive || vp->localViewSet.count(obj) || vp->localViewStep.count(obj);
 }
@@ -244,17 +245,16 @@ static void PickPaint(Object* obj, bool overlayPass, ScenePickOptions& options) 
             w3dEngine::DrawPoints(1);
             if (cameraGuide) {
                 // Las mismas aristas, orientación y aspecto del gizmo visible.
-                w3dEngine::PushMatrix();
-                w3dEngine::Rotatef(90.0f, 0, 1, 0);
-                w3dEngine::VertexPointer3f(0, CameraVertices);
+                GLfloat vertices[CameraVertexSize];
+                static_cast<Camera*>(obj)->GuideVertices(vertices, options.view->orbitDistance);
+                w3dEngine::VertexPointer3f(0, vertices);
                 w3dEngine::LineWidth(2.0f);
                 w3dEngine::DrawLinesIndexed(CameraEdgesSize, CameraEdges);
                 w3dEngine::LineWidth(1.0f);
                 const GLboolean cull = w3dEngine::IsEnabled(w3dEngine::CullFace);
                 w3dEngine::Disable(w3dEngine::CullFace);
-                w3dEngine::DrawTriangles(3, CameraFaceActive);
+                if (obj == CameraActive) w3dEngine::DrawTriangles(3, CameraFaceActive);
                 if (cull) w3dEngine::Enable(w3dEngine::CullFace);
-                w3dEngine::PopMatrix();
             }
         }
     }

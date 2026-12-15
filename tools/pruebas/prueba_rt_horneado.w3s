@@ -1,0 +1,54 @@
+# El horneado completo conserva la luz con la lampara apagada. El factor mezcla
+# la luz horneada con la dinamica. Shadowmask mantiene las sombras de lo estatico
+# y recalcula las del objeto movil.
+openw3d prueba_shadowmask.w3d
+rtgpu 0
+rtdenoiser 0
+background color 0 0 0
+vpview rendered
+vporbit 0 0 0 12 -40 0
+selname Piso
+bakelightnamed LuzCompletaRT 128 128 4 0
+visible 0 Luz
+rtrender 256 192 4
+rtpixel 128 138 144 144 144 15
+rtpixel 146 95 3 3 3 12
+matlayer Material 0 force 0.5
+rtrender 256 192 4
+rtpixel 128 138 72 72 72 12
+matlayer Material 0 off
+rtrender 256 192 4
+rtpixel 128 138 0 0 0 10
+
+visible 1 Luz
+bakelightnamed LuzMixtaRT 128 128 4 0 1
+visible 0 Tabla
+rtrender 256 192 4
+rtpixel 146 95 3 3 3 12
+rtpixel 68 95 0 0 0 12
+visible 0 Movil
+rtrender 256 192 4
+rtpixel 146 95 3 3 3 12
+rtpixel 68 95 137 137 137 15
+
+# La textura de luz tiene su propio mapa UV. El mismo texel de pantalla cambia
+# si se le asigna el UV base. La GPU tiene que volver a leer el segundo mapa.
+visible 0 Piso
+visible 0 Luz
+importgltf prueba_capas_uv.glb
+loadtex
+selobj capas_piso
+bakelightnamed LuzUvRT 64 64 2 1
+matlayer capas_piso 1 tex capas_lightmap.png
+vpview rendered
+vporbit 0 0 0 5 -50 0
+rtrender 128 96 4
+rtpixel 64 44 111 20 20 35
+matlayer capas_piso 1 uv 0
+rtrender 128 96 4
+rtpixel 64 44 6 1 1 20
+rtgpu 1 skip
+matlayer capas_piso 1 uv 1
+rtrender 128 96 4
+rtongpu si
+rtpixel 64 44 111 20 20 35

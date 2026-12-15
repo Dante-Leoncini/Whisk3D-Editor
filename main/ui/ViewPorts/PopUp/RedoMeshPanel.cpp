@@ -7,8 +7,6 @@
 #include "ViewPorts/ViewPort3D.h"  // Viewport3DActive (rect del viewport que crea)
 #include "ViewPorts/LayoutTree.h"  // aviso de destruccion de viewports (vpCreator)
 #include "WhiskUI/widgets/PopupMenu.h"          // MenuScreenW / MenuScreenH (tamano ventana)
-#include "NumPad.h"                     // teclado numerico (editar el valor por texto/formula)
-#include "ViewPorts/TransformUI.h"     // ToolbarUsesTouch: el teclado en pantalla solo con el dedo
 #include "edit/MeshEdit.h"              // InsetOptions (el panel "Inset Faces")
 #include "ViewPorts/Pick3D.h"           // InsetRedoApply / InsetCurrentOptions
 
@@ -27,8 +25,8 @@ static RedoMeshPanel* gRedoPanel = NULL;
 //
 //  Este panel es el caso mas crudo de la familia: no solo se guarda la malla (gRedoMesh), sino
 //  que sus campos apuntan a MIEMBROS de ella (PropFloat::value = &m->meshSize, &m->meshDepth,
-//  PropBool::value = &m->meshSmooth...) y NO son solo de lectura: el arrastre los ESCRIBE
-//  (Motion -> dragField->Set(*dragField->value + ...)). Si la malla se borra con el panel
+//  PropBool::value = &m->meshSmooth...). El arrastre escribe esos campos mediante PropFloat::Set.
+//  Si la malla se borra con el panel
 //  abierto, arrastrar escribe en memoria liberada; y con la direccion reciclada por la malla
 //  siguiente, escribe el tamano/profundidad de OTRA malla y la regenera, en silencio.
 //  El aviso de destruccion de Object (W3dUnlinkRegister, Objects.h) cierra el panel: es
@@ -95,7 +93,7 @@ static void BevelPanelOnChange() {
 
 RedoMeshPanel::RedoMeshPanel(Mesh* m, int mode)
     : PopUpBase(mode == TrianglesToQuads ? "Triangles to Quads" : "Add"),
-      group(NULL), dragField(NULL), dragMoved(false), lastDragMx(0),
+      group(NULL),
       panelWidth(mode == TrianglesToQuads ? 280 : 200) {
     gRedoMesh = m;
 
@@ -478,7 +476,7 @@ void RedoMeshPanel::Render(){
     // group->Render() dibuja en coords locales: (0,0) = esquina sup-izq del panel.
     initView();
     // ARRASTRANDO un valor: la tarjeta translucida (se ve detras el cambio) y la fila que se edita opaca, al final
-    const int rowDrag = (dragField && dragMoved) ? group->IndexOf(dragField) : -1;
+    const int rowDrag = group->IndexOf(numberDrag.MovingField());
     if (rowDrag >= 0) w3dEngine::g_alphaColor = kAlphaCardDrag;
     w3dEngine::PushMatrix();
     group->Render();
@@ -503,39 +501,25 @@ bool RedoMeshPanel::Click(int mx, int my){
     int boxStart = group->colLabel + 2 * borderGS;
     int boxW = group->propertiBox->width - bordersGS;
     int aw = RowHeightGS; // ancho de cada flecha < >
-    // mismo recorrido que ClickIn: titulo + cada fila mide lo que da su Resize
-    int yRow = borderGS + RowHeightGS + gapGS;
-    for (size_t j = 0; j < group->properties.size(); j++){
-        int h = group->properties[j]->Resize(group->width);
-        if (group->properties[j]->Selectable() && myL >= yRow && myL < yRow + h){
-            group->selectIndex = (int)j;
-            if (group->properties[j]->GetType() == PropertyType::Float){
-                PropFloat* pf = static_cast<PropFloat*>(group->properties[j]);
-                if (pf->arrows){
-                    // click en la flecha izquierda/derecha: -1 / +1 (sin arrastre)
-                    if (lx >= boxStart && lx < boxStart + aw){ pf->button_left();  return true; }
-                    if (lx >= boxStart + boxW - aw && lx < boxStart + boxW){ pf->button_right(); return true; }
-                }
-                dragField = pf; dragMoved = false; lastDragMx = mx; // resto del box: ARRASTRAR (mueve) o TAP (abre teclado al soltar)
-            } else if (group->properties[j]->GetType() == PropertyType::Bool){
-                group->properties[j]->EditPropertie(); // togglea + onChange (Regenerar)
-            }
-            return true;
+    const int index = group->SelectableRowAt(myL);
+    if (index < 0) return true;
+    group->selectIndex = index;
+    PropertieBase* row = group->properties[index];
+    if (row->GetType() == PropertyType::Float) {
+        PropFloat* pf = static_cast<PropFloat*>(row);
+        if (pf->arrows) {
+            if (lx >= boxStart && lx < boxStart + aw) { pf->button_left(); return true; }
+            if (lx >= boxStart + boxW - aw && lx < boxStart + boxW) { pf->button_right(); return true; }
         }
-        yRow += h;
+        numberDrag.Begin(pf, mx);
+    } else if (row->GetType() == PropertyType::Bool) {
+        row->EditPropertie();
     }
-    return true; // dentro del panel pero no en un campo: consumir (no cerrar)
+    return true;
 }
 
-bool RedoMeshPanel::Motion(int mx, int my){
-    // el popup es modal: el viewport NO warpea el mouse mientras esta abierto,
-    // asi que el delta crudo (mx - lastDragMx) es seguro.
-    if (dragField && dragField->value){
-        int dmx = mx - lastDragMx;
-        lastDragMx = mx;
-        if (dmx != 0) dragMoved = true; // hubo arrastre real -> al soltar NO abrir el teclado
-        dragField->Set(*dragField->value + dmx * dragField->dragStep);
-    }
+bool RedoMeshPanel::Motion(int mx, int my) {
+    numberDrag.Move(mx);
     return true;
 }
 
@@ -582,15 +566,8 @@ bool RedoMeshPanel::Key(int key){
     return true;
 }
 
-void RedoMeshPanel::Release(){
-    // TAP sobre el value box (sin arrastrar) -> la edicion del valor por texto/formula. Con el MOUSE alcanza el campo (el
-    // teclado fisico); con el DEDO ademas el TECLADO NUMERICO en pantalla, que restaura ESTE panel al cerrar (prevPopup)
-    // y su onChange re-corta en vivo. (Antes lo abria siempre: en la PC salia el teclado tactil con un click de mouse)
-    if (dragField && !dragMoved && dragField->value){
-        dragField->StartEditText();
-        if (ToolbarUsesTouch()) KeyboardNumberOpen();
-    }
-    dragField = NULL;
+void RedoMeshPanel::Release() {
+    numberDrag.Release();
 }
 
 // el panel sigue vivo? (para el test 'uipunteros': despues de borrar SU malla tiene que dar

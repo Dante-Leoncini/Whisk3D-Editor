@@ -2,7 +2,7 @@
 #include "render/RenderOptions.h"   // RenderType / g_redraw: son del editor
 #include "NumPad.h"
 #include "ViewPorts/LayoutInput.h"          // LayoutKey + NumInput* (modo transform)
-#include "ViewPorts/Timeline.h"             // DopeNumInputChar (transform de keyframes del dope sheet)
+#include "ViewPorts/Timeline.h"
 #include "ViewPorts/IDE.h"                  // IDE + viewPortActive: destino del simbolo elegido
 #include "WhiskUI/widgets/PopupMenu.h"              // MenuScreenW / MenuScreenH
 #include "WhiskUI/Propieties/PropFloat.h"   // g_propFloatEditing + NumEditCommit/Cancel
@@ -12,63 +12,10 @@
 #include "W3dLang.h"                             // T(): el titulo y los softkeys del popup de simbolos
 #include "app/W3dKeyboard.h"                     // el teclado del sistema y el area que deja (el IDE arriba del teclado)
 #include <cstdio>   // snprintf (resultado -> texto)
-#include <cstdlib>  // strtod (evaluador)
 #include <cstring>  // strcmp (tokens de tecla: "OK" "DEL" "<" ">")
 
 extern bool g_redraw;
 extern void NumEditExitFromPanel(); // Properties.cpp: limpia el 'editando' del panel al terminar
-
-// ---------------------------------------------------------------------------
-//  Evaluador de EXPRESIONES ( + - * / y parentesis, precedencia normal ) para
-//  el Aceptar: "2.5*(1+3)" -> 10. Si la expresion no parsea completa se deja
-//  el texto como esta (el commit hace atof igual que siempre).
-// ---------------------------------------------------------------------------
-static const char* gEp = NULL;
-static bool gEvalErr = false;
-static double EvalExpr();
-static double EvalAtom(){
-    while (*gEp == ' ') gEp++;
-    if (*gEp == '('){
-        gEp++;
-        double v = EvalExpr();
-        while (*gEp == ' ') gEp++;
-        if (*gEp == ')') gEp++; else gEvalErr = true;
-        return v;
-    }
-    if (*gEp == '-'){ gEp++; return -EvalAtom(); } // signo
-    if (*gEp == '+'){ gEp++; return  EvalAtom(); }
-    char* end = NULL;
-    double v = strtod(gEp, &end);
-    if (end == gEp){ gEvalErr = true; return 0.0; } // no habia numero
-    gEp = end;
-    return v;
-}
-static double EvalEnded(){
-    double v = EvalAtom();
-    for (;;){
-        while (*gEp == ' ') gEp++;
-        if (*gEp == '*'){ gEp++; v *= EvalAtom(); }
-        else if (*gEp == '/'){ gEp++; double d = EvalAtom(); v = (d != 0.0) ? v / d : 0.0; } // div/0 -> 0
-        else return v;
-    }
-}
-static double EvalExpr(){
-    double v = EvalEnded();
-    for (;;){
-        while (*gEp == ' ') gEp++;
-        if (*gEp == '+'){ gEp++; v += EvalEnded(); }
-        else if (*gEp == '-'){ gEp++; v -= EvalEnded(); }
-        else return v;
-    }
-}
-static bool EvaluateExpression(const std::string& s, double* out){
-    gEp = s.c_str(); gEvalErr = false;
-    double v = EvalExpr();
-    while (*gEp == ' ') gEp++;
-    if (gEvalErr || *gEp != '\0') return false; // sobro basura o fallo el parseo
-    *out = v;
-    return true;
-}
 
 // ---------------------------------------------------------------------------
 //  Teclado: 4 filas x 6 columnas. La ultima columna es navegacion/borrado
@@ -81,7 +28,7 @@ static const char* kKeys[NP_ROWS][NP_COLS] = {
     { "7", "8", "9", "(", ")", "DEL" },
     { "4", "5", "6", "*", "/", "<"   },
     { "1", "2", "3", "+", "-", ">"   },
-    { ".", "0", "",  "",  "X", "OK"  },
+    { ".", "0", "+/-", "", "X", "OK" },
 };
 
 static NumPad* gNumPad = NULL;
@@ -97,6 +44,7 @@ NumPad::NumPad(bool transform) : PopUpBase("NumPad") {
     field = NULL;
     keyCard = new Card(NULL, 10, 10);
     keyW = keyH = dispH = 0;
+    focusedKey = -1;
     Relocate();
 }
 
@@ -111,7 +59,7 @@ bool NumPad::KeyCenter(const char* text, int& cx, int& cy){
     Relocate();
     for (int row = 0; row < NP_ROWS; row++)
         for (int col = 0; col < NP_COLS; col++)
-            if (kKeys[row][col][0] && strcmp(kKeys[row][col], text) == 0) {
+            if (kKeys[row][col][0] && (transformMode || strcmp(text, "+/-")) && strcmp(kKeys[row][col], text) == 0) {
                 cx = x + borderGS + col * (keyW + gapGS) + keyW / 2;
                 cy = y + borderGS + dispH + row * (keyH + gapGS) + keyH / 2;
                 return true;
@@ -126,6 +74,13 @@ void NumPad::Relocate(){
     keyH  = RowHeightGS * 2;                 // alto de tecla
     int w = MenuScreenW;
     int h = borderGS * 2 + dispH + (keyH + gapGS) * NP_ROWS;
+    if (Timeline* timeline = transformMode ? TimelineTransformViewport() : NULL) {
+        const int barBottom = timeline->barDown ? timeline->y + timeline->height : timeline->y + timeline->BarHeight();
+        if (barBottom > MenuScreenH - h) {
+            dispH = RowHeightGS + gapGS * 2;
+            h += dispH;
+        }
+    }
     keyW = (w - borderGS * 2 - gapGS * (NP_COLS - 1)) / NP_COLS; // columnas con gap entre medio
     x = 0;
     y = MenuScreenH - h;
@@ -170,7 +125,13 @@ void NumPad::Render(){
     // ---- display: label del campo a la IZQ + valor (con caret) a la DER ----
     // Solo en modo float. El valor se ancla al borde DERECHO (no al centro) para
     // que un valor largo se extienda hacia la izquierda SIN pisar el label.
-    if (!transformMode && FieldEdited()){
+    if (transformMode && dispH && TimelineTransformViewport()) {
+        w3dEngine::PushMatrix();
+        w3dEngine::Translatef((GLfloat)(borderGS + gapGS), (GLfloat)(borderGS + gapGS), 0);
+        w3dEngine::Color4f(accent[0], accent[1], accent[2], 1.0f);
+        RenderBitmapText(TimelineTransformViewport()->XformTextBar(), textAlign::left, MenuScreenW - 2 * (borderGS + gapGS));
+        w3dEngine::PopMatrix();
+    } else if (!transformMode && FieldEdited()){
         int colLabel = popUpWindow->width / 2 - borderGS - gapGS * 2;
         int ty = borderGS + gapGS;
         w3dEngine::PushMatrix();
@@ -202,7 +163,7 @@ void NumPad::Render(){
     for (int rowIdx = 0; rowIdx < NP_ROWS; rowIdx++){
         for (int col = 0; col < NP_COLS; col++){
             const char* t = kKeys[rowIdx][col];
-            if (t[0] == '\0') continue; // hueco: sin tecla
+            if (t[0] == '\0' || (!transformMode && !strcmp(t, "+/-"))) continue;
             int kx = borderGS + col * (keyW + gapGS);
             int ky = borderGS + dispH + rowIdx * (keyH + gapGS);
             w3dEngine::PushMatrix();
@@ -213,6 +174,10 @@ void NumPad::Render(){
             else                       w3dEngine::Color4f(header[0], header[1], header[2], 1.0f);
             keyCard->Resize(keyW, keyH);
             keyCard->RenderObject(false);
+            if (focusedKey == rowIdx * NP_COLS + col) {
+                w3dEngine::Color4f(accent[0], accent[1], accent[2], 1.0f);
+                keyCard->RenderBorder(false);
+            }
             // etiqueta
             if      (!strcmp(t, "OK")) w3dEngine::Color4f(accent[0], accent[1], accent[2], 1.0f);
             else if (!strcmp(t, "X"))  w3dEngine::Color4f(red[0], red[1], red[2], 1.0f);
@@ -228,12 +193,13 @@ void NumPad::Render(){
 
 // alimenta un caracter (o 8=backspace) al destino segun el modo
 void NumPad::Feed(int c){
-    if (transformMode){ if (!NumInputChar(c)) DopeNumInputChar(c); } // transform del editor activo (3D/UV/2D); si no, keyframes
+    if (transformMode)  NumInputChar(c);
     else               TextFieldInputChar(c);
 }
 
 void NumPad::ActionKey(int rowIdx, int col){
     const char* t = kKeys[rowIdx][col];
+    if (!strcmp(t, "+/-")) { if (transformMode) Feed('_'); return; }
     if (t[0] == '\0')       return;                              // hueco
     if (!strcmp(t, "OK"))   {
         // TRANSFORM: el OK solo CIERRA el teclado, NO confirma la transformacion (el valor
@@ -269,26 +235,49 @@ bool NumPad::Click(int mx, int my){
 }
 
 bool NumPad::Key(int key){
+    if (transformMode) {
+        if (key == LayoutKey::Backspace) { Feed(8); return true; }
+        if (key == LayoutKey::Enter && focusedKey >= 0) {
+            ActionKey(focusedKey / NP_COLS, focusedKey % NP_COLS);
+            return true;
+        }
+        const int dx = (key == LayoutKey::Right) - (key == LayoutKey::Left);
+        const int dy = (key == LayoutKey::Down) - (key == LayoutKey::Up);
+        if (dx || dy) {
+            if (focusedKey < 0) focusedKey = 0;
+            else {
+                int row = focusedKey / NP_COLS, col = focusedKey % NP_COLS;
+                do {
+                    row = (row + dy + NP_ROWS) % NP_ROWS;
+                    col = (col + dx + NP_COLS) % NP_COLS;
+                } while (!kKeys[row][col][0]);
+                focusedKey = row * NP_COLS + col;
+            }
+            g_redraw = true;
+            return true;
+        }
+    }
     if (key == LayoutKey::Enter || key == LayoutKey::Accept) { Accept(); return true; }
     if (key == LayoutKey::Cancel) { Cancel(); return true; }
-    return true; // el resto (flechas) no navega nada aca
+    return true;
+}
+
+static void FormatNumberField(TextField& field, const char* format) {
+    double value;
+    if (field.text.empty() || !W3dEvalExpr(field.text, value)) return;
+    char text[32];
+    snprintf(text, sizeof text, format, value);
+    field.SetText(text);
 }
 
 void NumPad::Accept(){
-    if (transformMode){ NumInputConfirm(); CloseRestoring(); g_redraw = true; return; }
-    if (field){   // el numero suelto: el resultado de la expresion queda en el campo y el dueno lo aplica al soltar el foco
-        double v = 0.0;
-        if (EvaluateExpression(field->text, &v)){ char buf[32]; snprintf(buf, sizeof(buf), "%g", v); field->SetText(buf); }
+    if (transformMode) {
+        NumInputConfirm();
+    } else if (field) {
+        FormatNumberField(*field, "%g");
         if (g_activeTextField == field) g_activeTextField = NULL;
-        CloseRestoring(); g_redraw = true; return;
-    }
-    if (g_propFloatEditing){
-        double v = 0.0;
-        if (EvaluateExpression(g_propFloatEditing->field.text, &v)){
-            char buf[32];
-            snprintf(buf, sizeof(buf), "%g", v);
-            g_propFloatEditing->field.SetText(buf); // el commit parsea este resultado
-        }
+    } else if (g_propFloatEditing) {
+        FormatNumberField(g_propFloatEditing->field, "%.15g");
         NumEditCommit();
         NumEditExitFromPanel();
     }
@@ -335,6 +324,10 @@ void NumPadOpenField(const std::string& label){
     gNumPad->field = g_activeTextField;
     gNumPad->fieldPrev = g_activeTextField->text;
     gNumPad->fieldLabel = label;
+}
+
+bool NumPadTransformActive() {
+    return gNumPad && PopUpActive == gNumPad && gNumPad->IsTransform();
 }
 
 void NumPadOpenTransform(){

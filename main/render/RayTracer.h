@@ -39,7 +39,7 @@ struct W3dRTOptions {
     bool seedVariable; // OTRO RUIDO EN CADA IMAGEN (default): con la misma semilla, en una animacion el ruido del
                           // trazado quedaba QUIETO en la pantalla (una trama pegada al vidrio); cambiandola se mueve y el
                           // ojo (y el denoiser) lo promedian parejo
-    // DESENFOQUE DE MOVIMIENTO TRAZADO (solo el render a archivo): cada pase se traza en OTRO INSTANTE dentro del
+    // DESENFOQUE DE MOVIMIENTO TRAZADO: cada pase se traza en OTRO INSTANTE dentro del
     // obturador (los vertices y la camara entre los cuadros de al lado). Sale de verdad (sombras, reflejos, lo que hay
     // detras de lo que se mueve), no como el de los vectores; hacen falta pases para que no se vean las copias
     bool  blur;

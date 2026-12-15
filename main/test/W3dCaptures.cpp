@@ -1,3 +1,4 @@
+#include "ViewPorts/NumInput.h"
 // Comandos de harness para las capturas de los tutoriales (ver W3dCaptures.h y tools/capturas/README.md).
 #include "test/W3dCaptures.h"
 #include "test/W3dHistory.h"          // W3dHistoryFrame (la grabadora de pasos, tambien en el harness)
@@ -71,6 +72,8 @@ Button* PropsHelpIn(Properties* p, int mx, int my);   // el cartelito de ayuda d
 #include "importers/import_obj.h"   // LoadAllPendingTextures (texturas)
 #include "undo/Undo.h"               // UndoConstraintAdd / UndoModAdd (agregar)
 #include "ViewPorts/Outliner.h"      // las filas (capinfo)
+#include <filesystem>
+#include "input/W3dClipboard.h"
 #include "ViewPorts/PopUp/FileBrowser.h"   // el explorador de archivos (capinfo: sus archivos y botones)
 #include "ViewPorts/PopUp/SaveAsPopup.h"   // guardarcomofijar: llenar el "Guardar como..." sin guardar
 #include "ViewPorts/Timeline.h"      // la linea de tiempo (tl, tlframes)
@@ -1261,11 +1264,12 @@ bool W3dCapturesCmd(const std::string& cmd, std::istringstream& ss, std::string&
         extern void RenderRowsFormat(Properties* P); RenderRowsFormat(PropsActive);
         return true;
     }
-    // 'renderformat <png|jpg|mkv|mp4> [calidad]': el formato de la tarjeta Render (como el menu Formato)
+    // 'renderformat <png|jpg|mkv|mp4|mov|webm> [calidad]': el formato de la tarjeta Render (como el menu Formato)
     if (cmd == "renderformat") {
         std::string f; float q = -1.0f; ss >> f >> q;
-        const int id = (f == "png") ? 0 : (f == "jpg") ? 1 : (f == "mkv") ? 2 : (f == "mp4") ? 3 : -1;
-        if (id < 0) { err = "renderformat: png|jpg|mkv|mp4"; return false; }
+        const int id = (f == "png") ? 0 : (f == "jpg") ? 1 : (f == "mkv") ? 2 : (f == "mp4") ? 3 :
+                       (f == "mov") ? 4 : (f == "webm") ? 5 : -1;
+        if (id < 0) { err = "renderformat: png|jpg|mkv|mp4|mov|webm"; return false; }
         g_render.format = id;
         if (q > 0.0f) g_render.quality = q;
         extern void RenderRowsFormat(Properties* P); RenderRowsFormat(PropsActive);
@@ -2244,7 +2248,11 @@ bool W3dCapturesCmd(const std::string& cmd, std::istringstream& ss, std::string&
             TexPixels live;
             const bool preview = haveOriginal && TexEditPixels(base, live) && live.px[0] > original.px[0];
             LayoutPropertyArrowRelease(-1);
-            const bool adjusted = card->open && preview && held && fabsf(tap - 0.99f) < 0.001f && afterHold < tap - 0.02f;
+            const float accepted = TexModsGet(basePath)[0].factor;
+            const bool timing = cfg.liveTextureModifiers ?
+                (preview && fabsf(tap - 0.99f) < 0.001f && afterHold < tap - 0.02f && afterHold == accepted) :
+                (!preview && tap == 1 && afterHold == 1);
+            const bool adjusted = card->open && held && timing && accepted < 0.97f;
             UndoUndo();
             const bool undone = TexModsGet(basePath)[0].factor == 1;
 
@@ -2252,8 +2260,8 @@ bool W3dCapturesCmd(const std::string& cmd, std::istringstream& ss, std::string&
             viewPortActive = props;
             card->selectIndex = row;
             LayoutKeyPanelActive(LayoutKey::Left);
-            const bool keypadTap = fabsf(TexModsGet(basePath)[0].factor - 0.99f) < 0.001f;
             LayoutPropertyArrowRelease(-1);
+            const bool keypadTap = fabsf(TexModsGet(basePath)[0].factor - 0.99f) < 0.001f;
             LayoutKeyPanelActive(LayoutKey::Right);
             LayoutPropertyArrowRelease(+1);
             const bool keypad = keypadTap && TexModsGet(basePath)[0].factor == 1 && card->open;
@@ -2276,11 +2284,30 @@ bool W3dCapturesCmd(const std::string& cmd, std::istringstream& ss, std::string&
         if (action == "numeric") {
             int x, y;
             if (!RowProperties(T("Factor"), x, y, NULL)) return false;
+            const auto typeNumber = []() {
+                return TextFieldInputChar('0') && TextFieldInputChar('.') && TextFieldInputChar('3') && g_propFloatEditing;
+            };
             ClickIn(x, y, 1);
-            const bool live = TextFieldInputChar('0') && TextFieldInputChar('.') && TextFieldInputChar('3') &&
-                g_propFloatEditing && fabsf(TexModsGet(basePath)[0].factor - 0.3f) < 0.001f;
+            const float duringEdit = cfg.liveTextureModifiers ? 0.3f : 1.0f;
+            const bool typed = typeNumber() && fabsf(TexModsGet(basePath)[0].factor - duringEdit) < 0.001f;
             NumEditCancel();
-            const bool ok = live && TexModsGet(basePath)[0].factor == 1;
+            const bool canceled = TexModsGet(basePath)[0].factor == 1;
+            ClickIn(x, y, 1);
+            const bool entered = typeNumber() && LayoutKeyPanelActive(LayoutKey::Enter) &&
+                fabsf(TexModsGet(basePath)[0].factor - 0.3f) < 0.001f;
+            UndoUndo();
+            const bool undone = TexModsGet(basePath)[0].factor == 1;
+            Properties* props = (Properties*)TypeLeaf(rootViewport, 3);
+            bool slider = props && props->TouchSliderBuild(x, y);
+            if (slider) {
+                props->TouchSliderMove(-16, 0);
+                slider = (TexModsGet(basePath)[0].factor < 1) == cfg.liveTextureModifiers;
+                Frame();
+                props->TouchSliderRelease();
+                slider = slider && TexModsGet(basePath)[0].factor < 1;
+                UndoUndo();
+            }
+            const bool ok = typed && canceled && entered && undone && slider && TexModsGet(basePath)[0].factor == 1;
             TextureRelease(base);
             if (!ok) err = "texturefilterscheck: el valor no se previsualizo o no se pudo cancelar";
             return ok;
@@ -2376,6 +2403,19 @@ bool W3dCapturesCmd(const std::string& cmd, std::istringstream& ss, std::string&
             ClickIn(view->sx + view->width / 2, view->sy + view->height / 2, 1);
             if (!OpenMenu || !OpenMenu->open) { err = "uvcanvascheck: Vista no abrio"; return false; }
             PopupMenu* menu = OpenMenu;
+            const struct { const char* text; IconType icon; } expected[] = {
+                { "Sync Selection", IconType::swap },
+                { "Repeat Texture", IconType::texture },
+                { "Unfiltered Texture", IconType::texture },
+                { "Frame Selected", IconType::selection },
+                { "Frame All", IconType::selection }
+            };
+            for (const auto& entry : expected) {
+                bool found = false;
+                for (const MenuItem* item : menu->items)
+                    if (item->text == T(entry.text) && item->icon == (int)entry.icon) { found = true; break; }
+                if (!found) { err = std::string("uvcanvascheck: icono de Vista incorrecto para ") + entry.text; return false; }
+            }
             for (size_t i = 0; i < menu->items.size(); ++i) {
                 if (menu->items[i]->text != T("Canvas Rotation")) continue;
                 menu->selectIndex = (int)i;
@@ -2545,14 +2585,17 @@ bool W3dCapturesCmd(const std::string& cmd, std::istringstream& ss, std::string&
                 return false;
             }
             props->TouchSliderMove(props->width, 0);
-            if (stack[0].points[0][2].x != 1.0f || stack[0].points[0][1].x < 0.98f ||
-                !TexEditPixels(b, evaluated) || evaluated.px[48] == source[48]) {
-                err = "texturemodscheck: la rampa no reorden? o actualiz? antes de soltar";
+            const bool live = stack[0].points[0][2].x == 1.0f && stack[0].points[0][1].x >= 0.98f;
+            if (cfg.liveTextureModifiers ? !live : stack[0].points[0][1].x != before) {
+                err = "texturemodscheck: la rampa se recalculó en el momento incorrecto";
                 return false;
             }
+            Frame();
             props->TouchSliderRelease();
+            const bool applied = stack[0].points[0][2].x == 1.0f && stack[0].points[0][1].x >= 0.98f &&
+                TexEditPixels(b, evaluated) && evaluated.px[48] != source[48];
             TextureRelease(a); TextureRelease(b);
-            if (stack[0].points[0][1].x <= before) { err = "texturemodscheck: el punto no se movió"; return false; }
+            if (!applied) { err = "texturemodscheck: la rampa no se aplicó al soltar"; return false; }
             return true;
         }
         if (action == "curve") {
@@ -2573,11 +2616,17 @@ bool W3dCapturesCmd(const std::string& cmd, std::istringstream& ss, std::string&
             int x, y; box.ToScreen(0, 0, x, y);
             props->ClickIn(x, y);
             props->event_mouse_motion(x, y - box.height * 2 / 3);
-            if (!TexEditPixels(b, evaluated) || evaluated.px[0] <= source[0] + 30) {
-                err = "texturemodscheck: la curva no cambia la textura en vivo";
+            if (!TexEditPixels(b, evaluated) || (evaluated.px[0] > source[0] + 30) != cfg.liveTextureModifiers) {
+                err = "texturemodscheck: la curva se recalculó en el momento incorrecto";
                 return false;
             }
+            Frame();
             TextureCurveRelease(*props);
+            TexPixels applied;
+            if (!TexEditPixels(b, applied) || applied.px[0] <= source[0] + 30) {
+                err = "texturemodscheck: la curva no se aplicó al soltar";
+                return false;
+            }
             UndoUndo();
             TexPixels restored;
             if (!TexEditPixels(b, restored) || !std::equal(source.begin(), source.end(), restored.px)) {
@@ -2635,8 +2684,8 @@ bool W3dCapturesCmd(const std::string& cmd, std::istringstream& ss, std::string&
             if (!TexEditPixels(b, evaluated)) return false;
             if (!colorPicker || !colorPicker->target) { err = "texturemodscheck: no abri? el color"; return false; }
             const unsigned before = b->iID;
-            if (!colorPicker->HexApply("FF5500") || b->iID == before) {
-                err = "texturemodscheck: el color no actualiz? la textura con el selector abierto";
+            if (!colorPicker->HexApply("FF5500") || (b->iID != before) != cfg.liveTextureModifiers) {
+                err = "texturemodscheck: el color se recalculó en el momento incorrecto";
                 return false;
             }
             colorPicker->Key(LayoutKey::Cancel);
@@ -3345,11 +3394,12 @@ bool W3dCapturesCmd(const std::string& cmd, std::istringstream& ss, std::string&
         if (has != name) { err = "checkactive: es '" + has + "', se esperaba '" + name + "'"; return false; }
         return true;
     }
-    // 'mouseview3d': el mouse al centro de la Vista 3D (un movimiento de verdad: el foco va con el mouse)
+    // 'mouseview3d [dx dy]': moves the mouse relative to the center of the 3D viewport.
     if (cmd == "mouseview3d") {
         ViewportBase* v = TypeLeaf(rootViewport, 1);
         if (!v) { err = "mouseview3d: no hay una Vista 3D"; return false; }
-        const int x = v->x + v->width / 2, y = v->y + v->height / 2;
+        int dx = 0, dy = 0; ss >> dx >> dy;
+        const int x = v->x + v->width / 2 + dx, y = v->y + v->height / 2 + dy;
         Moved(0, gMouseButtons, x, y, gMouseX, gMouseY); gMouseX = x; gMouseY = y;
         return true;
     }
@@ -3360,13 +3410,15 @@ bool W3dCapturesCmd(const std::string& cmd, std::istringstream& ss, std::string&
         CameraActive->Reload();
         return true;
     }
-    // 'checkcameraworld <x y z> <fx fy fz>': pose usada al dibujar desde la cámara activa.
+    // 'checkcameraworld <x y z> <fx fy fz> [ux uy uz]': pose usada al dibujar desde la cámara activa.
     if (cmd == "checkcameraworld") {
         Vector3 position, direction;
         if (!(ss >> position.x >> position.y >> position.z >> direction.x >> direction.y >> direction.z)) {
             err = "checkcameraworld: falta la posición o la dirección esperada";
             return false;
         }
+        Vector3 up;
+        const bool checkUp = !!(ss >> up.x >> up.y >> up.z);
         Viewport3D* vp = (Viewport3D*)TypeLeaf(rootViewport, 1);
         if (!vp || !vp->ViewFromCameraActive || !CameraActive) {
             err = "checkcameraworld: la vista no está mirando por la cámara activa";
@@ -3383,7 +3435,8 @@ bool W3dCapturesCmd(const std::string& cmd, std::istringstream& ss, std::string&
                g_renderCamForward.x, g_renderCamForward.y, g_renderCamForward.z);
         if ((g_renderCamPos - position).Length() > 1e-3f || (g_renderCamForward - forward).Length() > 1e-3f ||
             (g_renderCamPos - gizmoPosition).Length() > 1e-3f ||
-            (g_renderCamForward - gizmoForward).Length() > 1e-3f) {
+            (g_renderCamForward - gizmoForward).Length() > 1e-3f ||
+            (checkUp && (g_renderCamUp - up.Normalized()).Length() > 0.01f)) {
             err = "checkcameraworld: la vista, el gizmo y la pose esperada no coinciden";
             return false;
         }
@@ -3428,9 +3481,10 @@ bool W3dCapturesCmd(const std::string& cmd, std::istringstream& ss, std::string&
     // 'proprightclick <fila en ingles>': un click DERECHO de verdad en esa fila de Propiedades (su menu contextual:
     // restablecer, copiar, pegar, los keyframes). 'propfinger <fila>': el DEDO apoyado ahi (y no se levanta: despues
     // 'wait' + 'tick' es la pulsacion larga, y 'finger up' lo suelta)
-    if (cmd == "proprightclick" || cmd == "propfinger" || cmd == "propfingerdrag") {
+    // 'propdrag <dx> <fila>': arrastra el campo con cuatro movimientos del mouse.
+    if (cmd == "proprightclick" || cmd == "propfinger" || cmd == "propfingerdrag" || cmd == "propdrag") {
         int dxArr = 0;
-        if (cmd == "propfingerdrag") ss >> dxArr;   // 'propfingerdrag <dx> <fila>': apoyar, correr dx y soltar
+        if (cmd == "propfingerdrag" || cmd == "propdrag") ss >> dxArr;
         const std::string t = T(Rest(ss).c_str());
         int x = 0, y = 0;
         // (como propclic: si la fila esta fuera de la vista, se desplaza Propiedades con la rueda hasta que se vea BIEN:
@@ -3450,7 +3504,18 @@ bool W3dCapturesCmd(const std::string& cmd, std::istringstream& ss, std::string&
             PropButton* pb = (PropButton*)row;
             if (pb->colExtras > pb->colPrefix) x = P->x + P->PosX + borderGS * 2 + (pb->colPrefix + pb->colExtras) / 2;
         }
-        if (cmd == "proprightclick") {
+        if (cmd == "propdrag") {
+            Moved(0, gMouseButtons, x, y, gMouseX, gMouseY);
+            SendButton(0, SDL_BUTTON_LEFT, true, x, y);
+            int px = x;
+            for (int k = 1; k <= 4; k++) {
+                const int nx = x + dxArr * k / 4;
+                Moved(0, SDL_BUTTON_LMASK, nx, y, px, y);
+                px = nx;
+            }
+            SendButton(0, SDL_BUTTON_LEFT, false, px, y);
+            gMouseX = px; gMouseY = y;
+        } else if (cmd == "proprightclick") {
             if (x != gMouseX || y != gMouseY) Moved(0, gMouseButtons, x, y, gMouseX, gMouseY);
             gMouseX = x; gMouseY = y;
             SendButton(0, SDL_BUTTON_RIGHT, true, x, y);
@@ -4122,7 +4187,7 @@ bool W3dCapturesCmd(const std::string& cmd, std::istringstream& ss, std::string&
         else if (q == "duplicate") tl->DopeDuplicateSelection();
         else if (q == "copy") tl->DopeCopySelection();
         else if (q == "paste") tl->DopePaste();
-        else if (q == "value") { std::string t; ss >> t; for (size_t i = 0; i < t.size(); i++) tl->DopeNumChar((unsigned char)t[i]); tl->DopeNumApply(); }
+        else if (q == "value") { std::string t; ss >> t; for (size_t i = 0; i < t.size(); i++) NumInputChar((unsigned char)t[i]); }
         else if (q == "accept") tl->DopeMoveConfirm();
         else if (q == "cancel") tl->DopeMoveCancel();
         else if (q == "frame") { int f = 0; ss >> f; CurrentFrame = f; }
@@ -4729,19 +4794,737 @@ bool W3dCapturesCmd(const std::string& cmd, std::istringstream& ss, std::string&
         return true;
     }
 #endif
+    if (cmd == "uvmix") {
+        UVEditor* uv = (UVEditor*)TypeLeaf(rootViewport, 4);
+        Mesh* mesh = ActiveObj && ActiveObj->getType() == ObjectType::mesh ? (Mesh*)ActiveObj : NULL;
+        Texture* base = UVShownTexture(mesh);
+        if (!uv || !base || uv->uvMode != UVModeTexture) { err = "uvmix: falta una textura en Edición de textura"; return false; }
+        std::string action;
+        ss >> action;
+        if (action == "setup") {
+            std::vector<unsigned char> pixels(64 * 32 * 4, 255);
+            for (size_t i = 0; i < pixels.size(); i += 4) {
+                pixels[i] = 16; pixels[i + 1] = 64; pixels[i + 2] = 128;
+            }
+            Texture* input = TexEditCreate("uv_mix_source", pixels, 64, 32, false);
+            Texture* other = TexEditCreate("uv_mix_other", pixels, 64, 32, false);
+            if (!input || !other) { err = "uvmix: no se crearon las entradas"; return false; }
+            TextureModifier invert(TextureInvertColors);
+            if (!TexModsSet(input, TextureModifierStack(1, invert), false)) { err = "uvmix: invertir la entrada"; return false; }
+            TextureModifier mix(TextureMix);
+            mix.mixSource = input->path; mix.mixX = 0.25f; mix.mixScaleX = 0.5f;
+            TextureModifierStack stack(1, mix);
+            mix.mixSource = other->path; mix.enabled = false;
+            stack.push_back(mix);
+            uv->showUV = false;
+            if (TexModsSet(base, stack, false)) return true;
+            err = "uvmix: no se pudo crear la mezcla"; return false;
+        }
+        Frame();
+        if (action == "pick") {
+            int choice = -1;
+            ss >> choice;
+            Button* b = BarRoleBtn(uv->BarButtons, BRUV_Texture);
+            if (!b || !b->visible) { err = "uvmix: no se ve el selector al editar"; return false; }
+            ClickIn(b->sx + b->width / 2, b->sy + b->height / 2, 1);
+            if (!LayoutMenuOpen() || OpenMenu->items.size() != 3 || choice < 0 || choice >= 3) {
+                err = "uvmix: se esperaba solo base y dos entradas"; return false;
+            }
+            OpenMenu->selectIndex = choice;
+            PopupMenu* menu = OpenMenu;
+            const int id = menu->Enter();
+            if (id >= 0) menu->Run(id);
+            if (uv->EditMixSlot(mesh) == choice - 1) return true;
+            err = "uvmix: no cambió la entrada"; return false;
+        }
+        if (action == "toggle") {
+            Button* b = BarRoleBtn(uv->ToolButtons, TBR_UVMixPreview);
+            if (!b || !b->visible) { err = "uvmix: falta el botón Mix"; return false; }
+            const bool before = uv->uvMixPreview;
+            ClickIn(b->sx + b->width / 2, b->sy + b->height / 2, 1);
+            if (uv->uvMixPreview != before) return true;
+            err = "uvmix: el botón no cambió la vista"; return false;
+        }
+        err = "uvmix: acción desconocida"; return false;
+    }
+    if (cmd == "filebrowsergestures") {
+        namespace fs = std::filesystem;
+        const fs::path root = fs::temp_directory_path() / ("whisk3d-filebrowser-" + std::to_string(SDL_GetTicks()));
+        const fs::path folder = root / std::string(180, 'r');
+        std::error_code ec;
+        if (!fs::create_directories(folder, ec)) { err = "filebrowsergestures: no se pudo crear la carpeta de prueba"; return false; }
+        struct RemoveFixture {
+            fs::path root;
+            ~RemoveFixture() { std::error_code error; fs::remove_all(root, error); }
+        } cleanup = { root };
+        for (int i = 0; i < 160; ++i)
+            w3dFileSystem::WriteTextFile((folder / (std::to_string(i) + ".txt")).string(), "");
+        OpenFileBrowser(T("Open"), T("Open"), "", NULL, false, folder.string());
+        FileBrowser* fb = dynamic_cast<FileBrowser*>(PopUpActive);
+        if (!fb) { err = "filebrowsergestures: falta el explorador"; return false; }
+        Frame();
+        const int mx = fb->fileX + fb->fileW / 2, my = fb->fileY + fb->fileH / 2;
+        const int startSelection = fb->selected;
+        const float original = fb->gridZoom;
+        SendFinger(SDL_FINGERDOWN, 1, mx - 40, my, mx - 40, my);
+        SendFinger(SDL_FINGERDOWN, 2, mx + 40, my, mx + 40, my);
+        SendFinger(SDL_FINGERMOTION, 2, mx + 85, my, mx + 40, my);
+        SendFinger(SDL_FINGERUP, 2, mx + 85, my, mx + 85, my);
+        SendFinger(SDL_FINGERUP, 1, mx - 40, my, mx - 40, my);
+        if (fb->gridZoom <= original || fb->selected != startSelection) { err = "pellizcar cambió la selección o no hizo zoom"; return false; }
+
+        float zoom = fb->gridZoom;
+        fb->WheelAt(-1, mx, my, true);
+        if (fb->gridZoom >= zoom) { err = "Ctrl+rueda no alejó"; return false; }
+        zoom = fb->gridZoom;
+        fb->KeyZoom(LayoutKey::Up);
+        if (fb->gridZoom <= zoom) { err = "0+arriba no acercó"; return false; }
+
+        extern void ControlsTick();
+        fb->PosY = 0;
+        SendFinger(SDL_FINGERDOWN, 1, mx, my, mx, my);
+        for (int i = 1; i <= 3; ++i) {
+            SDL_Delay(10);
+            SendFinger(SDL_FINGERMOTION, 1, mx, my - i * 24, mx, my - (i - 1) * 24);
+        }
+        SendFinger(SDL_FINGERUP, 1, mx, my - 72, mx, my - 72);
+        const int afterDrag = fb->PosY;
+        SDL_Delay(24);
+        ControlsTick();
+        if (afterDrag >= 0 || fb->PosY >= afterDrag || fb->selected != startSelection) { err = "el explorador no siguió con inercia"; return false; }
+        const int stopped = fb->PosY;
+        SendFinger(SDL_FINGERDOWN, 1, mx, my, mx, my);
+        SendFinger(SDL_FINGERUP, 1, mx, my, mx, my);
+        SDL_Delay(24);
+        ControlsTick();
+        if (fb->PosY != stopped || fb->selected != startSelection) { err = "el toque para frenar seleccionó un archivo"; return false; }
+
+        int tx = fb->btnNewFolder->sx + fb->btnNewFolder->width + gapGS + 4 * GlobalScale;
+        int ty = fb->btnNewFolder->sy + fb->btnNewFolder->height / 2;
+        if (!fb->TextAt(tx, ty)) { tx = 8 * GlobalScale; ty += fb->btnNewFolder->height + gapGS; }
+        SendFinger(SDL_FINGERDOWN, 1, tx, ty, tx, ty);
+        SendFinger(SDL_FINGERMOTION, 1, tx - 80, ty, tx, ty);
+        SendFinger(SDL_FINGERUP, 1, tx - 80, ty, tx - 80, ty);
+        fb->EditTextAt(tx, ty, false);
+        if (!g_activeTextField || g_activeTextField->viewFirst <= 0) { err = "no se desplazó la ruta"; return false; }
+        fb->KeyInText(false);
+        w3dEngine::W3dClipboardSet(root.string());
+        SendFinger(SDL_FINGERDOWN, 1, tx, ty, tx, ty);
+        SDL_Delay(530);
+        ControlsTick();
+        SendFinger(SDL_FINGERUP, 1, tx, ty, tx, ty);
+        PopupMenu* menu = LayoutMenuOpen() ? OpenMenu : NULL;
+        int paste = -1;
+        for (size_t i = 0; menu && i < menu->items.size(); ++i)
+            if (menu->items[i]->text == T("Paste")) paste = (int)i;
+        if (paste < 0) { err = "la pulsación larga en la ruta no mostró Pegar"; return false; }
+        menu->selectIndex = paste;
+        const int choice = menu->Enter();
+        if (choice >= 0) menu->Run(choice);
+        if (!g_activeTextField || g_activeTextField->text != root.string() ||
+            !fb->KeyInText(true) || fb->currentPath != root.string()) {
+            err = "la dirección pegada no se abrió"; return false;
+        }
+        for (int i = 0; i < 125; ++i) fs::create_directory(root / ("0-" + std::to_string(i)), ec);
+        fb->Update();
+        Frame();
+        Button* create = fb->btnNewFolder;
+        fb->Click(create->sx + create->width / 2, create->sy + create->height / 2);
+        Frame();
+        if (!g_activeTextField || g_activeTextField->text != T("New Folder") ||
+            !g_activeTextField->HasSelection() || fb->selected < 0 || fb->PosY >= 0) {
+            err = "la carpeta nueva no apareció visible con el nombre seleccionado"; return false;
+        }
+        const auto finishName = [&](const char* name) {
+            if (!g_activeTextField) return false;
+            g_activeTextField->SetText(name);
+            if (!PopUpActive->KeyInText(true)) return false;
+            return PopUpActive == fb && fb->currentPath == root.string() &&
+                fb->selected >= 0 && fb->entries[fb->selected].name == name;
+        };
+        if (!finishName("carpeta nueva") || !fs::is_directory(root / "carpeta nueva")) {
+            err = "crear la carpeta no dejó seleccionada la entrada en el directorio actual"; return false;
+        }
+        w3dFileSystem::WriteTextFile((root / "carpeta nueva" / ".oculto").string(), "contenido");
+        const auto pick = [](const char* name) {
+            PopupMenu* menu = LayoutMenuOpen() ? OpenMenu : NULL;
+            for (size_t i = 0; menu && i < menu->items.size(); ++i) {
+                if (menu->items[i]->text != T(name)) continue;
+                menu->selectIndex = (int)i;
+                const int choice = menu->Enter();
+                if (choice < 0) return false;
+                menu->Run(choice);
+                return true;
+            }
+            return false;
+        };
+        const auto contextOnEntry = [&](int entry, bool touch) {
+            Frame();
+            const int x = fb->fileX + borderGS + (entry % fb->cols) * fb->cellW + fb->cellW / 2;
+            const int y = fb->fileY + borderGS + fb->PosY + (entry / fb->cols) * fb->cellH + fb->cellH / 2;
+            bool hoverCleared = true;
+            if (touch) {
+                fb->Motion(x, y);
+                const int previous = fb->selected;
+                SendFinger(SDL_FINGERDOWN, 1, x, y, x, y);
+                SendFinger(SDL_FINGERMOTION, 1, x + 1, y, x, y);
+                hoverCleared = fb->hover == -1 && fb->selected == previous;
+                SDL_Delay(530);
+                ControlsTick();
+                SendFinger(SDL_FINGERUP, 1, x, y, x, y);
+            } else {
+                SendButton(0, SDL_BUTTON_RIGHT, true, x, y);
+                SendButton(0, SDL_BUTTON_RIGHT, false, x, y);
+            }
+            return hoverCleared && LayoutMenuOpen();
+        };
+        const int folderEntry = fb->selected;
+        fb->selected = folderEntry > 0 ? folderEntry - 1 : folderEntry + 1;
+        if (!contextOnEntry(folderEntry, true) || fb->selected != folderEntry ||
+            fb->focusZone != FileBrowser::FZ_FILES || OpenMenu->title != fb->entries[folderEntry].name ||
+            fb->currentPath != root.string()) {
+            err = "el menú táctil y el resaltado no apuntaron a la misma carpeta"; return false;
+        }
+        const auto dismissOutside = [&](bool touch) {
+            PopupMenu* menu = OpenMenu;
+            if (!menu || !menu->open) return false;
+            for (int y = fb->fileY + 2 * gapGS; y < fb->fileY + fb->fileH; y += fb->cellH / 2) {
+                for (int x = fb->fileX + fb->cellW / 2; x < fb->fileX + fb->fileW; x += fb->cellW) {
+                    if (menu->ContainsWithSubmenus(x, y) || !fb->CanContextAt(x, y)) continue;
+                    if (touch) {
+                        SendFinger(SDL_FINGERDOWN, 1, x, y, x, y);
+                        SendFinger(SDL_FINGERUP, 1, x, y, x, y);
+                    } else {
+                        extern Uint32 g_lastFingerTicks;
+                        g_lastFingerTicks = 0;
+                        SendButton(0, SDL_BUTTON_LEFT, true, x, y);
+                        SendButton(0, SDL_BUTTON_LEFT, false, x, y);
+                    }
+                    return !LayoutMenuOpen() && PopUpActive == fb &&
+                        fb->selected == folderEntry && fb->currentPath == root.string();
+                }
+            }
+            return false;
+        };
+        if (!dismissOutside(true) || !contextOnEntry(folderEntry, false) || !dismissOutside(false) ||
+            !contextOnEntry(folderEntry, true)) {
+            err = "tocar o pulsar fuera del menú no lo cerró sin activar el elemento de abajo"; return false;
+        }
+        // La copia conserva también las entradas ocultas.
+        if (!pick("Add Bookmark") || fb->bookmarks.back().path != (root / "carpeta nueva").string()) {
+            err = "la pulsación larga en la carpeta no permitió marcarla"; return false;
+        }
+        fb->selected = folderEntry > 0 ? folderEntry - 1 : folderEntry + 1;
+        if (!contextOnEntry(folderEntry, false) || fb->selected != folderEntry ||
+            !pick("Duplicate") || !fs::is_regular_file(root / "carpeta nueva.001" / ".oculto")) {
+            err = "el menú de click derecho no duplicó la carpeta completa"; return false;
+        }
+        if (!fb->ContextFocus() || !pick("Rename") || !finishName("copia renombrada") ||
+            fs::exists(root / "carpeta nueva.001") || !fs::is_directory(root / "copia renombrada")) {
+            err = "el menú de teclado no renombró la carpeta"; return false;
+        }
+        if (!fb->ContextFocus() || !pick("Delete") || !fb->confirming || !fs::is_directory(root / "copia renombrada")) {
+            err = "el borrado no mostró la confirmación"; return false;
+        }
+        fb->Key(LayoutKey::Enter);
+        if (fs::exists(root / "copia renombrada")) { err = "el borrado no eliminó la copia"; return false; }
+        const auto openBookmarkContext = [&]() {
+            Frame();
+            int x = fb->panelX + gapGS + GlobalScale;
+            for (int y = fb->panelY + gapGS; y < fb->panelY + fb->panelH; ++y) {
+                if (!fb->CanContextAt(x, y)) continue;
+                SendFinger(SDL_FINGERDOWN, 1, x, y, x, y);
+                SDL_Delay(530);
+                ControlsTick();
+                SendFinger(SDL_FINGERUP, 1, x, y, x, y);
+                return LayoutMenuOpen();
+            }
+            return false;
+        };
+        const w3dFileSystem::Bookmark first = fb->bookmarks.back();
+        w3dFileSystem::Bookmark other;
+        other.name = "Otra carpeta"; other.path = folder.string(); other.user = true;
+        fb->bookmarks.clear();
+        fb->bookmarks.push_back(first);
+        fb->bookmarks.push_back(other);
+        Frame();
+        if (!openBookmarkContext() || fb->currentPath != root.string() ||
+            fb->focusZone != FileBrowser::FZ_BOOKMARKS || fb->selBm != 0 || !pick("Move Down") ||
+            fb->bookmarks.front().path != other.path || fb->bookmarks.back().path != first.path) {
+            err = "el menú táctil del marcador no permitió reordenarlo"; return false;
+        }
+        fb->focusZone = FileBrowser::FZ_BOOKMARKS; fb->selBm = 1;
+        if (!fb->ContextFocus() || !pick("Open") || fb->currentPath != first.path) {
+            err = "Abrir del marcador no entró a la carpeta"; return false;
+        }
+        Frame();
+        Button* back = fb->btnBack;
+        fb->Click(back->sx + back->width / 2, back->sy + back->height / 2);
+        if (fb->currentPath != root.string() || fb->selBm != -1) {
+            err = "Atrás dejó el marcador anterior activo"; return false;
+        }
+        fb->focusZone = FileBrowser::FZ_BOOKMARKS; fb->selBm = 0;
+        if (!fb->ContextFocus() || !pick("Remove Bookmark") || fb->bookmarks.size() != 1) {
+            err = "no se pudo quitar el marcador desde el menú"; return false;
+        }
+        fb->Close();
+        struct FilePick {
+            static std::string& Path() { static std::string path; return path; }
+            static void Pick(const std::string& path) { Path() = path; }
+        };
+        w3dFileSystem::WriteTextFile((root / "entrada.txt").string(), "archivo");
+        w3dFileSystem::WriteTextFile((root / "entrada.obj").string(), "ignorado");
+        OpenFileBrowser(T("Open"), T("Open"), ".txt", FilePick::Pick, false, root.string());
+        fb = dynamic_cast<FileBrowser*>(PopUpActive);
+        if (!fb || fb->EnterName("entrada.obj") || !fb->EnterName("entrada.txt") ||
+            !fb->ContextFocus() || !pick("Select") || FilePick::Path() != (root / "entrada.txt").string()) {
+            err = "el menú no devolvió el archivo que coincide con el filtro"; return false;
+        }
+        return true;
+    }
+    if (cmd == "uvtouch") {
+        std::string action; ss >> action;
+        UVEditor* uv = (UVEditor*)TypeLeaf(rootViewport, 4);
+        Mesh* mesh = ActiveObj && ActiveObj->getType() == ObjectType::mesh ? (Mesh*)ActiveObj : NULL;
+        if (!uv || !mesh || !mesh->uv) { err = "uvtouch: falta el editor UV con malla"; return false; }
+        viewPortActive = uv;
+        extern Uint32 g_lastFingerTicks;
+        extern bool LShiftPressed, LCtrlPressed;
+        const auto finger = [](unsigned type, int id, int x, int y, int px, int py) {
+            if (id == 1) {
+                if (type == SDL_FINGERMOTION) Moved(SDL_TOUCH_MOUSEID, SDL_BUTTON_LMASK, x, y, px, py);
+                else SendButton(SDL_TOUCH_MOUSEID, SDL_BUTTON_LEFT, type == SDL_FINGERDOWN, x, y);
+            }
+            SendFinger(type, id, x, y, px, py);
+        };
+        const auto tap = [&](int x, int y) {
+            finger(SDL_FINGERDOWN, 1, x, y, x, y);
+            finger(SDL_FINGERUP, 1, x, y, x, y);
+        };
+        const auto two = [&](int x, int y, bool move) {
+            const int dx = 23 * GlobalScale;
+            finger(SDL_FINGERDOWN, 1, x - dx, y, x - dx, y);
+            if (move) finger(SDL_FINGERMOTION, 1, x - dx - 22, y, x - dx, y);
+            finger(SDL_FINGERDOWN, 2, x + dx, y, x + dx, y);
+            if (move) finger(SDL_FINGERMOTION, 2, x + 2 * dx, y + dx, x + dx, y);
+            finger(SDL_FINGERUP, 2, x + dx, y, x + dx, y);
+            finger(SDL_FINGERUP, 1, x - dx, y, x - dx, y);
+        };
+        if (action == "import") {
+            Frame();
+            Button* button = BarRoleBtn(uv->BarButtons, BRUV_Texture);
+            if (!button || !button->visible) { err = "uvtouch: falta el selector de texturas"; return false; }
+            extern bool LayoutClickBarUV(UVEditor*, int, int);
+            LayoutClickBarUV(uv, button->sx + button->width / 2, button->sy + button->height / 2);
+            PopupMenu* menu = OpenMenu;
+            int load = -1;
+            bool plus = false;
+            for (size_t i = 0; menu && i < menu->items.size(); ++i) {
+                MenuItem* item = menu->items[i];
+                if (item->text == T("New Texture...")) plus = item->icon == IconType::plus;
+                if (item->text == T("Load Texture") && item->icon == IconType::folder) load = (int)i;
+            }
+            if (!plus || load < 0) { err = "uvtouch: faltan el + o la carpeta"; return false; }
+            const char* name = "whisk3d_uv_import_test.png";
+            const std::string path = std::string("/tmp/") + name;
+            unsigned char pixels[4] = { 12, 34, 56, 255 };
+            if (!w3dEngine::SavePNG(path.c_str(), pixels, 1, 1, false)) return false;
+            menu->selectIndex = load;
+            const int id = menu->Enter();
+            if (id >= 0) menu->Run(id);
+            FileBrowser* fb = dynamic_cast<FileBrowser*>(PopUpActive);
+            if (!fb) { err = "uvtouch: Cargar textura no abrió el explorador"; return false; }
+            fb->Navigate("/tmp", true);
+            if (!fb->EnterName(name)) { err = "uvtouch: no se vio la imagen para importar"; return false; }
+            fb->AcceptNow();
+            Texture* loaded = UVTexActiveProject();
+            TextureEditable* te = loaded ? TexEditGet(loaded) : NULL;
+            if (te && te->w == 1 && te->h == 1 && te->rgba[0] == 12) {
+                UVSetTexProject("");
+                return true;
+            }
+            err = "uvtouch: Cargar textura no mostró la imagen elegida"; return false;
+        }
+        if (action == "context") {
+            Frame();
+            int x, y;
+            UVScreenOfUV(uv, 0.35f, 0.35f, x, y);
+            const auto selected = mesh->uvSelVert;
+            finger(SDL_FINGERDOWN, 1, x, y, x, y);
+            SDL_Delay(535);
+            extern void ControlsTick();
+            ControlsTick();
+            finger(SDL_FINGERUP, 1, x, y, x, y);
+            const char* expected[] = { "Undo", "Redo", "Move", "Rotate", "Scale", "Slide Vertices", "Cursor" };
+            for (const char* label : expected) {
+                bool found = false;
+                for (size_t i = 0; LayoutMenuOpen() && i < OpenMenu->items.size(); ++i) {
+                    const MenuItem* item = OpenMenu->items[i];
+                    if (item->text != T(label)) continue;
+                    found = strcmp(label, "Rotate") != 0 || item->icon == IconType::reload;
+                    if (strcmp(label, "Cursor") == 0)
+                        found = item->submenu && item->submenu->items.size() == 3;
+                }
+                if (!found) { err = std::string("falta en el menú UV: ") + label; return false; }
+            }
+            tap(uv->x + 3 * GlobalScale, uv->y + 3 * GlobalScale);
+            if (LayoutMenuOpen()) { err = "tocar fuera no cerró el menú UV"; return false; }
+            if (mesh->uvSelVert != selected) { err = "la pulsación larga cambió la selección UV"; return false; }
+            return true;
+        }
+        if (action == "transform") {
+            uv->showGizmo = false;
+            uv->uvSnapEnabled = false;
+            uv->panX = uv->panY = uv->canvasRotation = 0;
+            uv->zoom = 0.7f;
+            uv->SelectAllUV(mesh, true);
+            const auto tool = [&](int role, int icon) {
+                Frame();
+                for (size_t i = 0; i < uv->ToolButtons.size(); ++i) {
+                    Button* b = uv->ToolButtons[i];
+                    if (!b->visible || (role >= 0 ? b->role != role : b->icon != icon)) continue;
+                    tap(b->sx + b->width / 2, b->sy + b->height / 2);
+                    return true;
+                }
+                return false;
+            };
+            const auto drag = [&](int ax, int ay, int bx, int by) {
+                finger(SDL_FINGERDOWN, 1, ax, ay, ax, ay);
+                finger(SDL_FINGERMOTION, 1, bx, by, ax, ay);
+                finger(SDL_FINGERUP, 1, bx, by, bx, by);
+            };
+            if (!tool(-1, IconType::reload) || uv->uvXform != 2) {
+                err = "el botón Rotar no inició el transform UV"; return false;
+            }
+            Frame();
+            int px, py;
+            UVScreenOfUV(uv, uv->uvXPivotU, uv->uvXPivotV, px, py);
+            const int r = 50 * GlobalScale;
+            const float pan = uv->panX;
+            drag(px + r, py, px, py + r);
+            if (fabsf(uv->uvXValAng - 90.0f) > 1.0f || uv->panX != pan || uv->lastMx != px) {
+                err = "la rotación táctil no siguió el ángulo del dedo"; return false;
+            }
+            float angle = uv->uvXValAng;
+            const float zoom = uv->zoom;
+            two(px, py, true);
+            if (uv->zoom != zoom || uv->panX != pan || uv->uvXValAng != angle ||
+                !tool(TBR_View, -1) || !uv->uvXformNavigation) {
+                err = "el monitor no controló el acceso a la vista"; return false;
+            }
+            drag(px + r, py, px + 2 * r, py);
+            two(px, py, true);
+            if (uv->panX == pan || uv->zoom == zoom || uv->uvXValAng != angle ||
+                !tool(TBR_View, -1) || uv->uvXformNavigation) {
+                err = "navegar con el monitor no preservó el giro"; return false;
+            }
+            UVScreenOfUV(uv, uv->uvXPivotU, uv->uvXPivotV, px, py);
+            finger(SDL_FINGERDOWN, 1, px + r, py, px + r, py);
+            const bool noJump = uv->uvXValAng == angle;
+            finger(SDL_FINGERMOTION, 1, px, py + r, px + r, py);
+            finger(SDL_FINGERUP, 1, px, py + r, px, py + r);
+            if (!noJump || fabsf(uv->uvXValAng - 180.0f) > 1.0f) {
+                err = "volver a tocar tras navegar hizo saltar la rotación"; return false;
+            }
+            Frame();
+            tap(uv->x + uv->width / 2, uv->y + uv->BarHeight() / 2);
+            const char* keys[] = { "4", "5", "OK" };
+            for (const char* key : keys) {
+                int x, y;
+                if (!NumPadKeyCenter(key, x, y)) { err = "faltó el teclado numérico del UV"; return false; }
+                tap(x, y);
+            }
+            if (PopUpActive || uv->uvXform != 2 || fabsf(uv->uvXValAng - 45.0f) > 0.01f || !tool(TBR_Cancel, -1)) {
+                err = "el teclado numérico no aplicó 45 grados"; return false;
+            }
+
+            uv->panX = uv->panY = uv->canvasRotation = 0;
+            uv->zoom = 0.7f;
+            if (!tool(-1, IconType::scale) || uv->uvXform != 3 || !tool(TBR_AxisX, -1) || uv->uvXAxis != 1) {
+                err = "faltó la escala o el bloqueo X"; return false;
+            }
+            Frame();
+            UVScreenOfUV(uv, uv->uvXPivotU, uv->uvXPivotV, px, py);
+            const int index = uv->uvXIdx.front();
+            const float startU = mesh->uv[index*2], startV = mesh->uv[index*2+1];
+            drag(px + r, py, px + 2 * r, py + r);
+            if (fabsf(uv->uvXValFac - 2.0f) > 0.03f || fabsf(mesh->uv[index*2] - startU) < 0.1f ||
+                mesh->uv[index*2+1] != startV || !tool(TBR_AxisY, -1) || uv->uvXAxis != 2 ||
+                fabsf(mesh->uv[index*2] - startU) > 0.001f || fabsf(mesh->uv[index*2+1] - startV) < 0.1f ||
+                !tool(TBR_Cancel, -1)) {
+                err = "la escala no respetó los bloqueos X/Y"; return false;
+            }
+            if (!tool(-1, IconType::move) || uv->uvXform != 1 || !tool(TBR_AxisY, -1) || uv->uvXAxis != 2) {
+                err = "faltó Mover o su bloqueo Y"; return false;
+            }
+            UVScreenOfUV(uv, uv->uvXPivotU, uv->uvXPivotV, px, py);
+            drag(px + r, py, px + 2 * r, py + r);
+            if (fabsf(uv->uvXValU) > 0.001f || fabsf(uv->uvXValV) < 0.01f || !tool(TBR_Cancel, -1)) {
+                err = "el movimiento táctil no quedó limitado a Y"; return false;
+            }
+
+            finger(SDL_FINGERDOWN, 1, px, py, px, py);
+            SDL_Delay(190);
+            finger(SDL_FINGERMOTION, 1, px + r, py, px, py);
+            SDL_Delay(15);
+            finger(SDL_FINGERMOTION, 1, px + 2 * r, py, px + r, py);
+            finger(SDL_FINGERUP, 1, px + 2 * r, py, px + 2 * r, py);
+            const float stopped = uv->panX;
+            extern bool W3dInertiaActive();
+            extern void ControlsTick();
+            SDL_Delay(24);
+            ControlsTick();
+            if (stopped == 0.0f || uv->panX != stopped || W3dInertiaActive()) {
+                err = "el lienzo UV siguió con inercia después de soltar"; return false;
+            }
+            uv->panX = uv->panY = 0;
+            uv->showGizmo = true;
+            Gizmo2DSetMode(GizmoModeRotate);
+            Frame();
+            float gx, gy;
+            if (!uv->Gizmo2DPivot(gx, gy)) { err = "faltó el pivote del gizmo UV"; return false; }
+            px = uv->x + (int)gx; py = uv->y + (int)gy;
+            const int handleRadius = 33 * GlobalScale;
+            finger(SDL_FINGERDOWN, 1, px + handleRadius, py, px + handleRadius, py);
+            SDL_Delay(190);
+            finger(SDL_FINGERMOTION, 1, px, py + handleRadius, px + handleRadius, py);
+            const bool rotated = Gizmo2DDragging() && uv->uvXform == 2 &&
+                fabsf(uv->uvXValAng - 90.0f) < 3.0f && uv->lastMy == py + handleRadius;
+            finger(SDL_FINGERUP, 1, px, py + handleRadius, px, py + handleRadius);
+            if (!rotated || uv->uvXform) { err = "el anillo UV no giró con el dedo o no soltó el transform"; return false; }
+            UndoUndo();
+            Gizmo2DSetMode(GizmoModeMove);
+            return true;
+        }
+        if (action == "paint") {
+            TextureEditable* te = TexEditGet(uv->EditTexture(mesh));
+            if (!te) return false;
+            const std::vector<unsigned char> before = te->rgba;
+            int x, y; UVScreenOfUV(uv, 0.5f, 0.5f, x, y);
+            const float zoom = uv->zoom;
+            two(x, y, true);
+            if (te->rgba != before || uv->zoom == zoom) {
+                err = "uvtouch: el gesto de dos dedos pintó o no cambió la vista"; return false;
+            }
+            UVScreenOfUV(uv, 0.5f, 0.5f, x, y);
+            tap(x, y);
+            if (te->rgba != before) return true;
+            err = "uvtouch: un toque solo no pintó"; return false;
+        }
+        const auto vertex = [&](float u, float v) {
+            for (int i = 0; i < mesh->vertexSize; ++i)
+                if (fabsf(mesh->uv[i*2] - u) < 0.001f && fabsf(mesh->uv[i*2+1] - v) < 0.001f) return i;
+            return -1;
+        };
+        const int a = vertex(0, 1), b = vertex(1, 0), c = vertex(0, 0);
+        if (a < 0 || b < 0 || c < 0 || uv->uvMode != UVModeEdit) {
+            err = "uvtouch: se espera un plano con UVs en los cuatro extremos"; return false;
+        }
+        uv->showGizmo = false;
+        uv->zoom = 0.7f; uv->panX = uv->panY = uv->canvasRotation = 0;
+        Frame();
+        const auto screen = [&](int i, int& x, int& y) { UVScreenOfUV(uv, mesh->uv[i*2], mesh->uv[i*2+1], x, y); };
+        int ax, ay, bx, by, cx, cy;
+        screen(a, ax, ay); screen(b, bx, by); screen(c, cx, cy);
+        LShiftPressed = LCtrlPressed = false;
+        uv->SelectAllUV(mesh, false);
+        if (action == "select") {
+            const int gap = 8 * GlobalScale;
+            g_lastFingerTicks = 0;
+            SendButton(0, SDL_BUTTON_LEFT, true, ax + gap, ay);
+            SendButton(0, SDL_BUTTON_LEFT, false, ax + gap, ay);
+            const bool mouseMissed = !mesh->uvSelVert[a];
+            finger(SDL_FINGERDOWN, 1, ax + gap, ay, ax + gap, ay);
+            const bool waited = !mesh->uvSelVert[a];
+            finger(SDL_FINGERUP, 1, ax + gap, ay, ax + gap, ay);
+            const auto modifier = [&](int role) {
+                Frame();
+                Button* button = BarRoleBtn(uv->ToolButtons, role);
+                if (!button || !button->visible) return false;
+                tap(button->sx + button->width / 2, button->sy + button->height / 2);
+                return true;
+            };
+            const bool shift = modifier(TBR_Shift) && LShiftPressed;
+            tap(bx, by);
+            const bool added = mesh->uvSelVert[a] && mesh->uvSelVert[b];
+            const bool ctrl = modifier(TBR_Shift) && !LShiftPressed && modifier(TBR_Ctrl) && LCtrlPressed;
+            tap(cx, cy);
+            const bool three = mesh->uvSelVert[a] && mesh->uvSelVert[b] && mesh->uvSelVert[c];
+            modifier(TBR_Ctrl);
+            if (mouseMissed && waited && shift && added && ctrl && three && !LCtrlPressed) return true;
+            err = "uvtouch: falló el área táctil o la selección múltiple"; return false;
+        }
+        mesh->uvSelVert[a] = 1;
+        if (action == "frame") {
+            const std::vector<unsigned char> selected = mesh->uvSelVert;
+            const int x = uv->x + uv->width / 2, y = uv->y + uv->height / 2;
+            two(x, y, true);
+            const float afterPinch = uv->zoom;
+            two(x, y, false);
+            const bool firstTap = uv->zoom == afterPinch;
+            two(x, y, false);
+            if (firstTap && uv->zoom > afterPinch * 2 && selected == mesh->uvSelVert) return true;
+            err = "uvtouch: el doble toque no encuadró sin cambiar la selección"; return false;
+        }
+        if (action == "snap") {
+            uv->showGizmo = uv->uvSnapEnabled = true;
+            uv->uvSnapTarget = UVEditor::SnapVertex;
+            g_lastFingerTicks = SDL_GetTicks();
+            Gizmo2DSetMode(GizmoModeMove);
+            float gx, gy;
+            if (!Gizmo2DHandleInScreen(uv, Gizmo2DAxisY, gx, gy)) { err = "uvtouch: falta manija Y"; return false; }
+            const int x = uv->x + (int)(gx + 0.5f), y = uv->y + (int)(gy + 0.5f);
+            finger(SDL_FINGERDOWN, 1, x, y, x, y);
+            finger(SDL_FINGERMOTION, 1, bx, by, x, y);
+            finger(SDL_FINGERUP, 1, bx, by, bx, by);
+            if (fabsf(mesh->uv[a*2]) < 0.001f && fabsf(mesh->uv[a*2+1] - mesh->uv[b*2+1]) < 0.001f)
+                return true;
+            err = "uvtouch: la manija Y no encajó a la altura del vértice"; return false;
+        }
+        err = "uvtouch: acción desconocida"; return false;
+    }
+    if (cmd == "uvstencilscale") {
+        UVEditor* uv = (UVEditor*)TypeLeaf(rootViewport, 4);
+        Mesh* mesh = ActiveObj && ActiveObj->getType() == ObjectType::mesh ? (Mesh*)ActiveObj : NULL;
+        Texture* t = UVShownTexture(mesh);
+        if (!uv || !t || uv->uvMode != UVModeTexture) { err = "uvstencilscale: falta el UV en pintura"; return false; }
+        const auto drag = [&](int handle, int dx, int dy) {
+            Frame();
+            float px, py;
+            if (!Gizmo2DHandleInScreen(uv, handle, px, py)) return false;
+            const int x = uv->x + (int)(px + 0.5f), y = uv->y + (int)(py + 0.5f);
+            SendButton(SDL_TOUCH_MOUSEID, SDL_BUTTON_LEFT, true, x, y);
+            SendFinger(SDL_FINGERDOWN, 1, x, y, x, y);
+            if (dx || dy) {
+                Moved(SDL_TOUCH_MOUSEID, SDL_BUTTON_LMASK, x + dx, y + dy, x, y);
+                SendFinger(SDL_FINGERMOTION, 1, x + dx, y + dy, x, y);
+            }
+            SendButton(SDL_TOUCH_MOUSEID, SDL_BUTTON_LEFT, false, x + dx, y + dy);
+            SendFinger(SDL_FINGERUP, 1, x + dx, y + dy, x + dx, y + dy);
+            return true;
+        };
+        StencilSet(t);
+        StencilEditing() = true;
+        Gizmo2DSetMode(GizmoModeMove);
+        const bool cycled = drag(Gizmo2DCenter, 0, 0) && Gizmo2DMode() == GizmoModeRotate &&
+                            drag(Gizmo2DCenter, 0, 0) && Gizmo2DMode() == GizmoModeScale;
+        const float before = StencilTransform().height;
+        const bool scaleX = drag(Gizmo2DAxisX, 60, 0) && StencilTransform().widthFactor > 1.0f &&
+                            StencilTransform().height == before;
+        const float width = StencilTransform().height * StencilTransform().widthFactor;
+        const bool scaleY = drag(Gizmo2DAxisY, 0, -60) && StencilTransform().height > before &&
+                            fabsf(StencilTransform().height * StencilTransform().widthFactor - width) < 0.001f;
+        const float h = StencilTransform().height, ratio = StencilTransform().widthFactor;
+        const bool center = drag(Gizmo2DCenter, 45, -45) && StencilTransform().height > h &&
+                            StencilTransform().widthFactor == ratio;
+        StencilSet(NULL);
+        if (cycled && scaleX && scaleY && center) return true;
+        err = std::string("uvstencilscale: falló ") + (!cycled ? "cambiar de modo por toque" :
+              !scaleX ? "escalar en X" : !scaleY ? "escalar en Y" : "escalar desde el centro");
+        return false;
+    }
     if (cmd == "uvkeypad") {
         UVEditor* uv = (UVEditor*)TypeLeaf(rootViewport, 4);
         if (!uv || uv->uvMode != UVModeTexture) { err = "uvkeypad: falta Edición de textura"; return false; }
         viewPortActive = uv;
         std::string action; ss >> action;
         if (action == "maximize") { LayoutMaximize(); return LayoutIsMaximized(); }
-        if (action == "cursor" || action == "preview") {
+        if (action == "view") {
+            if (ss >> uv->zoom >> uv->panX >> uv->panY >> uv->canvasRotation) return true;
+            err = "uvkeypad view: se esperan zoom, paneo X/Y y ángulo"; return false;
+        }
+        if (action == "guide") {
+            float u, v;
+            if (!(ss >> u >> v)) { err = "uvkeypad guide: se esperan U y V"; return false; }
+            std::string state; ss >> state;
+            int x, y; UVScreenOfUV(uv, u, v, x, y);
+            uv->Render();
+            w3dEngine::Finish();
+            unsigned char pixels[5 * 5 * 4];
+            w3dEngine::ReadPixelsRGBA(x - 2, W3dScreenHeight - y - 3, 5, 5, pixels);
+            bool visible = false;
+            for (unsigned i = 0; i < sizeof pixels; i += 4)
+                if (pixels[i] > 245 && pixels[i + 1] > 245 && pixels[i + 2] > 245) { visible = true; break; }
+            if (visible == (state != "off")) return true;
+            err = visible ? "uvkeypad guide: la guía quedó en la posición anterior" :
+                            "uvkeypad guide: no se ve la guía en la posición del lienzo";
+            return false;
+        }
+        if (action == "clonecontrols") {
+            extern Uint32 g_lastFingerTicks;
+            const auto tap = [](int x, int y) {
+                SendButton(SDL_TOUCH_MOUSEID, SDL_BUTTON_LEFT, true, x, y);
+                SendFinger(SDL_FINGERDOWN, 1, x, y, x, y);
+                SendButton(SDL_TOUCH_MOUSEID, SDL_BUTTON_LEFT, false, x, y);
+                SendFinger(SDL_FINGERUP, 1, x, y, x, y);
+            };
+            const auto tool = [&](int role) {
+                Frame();
+                Button* b = BarRoleBtn(uv->ToolButtons, role);
+                if (!b || !b->visible) return false;
+                tap(b->sx + b->width / 2, b->sy + b->height / 2);
+                return true;
+            };
+            const auto origin = [](float u, float v) {
+                float actualU, actualV;
+                return BrushCloneSource(actualU, actualV) &&
+                       fabsf(actualU - u) < 0.01f && fabsf(actualV - v) < 0.01f;
+            };
+            g_lastFingerTicks = SDL_GetTicks();
+            if (!tool(PB_CloneOrigin) || !BrushCloneSourceMode()) {
+                err = "uvkeypad: el botón de origen no activó Clonar"; return false;
+            }
+            int x, y, endX, endY;
+            UVScreenOfUV(uv, 0.375f, 0.5f, x, y);
+            UVScreenOfUV(uv, 0.5f, 0.5f, endX, endY);
+            SendButton(SDL_TOUCH_MOUSEID, SDL_BUTTON_LEFT, true, x, y);
+            SendFinger(SDL_FINGERDOWN, 1, x, y, x, y);
+            SDL_Delay(190);
+            { extern void ControlsTick(); ControlsTick(); }
+            const bool chose = origin(0.375f, 0.5f);
+            Moved(SDL_TOUCH_MOUSEID, SDL_BUTTON_LMASK, endX, endY, x, y);
+            SendFinger(SDL_FINGERMOTION, 1, endX, endY, x, y);
+            SendButton(SDL_TOUCH_MOUSEID, SDL_BUTTON_LEFT, false, endX, endY);
+            SendFinger(SDL_FINGERUP, 1, endX, endY, endX, endY);
+            const bool dragged = origin(0.5f, 0.5f);
+            UVTextureKeypadMove(-1, 0, false, false, false, endX - x);
+            const bool movedByKey = origin(0.375f, 0.5f);
+            g_lastFingerTicks = 0;
+            SendButton(0, SDL_BUTTON_LEFT, true, endX, endY);
+            SendButton(0, SDL_BUTTON_LEFT, false, endX, endY);
+            if (!chose || !dragged || !movedByKey || !origin(0.5f, 0.5f)) {
+                err = "uvkeypad: el origen no siguió el toque, arrastre, flechas o mouse"; return false;
+            }
+            g_lastFingerTicks = SDL_GetTicks();
+            if (!tool(TBR_View) || !uv->uvTextureNavigation || BrushCloneSourceMode()) {
+                err = "uvkeypad: el monitor no activó la navegación"; return false;
+            }
+            const float pan = uv->panX;
+            SendButton(SDL_TOUCH_MOUSEID, SDL_BUTTON_LEFT, true, endX, endY);
+            SendFinger(SDL_FINGERDOWN, 1, endX, endY, endX, endY);
+            Moved(SDL_TOUCH_MOUSEID, SDL_BUTTON_LMASK, endX + 32, endY, endX, endY);
+            SendFinger(SDL_FINGERMOTION, 1, endX + 32, endY, endX, endY);
+            SendButton(SDL_TOUCH_MOUSEID, SDL_BUTTON_LEFT, false, endX + 32, endY);
+            SendFinger(SDL_FINGERUP, 1, endX + 32, endY, endX + 32, endY);
+            if (uv->panX == pan) {
+                err = "uvkeypad: el dedo no paneó con el monitor activo"; return false;
+            }
+            if (!tool(TBR_View) || uv->uvTextureNavigation) {
+                err = "uvkeypad: el monitor no devolvió el control al pincel"; return false;
+            }
+            UVScreenOfUV(uv, 0.625f, 0.625f, x, y);
+            tap(x, y);
+            g_lastFingerTicks = 0;
+            return true;
+        }
+        if (action == "cursor" || action == "preview" || action == "moveuv") {
             float u, v;
             if (!(ss >> u >> v)) { err = "uvkeypad: se esperan U y V"; return false; }
             extern void UVEditorUVToScreen(UVEditor*, float, float, int&, int&);
             int x, y;
             UVEditorUVToScreen(uv, u, v, x, y);
             if (action == "cursor") { uv->lastMx = x; uv->lastMy = y; return true; }
+            if (action == "moveuv") { UVTextureKeypadMove(x - uv->lastMx, y - uv->lastMy, false, false, false, 1); return true; }
             int red, green, blue;
             if (!(ss >> red >> green >> blue)) { err = "uvkeypad preview: se espera un color RGB"; return false; }
             uv->Render();
@@ -4862,16 +5645,22 @@ bool W3dCapturesCmd(const std::string& cmd, std::istringstream& ss, std::string&
             if (!b || !b->visible) { err = "uvopt press: el boton '" + w + "' no se ve"; return false; }
             uv->ToolbarActionRole(role); Frame(); return true;
         }
-        // 'uvopt bar <mode|add|uv|vert|edge|face|select>': un click en ese boton de la barra de arriba (la puerta del click)
+        // 'uvopt bar <mode|add|uv|snap|vert|edge|face|select>': pulsa ese botón de la barra superior.
         if (a == "bar") {
             std::string w; ss >> w;
             uv->SyncBar(); uv->UpdateBar();
-            const int role = (w == "mode") ? BRUV_Mode : (w == "add") ? BRUV_Add : (w == "uv") ? BRUV_Snap : (w == "vert") ? BRUV_SelMode :
+            const int role = (w == "mode") ? BRUV_Mode : (w == "add") ? BRUV_Add : (w == "uv") ? BRUV_UV : (w == "snap") ? BRUV_Snap : (w == "vert") ? BRUV_SelMode :
                              (w == "edge") ? BRUV_SelEdge : (w == "face") ? BRUV_SelFace : (w == "select") ? BRUV_Select : -1;
             Button* b = (role < 0) ? NULL : BarRoleBtn(uv->BarButtons, role);
             if (!b || !b->visible) { err = "uvopt bar: el boton '" + w + "' no se ve"; return false; }
             extern bool LayoutClickBarUV(UVEditor* uv, int mx, int my);
-            LayoutClickBarUV(uv, b->sx + b->width / 2, b->sy + b->height / 2);
+            if (!LayoutClickBarUV(uv, b->sx + b->width / 2, b->sy + b->height / 2)) {
+                err = "uvopt bar: el botón '" + w + "' no respondió"; return false;
+            }
+            if (role == BRUV_UV && LayoutMenuOpen()) {
+                for (const MenuItem* item : OpenMenu->items)
+                    if (item->text == T("Snap")) { err = "uvopt bar: el imán sigue en el menú UV"; return false; }
+            }
             Frame(); return true;
         }
         // 'uvopt selis vert|edge|face': el modo de seleccion del editor UV
@@ -4961,13 +5750,19 @@ bool W3dCapturesCmd(const std::string& cmd, std::istringstream& ss, std::string&
         if (!uv) { err = "uvui: no se ve un editor UV"; return false; }
         uv->SyncBar(); uv->ToolbarSync();
         int role = -1;
-        if (where == "bar") role = (what == "mode") ? BRUV_Mode : (what == "uvmap") ? BRUV_UVMap : (what == "mipmap") ? BRUV_Mipmap : (what == "texture") ? BRUV_Texture : (what == "edit") ? BRUV_Edit : (what == "add") ? BRUV_Add : -1;
-        else role = (what == "uvmapsel") ? TBR_UVMapSel : (what == "group") ? TBR_Group :
+        if (where == "bar") role = (what == "mode") ? BRUV_Mode : (what == "uvmap") ? BRUV_UVMap : (what == "snap") ? BRUV_Snap : (what == "mipmap") ? BRUV_Mipmap : (what == "texture") ? BRUV_Texture : (what == "edit") ? BRUV_Edit : (what == "add") ? BRUV_Add : -1;
+        else role = (what == "brush") ? PB_Brush : (what == "group") ? TBR_Group :
                     (what == "onlysel") ? TBR_UVOnlySel : (what == "showhidden") ? TBR_UVShowHidden : -1;
         Button* b = (role < 0) ? NULL : BarRoleBtn(where == "bar" ? uv->BarButtons : uv->ToolButtons, role);
         if (!b) { err = "uvui: no existe ese boton"; return false; }
         printf("      [uvui] %s %s: %s (esperaba %s)\n", where.c_str(), what.c_str(), b->visible ? "se ve" : "oculto", v ? "se ve" : "oculto");
         if (b->visible != (v != 0)) { err = "uvui: " + what + (b->visible ? " se ve" : " no se ve"); return false; }
+        if (role == BRUV_Snap && b->visible && (b->icon != (int)IconType::snap || (b->tint != NULL) != uv->uvSnapEnabled)) {
+            err = "uvui: el icono del imán o su resaltado no coincide"; return false;
+        }
+        if (role == PB_Brush && b->visible && (!b->square || !b->text.empty() || PaintPreviewsLoaded() == 0)) {
+            err = "uvui: el boton de pincel debe ser cuadrado y mostrar solo la miniatura"; return false;
+        }
         return true;
     }
     // 'loopcutmodal <arista> | loopcutmodal cancel': el LOOP CUT modal desde la arista activa (sin clickear: queda en
@@ -5086,6 +5881,60 @@ bool W3dCapturesCmd(const std::string& cmd, std::istringstream& ss, std::string&
         if (!v) { err = "tabs: no se ve un viewport de ese tipo"; return false; }
         ViewportTabs* t = LayoutTabsOf(v);
         if (sub == "toggle") { LayoutTabsToggle(v); Frame(); return true; }
+        if (sub == "split") {
+            std::string axis, choice; ss >> axis >> choice;
+            const bool columns = axis == "columns";
+            struct Tree {
+                static ViewportBase* A(ViewportBase* n) {
+                    return n->ContainerKind() == 1 ? ((ViewportRow*)n)->childA : ((ViewportColumn*)n)->childA;
+                }
+                static ViewportBase* B(ViewportBase* n) {
+                    return n->ContainerKind() == 1 ? ((ViewportRow*)n)->childB : ((ViewportColumn*)n)->childB;
+                }
+                static ViewportBase* Parent(ViewportBase* n, ViewportBase* target) {
+                    if (!n || n->isLeaf()) return NULL;
+                    ViewportBase* a = A(n), *b = B(n);
+                    if (a == target || b == target) return n;
+                    ViewportBase* parent = Parent(a, target);
+                    return parent ? parent : Parent(b, target);
+                }
+            };
+            for (ViewportBase* node = v; node && !t; node = Tree::Parent(rootViewport, node)) t = LayoutTabsOf(node);
+            const int active = t ? t->active : -1, count = t ? t->Count() : 0;
+            ViewportBase* content = t ? t->childB : NULL;
+            ViewportBase* previousParent = Tree::Parent(rootViewport, v);
+            viewPortActive = v;
+            extern void LayoutOpenMenuType(ViewportBase*);
+            LayoutOpenMenuType(v);
+            PopupMenu* menu = OpenMenu;
+            size_t item = 0;
+            const int splitId = columns ? 21 : 22;
+            while (item < menu->items.size() && menu->items[item]->id != splitId) ++item;
+            if (item == menu->items.size()) { err = "tabs split: falta la acción de dividir"; return false; }
+            menu->selectIndex = (int)item;
+            LayoutKeyUI(LayoutKey::Enter, 0, 0);
+            if (t) {
+                PopupMenu* prompt = menu->openSubmenu;
+                if (!prompt || !prompt->open || prompt->items.size() != 2) {
+                    err = "tabs split: falta la elección de dónde dividir"; return false;
+                }
+                if (choice == "cancel") {
+                    LayoutKeyUI(LayoutKey::Cancel, 0, 0);
+                    if (!menu->open && Tree::Parent(rootViewport, v) == previousParent && t->childB == content) return true;
+                    err = "tabs split: Cancelar modificó el layout"; return false;
+                }
+                if (choice == "outside") LayoutKeyUI(LayoutKey::Down, 0, 0);
+                LayoutKeyUI(LayoutKey::Enter, 0, 0);
+                if (t->Count() != count || t->active != active || (choice == "outside" && t->childB != content)) {
+                    err = "tabs split: cambió el grupo de pestañas"; return false;
+                }
+            } else if (choice != "direct") { err = "tabs split: se esperaba un grupo"; return false; }
+            ViewportBase* split = choice == "outside" ? (ViewportBase*)t : v;
+            ViewportBase* parent = Tree::Parent(rootViewport, split);
+            if (parent && parent->ContainerKind() == (columns ? 1 : 2) && Tree::A(parent) == split &&
+                Tree::B(parent)->ViewportKind() == kind && viewPortActive == v) return true;
+            err = "tabs split: la división no quedó en el lugar pedido"; return false;
+        }
         if (!t) { err = "tabs: ese viewport no esta en un grupo de pestanias"; return false; }
         if (sub == "menuwrap") {
             viewPortActive = v;
@@ -5192,15 +6041,17 @@ bool W3dCapturesCmd(const std::string& cmd, std::istringstream& ss, std::string&
                 int i = 0; std::string w; ss >> i >> w;
                 if (i < 0 || i >= (int)s->tabs.size()) { err = "tabs click: no hay esa pestania"; return false; }
                 const Tab* tb = s->tabs[(size_t)i];
-                mx = (w == "close") ? tb->sx + tb->width - gapGS - s->CloseSize() / 2 : tb->sx + gapGS * 2;
+                mx = (w == "rightedge") ? tb->sx + tb->width - gapGS : tb->sx + gapGS * 2;
                 closeWithKey = w == "backspace";
             }
             extern bool LayoutClickUI(int mx, int my);
             leftMouseDown = true; ViewPortClickDown = true;
             LayoutClickUI(mx, my);
-            // (y se suelta, como un click de verdad: apretar una pestania la deja agarrada para arrastrarla)
             LayoutReleaseViewport(mx, my);
             ViewPortClickDown = false;
+            if (sub == "click" && !t->ContentFocused()) {
+                err = "tabs click: el contenido de la pestania no quedo activo"; return false;
+            }
             if (closeWithKey) {
                 const int before = t->Count();
                 if (!LayoutKeyUI(LayoutKey::Backspace, mx, my) || t->Count() != before - 1) {
@@ -5210,7 +6061,7 @@ bool W3dCapturesCmd(const std::string& cmd, std::istringstream& ss, std::string&
             Frame(); return true;
         }
         // 'tabs drag <kind> <de> <a>': agarrar la pestania <de> (un click de verdad), moverla con el boton apretado hasta
-        // el lugar de <a> y soltar (como el mouse: el movimiento y el soltar van a la tira, que se quedo con el foco)
+        // el lugar de <a> y soltar (como el mouse: el movimiento va a la tira mientras el contenido conserva el foco)
         if (sub == "drag") {
             int from = 0, to = 0; ss >> from >> to;
             ViewportTabStrip* s = t->Strip();
@@ -5223,15 +6074,17 @@ bool W3dCapturesCmd(const std::string& cmd, std::istringstream& ss, std::string&
             extern bool LayoutClickUI(int mx, int my);
             leftMouseDown = true; ViewPortClickDown = true;
             LayoutClickUI(mx, my);
-            if (viewPortActive != s) { leftMouseDown = false; ViewPortClickDown = false; err = "tabs drag: apretar la pestania no la agarro"; return false; }
+            if (s->dragIndex != from || !t->ContentFocused()) {
+                LayoutReleaseViewport(mx, my);
+                err = "tabs drag: no se agarro la pestania o su contenido perdio el foco"; return false;
+            }
+            extern bool LayoutMotionUI(int mx, int my);
             const int step = (goal > mx) ? 4 * GlobalScale : -4 * GlobalScale;
             for (int k = 0; k < 400 && ((step > 0) ? mx < goal : mx > goal); k++) {
                 mx += step; if ((step > 0) ? mx > goal : mx < goal) mx = goal;
-                if (ViewPortClickDown && viewPortActive) viewPortActive->event_mouse_motion(mx, my);
+                LayoutMotionUI(mx, my);
             }
-            leftMouseDown = false;
-            if (viewPortActive) viewPortActive->mouse_button_up(1);
-            ViewPortClickDown = false;
+            LayoutReleaseViewport(mx, my);
             Frame(); return true;
         }
         if (sub == "count") {

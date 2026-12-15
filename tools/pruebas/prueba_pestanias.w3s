@@ -1,9 +1,9 @@
 # ===========================================================================
 #  EL MODO PESTANIAS DE UN VIEWPORT: un viewport con pestanias arriba; cada una queda
-#  viva y como estaba; el "+" abre otra eligiendo el tipo; la cruz la cierra; se guarda con el proyecto
+#  viva y como estaba. El "+" abre otra eligiendo el tipo y el grupo se guarda con el proyecto.
 #   1) el tilde "Modo pestanias" del timeline: un grupo con una pestania
 #   2) el "+": Propiedades y despues el Editor UV, cada una a la vista al abrirse
-#   3) un click en la primera pestania vuelve al timeline; la cruz de Propiedades la cierra
+#   3) el borde de una pestania la activa. Se puede cerrar desde el menu de la esquina.
 #   4) guardar y abrir: vuelven las pestanias y la activa
 #   5) destildar con pestanias minimizadas: pregunta y queda la de ahora
 #   6) el telefono: abajo, Timeline / Propiedades / Outliner, con Propiedades a la vista
@@ -41,9 +41,13 @@ layout structure F(C(3D,T(TL,PROP,UV:2)),C(OUT,PROP))
 # --- 3)
 tabs click 4 0
 tabs count 5 3 0
-tabs click 5 1 close
-tabs count 5 2 0
-layout structure F(C(3D,T(TL,UV:0)),C(OUT,PROP))
+tabs click 5 1 rightedge
+tabs count 3 3 1
+vpmenutype 3
+menupick Close Viewport
+tabs count 4 2 1
+layout structure F(C(3D,T(TL,UV:1)),C(OUT,PROP))
+tabs click 4 0
 # --- 4)
 savew3d /tmp/w3d_prueba_pestanias.w3d
 openw3d /tmp/w3d_prueba_pestanias.w3d

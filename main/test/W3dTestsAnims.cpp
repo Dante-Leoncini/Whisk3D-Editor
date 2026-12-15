@@ -1,3 +1,4 @@
+#include "ViewPorts/NumInput.h"
 // ============================================================================
 //  W3dTestsAnims.cpp — comandos de harness de los ANIMSETS (ver W3dTestsAnims.h
 //  y animation/W3dAnimSet.h). Compila en segundos: los comandos de animsets van aca.
@@ -1369,7 +1370,7 @@ bool CmdDope(std::istringstream& ss, std::string& err) {
         tl->DopeSelectAll();
         tl->DopeMoveStart(op == "scale" ? Timeline::DOPE_ESC : Timeline::DOPE_MOV);
         const char* num = (op == "scale") ? "2" : "3";
-        for (const char* q = num; *q; ++q) tl->DopeNumChar(*q);
+        for (const char* q = num; *q; ++q) NumInputChar(*q);
         if (op == "cancel") tl->DopeMoveCancel(); else tl->DopeMoveConfirm();
     } else if (op == "delete") {
         done = ClickKeyframe(tl, row, 1);
@@ -1377,7 +1378,7 @@ bool CmdDope(std::istringstream& ss, std::string& err) {
     } else if (op == "duplicate") {
         done = ClickKeyframe(tl, row, 1);
         tl->DopeDuplicateSelection();
-        for (const char* q = "7"; *q; ++q) tl->DopeNumChar(*q);
+        for (const char* q = "7"; *q; ++q) NumInputChar(*q);
         tl->DopeMoveConfirm();
     } else if (op == "interp") {
         tl->DopeSelectAll();

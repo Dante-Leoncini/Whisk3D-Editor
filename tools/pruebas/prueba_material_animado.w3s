@@ -141,6 +141,9 @@ matchan strength 0 3.5
 window 1200 1800
 propstab 2
 tick
+propclick Shader
+menupick Special (PBR)
+tick
 frame 5
 proprightclick Roughness
 menuopen si
@@ -155,7 +158,8 @@ matkeys roughness 0 0
 undo
 matkeys roughness 0 1
 # la 'I' con el mouse ENCIMA de la fila (la de la rugosidad: donde la encontro el click derecho) pone / saca su keyframe
-mouse move 1043 1391
+proprightclick Roughness
+key Escape
 key i
 matkeys roughness 0 0
 key i

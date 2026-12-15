@@ -23,7 +23,7 @@ class TimePopup : public PopUpBase {
         void Close() W3D_OVERRIDE;
 
         GroupPropertie* group;      // NO es duenio de los PropFloat (son del timeline)
-        PropFloat* dragField; bool dragMoved; int lastDragMx;
+        NumberFieldDrag numberDrag;
         int anchorX, anchorY;         // abajo-izquierda del boton del reloj (pantalla)
         void Relocate();
 };

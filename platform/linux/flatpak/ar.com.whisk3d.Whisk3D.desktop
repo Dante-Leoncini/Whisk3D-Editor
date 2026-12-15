@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=Whisk3D
+GenericName=3D Editor
+GenericName[es]=Editor 3D
+Comment=Model, paint, animate and make games
+Comment[es]=Modelá, pintá, animá y creá juegos
+Exec=whisk3d %f
+Icon=ar.com.whisk3d.Whisk3D
+Terminal=false
+StartupNotify=true
+Categories=Graphics;3DGraphics;
+MimeType=application/vnd.whisk3d.project+zip;application/x-whisk3d-ui;
+Keywords=3D;modeling;animation;sculpting;texturing;rendering;game engine;

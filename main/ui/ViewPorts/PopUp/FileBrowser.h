@@ -69,6 +69,23 @@ class FileBrowser : public PopUpBase, public Scrollable {
         int hoverRec;   // reciente bajo el mouse (-1)
         bool dragSplit; // arrastrando el divisor recientes / accesos
         bool gridView;
+        float gridZoom;
+        int gridIconSize;
+        void ZoomGrid(float factor, int mx, int my);
+        bool InFiles(int mx, int my) const;
+        bool ContentDragging() const { return listDragging; }
+        void CancelPress();
+        bool MenuOnTop() const { return true; }
+        bool ClickRight(int mx, int my);
+        bool CanContextAt(int mx, int my);
+        bool CanContextFocus() const;
+        bool ContextFocus();
+        bool TextAt(int mx, int my);
+        bool ScrollText(int mx, int my, int dx);
+        void EditTextAt(int mx, int my, bool keyboard);
+        bool KeyZoom(int key, bool repeat = false);
+        bool KeyRepeat(int key);
+        void WheelAt(int delta, int mx, int my, bool ctrl);
 
         // --- foco de teclado/keypad (4 OS) -----------------------------------
         // zona con foco + indice dentro de la zona. FZ_NONE = manda el mouse.
@@ -86,6 +103,7 @@ class FileBrowser : public PopUpBase, public Scrollable {
         Button* btnUp;
         Button* btnRefresh; // ACTUALIZAR: vuelve a leer la carpeta (cambios de afuera: archivos nuevos, imagenes editadas)
         Button* btnView;
+        Button* btnNewFolder;
         Button* btnCancel;
         Button* btnAction;  // verde (tinte accent + texto negro), apagado si no hay archivo
         Button* btnBmAdd;   // + : guarda el directorio actual
@@ -118,6 +136,8 @@ class FileBrowser : public PopUpBase, public Scrollable {
         void Render();
         bool Click(int mx, int my);
         bool Motion(int mx, int my);
+        bool Motion(int mx, int my, bool touch);
+        void ClearHoverMouse();
         bool Key(int key);
         void Wheel(int delta);
         void Release();
@@ -127,6 +147,32 @@ class FileBrowser : public PopUpBase, public Scrollable {
         void AcceptNow() { Accept(); }
 
     private:
+        TextField pathField, entryName;
+        bool creatingFolder, deletingEntry;
+        int entryEdit, editX, editY, editW, editH;
+        int bmPressed, bmPressX, bmPressY, bmScrollRow;
+        bool bmDragging;
+        int contextEntry, contextBookmark;
+        bool EditingEntry() const { return entryEdit >= 0; }
+        bool BookmarksUnder(int mx, int my) const;
+        void ScrollBookmarks(int rows);
+        void EnsureBookmarkVisible(int index);
+        void ContextMenu(int entry, int bookmark, int mx, int my);
+        void ContextAction(int action);
+        static void ContextPicked(int action);
+        void BeginEntryName(int entry, bool create);
+        void FinishEntryName(bool confirm);
+        void RenderEntryName(int x, int y, int w, int h);
+        void ConfirmEntry(bool confirm);
+        void SelectEntryNamed(const std::string& name);
+        std::string AvailableName(const std::string& name, bool folder) const;
+        int pathX, pathY, pathW;
+        int dragMy, listPressEntry, listPressY, listLastY;
+        bool listPressed, listDragging;
+        int NavCount() const;
+        void BeginFolder();
+        TextField* FieldAt(int mx, int my);
+        std::string DisplayPath() const;
         // true si hay un ARCHIVO (no carpeta) seleccionado en la lista
         bool fileSelected() const;
         bool selectionValid() const;
@@ -134,8 +180,8 @@ class FileBrowser : public PopUpBase, public Scrollable {
         // navegacion con flechas/OK (foco de teclado, los 4 OS)
         void MoveFocus(int dir);
         void ActivateFocus();
-        void ClearHoverMouse();
-        void AddBookmark();
+        void AddBookmark(const std::string& path);
+        void MoveBookmark(int direction);
         void RemoveBookmark();
         void Back();
         void Forward();
@@ -207,5 +253,9 @@ std::string W3dPathInFolder(const std::string& folder, const std::string& name,
 // carpeta de salida por defecto de la plataforma. NUNCA el CWD del editor (una ruta
 // relativa terminaba escribiendo dentro del arbol de Whisk3D).
 std::string W3dFolderBaseOutput();
+
+// Store the folder as a project-relative path when the picker and the project
+// are on the same volume. The picker itself continues to navigate disk paths.
+std::string W3dOutputFolderFromPicker(const std::string& folder);
 
 #endif

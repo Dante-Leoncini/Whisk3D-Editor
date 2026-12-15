@@ -107,6 +107,7 @@ void GamePrepareViewports(bool turnOffOverlays);
 // una FRANJA del render a archivo: 'alto' filas RGBA de arriba hacia abajo; 'y0' = la primera, contando desde arriba.
 // false = no se pudo escribir (corta el render)
 typedef bool (*W3dStripeFn)(void* ctx, const unsigned char* rgba, int y0, int height);
+struct ViewportTemporalAA;
 
 class Viewport3D : public ViewportBase, public WithBorder {
     public:
@@ -202,7 +203,9 @@ class Viewport3D : public ViewportBase, public WithBorder {
                         // (el orbital nunca gira). Para usar el viewport como tablero 2D. El zoom no cambia.
         RenderType view;
 
+        GLfloat viewFov;   // campo vertical (grados) de este viewport, independiente de la camara
         GLfloat nearClip;
+        void SetViewProjection(float fov, float nearDistance, float farDistance);
         float NearView() const;   // el plano cercano con que se dibuja la orbita (en el telefono, crece con la distancia)
         GLfloat farClip;
         GLfloat aspect;
@@ -232,6 +235,9 @@ class Viewport3D : public ViewportBase, public WithBorder {
         Viewport3D(Vector3 pos = Vector3(0,0,0));
 
         virtual ~Viewport3D();
+        ViewportTemporalAA* temporalAA;
+        float rasterJitter[2];
+        bool rasterTemporalBlend;
 
         void ReloadLights();
         void ChangeViewType();

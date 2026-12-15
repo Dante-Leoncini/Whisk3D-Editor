@@ -29,6 +29,9 @@ extern int winH;
 struct Config {
     bool fullscreen;
     bool enableAntialiasing;
+    // -1 uses the legacy MSAA preference. Each backend has its own override.
+    int viewportAntialias[3];
+    int ViewportAA(int backend) const;
     // MIPMAPPING global del EDITOR (default true). El proyecto puede pisarlo con
     // `mipmaps:` en la cabecera del .w3d (el editor lo tiene y el proyecto no, o
     // al reves). Se aplica al SUBIR texturas: cambiarlo pide recargar el proyecto.
@@ -61,6 +64,7 @@ struct Config {
     // QWERTY para texto y el numerico para numeros. true = el del sistema (Android) en todos lados. Antes cada campo
     // elegia por su cuenta (el nombre de un layout salia con el del sistema y el resto con el de Whisk3D)
     bool keyboardSystem;
+    bool liveTextureModifiers;
     Config()
         : fullscreen(false), enableAntialiasing(false), mipmaps(true),
           width(800), height(600), displayIndex(0),
@@ -70,9 +74,20 @@ struct Config {
           scale(3), newUser(true),
 #endif
           autoKey(false),
-          SkinName("Whisk3D"), themeKey("original"), graphicsAPI("opengl"), repoPath(""), logs(3), keyboardSystem(false) {}
+          SkinName("Whisk3D"), themeKey("original"), graphicsAPI("opengl"), repoPath(""), logs(3), keyboardSystem(false),
+#if defined(__ANDROID__) || defined(W3D_SYMBIAN)
+          liveTextureModifiers(false)
+#else
+          liveTextureModifiers(true)
+#endif
+    {
+        for (int i = 0; i < 3; ++i) viewportAntialias[i] = -1;
+    }
 };
 extern Config cfg;
+int W3dViewportAABackend();
+bool W3dViewportMSAAAvailable(int backend);
+enum { W3dViewportAAOff = 0, W3dViewportMSAA = 1 };
 
 // el CURSOR 3D (struct Cursor3D) y las banderas de overlay del visor se DECLARAN en el Core (las usa su dibujo):
 #include "render/RenderOptions.h"
@@ -116,7 +131,6 @@ extern bool gTrackballCap;       // "rotar desde la vista": ya capturo el angulo
 extern bool gEVuseCustom;
 extern Vector3 gTransformNormal;
 extern Vector3 TransformPivotPoint;
-extern float fovDeg;
 extern int nextLightId;
 extern float angle;
 // true = recien arranco un transform (G/R/S/extrude): el primer motion debe IGNORAR el

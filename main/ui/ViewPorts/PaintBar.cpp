@@ -328,8 +328,10 @@ bool PaintBarMakeRGBA(Texture* tex) {
 static const float* Accent() { return ColorList[static_cast<int>(ColorID::accent)]; }
 
 void PaintBarCreate(std::vector<Button*>& bar) {
-    Button* b = new Button(""); b->role = PB_Brush; b->dropdown = true; b->caretMenu = true; b->separator = true;
+    Button* b = new Button(""); b->role = PB_Brush; b->dropdown = true; b->square = true; b->separator = true;
         b->help = "Brush"; b->visible = false; bar.push_back(b);
+    b = new Button("", (int)IconType::pivotCursor); b->role = PB_CloneOrigin; b->square = true;
+        b->visible = false; b->help = "Set clone origin"; bar.push_back(b);
     b = new Button(""); b->role = PB_Falloff; b->dropdown = true; b->caretMenu = true;
         b->visible = false; b->help = "Falloff"; bar.push_back(b);
     b = new Button("", (int)IconType::modifier); b->role = PB_BrushEditor; b->square = true;
@@ -366,7 +368,7 @@ bool PaintBarBlendOn(const ViewportBase* vp) {
 static Texture* VpTexture(ViewportBase* vp) {
     if (vp && vp->ViewportKind() == 4) {
         Mesh* m = (ActiveObj && ActiveObj->getType() == ObjectType::mesh) ? (Mesh*)ActiveObj : NULL;
-        return UVShownTexture(m);
+        return static_cast<UVEditor*>(vp)->EditTexture(m);
     }
     return WP3DPaintedTexture();
 }
@@ -384,7 +386,7 @@ void PaintBarSync(std::vector<Button*>& bar, bool visible) {
     const float* acc = Accent();
     static float green[3];
     for (int k = 0; k < 3; k++) green[k] = acc[k] * 0.4f;
-    if (Button* b = BarRoleBtn(bar, PB_Brush)) { b->visible = visible; b->text = (bp.group == "Whisk3D") ? T(bp.name.c_str()) : bp.name; }
+    if (Button* b = BarRoleBtn(bar, PB_Brush)) { b->visible = visible; b->help = bp.name; }
     if (Button* b = BarRoleBtn(bar, PB_Falloff)) {
         b->visible = visible && BrushHasFalloff();
         if (b->visible) {
@@ -397,6 +399,11 @@ void PaintBarSync(std::vector<Button*>& bar, bool visible) {
     if (Button* b = BarRoleBtn(bar, PB_Stamp)) {
         b->visible = visible && BrushHasStamp();
         b->text = bp.stamp.mask.empty() ? std::string(T("No texture")) : bp.stamp.name;
+    }
+    if (Button* b = BarRoleBtn(bar, PB_CloneOrigin)) {
+        b->visible = visible && bp.kind == BrushKindClone;
+        const bool active = BrushCloneSourceMode();
+        b->tint = active ? green : NULL; b->textColor = active ? acc : NULL;
     }
     if (Button* b = BarRoleBtn(bar, PB_Texel)) {
         b->visible = visible; b->text = T("Texel");
@@ -573,6 +580,24 @@ static unsigned int PaintPreviewBrush(int i, int* w, int* h) {
     if (w) *w = it->second.w;
     if (h) *h = it->second.h;
     return it->second.tex;
+}
+void PaintBarDrawBrushPreview(const Button& button) {
+    int width = 0, height = 0;
+    const unsigned int tex = PaintPreviewBrush(BrushActiveIndex(), &width, &height);
+    if (!tex || width <= 0 || height <= 0) return;
+    const int size = (std::min)(button.width, button.height) - gapGS;
+    if (size <= 0) return;
+    const int longest = (std::max)(width, height);
+    const int w = (std::max)(1, width * size / longest);
+    const int h = (std::max)(1, height * size / longest);
+    const GLshort x0 = (GLshort)((button.width - w) / 2), y0 = (GLshort)((button.height - h) / 2);
+    const GLshort x1 = (GLshort)(x0 + w), y1 = (GLshort)(y0 + h);
+    const GLshort vertices[8] = { x0, y0, x1, y0, x0, y1, x1, y1 };
+    const GLfloat uv[8] = { 0, 0, 1, 0, 0, 1, 1, 1 };
+    w3dEngine::BindTexture(tex);
+    w3dEngine::Color4f(1, 1, 1, 1);
+    W3dDrawStrip4(vertices, uv);
+    w3dEngine::BindTexture(Textures[0]->iID);
 }
 static void PreviewsRelease() {
     for (std::map<std::string, BrushPrev>::iterator it = gBrushPrev.begin(); it != gBrushPrev.end(); ++it)
@@ -1199,13 +1224,24 @@ static void PaintBarActivateButton(ViewportBase* vp, Button* b) {
     else if (role == PB_StencilEdit) { StencilEditing() = !StencilEditing(); if (!StencilEditing() && StencilKeyActive()) StencilKeyConfirm(); }
     else if (role == PB_StencilMix) OpenMixMenu(b);
     else if (role == PB_Texel) BrushTexelPreview() = !BrushTexelPreview();
+    else if (role == PB_CloneOrigin) {
+        const bool enabled = !BrushCloneSourceMode();
+        BrushCloneSetSourceMode(enabled);
+        if (enabled) {
+            if (vp->ViewportKind() == 4) static_cast<UVEditor*>(vp)->uvTextureNavigation = false;
+            else if (vp->ViewportKind() == 1) {
+                extern bool g_viewEditMode;
+                g_viewEditMode = false;
+            }
+        }
+    }
     else if (role == PB_Source) OpenSourceMenu(vp, b);
     else if (role == PB_Add) PaintPaletteAdd(BrushGet().color);
     g_redraw = true;
 }
 
 bool PaintBarActivate(ViewportBase* vp, int role) {
-    if (role < PB_Brush || role > PB_BrushEditor) return false;
+    if (role < PB_Brush || role > PB_CloneOrigin) return false;
     Button* b = BarRoleBtn(vp->ToolButtons, role);
     if (!b || !b->visible) return false;
     PaintBarActivateButton(vp, b);
@@ -1219,7 +1255,7 @@ bool PaintBarClickAt(ViewportBase* vp, int mx, int my, bool right) {
         std::vector<Button*>& bar = which == 0 ? vp->ToolButtons : vp->BarButtons;
         for (size_t i = 0; i < bar.size(); i++) {
             Button* b = bar[i];
-            if (b && b->visible && b->role >= PB_Brush && b->role <= PB_BrushEditor && b->Contains(mx, my)) { hit = b; break; }
+            if (b && b->visible && b->role >= PB_Brush && b->role <= PB_CloneOrigin && b->Contains(mx, my)) { hit = b; break; }
         }
     }
     if (!hit) return false;

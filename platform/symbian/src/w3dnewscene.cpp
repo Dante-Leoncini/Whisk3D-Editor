@@ -37,6 +37,7 @@
 #include "ViewPorts/ViewPort3D.h" // el viewport REAL de PC
 #include "ViewPorts/UVEditor.h"  // TBR_BrushMode
 #include "ViewPorts/PaintBar.h"
+#include "edit/BrushEngine.h"
 #include "objects/Empty.h"
 #include <string.h> // strncpy
 #include "ui/W3dColors.h"
@@ -311,6 +312,10 @@ bool W3dNewBrushCursor(int dx, int dy, bool press) {
         if (moved) LayoutMoveVirtualPaint(px, py);
     } else {
         vp->event_mouse_motion(px, py);
+        if (moved && InteractionMode == TexturePaint && BrushCloneSourceMode()) {
+            extern bool Viewport3DCloneSource(Viewport3D*, int, int);
+            Viewport3DCloneSource(vp, px, py);
+        }
     }
     return true;
 }

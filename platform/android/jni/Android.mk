@@ -85,7 +85,7 @@ SRC_FILES += $(PROJECT_ROOT)/libs/$(CORE)/net/W3dNet.cpp                # jugar 
 SRC_FILES += $(PROJECT_ROOT)/libs/$(CORE)/audio/W3dMusic.cpp   # musica (W3dMusicRefrescarVolumenes)
 SRC_FILES += $(filter-out %/lua.c %/luac.c,$(wildcard $(PROJECT_ROOT)/libs/Whisk3DCore/thirdparty/lua/src/*.c))
 
-LOCAL_SRC_FILES := $(patsubst $(MY_PATH)/%,%,$(SRC_FILES))
+LOCAL_SRC_FILES := $(patsubst $(MY_PATH)/%,%,$(SRC_FILES)) AndroidVideoPreview.cpp
 
 # shim:
 LOCAL_C_INCLUDES := \
@@ -134,6 +134,6 @@ LOCAL_CPPFLAGS := -std=c++17 -DW3D_VERSION=\"$(shell date +%y.%m.%d)\"
 
 LOCAL_SHARED_LIBRARIES := SDL2
 #LOCAL_LDLIBS := -lGLESv1_CM -llog -landroid # Descomentar si en un futuro se necesitan builds 1.1
-LOCAL_LDLIBS := -lGLESv2 -llog -landroid
+LOCAL_LDLIBS := -lGLESv2 -llog -landroid -lmediandk
 
 include $(BUILD_SHARED_LIBRARY)

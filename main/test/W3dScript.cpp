@@ -1,3 +1,4 @@
+#include "ViewPorts/NumInput.h"
 #include "edit/Stencil.h"   // el STENCIL de la pintura (comando stencil)
 #include "io/W3dMp4.h"   // mp4armar: el contenedor MP4
 #include "io/W3dAac.h"   // aaccodificar: el codificador AAC propio
@@ -3717,8 +3718,7 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
         if (cmd == "matdopemove") {
             char b[24]; snprintf(b, sizeof b, "%d", atoi(q.c_str()) - f);
             tl->DopeMoveStart(Timeline::DOPE_MOV);
-            for (const char* c = b; *c; c++) tl->DopeNumChar((unsigned char)*c);
-            tl->DopeNumApply();
+            for (const char* c = b; *c; c++) NumInputChar((unsigned char)*c);
             tl->DopeMoveConfirm();
         } else if (cmd == "matdopeinterp") {
             const int ip = MatAnimH::Interp(q);
@@ -9588,6 +9588,7 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
         // todo): sin esta llamada la captura no mostraba el popup que se queria mirar.
         LayoutRenderMenu(w, h);
         { extern void LoadFingerRender(int, int); LoadFingerRender(w, h); }   // (el circulo de carga de la pulsacion larga)
+        EyedropAfterRender(w, h);
         w3dEngine::Finish();
         if (w < 1 || h < 1) { err = "uishot: pantalla sin tamano"; return false; }
         std::vector<unsigned char> px((size_t)w * h * 4, 0);
@@ -13592,14 +13593,14 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
           g_gizmoOn = gizPrev; }
         // ESCALAR en Y a cero UNA clave: sus dos handles se aplastan (no cambia el tiempo)
         { keyFrame& k = pa->keyframes[1]; k.handleType = HFree; k.inDF = -2.0f; k.inDV = -1.5f; k.outDF = 2.0f; k.outDV = 1.5f;
-          tl->DopeMoveStart(Timeline::DOPE_ESC); tl->DopeCycleAxis(Timeline::DOPE_AXIS_Y); tl->DopeNumChar('0'); tl->DopeMoveConfirm();
+          tl->DopeMoveStart(Timeline::DOPE_ESC); tl->DopeCycleAxis(Timeline::DOPE_AXIS_Y); NumInputChar('0'); tl->DopeMoveConfirm();
           const keyFrame& r = pa->keyframes[1];
           CE_SHOW(fabsf(r.inDV) < 1e-4f && fabsf(r.outDV) < 1e-4f && fabsf(r.outDF - 2.0f) < 1e-3f && fabsf(r.inDF + 2.0f) < 1e-3f,
                  "escalar en Y a 0 una clave: los handles quedan planos (el tiempo igual)"); }
         // ...y VARIAS: las claves van al valor del pivote y todos los handles planos
         { for (size_t i = 0; i < pa->keyframes.size(); i++){ pa->keyframes[i].handleType = HFree; pa->keyframes[i].inDV = -1.0f; pa->keyframes[i].outDV = 1.0f; }
           tl->DopeSelectAll(); tl->DopeSetPivot(0);
-          tl->DopeMoveStart(Timeline::DOPE_ESC); tl->DopeCycleAxis(Timeline::DOPE_AXIS_Y); tl->DopeNumChar('0'); tl->DopeMoveConfirm();
+          tl->DopeMoveStart(Timeline::DOPE_ESC); tl->DopeCycleAxis(Timeline::DOPE_AXIS_Y); NumInputChar('0'); tl->DopeMoveConfirm();
           bool planes = true; const float v0 = pa->keyframes[0].value;
           for (size_t i = 0; i < pa->keyframes.size(); i++){ const keyFrame& r = pa->keyframes[i];
               if (fabsf(r.inDV) > 1e-4f || fabsf(r.outDV) > 1e-4f || fabsf(r.value - v0) > 1e-4f) planes = false; }
@@ -13609,14 +13610,14 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
         { const bool autoPrev = g_transformRedoAuto; g_transformRedoAuto = true;
           int f0[3]; for (int i = 0; i < 3; i++) f0[i] = pa->keyframes[(size_t)i].frame;
           tl->DopeSelectAll();
-          tl->DopeMoveStart(Timeline::DOPE_MOV); tl->DopeCycleAxis(Timeline::DOPE_AXIS_X); tl->DopeNumChar('3'); tl->DopeMoveConfirm();
+          tl->DopeMoveStart(Timeline::DOPE_MOV); tl->DopeCycleAxis(Timeline::DOPE_AXIS_X); NumInputChar('3'); tl->DopeMoveConfirm();
           CE_SHOW(TimelineRedoPanelOpen() && pa->keyframes[0].frame == f0[0] + 3, "mover 3 frames: aparece la tarjeta para ajustarlo");
           TimelineRedoSet(0, 5.0f);
           CE_SHOW(pa->keyframes[0].frame == f0[0] + 5 && pa->keyframes[2].frame == f0[2] + 5, "tarjeta: Frames = 5 -> las claves quedan corridas 5 (no 3+5)");
           TimelineRedoButton(false);
           CE_SHOW(!TimelineRedoPanelOpen() && pa->keyframes[0].frame == f0[0] && pa->keyframes[2].frame == f0[2], "Cancelar: vuelve todo como estaba");
           tl->DopeSelectAll();
-          tl->DopeMoveStart(Timeline::DOPE_ESC); tl->DopeCycleAxis(Timeline::DOPE_AXIS_Y); tl->DopeNumChar('0'); tl->DopeMoveConfirm();
+          tl->DopeMoveStart(Timeline::DOPE_ESC); tl->DopeCycleAxis(Timeline::DOPE_AXIS_Y); NumInputChar('0'); tl->DopeMoveConfirm();
           TimelineRedoOp op; const bool has = TimelineRedoRead(op);
           CE_SHOW(has && op.mode == 2 && fabsf(op.escX - 1.0f) < 1e-5f && fabsf(op.escY) < 1e-5f, "escalar Y a 0: la tarjeta dice X 1 / Y 0");
           TimelineRedoSet(1, 1.0f);
@@ -13909,7 +13910,7 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
         tl->DopeSelectAll();
         tl->DopeMoveStart(mode);
         if (!tl->DopeMoving()){ printf("      [dopexform] no arranco (no hay keyframes seleccionados)\n"); delete tl; return true; }
-        for (size_t i=0;i<expr.size();i++) tl->DopeNumChar((int)(unsigned char)expr[i]);
+        for (size_t i=0;i<expr.size();i++) NumInputChar((int)(unsigned char)expr[i]);
         printf("      [dopexform] %s  (frame actual=%d)\n", tl->DopeTextTransform().c_str(), CurrentFrame);
         tl->DopeMoveConfirm();
         tl->BuildDopeRows();
@@ -14073,7 +14074,7 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
                 // Rotar 180 EFECTIVAMENTE mueve las curvas...
                 tl->DopeMoveStart(Timeline::DOPE_ROT);
                 if (!tl->DopeMoving()){ printf("         ROTAR no arranco\n"); delete tl; return true; }
-                for (const char* p="180"; *p; ++p) tl->DopeNumChar(*p);
+                for (const char* p="180"; *p; ++p) NumInputChar(*p);
                 printf("         %s\n", tl->DopeTextTransform().c_str());
                 tl->DopeMoveConfirm();
                 float dmaxV = 0.0f; int moved = 0;
@@ -14087,7 +14088,7 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
                 // de saber donde cayo el pivote (que se calcula sobre TODA la seleccion, no sobre esta curva sola).
                 tl->DopeSelectAll();
                 tl->DopeMoveStart(Timeline::DOPE_ROT);
-                for (const char* p="180"; *p; ++p) tl->DopeNumChar(*p);
+                for (const char* p="180"; *p; ++p) NumInputChar(*p);
                 tl->DopeMoveConfirm();
                 int fdif = 0; float vdif = 0.0f;
                 for (size_t i=0;i<before.size() && i<ap->keyframes.size();i++){
@@ -14182,7 +14183,7 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
         tl->BuildDopeRows(); tl->DopeSelectAll();
         tl->DopeDuplicateSelection();
         if (tl->DopeMoving()){
-            for (const char* p="10"; *p; ++p) tl->DopeNumChar(*p);   // correr las copias 10 frames
+            for (const char* p="10"; *p; ++p) NumInputChar(*p);   // correr las copias 10 frames
             printf("         %s\n", tl->DopeTextTransform().c_str());
             tl->DopeMoveConfirm();
         }
@@ -14199,7 +14200,7 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
             tl->DopeMoveStart(Timeline::DOPE_MOV);
             if (!tl->DopeMoving()){ printf("         %s: no arranco\n", name); return; }
             tl->DopeCycleAxis(axis);
-            for (const char* p="5"; *p; ++p) tl->DopeNumChar(*p);
+            for (const char* p="5"; *p; ++p) NumInputChar(*p);
             tl->DopeMoveConfirm();
             int fChange=0; float vMax=0.0f;
             for (size_t i=0;i<prev.size() && i<ap->keyframes.size();i++){
@@ -26358,7 +26359,7 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
             // ESCALAR x2: la DISTANCIA del handle se duplica
             tl->lastMx = tl->x + 500; tl->lastMy = tl->y + 150;
             tl->DopeMoveStart(Timeline::DOPE_ESC);
-            for (const char* p="2"; *p; ++p) tl->DopeNumChar(*p);
+            for (const char* p="2"; *p; ++p) NumInputChar(*p);
             tl->DopeMoveConfirm();
             float oDF1 = c->keyframes[idx].outDF, oDV1 = c->keyframes[idx].outDV;
             float L1 = sqrtf(oDF1*oDF1*tl->pxPerFrame*tl->pxPerFrame + oDV1*oDV1*tl->pxPerUnit*tl->pxPerUnit);
@@ -26369,7 +26370,7 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
             // ROTAR 180: el handle se da vuelta (pero el tiempo lo frena para que x siga siendo monotono)
             float aDF0 = c->keyframes[idx].inDF, aDV0 = c->keyframes[idx].inDV;
             tl->DopeMoveStart(Timeline::DOPE_ROT);
-            for (const char* p="180"; *p; ++p) tl->DopeNumChar(*p);
+            for (const char* p="180"; *p; ++p) NumInputChar(*p);
             printf("         %s\n", tl->DopeTextTransform().c_str());
             tl->DopeMoveConfirm();
             printf("         ROTAR 180 el handle de ENTRADA: dV %.3f -> %.3f -> %s\n", aDV0, c->keyframes[idx].inDV,
@@ -26537,7 +26538,7 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
         // (curva, frame), asi que el transform lo tiene que SEGUIR.
         tl->lastMx = tl->x + 500; tl->lastMy = tl->y + 150;
         tl->DopeMoveStart(Timeline::DOPE_MOV);
-        for (const char* q="5"; *q; ++q) tl->DopeNumChar(*q);
+        for (const char* q="5"; *q; ++q) NumInputChar(*q);
         tl->DopeMoveConfirm();
         int i2; AnimProperty* ap2 = DopeActiveKeyframe(&i2);
         printf("         tras mover el keyframe 5 frames con 'g' -> la tarjeta sigue: %s (frame ahora=%d, esperado=%d)\n",
@@ -26913,7 +26914,7 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
             tl->DopeMoveStart(Timeline::DOPE_MOV);
             printf("      [menuhover] transform de keyframes activo: %s (lo ve DopeXformActivo: %s)\n",
                    tl->DopeMoving()?"si":"no", DopeXformActive()?"si OK":"NO");
-            for (const char* q="7"; *q; ++q) tl->DopeNumChar(*q);
+            for (const char* q="7"; *q; ++q) NumInputChar(*q);
             DopeXformCancel();     // <- lo que hace el click DERECHO (y el backspace de Symbian)
             printf("      [menuhover] CANCELAR desde afuera: activo=%s | 1er frame %d -> %d -> %s\n",
                    DopeXformActive()?"si":"no", f0, ap->keyframes[0].frame,
@@ -26923,7 +26924,7 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
             // ACEPTAR
             tl->DopeSelectAll();
             tl->DopeMoveStart(Timeline::DOPE_MOV);
-            for (const char* q="7"; *q; ++q) tl->DopeNumChar(*q);
+            for (const char* q="7"; *q; ++q) NumInputChar(*q);
             DopeXformAccept();      // <- lo que hace el click IZQUIERDO (y el OK de Symbian)
             printf("      [menuhover] ACEPTAR desde afuera: activo=%s | 1er frame %d -> %d -> %s\n",
                    DopeXformActive()?"si":"no", f0, ap->keyframes[0].frame,
@@ -27435,18 +27436,17 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
         // El 3D es: Mode, SelMode, Pivot, Snap, View, Select, Add, <contexto>...
         // (ViewPort3D.cpp). Se compara la SECUENCIA de roles del UV, salteando el boton [0]
         // (el icono de getType/split, que es del framework de viewports, no de la barra).
-        // (vertice / arista / cara: tres botones de un click como el 3D; el menu "UV" -Mover/Rotar/Escalar/Iman, antes
-        //  el boton "Cursor"- va despues de Select.)
-        const int expectedOrder[9] = { BRUV_Mode, BRUV_SelMode, BRUV_SelEdge, BRUV_SelFace, BRUV_Pivot,
-                                       BRUV_View, BRUV_Select, BRUV_Snap, BRUV_Add };
-        bool orderOk = (uv->BarButtons.size() >= 10);
+        // Vértice, arista y cara tienen su propio botón. El menú UV va después de Select.
+        const int expectedOrder[10] = { BRUV_Mode, BRUV_SelMode, BRUV_SelEdge, BRUV_SelFace, BRUV_Pivot,
+                                        BRUV_Snap, BRUV_View, BRUV_Select, BRUV_UV, BRUV_Add };
+        bool orderOk = (uv->BarButtons.size() >= 11);
         std::string orderReal;
-        for (int i = 0; i < 9 && orderOk; i++) {
+        for (int i = 0; i < 10 && orderOk; i++) {
             Button* bo = uv->BarButtons[i + 1];
             char tmp[16]; sprintf(tmp, "%d ", bo ? bo->role : -1); orderReal += tmp;
             if (!bo || bo->role != expectedOrder[i]) orderOk = false;
         }
-        printf("      [uvcons] orden de la barra por rol: [%s] (esperado Modo/Vertice/Arista/Cara/Pivot/View/Select/UV/Add) %s\n",
+        printf("      [uvcons] orden de la barra por rol: [%s] (esperado Modo/Vertice/Arista/Cara/Pivot/Iman/View/Select/UV/Add) %s\n",
                orderReal.c_str(), orderOk ? "OK" : "MAL");
         if (!orderOk) ok = false;
 
@@ -27454,7 +27454,7 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
         Button* bMode = BarRoleBtn(uv->BarButtons, BRUV_Mode);
         Button* bSelM = BarRoleBtn(uv->BarButtons, BRUV_SelMode);
         Button* bPiv  = BarRoleBtn(uv->BarButtons, BRUV_Pivot);
-        Button* bCur  = BarRoleBtn(uv->BarButtons, BRUV_Snap);
+        Button* bCur  = BarRoleBtn(uv->BarButtons, BRUV_UV);
         Button* bAnim = BarRoleBtn(uv->BarButtons, BRUV_Animation);
         if (!bMode || !bSelM || !bPiv || !bCur || !bAnim){
             err="uvcons: faltan botones de la barra del UV (Modo/SelMode/Pivot/Cursor/Animation)";
@@ -30863,7 +30863,7 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
         return true;
     }
     // ---- touchpaint : pintura TACTIL en el viewport 3D: al apoyar un dedo el trazo queda pendiente; un 2do dedo
-    //      lo cancela (gesto de camara), moverse o esperar lo arranca, soltar sin mover pinta una pasada; con
+    //      lo cancela (gesto de camara), el movimiento respeta la espera, soltar sin mover pinta una pasada; con
     //      mouse se pinta al instante ----
     if (cmd == "touchpaint") {
         bool ok = true; std::string e2;
@@ -30884,12 +30884,12 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
         TP::Up(vp); const int eA3 = WP3DPaintState();
         { const bool good = eA1 == 1 && eA2 == 0 && eA3 == 0;
           printf("      [touchpaint] dedo + 2do dedo: al apoyar=%d (esp 1 esperando), con 2 dedos=%d (esp 0), al soltar=%d (esp 0: no pinto) -> %s\n", eA1, eA2, eA3, good ? "OK" : "MAL"); if (!good) ok = false; }
-        // (B) el dedo se mueve: arranca el trazo
+        // (B) un movimiento rápido no se adelanta al posible segundo dedo
         W3dSimulateFingers(1); TP::Down(vp, x0, y0, true); const int eB1 = WP3DPaintState();
         vp->event_mouse_motion(x0 + 40, y0); const int eB2 = WP3DPaintState();
         TP::Up(vp); const int eB3 = WP3DPaintState();
-        { const bool good = eB1 == 1 && eB2 == 2 && eB3 == 0;
-          printf("      [touchpaint] dedo que se mueve: apoyar=%d, mover=%d (esp 2 pintando), soltar=%d -> %s\n", eB1, eB2, eB3, good ? "OK" : "MAL"); if (!good) ok = false; }
+        { const bool good = eB1 == 1 && eB2 == 1 && eB3 == 0;
+          printf("      [touchpaint] dedo que se mueve: apoyar=%d, mover=%d (esp 1 esperando), soltar=%d -> %s\n", eB1, eB2, eB3, good ? "OK" : "MAL"); if (!good) ok = false; }
         // (C) el dedo se queda quieto: pasada la espera arranca solo
         TP::Down(vp, x0, y0, true); const int eC1 = WP3DPaintState();
         SDL_Delay(230); WP3DPaintTick(vp); const int eC2 = WP3DPaintState();
@@ -33839,10 +33839,7 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
                okRows ? "OK" : "MAL");
         if (!okRows) { err = "settings: faltan filas de ajustes"; delete pr; return false; }
 
-        // el tilde escribe el config REAL (no una copia)
-        printf("      [ajustes] el tilde apunta a cfg.enableAntialiasing: %s\n",
-               (pr->propSettingsAntialias->value == &cfg.enableAntialiasing) ? "OK" : "MAL");
-        if (pr->propSettingsAntialias->value != &cfg.enableAntialiasing) ok = false;
+        if (!pr->propSettingsAntialias->button->dropdown || !pr->propSettingsAntialias->action) ok = false;
 
         // ABAJO DE TODO en SU pestania: despues de Render y de Export. (Ser la ultima GLOBAL no corresponde:
         // mas abajo se cargan las tarjetas de las OTRAS pestanias, que no comparten pantalla con esta.)
@@ -33861,19 +33858,26 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
         extern bool W3dConfigSave();
         extern Config loadConfig(const std::string&);
         W3dLanguage prevL = g_language; bool prevAA = cfg.enableAntialiasing, prevForced = g_languageForced;
+        const Config old = cfg;
         W3dLanguageSet(W3dLangPT); g_languageForced = true; cfg.enableAntialiasing = !prevAA;
+        cfg.viewportAntialias[0] = W3dViewportAAOff;
+        cfg.viewportAntialias[1] = W3dRenderOpt::FXAAFast;
+        cfg.viewportAntialias[2] = W3dRenderOpt::TemporalAA;
         bool wrote = W3dConfigSave();
         std::string path = w3dFileSystem::GetUserDataDir() + "/config.ini";   // (la carpeta escribible del usuario)
         W3dLanguageSet(W3dLangEN); g_languageForced = false;
         const Config loaded = loadConfig(path);
         bool hasLanguage = g_languageForced && g_language == W3dLangPT;
-        bool hasAA = loaded.enableAntialiasing == cfg.enableAntialiasing;
+        bool hasAA = loaded.enableAntialiasing == cfg.enableAntialiasing &&
+                     loaded.ViewportAA(0) == W3dViewportAAOff &&
+                     loaded.ViewportAA(1) == W3dRenderOpt::FXAAFast &&
+                     loaded.ViewportAA(2) == W3dRenderOpt::TemporalAA;
         printf("      [ajustes] guardado: escribio=%s | idioma recuperado=%s | antialias=%s -> %s\n",
                wrote?"si":"NO", hasLanguage?"si":"NO", hasAA?"si":"NO",
                (wrote && hasLanguage && hasAA) ? "OK" : "MAL");
         if (!(wrote && hasLanguage && hasAA)) ok = false;
         // dejar el config como estaba (el test no le cambia la config al usuario)
-        W3dLanguageSet(prevL); g_languageForced = prevForced; cfg.enableAntialiasing = prevAA; W3dConfigSave();
+        W3dLanguageSet(prevL); g_languageForced = prevForced; cfg = old; W3dConfigSave();
 
         delete pr;
         if (!ok){ err = "settings: la tarjeta no quedo como se pidio"; return false; }
@@ -37888,7 +37892,7 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
         tp->dz.scroll = 0; tp->Render();
         for (int k = 0; k < 12; k++) tp->Key(LayoutKey::Down);
         tp->Render();
-        { const int s = tp->group->selectIndex; const int fy = tp->RowY(s);
+        { const int s = tp->group->selectIndex; const int fy = tp->group->RowTop(s);
           TRS_SHOW(fy >= tp->dz.scroll && fy < tp->dz.scroll + tp->dz.visible, "flechas: la fila elegida queda a la vista"); }
         tp->Key(LayoutKey::Cancel);                        // Esc / Supr / C del telefono
         TRS_SHOW(TransformRedoType() < 0, "Esc cierra el panel");
@@ -40189,7 +40193,7 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
         bool noDup = (W3dOutputPath(sub, "MiProyecto.w3d", ".w3d") == expected);
         bool clean = (W3dOutputPath(sub, "otra/carpeta/MiProyecto", ".w3d") == expected);
         bool bar   = (W3dOutputPath(sub + "/", "MiProyecto", ".w3d") == expected);
-        bool empty = (W3dOutputPath(sub, "   ", ".w3d") == sub + "/sin_titulo.w3d");
+        bool empty = (W3dOutputPath(sub, "   ", ".w3d") == sub + "/untitled.w3d");
         printf("      [fbcarpeta] ext no duplicada=%s nombre con carpeta=%s barra final=%s nombre vacio=%s\n",
                noDup?"OK":"MAL", clean?"OK":"MAL", bar?"OK":"MAL", empty?"OK":"MAL");
         if (!noDup || !clean || !bar || !empty) ok = false;
@@ -40220,6 +40224,46 @@ bool W3dRunCommand(const std::string& line, std::string& err) {
         printf("      [fbcarpeta] raiz '/' -> '%s' %s\n",
                W3dOutputPath("/", "MiProyecto", ".w3d").c_str(), rootOk?"OK":"MAL");
         if (!rootOk) ok = false;
+
+        // The render picker stores a project-relative folder while the browser
+        // still returns a full disk path for the other workflows.
+        {
+            Properties* props = ScriptProps();
+            PropButton* browse = NULL;
+            if (props && props->propRender) {
+                const std::vector<PropertieBase*>& rows = props->propRender->properties;
+                for (size_t i = 0; i < rows.size(); ++i)
+                    if (rows[i]->name == T("Browse render folder")) browse = dynamic_cast<PropButton*>(rows[i]);
+            }
+            const std::string oldPath = w3dPath, oldFolder = g_render.folder;
+            w3dPath = root + "/viejo.w3d";
+            g_render.folder.clear();
+            bool portable = false;
+            if (browse && browse->action) {
+                browse->action();
+                FileBrowser* renderBrowser = dynamic_cast<FileBrowser*>(PopUpActive);
+                if (renderBrowser) {
+                    renderBrowser->Navigate(sub, true);
+                    renderBrowser->Key(LayoutKey::Accept);
+                    portable = g_render.folder == "sub" &&
+                               W3dOutputPathFields(g_render.folder, "test.png", "render.png") == sub + "/test.png";
+                    w3dPath = root + "/relocated/viejo.w3d";
+                    portable = portable && W3dOutputPathFields(g_render.folder, "test.png", "render.png") ==
+                                           root + "/relocated/sub/test.png";
+                }
+            }
+            w3dPath = oldPath;
+            g_render.folder = oldFolder;
+            using w3dFileSystem::RelativeDiskPath;
+            bool volumes = RelativeDiskPath("E:/Whisk/renders", "e:/whisk/project") == "../renders" &&
+                           RelativeDiskPath("D:/renders", "C:/project") == "D:/renders" &&
+                           RelativeDiskPath("//Server/Share/renders", "//server/share/project") == "../renders" &&
+                           RelativeDiskPath("//Server/Other/renders", "//server/share/project") == "//Server/Other/renders" &&
+                           RelativeDiskPath(sub, sub) == ".";
+            printf("      [fbcarpeta] ruta de render portátil=%s | volúmenes=%s\n",
+                   portable ? "OK" : "MAL", volumes ? "OK" : "MAL");
+            if (!portable || !volumes) ok = false;
+        }
 
         if (!ok) { err = "fbfolder: el modo carpeta o el armado de la ruta no cierran"; return false; }
         printf("      [fbcarpeta] OK (boton 'Usar carpeta actual' devuelve la carpeta; la ruta sale carpeta+nombre+ext sin barras dobles)\n");

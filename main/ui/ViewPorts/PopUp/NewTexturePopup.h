@@ -28,14 +28,13 @@ class NewTexturePopup : public PopUpBase {
         GroupPropertie* group;
         PropText* pName; PropFloat* pWidth; PropFloat* pHeight; PropColor* pColor; PropBool* pAlpha;
         PropButton* pType; PropButtonRow* pButtons;
-        PropFloat* dragField; bool dragMoved; int lastDragMx;
+        NumberFieldDrag numberDrag;
         bool pickerOpen;     // el selector de color esta abierto encima (se le reenvian los eventos)
         bool listOpen;       // el desplegable del tipo esta abierto
         int  listSel;        // opcion resaltada del desplegable (teclado)
         Card* list;          // la tarjeta del desplegable
         void ResizeGroup();
         void Relocate();
-        int  RowY(int idx) const;      // y local del renglon idx de la tarjeta
         void ListRect(int& lx, int& ly, int& lw, int& lh) const; // rect local del desplegable
         void OpenList();
 };

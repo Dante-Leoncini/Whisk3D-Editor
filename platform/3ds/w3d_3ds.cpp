@@ -19,9 +19,11 @@
 #include <errno.h>
 #include <string>
 #include <string.h>
+#include <sys/stat.h>
 #include "graphics/citro3d/w3dC3D.h"
 #include "w3dGraphics.h"
 #include "w3dlog.h"   // (la prueba de cierre anota en el log)
+#include "io/w3dFilesystem.h"
 
 extern "C" FILE* popen(const char*, const char*) { errno = ENOSYS; return NULL; }
 extern "C" int pclose(FILE*) { errno = ENOSYS; return -1; }
@@ -30,6 +32,16 @@ struct sigaction;
 extern "C" int sigaction(int, const struct sigaction*, struct sigaction*) { errno = ENOSYS; return -1; }
 
 bool W3dRunScript(const std::string&) { return false; }
+
+void W3d3dsInitStorage() {
+    const char* base = "sdmc:/3ds";
+    const std::string dir = w3dFileSystem::JoinPath(base, "Whisk3D");
+    // Conserva el destino de la SD aunque falle; romfs es de solo lectura.
+    w3dFileSystem::SetUserDataDir(dir);
+    if ((mkdir(base, 0777) != 0 && !w3dFileSystem::IsDir(base)) ||
+        (mkdir(dir.c_str(), 0777) != 0 && !w3dFileSystem::IsDir(dir)))
+        w3dLogfE("[SD] No se pudo crear %s", dir.c_str());
+}
 
 // LA PANTALLA DE ARRIBA: la vista 3D activa en grande (400x240), solo la escena (la barra y los menus quedan abajo,
 // que es donde se toca). Va al empezar el cuadro, antes que el editor: el viewport se dibuja con el tamano de arriba

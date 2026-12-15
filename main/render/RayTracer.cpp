@@ -1,3 +1,4 @@
+#include "objects/W3dStrip.h"
 // ============================================================================
 //  RayTracer.cpp - trazado de rayos por CPU (ver RayTracer.h). Todo escrito de cero para Whisk3D.
 //
@@ -32,7 +33,7 @@
 #include "io/TextureModifiers.h"
 #include "render/RenderOptions.h"  // g_renderBg
 #include "render/RealTimeShadows.h"   // g_shadows: el color de la sombra del sol (tambien se hornea)
-#include "app/variables.h"          // fovDeg, SceneCollection
+#include "app/variables.h"          // SceneCollection
 #include "config/W3dProfile.h"      // W3dNowMs
 #include "W3dLang.h"
 #include "w3dGraphics.h"
@@ -84,29 +85,33 @@ struct RTRng { unsigned int s; RTRng(unsigned int seed) : s(seed ? seed : 0x9E37
 // fl: LO QUE HACE EL OBJETO CON LA LUZ (Object::projectsShadow / bouncesLight / receivesShadow / catchesShadows). Un rayo de
 // SOMBRA solo ve lo que PROYECTA; un rayo de REBOTE (la luz indirecta, el reflejo) solo lo que REBOTA: lo demas le pasa
 // de largo, como si no estuviera. RECIBE: en su superficie las lamparas hacen sombra. Los rayos de la camara ven todo
-enum { RT_PROJECTS = 1, RT_BOUNCES = 2, RT_RECEIVES = 4, RT_ALL = 7 };
-struct RTTri { int v0, v1, v2; int mat; unsigned char fl; RTTri() : v0(0), v1(0), v2(0), mat(0), fl(RT_ALL) {} };
+enum { RT_PROJECTS = 1, RT_BOUNCES = 2, RT_RECEIVES = 4, RT_DYNAMIC = 8, RT_BAKE_UV = 16, RT_NO_BAKE = 32, RT_ALL = 7 };
+struct RTTri { int v0, v1, v2; int mat, bakeUV; unsigned char fl; RTTri() : v0(0), v1(0), v2(0), mat(0), bakeUV(-1), fl(RT_ALL) {} };
 // transparente: alpha = alpha del color x alpha de la textura (mezcla 0). Con mezcla ADITIVA (2) el color se SUMA
 // a lo de atras y no tapa nada. Lo transparente deja pasar la luz en proporcion: alpha 0 = no proyecta sombra.
 // metalico 0..1: esa fraccion del color es REFLEJO de la escena (teñido por el color del material), el resto difuso;
 // rugosidad 0..1 desparrama el reflejo (0 = espejo, 1 = mate) y ensancha el brillo de las lamparas.
 // nmTex: el NORMAL MAP (RGB = normal en tangent-space: R = tangente, G = bitangente, B = normal; la misma
 // convencion que el pase DOT3 del render GL), -1 = sin normal map.
-struct RTMaterial { float diffuse[3]; float emission[3]; int tex; int nmTex; bool noLight; bool transparent; bool additive; float alpha; float roughness; float metallic;
+struct RTMaterial { float textureOffset[2]; float diffuse[3]; float emission[3]; int tex; int nmTex; bool noLight; bool transparent; bool additive; float alpha; float roughness; float metallic;
                    int emTex, rugTex, metTex, alphaTex;   // los MAPAS del material (texturas; -1 = el numero)
                    int transTex, iorTex;                  // (transmision: su R; IOR = 1 + 2 x su R. Ver W3dMatMap)
                    float f0;                              // reflejo de frente del dielectrico (del IOR: ((n-1)/(n+1))^2)
                    float clip;                            // > 0: RECORTADO por alfa (como GL: el texel con alfa menor no esta)
                    float ior;                             // > 1: lo transparente REFRACTA (1.33 agua, 1.5 vidrio)
                    float trans;                           // TRANSMISION 0..1 (Material::transmision): lo que es vidrio
-                   float emK; };                          // la FUERZA de la emision (ya va en 'emission'; el mapa la multiplica)
+                   float emK;
+                   int bakeTex, bakeUVLayer;   // indice de textura + 1 (0 = sin horneado)
+                   float bakeForce, bakeScale;
+                   bool shadowmask;
+};                          // la FUERZA de la emision (ya va en 'emission'; el mapa la multiplica)
 // EL BORDE DEL RECORTADO: en vez de todo o nada en el umbral, una rampa corta alrededor (con el filtro bilineal el
 // borde queda suave y los pases lo promedian: sin escalones de texel ni el serruchado del pelo y las hojas)
 static inline float Crop(float a, float threshold) { a = (a - threshold) * 8.0f + 0.5f; return a < 0.0f ? 0.0f : (a > 1.0f ? 1.0f : a); }
 struct RTTexture { const unsigned char* px; int w, h; bool filtered; };   // filtrado: bilineal (como la ve GL), si no el texel
 // spotCos: el coseno del corte del cono (-1 = sin cono, luz puntual); spotDir: hacia donde alumbra; spotExpo: lo
 // concentrado del haz (como GL: (cos)^expo adentro del cono)
-struct RTLight { RTV pos; RTV dir; bool directional; float color[3]; float ambient[3]; float radius; int rays; float attC, attL, attQ;
+struct RTLight { RTV pos; RTV dir; bool directional, sun; float color[3]; float ambient[3]; float radius; int rays; float attC, attL, attQ;
                float spotCos, spotExpo; RTV spotDir; float distance;   // distancia: 0 = sin limite (Light::distancia)
                // LUZ DE AREA (Light::area): alumbra hacia spotDir desde el rectangulo (o la elipse) de medios lados areaX /
                // areaY alrededor de pos (en el mundo, con la escala del objeto); areaS = su superficie en m2
@@ -129,6 +134,8 @@ struct RTCaustics {
 
 struct RTScene {
     std::vector<float> pos, nrm, uv;      // por vertice (mundo)
+    std::vector<float> bakeUV;           // por triangulo, solo con un UV horneado distinto del UV base
+    bool useBaked;
     std::vector<float> tan;               // por vertice: tangente de mundo (xyz) + mano (w); solo con normal map (sino 0)
     std::vector<RTTri> tris;
     std::vector<RTMaterial> mats;
@@ -148,7 +155,7 @@ struct RTScene {
     // BVH (UpdatePosesYLights) en vez de armar todo de nuevo
     struct Live { Mesh* m; int base, nV; float W[16]; unsigned pose; };
     std::vector<Live> live;
-    void Clear() { pos.clear(); nrm.clear(); uv.clear(); tan.clear(); tris.clear(); mats.clear(); texs.clear(); evaluatedTextures.clear(); lights.clear(); nodes.clear(); order.clear(); live.clear(); hasTransparent = false; caus = RTCaustics(); }
+    void Clear() { pos.clear(); nrm.clear(); uv.clear(); bakeUV.clear(); tan.clear(); tris.clear(); mats.clear(); texs.clear(); evaluatedTextures.clear(); lights.clear(); nodes.clear(); order.clear(); live.clear(); hasTransparent = false; caus = RTCaustics(); }
 };
 
 static int AddRenderTexture(RTScene& scene, Texture* texture, bool filtered) {
@@ -432,12 +439,13 @@ static bool Trace(const RTScene& e, const RTV& o, const RTV& d, float tMin, floa
 // ---------------------------------------------------------------------------
 static int MaterialIdx(RTScene& e, Material* mt, std::vector<Material*>& seen) {
     for (size_t i = 0; i < seen.size(); i++) if (seen[i] == mt) return (int)i;
-    RTMaterial rm;
+    RTMaterial rm = {};
     rm.diffuse[0] = mt ? mt->diffuse[0] : 0.8f; rm.diffuse[1] = mt ? mt->diffuse[1] : 0.8f; rm.diffuse[2] = mt ? mt->diffuse[2] : 0.8f;
     rm.emission[0] = mt ? mt->emission[0] : 0.0f; rm.emission[1] = mt ? mt->emission[1] : 0.0f; rm.emission[2] = mt ? mt->emission[2] : 0.0f;
     // la emision es color x FUERZA (Material::emissionStrength)
     rm.emK = mt ? mt->emissionStrength : 1.0f;
     for (int c = 0; c < 3; c++) rm.emission[c] *= rm.emK;
+    if (mt) for (int k = 0; k < 2; ++k) rm.textureOffset[k] = mt->textureOffset[k];
     rm.tex = -1; rm.nmTex = -1;
     rm.emTex = rm.rugTex = rm.metTex = rm.alphaTex = -1;
     rm.transTex = rm.iorTex = -1;
@@ -475,6 +483,20 @@ static int MaterialIdx(RTScene& e, Material* mt, std::vector<Material*>& seen) {
     if (rm.transparent || rm.trans > 0.0f) e.hasTransparent = true;
     if (mt && mt->textureOn && mt->texture && mt->texture->iID) {
         rm.tex = AddRenderTexture(e, mt->texture, mt->filtered);
+    }
+    if (e.useBaked && mt) {
+        for (size_t i = 0; i < mt->layers.size(); ++i) {
+            const TexLayer& layer = mt->layers[i];
+            if (!layer.baked || !layer.on || !layer.tex || layer.force <= 0.0f) continue;
+            const int bake = AddRenderTexture(e, layer.tex, mt->filtered);
+            if (bake < 0) continue;
+            rm.bakeTex = bake + 1;
+            rm.bakeUVLayer = layer.uvMap;
+            rm.bakeForce = (std::min)(1.0f, layer.force);
+            rm.bakeScale = (layer.shadowmask || layer.blend == W3D_LAYER_MULTIPLY2X) ? 2.0f : 1.0f;
+            rm.shadowmask = layer.shadowmask;
+            break;
+        }
     }
     e.mats.push_back(rm); seen.push_back(mt);
     return (int)e.mats.size() - 1;
@@ -592,7 +614,28 @@ static void AddMesh(RTScene& e, Mesh* m, std::vector<Material*>& seen) {
         if (m->projectsShadow && !m->catchesShadows) fl |= RT_PROJECTS;
         if (m->bouncesLight && !m->catchesShadows) fl |= RT_BOUNCES;
         if (m->receivesShadow) fl |= RT_RECEIVES;
-        for (size_t t = trisPrev; t < e.tris.size(); t++) e.tris[t].fl = fl;
+        if (!m->isStatic) fl |= RT_DYNAMIC;
+        for (size_t t = trisPrev; t < e.tris.size(); t++) {
+            RTTri& tri = e.tris[t];
+            tri.fl = fl;
+            const RTMaterial& mat = e.mats[(size_t)tri.mat];
+            if (!mat.bakeTex) continue;
+            const GLfloat* bakeUV = m->UVOfLayer(mat.bakeUVLayer);
+            if (!bakeUV) bakeUV = m->uv;
+            // El cache generado solo lleva el UV activo, no las capas UV adicionales.
+            if ((gen && bakeUV != m->uv) || (!UV && !bakeUV)) {
+                tri.fl |= RT_NO_BAKE;
+                continue;
+            }
+            if (gen || !bakeUV || UV == bakeUV) continue;
+            tri.fl |= RT_BAKE_UV;
+            tri.bakeUV = (int)e.bakeUV.size();
+            const int corners[] = {tri.v0 - base, tri.v1 - base, tri.v2 - base};
+            for (int v = 0; v < 3; ++v) {
+                const GLfloat* corner = bakeUV + corners[v] * 2;
+                e.bakeUV.insert(e.bakeUV.end(), corner, corner + 2);
+            }
+        }
     }
     AddMeshEnd(e, base, nV, trisPrev);
 }
@@ -627,7 +670,7 @@ static float g_rtSunLight[3] = { 0, 0, 0 };
 static float g_rtShadowColorSun[3] = { 0, 0, 0 };
 static void TraverseScene(RTScene& e, Object* o, std::vector<Material*>& seen, bool finalRender) {
     if (!o) return;
-    if (o != (Object*)SceneCollection && (!o->visible || !o->renderable)) return;
+    if (o != (Object*)SceneCollection && (!o->visible || !o->renderable || !W3dStripVisible(o))) return;
     if (o != (Object*)SceneCollection && W3dViewLocalHidden(o)) return;
     if (o->getType() == ObjectType::mesh && (o == (Object*)SceneCollection || !W3dViewLocalOnlyStep(o)) &&
         !(g_rtOnlyStatic && !o->isStatic) && !(g_rtForProbe && !o->inProbes)) AddMesh(e, (Mesh*)o, seen);
@@ -645,13 +688,16 @@ static void TraverseScene(RTScene& e, Object* o, std::vector<Material*>& seen, b
     }
     for (size_t i = 0; i < o->Childrens.size(); i++) TraverseScene(e, o->Childrens[i], seen, finalRender);
 }
+static Light* SunOfScene(Object* o);
 static void AddLights(RTScene& e) {
+    const Light* sun = SunOfScene(SceneCollection);
     for (size_t i = 0; i < Lights.size(); i++) {
-        Light* l = Lights[i]; if (!l || !l->visible) continue;
+        Light* l = Lights[i]; if (!l || !l->visible || !W3dStripVisibleBranch(l)) continue;
         RTLight L; Matrix4 W; l->GetWorldMatrix(W);
         L.pos = V3(W.m[12], W.m[13], W.m[14]);
         L.dir = Norm(V3(W.m[4], W.m[5], W.m[6]));   // el +Y local de la lampara apunta HACIA la luz (como GL_POSITION w=0)
         L.directional = l->directional;
+        L.sun = l == sun;
         for (int c = 0; c < 3; c++) { L.color[c] = l->diffuse[c] * (l->intensity > 0.0f ? l->intensity : 0.0f); L.ambient[c] = l->ambient[c]; }
         L.radius = l->rtRadius;
         L.rays   = (int)(l->rtRays + 0.5f); if (L.rays < 1) L.rays = g_rt.rays;   // 0 = el global de la pestania Render
@@ -679,8 +725,9 @@ static void AddLights(RTScene& e) {
         e.lights.push_back(L);
     }
 }
-static void BuildRTScene(RTScene& e, bool finalRender = false) {
+static void BuildRTScene(RTScene& e, bool finalRender = false, bool useBaked = true) {
     e.Clear();
+    e.useBaked = useBaked;
     std::vector<Material*> seen;
     TraverseScene(e, SceneCollection, seen, finalRender);
     AddLights(e);
@@ -903,7 +950,7 @@ bool RTBakeProbes(const std::vector<float>& pos, int rays, std::vector<float>& s
 //  que el editor muestre el progreso
 // ---------------------------------------------------------------------------
 static void LightIn(const RTScene& e, const RTV& p, const RTV& n, const RTV& towardsCam, const float* alb, const RTMaterial& m, RTRng& rng, float* out,
-                    float* specOut = NULL);
+                    float* specOut = NULL, float shadowmask = 0.0f, float sunVisibility = 1.0f);
 static inline RTV DirRandomSphere(RTRng& rng);
 struct RTBakeTexel { int idx; RTV p, n; };
 struct RTBake {
@@ -937,7 +984,7 @@ const std::vector<float>& RTBakeSun() { return gBake.frac; }
 // RealTimeShadows.cpp para las sombras en tiempo real)
 static Light* SunOfScene(Object* o) {
     if (!o) return NULL;
-    if (o != (Object*)SceneCollection && (!o->visible || W3dViewLocalHidden(o))) return NULL;
+    if (o != (Object*)SceneCollection && (!o->visible || !W3dStripVisible(o) || W3dViewLocalHidden(o))) return NULL;
     if (o->getType() == ObjectType::light) { Light* l = (Light*)o; if (l->directional && l->intensity > 0.0f) return l; }
     for (size_t i = 0; i < o->Childrens.size(); i++) { Light* l = SunOfScene(o->Childrens[i]); if (l) return l; }
     return NULL;
@@ -953,7 +1000,7 @@ bool RTBakeBegin(Mesh* m, int uvLayer, int w, int h, int samples, std::string* r
     if (!uvs) uvs = m->uv;
     if (!uvs) { if (reason) *reason = "The mesh has no UV"; return false; }
     g_rtOnlyStatic = true;
-    BuildRTScene(gBake.e);
+    BuildRTScene(gBake.e, false, false);
     g_rtOnlyStatic = false;
     gBake.w = w; gBake.h = h; gBake.samples = samples < 1 ? 1 : samples; gBake.next = 0;
     // LAS SOMBRAS BLANDAS (una lampara con radio: el sol de area, una lampara grande): cada rayo de sombra cae en un punto
@@ -1196,7 +1243,7 @@ static void CameraOf(Viewport3D* vp, int w, int h, RTCamera& c, bool view) {
     c.lens = (camFrame && CameraActive->dof && !c.ortho) ? CameraActive->LensRadius() : 0.0f;
     c.focus = (c.lens > 0.0f) ? CameraActive->DistanceFocus() : 0.0f;
     if (view) { c.sx = L.sx; c.sy = L.sy; c.zoom = L.zoom; c.panX = L.panX; c.panY = L.panY; return; }
-    float t = tanf((camFrame ? CameraActive->fov : fovDeg) * 0.5f * 3.14159265f / 180.0f);
+    float t = tanf((camFrame ? CameraActive->fov : vp->viewFov) * 0.5f * 3.14159265f / 180.0f);
     if (c.ortho) { t *= vp->orbitDistance; if (t < 0.001f) t = 0.001f; }
     const int hTot = (g_rtStripeHeight > 0) ? g_rtStripeHeight : h;
     c.sy = t; c.sx = t * ((hTot > 0) ? (float)w / (float)hTot : 1.0f);
@@ -1244,10 +1291,27 @@ static inline void Sample(const RTTexture& t, float u, float v, float* rgba) {
     rgba[0] = p[0] / 255.0f; rgba[1] = p[1] / 255.0f; rgba[2] = p[2] / 255.0f; rgba[3] = p[3] / 255.0f;
 }
 // el UV interpolado del impacto
-static inline void UVIn(const RTScene& e, const RTHit& h, float& u, float& v) {
+static inline void UVIn(const RTScene& e, const RTHit& h, float& u, float& v, bool moveTexture = true) {
     const RTTri& T = e.tris[(size_t)h.tri]; const float b0 = 1.0f - h.b1 - h.b2;
     u = e.uv[(size_t)T.v0*2]*b0 + e.uv[(size_t)T.v1*2]*h.b1 + e.uv[(size_t)T.v2*2]*h.b2;
     v = e.uv[(size_t)T.v0*2+1]*b0 + e.uv[(size_t)T.v1*2+1]*h.b1 + e.uv[(size_t)T.v2*2+1]*h.b2;
+    if (moveTexture) {
+        const RTMaterial& m = e.mats[(size_t)T.mat];
+        u += m.textureOffset[0];
+        v += m.textureOffset[1];
+    }
+}
+static inline void BakedLightIn(const RTScene& e, const RTHit& h, int tex, float* sample) {
+    const RTTri& T = e.tris[(size_t)h.tri];
+    float u, v;
+    if (T.bakeUV < 0) UVIn(e, h, u, v, false);
+    else {
+        const float* uv = &e.bakeUV[(size_t)T.bakeUV];
+        const float b0 = 1.0f - h.b1 - h.b2;
+        u = uv[0] * b0 + uv[2] * h.b1 + uv[4] * h.b2;
+        v = uv[1] * b0 + uv[3] * h.b1 + uv[5] * h.b2;
+    }
+    Sample(e.texs[(size_t)(tex - 1)], u, v, sample);
 }
 // el material EN ESE IMPACTO: los mapas en modo textura reemplazan a sus numeros (la emision, la rugosidad, el metalico
 // y el alfa leidos de su textura en el UV del impacto)
@@ -1331,10 +1395,10 @@ static void BackgroundIn(const RTScene& e, const RTV& d, float* out) {
     float rgba[4]; Sample(e.texs[(size_t)e.bgTex], u, v, rgba);
     out[0] = rgba[0]; out[1] = rgba[1]; out[2] = rgba[2];
 }
-static float Visibility(const RTScene& e, const RTV& o, const RTV& d, float tMax, float* rgb = NULL) {
+static float Visibility(const RTScene& e, const RTV& o, const RTV& d, float tMax, float* rgb = NULL, unsigned char mask = RT_PROJECTS) {
     RTHit h;
     if (!e.hasTransparent) {
-        const float v = Trace(e, o, d, 1e-4f, tMax, true, h, -1, RT_PROJECTS) ? 0.0f : 1.0f;
+        const float v = Trace(e, o, d, 1e-4f, tMax, true, h, -1, mask) ? 0.0f : 1.0f;
         if (rgb) rgb[0] = rgb[1] = rgb[2] = v;
         return v;
     }
@@ -1342,7 +1406,7 @@ static float Visibility(const RTScene& e, const RTV& o, const RTV& d, float tMax
     // (lo que en ese punto es TOTALMENTE transparente no gasta capa: el pelo son muchas tarjetas superpuestas y el rayo
     // se quedaba sin capas en los huecos, lo de atras salia negro. 'vuelta' es el tope por si nada tapa nunca)
     for (int layer = 0, turn = 0; layer < g_rt.layers && turn < 256; turn++) {
-        if (!Trace(e, o, d, tMin, tMax, false, h, excl, RT_PROJECTS)) break;
+        if (!Trace(e, o, d, tMin, tMax, false, h, excl, mask)) break;
         float t[3]; TransmitIn(e, h, d, t);
         if (t[0] < 1.0f || t[1] < 1.0f || t[2] < 1.0f) layer++;
         vis[0] *= t[0]; vis[1] *= t[1]; vis[2] *= t[2];
@@ -1657,7 +1721,7 @@ static void PhotonsShoot(RTScene& e, int pass, bool preview, unsigned int seed) 
 // luz directa en el impacto (difuso: color x (ambiente + suma de luces visibles) + emision). 'alb' ya trae la textura.
 // specOut (puede ser NULL): ademas, SOLO el brillo de las lamparas (el VIDRIO lo muestra aunque no tenga difuso)
 static void LightIn(const RTScene& e, const RTV& p, const RTV& n, const RTV& towardsCam, const float* alb, const RTMaterial& m, RTRng& rng, float* out,
-                    float* specOut) {
+                    float* specOut, float shadowmask, float sunVisibility) {
     if (specOut) specOut[0] = specOut[1] = specOut[2] = 0.0f;
     if (m.noLight) { out[0] = alb[0]; out[1] = alb[1]; out[2] = alb[2]; return; }   // "unlit": el color tal cual
     float light[3] = { 0, 0, 0 };
@@ -1675,7 +1739,7 @@ static void LightIn(const RTScene& e, const RTV& p, const RTV& n, const RTV& tow
     const RTV po = p + n * 1e-3f;   // origen de los rayos de sombra, apenas afuera de la superficie
     for (size_t i = 0; i < e.lights.size(); i++) {
         const RTLight& L = e.lights[i];
-        light[0] += L.ambient[0]; light[1] += L.ambient[1]; light[2] += L.ambient[2];
+        for (int c = 0; c < 3; ++c) light[c] += L.ambient[c] * (1.0f - shadowmask);
         // (por canal: lo que llega a traves de un vidrio trae su color)
         float lambert[3] = { 0.0f, 0.0f, 0.0f }, spec[3] = { 0.0f, 0.0f, 0.0f }, att = 1.0f, covered = 0.0f;
         const bool sunBake = (int)i == g_rtLightSun && L.directional;
@@ -1708,7 +1772,16 @@ static void LightIn(const RTScene& e, const RTV& p, const RTV& n, const RTV& tow
                 if (L.spotExpo > 0.0f) cone = powf(sd, L.spotExpo);
             }
             float vis3[3] = { 1.0f, 1.0f, 1.0f };   // 0..1: lo transparente deja pasar parte de la luz (el vidrio, su color)
-            const float vis = (g_rtNoShadows ? 1.0f : Visibility(e, po, ldir, dist, vis3)) * cone;
+            float visible = 1.0f;
+            if (L.sun && shadowmask > 0.0f && !g_rtNoShadows) {
+                if (shadowmask < 1.0f) Visibility(e, po, ldir, dist, vis3);
+                float moving[3] = { 0.0f, 0.0f, 0.0f };
+                if (sunVisibility > 0.0f) Visibility(e, po, ldir, dist, moving, RT_PROJECTS | RT_DYNAMIC);
+                for (int c = 0; c < 3; ++c)
+                    vis3[c] = (1.0f - shadowmask) * vis3[c] + shadowmask * sunVisibility * moving[c];
+                visible = (vis3[0] + vis3[1] + vis3[2]) / 3.0f;
+            } else if (!g_rtNoShadows) visible = Visibility(e, po, ldir, dist, vis3);
+            const float vis = visible * cone;
             if (sunBake) covered += nl * (cone - vis);
             if (vis <= 0.0f) continue;
             for (int c = 0; c < 3; c++) lambert[c] += nl * vis3[c] * cone;
@@ -1793,14 +1866,30 @@ static void Radiance(const RTScene& e, const RTV& o0, const RTV& d0, RTRng& rng,
             // (con la normal LISA: la del normal map puede quedar de canto a la camara, F = 1 y el difuso a cero)
             float cosV = -Dot(d, nSmooth); if (cosV < 0.0f) cosV = 0.0f; if (cosV > 1.0f) cosV = 1.0f;
             const float edge = powf(1.0f - cosV, 5.0f);
-            const float fDie = (m.noLight || m.additive || m.trans > 0.0f) ? 0.0f : m.f0 + (1.0f - m.f0) * edge;
+            const float bake = (m.bakeTex && !(T.fl & RT_NO_BAKE)) ? m.bakeForce : 0.0f;
+            const float direct = m.shadowmask ? 1.0f : 1.0f - bake;
+            const float indirect = 1.0f - bake;
+            float lightmap[4];
+            if (bake > 0.0f) BakedLightIn(e, h, m.bakeTex, lightmap);
+            const float fDie = (m.noLight || m.additive || m.trans > 0.0f) ? 0.0f : direct * (m.f0 + (1.0f - m.f0) * edge);
             float kRefl[3];
             for (int c = 0; c < 3; c++) kRefl[c] = m.metallic * (alb[c] + (1.0f - alb[c]) * edge) + (1.0f - m.metallic) * fDie;
             { const float kd = 1.0f - (1.0f - m.metallic) * fDie; for (int c = 0; c < 3; c++) alb[c] *= kd; }
-            float col[3], spec[3];
-            g_rtNoShadows = !(T.fl & RT_RECEIVES);   // (un objeto que no recibe sombras: las lamparas le llegan enteras)
-            LightIn(e, p, n, d * -1.0f, alb, m, rng, col, spec);
-            g_rtNoShadows = false;
+            float col[3] = { 0.0f, 0.0f, 0.0f }, spec[3] = { 0.0f, 0.0f, 0.0f };
+            if (direct > 0.0f) {
+                g_rtNoShadows = !(T.fl & RT_RECEIVES);
+                LightIn(e, p, n, d * -1.0f, alb, m, rng, col, spec,
+                        m.shadowmask ? bake : 0.0f, (m.shadowmask && bake > 0.0f) ? lightmap[3] : 1.0f);
+                g_rtNoShadows = false;
+            }
+            if (bake > 0.0f) {
+                for (int c = 0; c < 3; ++c) {
+                    col[c] *= direct;
+                    col[c] += bake * (alb[c] * (1.0f - m.metallic) * m.bakeScale * lightmap[c] +
+                                      (m.shadowmask ? 0.0f : m.emission[c]));
+                    spec[c] *= direct;
+                }
+            }
             // EL REFLEJO de la escena, con ese Fresnel: el metal hasta 4 rebotes; lo que no es metal (refleja poco de
             // frente) en los 2 primeros y con PROBABILIDAD (pesando en proporcion: el promedio es el mismo y no duplica los
             // rayos). La rugosidad desparrama la direccion reflejada (un rayo por muestra: los pases lo promedian)
@@ -1822,21 +1911,21 @@ static void Radiance(const RTScene& e, const RTV& o0, const RTV& d0, RTRng& rng,
             // rebote que no pega en nada ya trae el fondo
             // (tambien un fondo de COLOR ilumina: es la luz ambiente, como en la vista Render)
             const bool backgroundLights = (e.bgTex >= 0 || e.bg[0] > 0.0f || e.bg[1] > 0.0f || e.bg[2] > 0.0f) && e.lightBackground > 0.0f;
-            if (backgroundLights && g_rt.bounces == 0 && !m.noLight && m.metallic < 1.0f && !g_rtPreviewFast) {
+            if (indirect > 0.0f && backgroundLights && g_rt.bounces == 0 && !m.noLight && m.metallic < 1.0f && !g_rtPreviewFast) {
                 RTV dir = Norm(n + DirRandomSphere(rng));
                 if (Dot(dir, n) <= 0.0f) dir = n;
                 float vis[3];
                 if (Visibility(e, p + n * 1e-3f, dir, 1e30f, vis) > 0.0f) {
-                    float f[3]; BackgroundIn(e, dir, f); for (int c = 0; c < 3; c++) col[c] += vis[c] * (1.0f - m.metallic) * alb[c] * f[c] * e.lightBackground; }
+                    float f[3]; BackgroundIn(e, dir, f); for (int c = 0; c < 3; c++) col[c] += indirect * vis[c] * (1.0f - m.metallic) * alb[c] * f[c] * e.lightBackground; }
             }
             // REBOTES DE LA LUZ (g_rt.bounces): la parte difusa sigue en UNA direccion al azar pesada por el coseno (n +
             // un punto de la esfera) y trae lo que ve alla (su luz directa, su emision, el fondo y sus propios rebotes).
             // Con ese reparto el aporte es albedo * lo que llega (los pases lo promedian). No en la vista previa rapida
-            if (g_rt.bounces > 0 && depth < g_rt.bounces && !m.noLight && !g_rtPreviewFast && m.metallic < 1.0f) {
+            if (indirect > 0.0f && g_rt.bounces > 0 && depth < g_rt.bounces && !m.noLight && !g_rtPreviewFast && m.metallic < 1.0f) {
                 RTV dir = Norm(n + DirRandomSphere(rng));
                 if (Dot(dir, n) <= 0.0f) dir = n;
                 float ind[3]; Radiance(e, p + n * 1e-3f, dir, rng, depth + 1, ind);
-                for (int c = 0; c < 3; c++) col[c] += (1.0f - m.metallic) * alb[c] * ind[c];
+                for (int c = 0; c < 3; c++) col[c] += indirect * (1.0f - m.metallic) * alb[c] * ind[c];
             }
             if (m.additive) { for (int c = 0; c < 3; c++) out[c] += weight * tw[c] * col[c]; }   // suma y no tapa
             else {
@@ -1976,32 +2065,46 @@ static bool SceneToGpu(const RTScene& e) {
     // respeta igual que la CPU. Sin eso la GPU trazaba todo como si proyectara, recibiera y rebotara)
     for (size_t t = 0; t < e.tris.size(); t++) { g.tris[t*4] = e.tris[t].v0; g.tris[t*4+1] = e.tris[t].v1; g.tris[t*4+2] = e.tris[t].v2;
                                                   g.tris[t*4+3] = (e.tris[t].mat & 0xFFFFFF) | ((int)e.tris[t].fl << 24); }
-    g.mats.assign(e.mats.size() * 28, 0.0f);
+    const size_t matStride = 32;
+    g.mats.assign(e.mats.size() * matStride, 0.0f);
     for (size_t i = 0; i < e.mats.size(); i++) {
-        const RTMaterial& m = e.mats[i]; float* d = &g.mats[i * 28];
+        const RTMaterial& m = e.mats[i]; float* d = &g.mats[i * matStride];
         d[0] = m.diffuse[0]; d[1] = m.diffuse[1]; d[2] = m.diffuse[2]; d[3] = m.alpha;
         d[4] = m.emission[0]; d[5] = m.emission[1]; d[6] = m.emission[2]; d[7] = m.roughness;
         d[8] = m.metallic; d[9] = m.f0; d[10] = (float)((m.noLight ? 1 : 0) | (m.transparent ? 2 : 0) | (m.additive ? 4 : 0));
         d[12] = (float)m.tex; d[13] = (float)m.nmTex; d[14] = (float)m.emTex; d[15] = (float)m.rugTex;
         d[11] = m.ior;
         d[16] = (float)m.metTex; d[17] = (float)m.alphaTex; d[18] = m.clip; d[19] = m.trans;
-        // m5.xy: los mapas de la transmision y del IOR (-1 = el numero); m6.w: la fuerza de la emision (m5.zw y m6.xyz sin uso)
+        // m5.xy: mapas de transmision e IOR. m5.zw y m6.xy: luz horneada. m6.w: fuerza de emision.
         d[20] = (float)m.transTex; d[21] = (float)m.iorTex;
+        d[22] = (float)m.bakeTex; d[23] = m.bakeForce;
+        d[24] = m.bakeScale; d[25] = m.shadowmask ? 1.0f : 0.0f;
         d[27] = m.emK;
+        d[28] = m.textureOffset[0]; d[29] = m.textureOffset[1];
     }
     // el FONDO 360: un material extra al final (la rotacion en d[0..8], la textura en d[12]); ningun triangulo lo usa
     g.envMat = -1;
     if (e.bgTex >= 0) {
         g.envMat = (int)e.mats.size();
-        g.mats.resize(g.mats.size() + 28, 0.0f);
-        float* d = &g.mats[(size_t)g.envMat * 28];
+        g.mats.resize(g.mats.size() + matStride, 0.0f);
+        float* d = &g.mats[(size_t)g.envMat * matStride];
         for (int k = 0; k < 9; k++) d[k] = e.bgRot[k];
         d[12] = (float)e.bgTex;
         d[20] = d[21] = -1.0f;   // (sin mapas de transmision ni de IOR)
     }
     LightsToGpu(e, g.lights);
     NodesToGpu(e, g.nodes);
-    g.order = e.order;
+    g.order.reserve(1 + e.order.size() + (e.bakeUV.empty() ? 0 : e.tris.size() + e.bakeUV.size()));
+    g.order.push_back((int)e.tris.size());
+    g.order.insert(g.order.end(), e.order.begin(), e.order.end());
+    // Al final de BOrden, despues de los indices del BVH, van los offsets por triangulo
+    // y sus UV horneados. RT_BAKE_UV indica cuando leerlos.
+    if (!e.bakeUV.empty()) {
+        for (size_t t = 0; t < e.tris.size(); ++t) g.order.push_back(e.tris[t].bakeUV);
+        const size_t offset = g.order.size();
+        g.order.resize(offset + e.bakeUV.size());
+        memcpy(&g.order[offset], &e.bakeUV[0], e.bakeUV.size() * sizeof(float));
+    }
     size_t total = 0; for (size_t i = 0; i < e.texs.size(); i++) total += (size_t)e.texs[i].w * e.texs[i].h;
     g.texels.resize(total); g.texInfo.resize(e.texs.size() * 4);
     return SceneToGpuEnd(e, g);
@@ -2010,7 +2113,7 @@ static void LightsToGpu(const RTScene& e, std::vector<float>& out) {
     out.assign(e.lights.size() * 24, 0.0f);
     for (size_t i = 0; i < e.lights.size(); i++) {
         const RTLight& L = e.lights[i]; float* d = &out[i * 24];
-        d[0] = L.pos.x; d[1] = L.pos.y; d[2] = L.pos.z; d[3] = L.directional ? 1.0f : -L.distance;   // (<= 0: -distancia)
+        d[0] = L.pos.x; d[1] = L.pos.y; d[2] = L.pos.z; d[3] = L.directional ? (L.sun ? 2.0f : 1.0f) : -L.distance;   // (<= 0: -distancia)
         if (L.directional) { d[4] = L.dir.x; d[5] = L.dir.y; d[6] = L.dir.z; }
         else { d[4] = L.spotDir.x; d[5] = L.spotDir.y; d[6] = L.spotDir.z; }
         d[7] = L.radius;
@@ -2059,6 +2162,17 @@ static const int kTile = 32;
 // equivalen a ~40p, ~60p y ~120p: la imagen entera aparece enseguida (clave en el N95: ~1/36,
 // 1/16 y 1/4 del costo) y se va afinando; recien despues arranca la acumulacion real de samples.
 static const int kPrevSteps[3] = { 6, 4, 2 };
+struct RTMotion {
+    std::vector<float> W[3];   // la matriz de mundo de cada malla viva (16 por malla) en los cuadros f-1, f, f+1
+    RTCamera cam[3];
+    float t0, t1;              // el obturador, en cuadros desde f
+    bool sampled;
+    int f;                     // el cuadro que se renderiza
+};
+static RTMotion g_rtMov, g_rtVpMov;
+struct RTRender;
+static void SetupMotion(RTRender&, Viewport3D*, RTMotion&, bool);
+static void RestoreMotionPose(RTRender&, RTMotion&);
 static const int kPrevLevels = 3;   // nivel 0..2 = preview; kPrevLevels = resolucion completa
 // ENTRE PASE Y PASE en la GPU (el render a archivo, RenderComplete): la barra avanza y se atiende la ventana. Sin pausa
 // (presupuesto 0) la GPU hacia los 16 pases de un tiron, ~20 s en 720p en una Iris Xe sin leer un solo evento: el
@@ -2394,7 +2508,7 @@ static int Pot(int v) { int p = 1; while (p < v) p <<= 1; return p; }
 static double SignatureCamera(Viewport3D* vp) {
     CameraBase cam = vp->ViewCam();
     double f = cam.pos.x * 1.1 + cam.pos.y * 2.3 + cam.pos.z * 3.7 + cam.rot.x * 5.1 + cam.rot.y * 7.3 + cam.rot.z * 11.7 + cam.rot.w * 13.1;
-    f += vp->orbitDistance * 0.37 + (vp->orthographic ? 1000.0 : 0.0) + fovDeg * 0.01 + (vp->ViewFromCameraActive ? 7.7 : 0.0);
+    f += vp->orbitDistance * 0.37 + (vp->orthographic ? 1000.0 : 0.0) + vp->viewFov * 0.01 + (vp->ViewFromCameraActive ? 7.7 : 0.0);
     const Viewport3D::Lens L = vp->CurrentLens();
     f += L.sx * 3.3 + L.sy * 5.9 + L.zoom * 11.3 + L.panX * 13.7 + L.panY * 17.9;
     // (la profundidad de campo: un foco animado tiene que volver a empezar la imagen)
@@ -2422,7 +2536,14 @@ static double SignaturePoses() {
     struct S { static void Rec(Object* o, double& f) { if (!o) return;
                  if (o->getType() == ObjectType::mesh) {
                      Mesh* m = (Mesh*)o;
-                     if (m->skinArmature) f += m->skinPoseSerial * 0.0071 + 0.31;
+                     if (m->skinArmature) {
+                         f += m->shapeSerial * 0.019;
+                         const std::vector<W3dBone>& bones = m->skinArmature->bones;
+                         for (size_t i = 0; i < bones.size(); ++i) {
+                             for (int c = 0; c < 16; ++c) f += bones[i].skinMatrix.m[c] * (0.011 + c * 0.0013);
+                             f *= 1.0000031;
+                         }
+                     }
                      Matrix4 W; m->GetWorldMatrix(W);   // (donde esta: moverla es solo reajustar)
                      f += W.m[12] * 0.31 + W.m[13] * 0.53 + W.m[14] * 0.71 + W.m[0] * 0.13 + W.m[5] * 0.17 + W.m[2] * 0.19 + W.m[8] * 0.23;
                      f *= 1.0000007;
@@ -2434,7 +2555,7 @@ static double SignaturePoses() {
 static double SignatureView(Viewport3D* vp) {
     double f = vp->width * 0.001 + vp->height * 0.0013;
     // escena: cuantos objetos y donde estan (posiciones de mundo) + luces + version de las mallas
-    struct S { static void Rec(Object* o, double& f) { if (!o) return; if (o->getType() == ObjectType::mesh) { Mesh* m = (Mesh*)o; f += m->geoVersion * 0.019 + (m->genValid ? 0.5 : 0.0); }
+    struct S { static void Rec(Object* o, double& f) { if (!o) return; if (o->getType() == ObjectType::mesh) { Mesh* m = (Mesh*)o; f += m->geoVersion * 0.019 + (m->genValid ? 0.5 : 0.0) + (m->isStatic ? 0.071 : 0.0); }
                  if (o->getType() == ObjectType::curve && ((Curve*)o)->geom) f += ((Curve*)o)->geom->geoVersion * 0.023 + 0.29;   // (el tubo de una curva)
                  const ObjectType t = o->getType();
                  // (las luces van en SignatureLights, la camara en SignatureCamera y donde esta cada malla en SignaturePoses: aca
@@ -2455,7 +2576,15 @@ static double SignatureView(Viewport3D* vp) {
             f += (mt->mapWithTexture[k] ? 3.1 * (k + 1) : 0.0) + (mt->mapTex[k] ? mt->mapTex[k]->iID * 0.019 * (k + 1) : 0.0);
         f += mt->ior * 0.47 + mt->transmission * 0.53;
         // (la fuerza de la emision: un material animado vuelve a trazar)
-        f += mt->emissionStrength * 0.59; }
+        f += mt->emissionStrength * 0.59 + mt->textureOffset[0] * 0.183 + mt->textureOffset[1] * 0.231;
+        for (size_t k = 0; k < mt->layers.size(); ++k) {
+            const TexLayer& layer = mt->layers[k];
+            if (!layer.baked || !layer.on || !layer.tex) continue;
+            f += layer.tex->iID * 0.023 + layer.uvMap * 0.61 + layer.force * 0.71 +
+                 layer.blend * 0.11 + (layer.shadowmask ? 2.71 : 1.91);
+            f *= 1.0000017;
+        }
+    }
     return f;
 }
 void RTInvalidate() { g_rtForce = true; }
@@ -2519,7 +2648,9 @@ static void UploadTiles(RTRender* r) {
 }
 void RTViewportStep(Viewport3D* vp) {
     if (!g_rt.on || !vp || vp->width <= 0 || vp->height <= 0) return;
-    const double signature = SignatureView(vp), signatureCam = SignatureCamera(vp), signaturePoses = SignaturePoses(), signatureLights = SignatureLights();
+    extern int CurrentFrame;
+    const bool motion = g_rt.blur && g_rt.shutter > 0.0f;
+    const double signature = SignatureView(vp) + (motion ? 0.927 + g_rt.shutter * 0.619 + g_rt.shutterPos * 0.197 : 0.0), signatureCam = SignatureCamera(vp), signaturePoses = SignaturePoses(), signatureLights = SignatureLights();
     // la RESOLUCION del trazado: la del viewport; en el telefono, un viewport grande (la TV a 720p) se traza a la mitad
     // y se estira: a 1280x720 la textura de potencia de 2 era de 2048x1024 (8 MB) en una VideoCore que ya andaba justa
     // de memoria con la superficie de la TV (y el preview salia NEGRO), y el CPU tardaba 4 veces mas por pase
@@ -2543,7 +2674,8 @@ void RTViewportStep(Viewport3D* vp) {
     if (!fsr && g_rtFsrW) { g_rtFsrW = g_rtFsrH = 0; g_rtFsr.clear(); g_rtForce = true; }
     if (!g_rtVp || g_rtVpOf != vp || g_rtVp->w != rw || g_rtVp->h != rh || signature != g_rtSignature || g_rtForce) {
         if (!g_rtVp) g_rtVp = new RTRender();
-        g_rtVp->Start(vp, rw, rh, true);   // con la escalera de preview (40p/60p/120p en un viewport de 240p)
+        g_rtVp->Start(vp, rw, rh, true);
+        SetupMotion(*g_rtVp, vp, g_rtVpMov, true);
         g_rtVpOf = vp; g_rtSignature = signature; g_rtSignatureCam = signatureCam; g_rtSignaturePoses = signaturePoses; g_rtSignatureLights = signatureLights; g_rtForce = false;
         // textura de pantalla, potencia de 2 (GLES 1.1 del N95 no tiene NPOT), sin mips
         const int tw = Pot(texW), th = Pot(texH);
@@ -2562,12 +2694,14 @@ void RTViewportStep(Viewport3D* vp) {
     } else if (g_rt.onlyFinal && !g_rtVp->Finished()) {
         // "SOLO LA IMAGEN FINAL": la que se esta trazando se termina antes de pasar a lo que cambio (si cada cambio la
         // empezara de nuevo, con Play nunca terminaria ninguna y la vista quedaba congelada en la ultima)
-    } else if (signaturePoses != g_rtSignaturePoses || signatureLights != g_rtSignatureLights) {
+    } else if (signaturePoses != g_rtSignaturePoses || signatureLights != g_rtSignatureLights || (motion && CurrentFrame != g_rtVpMov.f)) {
         // las poses y/o las luces (y quiza la camara): solo eso de nuevo
         g_rtVp->UpdatePosesYLights(vp, signaturePoses != g_rtSignaturePoses, signatureLights != g_rtSignatureLights);
+        SetupMotion(*g_rtVp, vp, g_rtVpMov, true);
         g_rtSignaturePoses = signaturePoses; g_rtSignatureLights = signatureLights; g_rtSignatureCam = signatureCam;
     } else if (signatureCam != g_rtSignatureCam) {   // solo la camara: la misma escena, la acumulacion de cero
         g_rtVp->NewCamera(vp);
+        SetupMotion(*g_rtVp, vp, g_rtVpMov, true);
         g_rtSignatureCam = signatureCam;
     }
     // avanza con un presupuesto por frame: la UI sigue viva y la imagen se completa de a tiles.
@@ -2581,7 +2715,12 @@ void RTViewportStep(Viewport3D* vp) {
     //  pase avanza; con 14 una Iris Xe tardaba mas de cien cuadros en completar uno)
     const double kBudgetMs = g_rtVp->gpu ? 30.0 : 40.0;
 #endif
-    if (!g_rtVp->Finished()) { g_rtVp->Advance(kBudgetMs); g_redraw = true; if (g_rtVp->Finished()) RTCountImage(); }
+    if (!g_rtVp->Finished()) {
+        g_rtVp->Advance(kBudgetMs);
+        RestoreMotionPose(*g_rtVp, g_rtVpMov);
+        g_redraw = true;
+        if (g_rtVp->Finished()) RTCountImage();
+    }
     // "solo la imagen final": la textura se queda con la ultima terminada hasta que esta tambien termine
     if (!g_rt.onlyFinal || g_rtVp->Finished()) { if (fsr) UploadFSR(g_rtVp, g_rtVp->Finished()); else UploadTiles(g_rtVp); }
     {   // (diagnostico del preview NEGRO en la TV del N8: unas lineas al log, espaciadas)
@@ -2649,13 +2788,7 @@ static RTRender* g_rtOff = NULL;
 const char* RTShutterPosName(int pos) {
     return pos == 1 ? "Start of frame" : pos == 2 ? "End of frame" : "Center of frame";
 }
-struct RTMotion {
-    std::vector<float> W[3];   // la matriz de mundo de cada malla viva (16 por malla) en los cuadros f-1, f, f+1
-    RTCamera cam[3];
-    float t0, t1;              // el obturador, en cuadros desde f
-    int f;                     // el cuadro que se renderiza
-};
-static RTMotion g_rtMov;
+
 // las poses de ESTE cuadro en las mallas vivas (el esqueleto / la vertex anim) y sus vertices de mundo en la escena
 static void PosesToFrame(RTScene& e) {
     for (size_t k = 0; k < e.live.size(); k++) {
@@ -2669,7 +2802,7 @@ static void ForgetPoses(RTScene& e) {
     for (size_t k = 0; k < e.live.size(); k++) if (e.live[k].m->skinArmature) e.live[k].m->skinArmature->lastPoseFrame = -999999;
 }
 static void CameraToFrame() { if (CameraActive) { CameraActive->UpdatePosition(); CameraActive->UpdateLookAt(); } }
-static void MotionBuild(RTRender& r, Viewport3D* vp, int w, int h, RTMotion& mv) {
+static void MotionBuild(RTRender& r, Viewport3D* vp, RTMotion& mv, bool view) {
     extern int CurrentFrame;
     float s = g_rt.shutter; if (s < 0.01f) s = 0.01f; if (s > 1.0f) s = 1.0f;
     if (g_rt.shutterPos == 1)      { mv.t0 = 0.0f; mv.t1 = s; }
@@ -2677,12 +2810,16 @@ static void MotionBuild(RTRender& r, Viewport3D* vp, int w, int h, RTMotion& mv)
     else                             { mv.t0 = -s * 0.5f; mv.t1 = s * 0.5f; }
     const int f = CurrentFrame; mv.f = f;
     const size_t nv = r.esc.live.size();
+    Camera* cameras[3];
     for (int k = 0; k < 3; k++) {
         CurrentFrame = f + k - 1; ApplyObjectAnimationPose(); CameraToFrame();
         mv.W[k].resize(nv * 16);
         for (size_t i = 0; i < nv; i++) { Matrix4 M; r.esc.live[i].m->GetWorldMatrix(M); memcpy(&mv.W[k][i * 16], M.m, sizeof(M.m)); }
-        CameraOf(vp, w, h, mv.cam[k], false);
+        cameras[k] = vp->ViewFromCameraActive ? CameraActive : NULL;
+        CameraOf(vp, r.w, r.h, mv.cam[k], view);
     }
+    if (cameras[0] != cameras[1]) mv.cam[0] = mv.cam[1];
+    if (cameras[2] != cameras[1]) mv.cam[2] = mv.cam[1];
     CurrentFrame = f; ApplyObjectAnimationPose(); CameraToFrame();
     ForgetPoses(r.esc); PosesToFrame(r.esc);
     w3dLogf("[rt] desenfoque: obturador %.2f..%.2f cuadros, %d mallas vivas", mv.t0, mv.t1, (int)nv);
@@ -2690,7 +2827,7 @@ static void MotionBuild(RTRender& r, Viewport3D* vp, int w, int h, RTMotion& mv)
 static inline RTV Mix(const RTV& a, const RTV& b, float u) { return a + (b - a) * u; }
 // la escena y la camara en el instante x (en cuadros desde f, -1..1): el ESQUELETO evaluado en ese instante (con las
 // rotaciones interpoladas) y la matriz de cada malla y la camara entre los cuadros enteros de al lado
-static void MotionIn(RTRender& r, const RTMotion& mv, float x) {
+static void MotionIn(RTRender& r, RTMotion& mv, float x) {
     extern int CurrentFrame;
     int fi = (int)floorf(x); if (fi < -1) fi = -1; if (fi > 0) fi = 0;   // (x = 1: el final del tramo 0..1)
     const float u = x - (float)fi;                                         // 0..1 entre f+fi y f+fi+1
@@ -2725,12 +2862,15 @@ static void MotionIn(RTRender& r, const RTMotion& mv, float x) {
     }
     g_poseFraction = 0.0f;
     CurrentFrame = cfPrev;
+    mv.sampled = true;
     BVHFit(r.esc);
     const float uc = (u > 1.0f) ? 1.0f : u;
     const RTCamera& c0 = mv.cam[k0], & c1 = mv.cam[k1];
     r.cam = c0;
     r.cam.pos   = Mix(c0.pos, c1.pos, uc);
     r.cam.right = Norm(Mix(c0.right, c1.right, uc)); r.cam.arr = Norm(Mix(c0.arr, c1.arr, uc)); r.cam.forward = Norm(Mix(c0.forward, c1.forward, uc));
+    r.cam.sx += (c1.sx - c0.sx) * uc; r.cam.sy += (c1.sy - c0.sy) * uc;
+    r.cam.lens += (c1.lens - c0.lens) * uc; r.cam.focus += (c1.focus - c0.focus) * uc;
     if (r.gpu) {
         std::vector<float> vs, ns; VertsAGpu(r.esc, vs); NodesToGpu(r.esc, ns);
         if (!RTGpuUpdateGeometry(vs, ns)) { r.gpu = false; g_rtLastInGpu = false; r.step = 0; r.accum.assign(r.accum.size(), 0.0f); }
@@ -2739,12 +2879,33 @@ static void MotionIn(RTRender& r, const RTMotion& mv, float x) {
 // el gancho: el instante de ESTE pase (estratificado: cada pase en su tramo del obturador, con un corrimiento al azar
 // dentro del tramo para que no queden copias marcadas)
 static void PassMotion(RTRender& r, void* ctx) {
-    const RTMotion& mv = *(const RTMotion*)ctx;
+    RTMotion& mv = *static_cast<RTMotion*>(ctx);
     const int n = (g_rt.passes > 0) ? g_rt.passes : 1;
     unsigned int hsh = (unsigned int)r.step * 2654435761u + r.seed * 40503u + 12345u; hsh ^= hsh >> 15; hsh *= 2246822519u; hsh ^= hsh >> 13;
     const float jit = (float)(hsh & 0xFFFF) / 65536.0f;
     const float t = ((float)r.step + jit) / (float)n;
     MotionIn(r, mv, mv.t0 + (mv.t1 - mv.t0) * t);
+}
+
+static void SetupMotion(RTRender& r, Viewport3D* vp, RTMotion& motion, bool view) {
+    motion.sampled = false;
+    r.prevOfPass = NULL;
+    r.prevCtx = NULL;
+    if (!g_rt.blur || g_rt.shutter <= 0.0f) return;
+    MotionBuild(r, vp, motion, view);
+    r.prevOfPass = PassMotion;
+    r.prevCtx = &motion;
+}
+
+static void RestoreMotionPose(RTRender& r, RTMotion& motion) {
+    if (!motion.sampled) return;
+    motion.sampled = false;
+    ForgetPoses(r.esc);
+    for (size_t i = 0; i < r.esc.live.size(); ++i) {
+        Mesh* mesh = r.esc.live[i].m;
+        if (mesh->skinArmature) SkinMesh(mesh);
+        else W3dUpToDatePose(mesh);
+    }
 }
 
 // RENDER ANIMATION (RTSequenceBegin / RTSequenceEnd): la escena del render a archivo se arma UNA vez y en cada cuadro
@@ -2809,10 +2970,7 @@ static bool RenderComplete(Viewport3D* vp, int w, int h, int passes, bool progre
     }
     g_rtOff->Start(vp, w, h, false, reuse);   // a archivo: sin preview, directo a resolucion completa
     if (g_rtSeq && !reuseScene) { g_rtSeqSig = SignatureSequence(vp, g_rtOff->esc); g_rtSeqBuilt = true; }
-    if (g_rt.blur && g_rt.shutter > 0.0f) {
-        MotionBuild(*g_rtOff, vp, w, h, g_rtMov);
-        g_rtOff->prevOfPass = PassMotion; g_rtOff->prevCtx = &g_rtMov;
-    }
+    SetupMotion(*g_rtOff, vp, g_rtMov, false);
     if (progress) { g_rtPassP0 = prog0; g_rtPassP1 = prog1; g_rtBetweenPasses = RTPassProgress; }
     while (!g_rtOff->Finished()) {
         g_rtOff->Advance(0.0);
@@ -2820,7 +2978,7 @@ static bool RenderComplete(Viewport3D* vp, int w, int h, int passes, bool progre
         if (progress && ProgressCanceled()) break;   // (el boton Cancelar de la barra)
     }
     g_rtBetweenPasses = NULL;
-    if (g_rtOff->prevOfPass) { ForgetPoses(g_rtOff->esc); PosesToFrame(g_rtOff->esc); }   // (la pose del cuadro, otra vez)
+    if (g_rtMov.sampled) { ForgetPoses(g_rtOff->esc); PosesToFrame(g_rtOff->esc); g_rtMov.sampled = false; }   // (la pose del cuadro, otra vez)
     g_rtOff->prevOfPass = NULL; g_rtOff->prevCtx = NULL;
     g_rt.passes = passesPrev;
     return true;

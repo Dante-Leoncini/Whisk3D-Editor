@@ -60,6 +60,7 @@ class Gizmo2DClient {
         // el pivote en px LOCALES del viewport (Y abajo). false = no hay nada que transformar: no hay gizmo
         virtual bool Gizmo2DPivot(float& lx, float& ly) = 0;
         virtual int  Gizmo2DModes() const { return Gizmo2DCanMove | Gizmo2DCanRotate | Gizmo2DCanScale; }
+        virtual float Gizmo2DAngle(int mode) const { (void)mode; return 0.0f; } // radians, clockwise
         virtual bool Gizmo2DWithAxisY() const { return true; }   // el dope sheet solo tiene el eje del tiempo
         // se ve (y se agarra)? Default: el Overlays > Gizmo de siempre. El editor UV tiene el suyo (su menu View)
         virtual bool Gizmo2DVisible() const { return g_gizmoOn; }

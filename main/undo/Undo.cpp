@@ -532,7 +532,7 @@ public:
 // Los ELEMENTOS 2D guardan ADEMAS sus campos propios (rot2d / ancho / alto o el tam del
 // texto, y el ancho/alto del UI): los G/R/S y handles del Editor 2D tocan ESO, no scale.
 struct TEst { Object* o; Vector3 pos; Quaternion rot; Vector3 rotEuler; Vector3 scale;
-              bool es2d; float rot2d, w2, h2; };
+              int rotMode; bool es2d; float rot2d, w2, h2; };
 class TransformUndo : public UndoCmd {
     // (un objeto que se LIBERA de verdad -el streaming descarga lo generado, una regeneracion- deja de ser de este
     //  paso: Ctrl+Z ya no lo toca, en vez de escribir sobre memoria liberada)
@@ -577,6 +577,7 @@ public:
     void Capture(Object* o) {
         if (!o) return;
         TEst t; t.o = o; t.pos = o->pos; t.rot = o->Rot(); t.rotEuler = o->rotEuler; t.scale = o->scale;
+        t.rotMode = o->rotMode;
         t.es2d = Read2D(o, &t.rot2d, &t.w2, &t.h2);
         e.push_back(t);
     }
@@ -586,8 +587,11 @@ public:
         for (size_t i = 0; i < e.size(); i++) {
             Object* o = e[i].o; if (!o) continue;
             if (o->pos.x != e[i].pos.x || o->pos.y != e[i].pos.y || o->pos.z != e[i].pos.z) return true;
-            if (o->rotEuler.x != e[i].rotEuler.x || o->rotEuler.y != e[i].rotEuler.y ||
-                o->rotEuler.z != e[i].rotEuler.z) return true;
+            if (o->rotMode != e[i].rotMode || o->rotEuler.x != e[i].rotEuler.x ||
+                o->rotEuler.y != e[i].rotEuler.y || o->rotEuler.z != e[i].rotEuler.z) return true;
+            const Quaternion& rot = o->Rot();
+            const Quaternion& saved = e[i].rot;
+            if (rot.w != saved.w || rot.x != saved.x || rot.y != saved.y || rot.z != saved.z) return true;
             if (o->scale.x != e[i].scale.x || o->scale.y != e[i].scale.y || o->scale.z != e[i].scale.z) return true;
             if (e[i].es2d) {
                 float r, w, h; Read2D(o, &r, &w, &h);
@@ -597,11 +601,18 @@ public:
         return false;
     }
     void Apply() {
+        extern bool g_objectsMoved;
+        g_objectsMoved = true;
         for (size_t i = 0; i < e.size(); i++) {
             Object* o = e[i].o; if (!o) continue;
             Vector3 cp = o->pos; Quaternion cr = o->Rot(); Vector3 ce = o->rotEuler; Vector3 cs = o->scale; // vivo
             o->pos = e[i].pos; o->scale = e[i].scale;
             o->SetRotSnapshot(e[i].rot, e[i].rotEuler);    // tal cual se capturo (con sus vueltas)
+            if (o->rotMode != e[i].rotMode) {
+                std::swap(o->rotMode, e[i].rotMode);
+                extern void PropsRotationModeChanged();
+                PropsRotationModeChanged();
+            }
             e[i].pos = cp; e[i].rot = cr; e[i].rotEuler = ce; e[i].scale = cs; // guarda lo vivo
             if (e[i].es2d) {
                 float r, w, h; Read2D(o, &r, &w, &h);           // vivo 2D
@@ -3699,6 +3710,14 @@ void UndoModAdd(Mesh* m, int type) {
     m->AddModifier(type);
     ModPushSync(c);
 }
+void W3dUndoModAppend(Mesh* m, std::vector<Modifier*>& incoming) {
+    if (!m || incoming.empty()) return;
+    ModStackUndo* state = new ModStackUndo(m);
+    m->activeModifier = (int)m->modifiers.size();
+    m->modifiers.insert(m->modifiers.end(), incoming.begin(), incoming.end());
+    incoming.clear();
+    ModPushSync(state);
+}
 void UndoModRemove(Mesh* m) {
     if (!m || m->activeModifier < 0 || m->activeModifier >= (int)m->modifiers.size()) return;
     ModStackUndo* c = new ModStackUndo(m);
@@ -3949,6 +3968,8 @@ extern void RedoMeshPanelClose();    // RedoMeshPanel.cpp: el panel redo (Add/No
 void (*g_undoChangeHook)() = NULL;   // el panel de la ultima operacion (TransformRedoPanel) se cierra con Ctrl+Z / Ctrl+Y
 const void* UndoLast() { return g_undo.empty() ? NULL : (const void*)g_undo.back(); }
 void UndoUndo() {
+    extern bool W3dStripCancelPendingEdit();
+    if (W3dStripCancelPendingEdit()) return;
     // el modo mover de la biblioteca a medias: este Ctrl+Z solo lo cancela (ProjectResources.h)
     if (W3dViewRecBeforeUndo()) return;
     if (g_undo.empty()) return;
@@ -3962,6 +3983,8 @@ void UndoUndo() {
     W3dResourcesCheckPurged();   // un material purgado de vuelta en una malla: vuelve con su textura
 }
 void UndoRedo() {
+    extern bool W3dStripCancelPendingEdit();
+    if (W3dStripCancelPendingEdit()) return;
     if (W3dViewRecBeforeUndo()) return;   // (idem el Ctrl+Y)
     if (g_redo.empty()) return;
     RedoMeshPanelClose();

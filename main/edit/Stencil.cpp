@@ -17,6 +17,7 @@
 #include "render/RenderOptions.h"            // g_redraw
 #include "WhiskUI/draw/glesdraw.h"           // W3dDrawStrip4
 #include "w3dGraphics.h"
+#include <algorithm>
 #include <math.h>
 #include <stdio.h>
 #include <vector>
@@ -29,7 +30,7 @@ static int  gW = 0, gH = 0;
 static bool gPxTried = false;
 static int  gMix = StencilMixNormal;
 static bool gEditing = false;
-static StencilXform gXf = { 0.5f, 0.5f, 0.8f, 0.0f };
+static StencilXform gXf = { 0.5f, 0.5f, 0.8f, 0.0f, 1.0f };
 
 const char* StencilMixName(int m) {
     static const char* const k[StencilMixes] = { "Normal", "Multiply", "Darken", "Lighten", "Screen", "Sum", "Subtract", "Overlay" };
@@ -52,7 +53,7 @@ void StencilSet(Texture* t) {
     g_redraw = true;
 }
 void StencilRelease() { std::vector<unsigned char>().swap(gPx); gW = gH = 0; gPxTried = false; }
-void StencilResetTransform() { gXf.cx = 0.5f; gXf.cy = 0.5f; gXf.height = 0.8f; gXf.rot = 0.0f; g_redraw = true; }
+void StencilResetTransform() { gXf.cx = 0.5f; gXf.cy = 0.5f; gXf.height = 0.8f; gXf.rot = 0.0f; gXf.widthFactor = 1.0f; g_redraw = true; }
 static float gOpacity = 0.45f;
 float& StencilOpacity() { return gOpacity; }
 static bool Pixels() {
@@ -93,6 +94,7 @@ static void Geometry(ViewportBase* vp, float& cx, float& cy, float& ux, float& u
     int iw = gW, ih = gH;
     if ((iw <= 0 || ih <= 0) && Alive(gTex)) { iw = gTex->width; ih = gTex->height; }
     Ws = (iw > 0 && ih > 0) ? Hs * (float)iw / (float)ih : Hs;
+    Ws *= gXf.widthFactor;
     ux = cosf(gXf.rot); uy = sinf(gXf.rot);
 }
 void StencilCorners(ViewportBase* vp, float* c, float& cx, float& cy) {
@@ -196,7 +198,12 @@ public:
         gXf = start;
         if (mode == 0) { if (axis != 2) gXf.cx = start.cx + dx / w; if (axis != 1) gXf.cy = start.cy + dy / h; }
         else if (mode == 1) gXf.rot = start.rot + ang;
-        else { gXf.height = start.height * f; if (gXf.height < 0.01f) gXf.height = 0.01f; }
+        else {
+            const float width = start.height * start.widthFactor;
+            if (axis != 1) gXf.height = (std::max)(0.01f, start.height * f);
+            if (axis == 1) gXf.widthFactor = (std::max)(0.01f, width * f) / start.height;
+            else if (axis == 2) gXf.widthFactor = width / gXf.height;
+        }
         g_redraw = true;
     }
     void Gizmo2DConfirm() { g_redraw = true; }

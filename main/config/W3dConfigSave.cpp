@@ -6,15 +6,43 @@
 //  guardar borraria lo que el usuario haya puesto a mano en el resto.
 // ============================================================================
 #include "variables.h"
+#include "graphics/w3dGraphics.h"
+#include "graphics/w3dBackend.h"
 #include "app/W3dWindowsTitleBar.h"
 #include "W3dLang.h"
 #include "w3dFilesystem.h"
+#include "ui/W3dColors.h"
 #include <stdio.h>
 #include <string>
 #ifdef W3D_SYMBIAN
-#include "ui/W3dColors.h"
 #include <sstream>
 #endif
+
+int W3dViewportAABackend() {
+#ifdef W3D_MULTIBACKEND
+    return w3dEngine::ActiveBackend();
+#else
+    return w3dEngine::PassesWithShader() ? w3dEngine::BackendGLES2 : w3dEngine::BackendOpenGL;
+#endif
+}
+
+bool W3dViewportMSAAAvailable(int backend) {
+#if defined(W3D_MULTIBACKEND) || defined(__ANDROID__)
+    return backend != w3dEngine::BackendVulkan;
+#else
+    (void)backend;
+    return false;
+#endif
+}
+
+int Config::ViewportAA(int backend) const {
+    const int mode = viewportAntialias[backend];
+    if (mode == -1) return enableAntialiasing && W3dViewportMSAAAvailable(backend) ? W3dViewportMSAA : W3dViewportAAOff;
+    if (mode == W3dViewportMSAA && W3dViewportMSAAAvailable(backend)) return mode;
+    if (backend != w3dEngine::BackendOpenGL && mode >= W3dRenderOpt::FXAAFast && mode <= W3dRenderOpt::TemporalAA)
+        return mode;
+    return W3dViewportAAOff;
+}
 
 // Donde escribirlo: la carpeta ESCRIBIBLE del usuario (SDL_GetPrefPath; main.cpp lo lee de ahi si existe). res/ puede
 // ser de solo lectura: el AppImage monta la imagen, el .deb instala en /usr/share, Android lo tiene adentro del APK.
@@ -42,14 +70,16 @@ static std::string W3dConfigPath(){
 }
 
 #ifdef W3D_SYMBIAN
-void W3dConfigLoadTheme() {
+void W3dConfigLoadEditorPreferences() {
     std::istringstream config(w3dFileSystem::ReadTextFile(W3dConfigPath()));
     std::string line;
     while (std::getline(config, line)) {
         std::istringstream entry(line);
         std::string key, separator, value;
-        if (entry >> key >> separator >> value && key == "theme" && separator == "=")
-            cfg.themeKey = W3dThemeKey(W3dThemeFromKey(value));
+        if (!(entry >> key >> separator >> value) || separator != "=") continue;
+        if (key == "theme") cfg.themeKey = W3dThemeKey(W3dThemeFromKey(value));
+        else if (key == "liveTextureModifiers") cfg.liveTextureModifiers = (value == "true" || value == "1");
+        else W3dThemeReadVideoColor(key, value);
     }
     W3dThemeApply(W3dThemeFromKey(cfg.themeKey));
 }
@@ -64,7 +94,11 @@ bool W3dConfigSave(){
 
     fprintf(f, "fullscreen = %s\n",         cfg.fullscreen ? "true" : "false");
     fprintf(f, "enableAntialiasing = %s\n", cfg.enableAntialiasing ? "true" : "false");
+    fprintf(f, "viewportAAOpenGL = %d\n", cfg.viewportAntialias[w3dEngine::BackendOpenGL]);
+    fprintf(f, "viewportAAGLES2 = %d\n", cfg.viewportAntialias[w3dEngine::BackendGLES2]);
+    fprintf(f, "viewportAAVulkan = %d\n", cfg.viewportAntialias[w3dEngine::BackendVulkan]);
     fprintf(f, "mipmaps = %s\n",            cfg.mipmaps ? "true" : "false");
+    fprintf(f, "liveTextureModifiers = %s\n", cfg.liveTextureModifiers ? "true" : "false");
     fprintf(f, "scale = %d\n",              cfg.scale);
     fprintf(f, "width = %d\n",              cfg.width);
     fprintf(f, "height = %d\n",             cfg.height);
@@ -75,6 +109,7 @@ bool W3dConfigSave(){
     fprintf(f, "autoKey = %s\n",            cfg.autoKey ? "true" : "false");
     fprintf(f, "SkinName = %s\n",           cfg.SkinName.c_str());
     fprintf(f, "theme = %s\n",              cfg.themeKey.c_str());
+    W3dThemeWriteVideoColors(f);
 #ifdef _WIN32
     fprintf(f, "titleBarTheme = %s\n",      W3dTitleBarThemeKey(g_windowsTitleBarTheme));
 #endif

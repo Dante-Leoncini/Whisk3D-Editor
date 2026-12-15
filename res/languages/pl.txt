@@ -2304,3 +2304,20 @@ with mipmaps	z mipmapami
 with transparency	z przezroczystością
 without mipmaps	bez mipmap
 you want to select (Esc to cancel)	do zaznaczenia (Esc anuluje)
+
+Set clone origin	Wybierz źródło klonowania
+Pan the UV view	Przesuń widok UV
+Base Texture	Tekstura bazowa
+Preview the texture mix	Podgląd mieszania tekstur
+Could not open the texture	Nie można otworzyć tekstury
+Where to split?	Gdzie podzielić?
+Inside the tab	Wewnątrz karty
+Outside the tab group	Poza grupą kart
+Live texture modifiers	Modyfikatory tekstur na żywo
+Could not create folder	Nie można utworzyć folderu
+Folder not found	Nie znaleziono folderu
+Add Bookmark	Dodaj zakładkę
+Remove Bookmark	Usuń zakładkę
+Could not rename the entry	Nie można zmienić nazwy elementu
+Could not duplicate the entry	Nie można powielić elementu
+Could not delete the entry	Nie można usunąć elementu

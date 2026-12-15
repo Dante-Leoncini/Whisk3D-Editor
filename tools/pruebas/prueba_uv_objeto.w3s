@@ -7,7 +7,7 @@
 #      esqueleto; afuera, la geometria
 #   4) el Tab con la geometria elegida: Edit Mode y la edicion de los UV
 #   5) vertice / arista / cara: un click cada uno
-#   6) el click derecho: el menu con Mover, Rotar, Escalar y el Iman; el boton "UV" de la barra, lo mismo
+#   6) el clic derecho y el menú UV conservan las transformaciones y el cursor; el imán tiene su botón
 #   7) la W de Edit Mode de la Vista 3D tiene el Iman
 #  Correr DESDE ESTA CARPETA:
 #    ../../platform/linux/build/whisk3d --script prueba_uv_objeto.w3s
@@ -53,12 +53,14 @@ uvopt click 0.5 0.5 right
 menuitem Move
 menuitem Rotate
 menuitem Scale
-menuitem Snap
+menuitem Cursor
 uishot /tmp/w3d_prueba_uv_objeto_menu.png
 key Escape
 uvopt bar uv
 menuitem Move
-menuitem Snap
+menuitem Cursor
+uvopt bar snap
+menuitem Enable
 key Escape
 # --- 7)
 vpmenutype 4

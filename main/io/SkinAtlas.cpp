@@ -50,7 +50,7 @@ bool SkinAtlasBuild(const std::string& skinDir, unsigned* outTex,
             rects[i].x = items[k].x; rects[i].y = items[k].y;
             rects[i].w = items[k].w; rects[i].h = items[k].h;
         }
-        *outTex = gfx::UploadRGBA(&canvas[0], W, H, true);   // LINEAR: como el font.png de siempre
+        *outTex = gfx::UploadRGBA(&canvas[0], W, H, false, false);
         *outW = W; *outH = H;
         w3dLogf("SkinAtlas: %d x %d armado (font.png + iconos individuales)", W, H);
     } else {

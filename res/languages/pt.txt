@@ -2436,3 +2436,33 @@ Augmented Reality	Realidade aumentada
 Could not open AR camera	Não foi possível abrir a câmera para RA
 Marker out of view	Marcador fora do quadro
 Point the camera at a marker	Aponte a câmera para um marcador
+
+Set clone origin	Escolher a origem da clonagem
+Pan the UV view	Deslocar a vista UV
+Base Texture	Textura base
+Preview the texture mix	Pré-visualizar a mistura de texturas
+Could not open the texture	Não foi possível abrir a textura
+Where to split?	Onde dividir?
+Inside the tab	Dentro da aba
+Outside the tab group	Fora do grupo de abas
+Live texture modifiers	Modificadores de textura em tempo real
+Could not create folder	Não foi possível criar a pasta
+Folder not found	Pasta não encontrada
+Add Bookmark	Adicionar favorito
+Remove Bookmark	Remover favorito
+Could not rename the entry	Não foi possível renomear o item
+Could not duplicate the entry	Não foi possível duplicar o item
+Could not delete the entry	Não foi possível excluir o item
+Proxies	Proxies
+Automatic proxy selection	Automático
+Generate proxies	Gerar proxies
+Rebuild proxies	Atualizar proxies
+Cancel proxy generation	Cancelar geração de proxies
+Damaged proxy. Using original video	Proxy danificado. O vídeo original será usado
+No video strips	Nenhum clipe de vídeo
+Generating video proxies	Gerando proxies de vídeo
+Generate proxies on a computer or Android	Gere os proxies no PC ou Android
+Save the project to embed the proxies	Salve o projeto para incluir os proxies
+Proxy generation canceled	Geração de proxies cancelada
+Some proxies failed	Falha ao gerar alguns proxies
+Proxies ready	Proxies prontos

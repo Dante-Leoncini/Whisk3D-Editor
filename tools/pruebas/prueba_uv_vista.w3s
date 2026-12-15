@@ -1,7 +1,7 @@
 # ===========================================================================
-#  EL EDITOR UV: el modo siempre a la vista, el mapa UV abajo, y lo que se ve (menu View) guardado en el proyecto
+#  EL EDITOR UV: modo y mapa UV arriba, y opciones de View guardadas en el proyecto
 #
-#   1) con una malla en Modo Objeto: el selector de modo arriba; el del mapa UV abajo (no arriba); el mipmap no esta arriba
+#   1) con una malla en Modo Objeto: los selectores de modo y mapa UV arriba
 #   2) View: ocultar la malla (UV), los esqueletos 2D, el cursor 2D y el gizmo; guardar y abrir: vuelve igual
 #   3) elegir Modo Edicion en el selector del UV pone la malla en Modo Edicion
 #   4) la edicion de textura es un modo del selector (no hay boton "Editar")
@@ -12,10 +12,9 @@ selobj Cubo
 vpkind 5 3
 # --- 1)
 uvui bar mode 1
-uvui bar uvmap 0
+uvui bar uvmap 1
 uvui bar mipmap 0
 uvui bar edit 0
-uvui tool uvmapsel 1
 # --- 2)
 uvopt showGizmo 0
 uvopt showUV 0

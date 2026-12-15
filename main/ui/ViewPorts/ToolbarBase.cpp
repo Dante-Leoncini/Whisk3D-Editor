@@ -54,6 +54,16 @@ const char* ToolbarActionLabel(int id){
     return "?";
 }
 
+int ToolbarActionIcon(int id) {
+    switch (id) {
+        case TBMove:   return (int)IconType::move;
+        case TBRotate: return (int)IconType::reload;
+        case TBScale:  return (int)IconType::scale;
+        case TBDelete: return (int)IconType::trash;
+        default: return -1;
+    }
+}
+
 // default: la toolbar existe si el editor puso botones. Cada editor la restringe por contexto
 // (el 3D: cfg.newUser en Symbian; el UV: solo en edicion; el 2D: no en vista de juego).
 bool ViewportBase::ToolbarVisible() const { return !ToolButtons.empty(); }
@@ -78,7 +88,10 @@ void ViewportBase::ToolbarScrollBy(int delta){
 // los sx/sy absolutos con el scroll aplicado. Mismo patron que la barra de arriba, en dos
 // pasadas (primero el ancho total para clampear, despues las posiciones).
 void ViewportBase::ToolbarUpdate(){
+    const Button* accept = BarRoleBtn(ToolButtons, TBR_Accept);
+    const bool alreadyConfirming = accept && accept->visible;
     ToolbarSync(); // que se ve / que dice cada boton: lo decide el editor
+    if (accept && accept->visible && !alreadyConfirming) toolScroll = 0;
 
     int barH = ToolbarHeight();
     int yBar = y + height - barH;
@@ -621,6 +634,7 @@ void ViewportBase::RenderToolbar(){
         // el enfocado con el teclado (softkey derecho): resaltado IGUAL que el de la barra de arriba (focusMenu)
         btn->focusMenu = (this == viewPortActive && (int)i == toolFocus);
         btn->Render();
+        if (btn->role == PB_Brush) PaintBarDrawBrushPreview(*btn);
         gfx::PopMatrix();
     }
     gfx::PopMatrix();

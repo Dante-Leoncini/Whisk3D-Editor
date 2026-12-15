@@ -25,7 +25,7 @@ StackMap stacks;
 const TextureModifierStack emptyStack;
 const char* const typeNames[] = {"Grayscale", "Color Ramp", "RGB Curve", "Brightness / Contrast",
                                 "Hue / Saturation / Value", "Height to Normal Map",
-                                "Blur", "Gaussian Blur", "Sharpen", "Pixelate", "Mix", "Invert Colors"};
+                                "Blur", "Gaussian Blur", "Sharpen", "Pixelate", "Mix", "Invert Colors", "Mask"};
 enum { MixOverlay = BrushBlendCount, MixDifference, MixSoftLight, MixHardLight, MixExclusion, MixCount };
 const char* const extraBlends[] = {"Overlay", "Difference", "Soft Light", "Hard Light", "Exclusion"};
 
@@ -37,7 +37,6 @@ unsigned char Byte(float x) { return (unsigned char)(Unit(x) * 255.0f + 0.5f); }
 float Luminance(const unsigned char* p) {
     return (0.2126f * p[0] + 0.7152f * p[1] + 0.0722f * p[2]) / 255.0f;
 }
-bool PointOrder(const TextureControlPoint& a, const TextureControlPoint& b) { return a.x < b.x; }
 
 // Weighted sums of premultiplied RGB and alpha. Transparent texels don't tint their neighbors.
 struct FilterSum {
@@ -234,29 +233,8 @@ void Apply(const TextureModifier& m, unsigned char* pixels, int w, int h) {
         return;
     }
     float table[256][4];
-    const bool bezier = m.type == TextureRGBCurve;
-    W3dFalloff curves[4];
-    if (bezier)
-        for (int channel = 0; channel < 4; ++channel) curves[channel] = TexModCurve(m, channel);
-    if (m.type == TextureColorRamp || m.type == TextureRGBCurve) {
-        for (int i = 0; i < 256; ++i) {
-            const float x = i / 255.0f;
-            if (bezier) {
-                const float master = curves[0].Eval(x);
-                for (int c = 0; c < 3; ++c) table[i][c] = curves[c + 1].Eval(master);
-                continue;
-            }
-            TexModSamplePoints(m, 0, x, table[i]);
-            if (m.type == TextureRGBCurve) {
-                const float master = table[i][0];
-                for (int c = 0; c < 3; ++c) {
-                    float sample[4];
-                    TexModSamplePoints(m, c + 1, master, sample);
-                    table[i][c] = sample[0];
-                }
-            }
-        }
-    }
+    if (m.type == TextureColorRamp || m.type == TextureRGBCurve)
+        W3dColorTable(m, m.type == TextureRGBCurve, table);
     const float slope = m.contrast >= 0.0f ? 1.0f / (std::max)(0.01f, 1.0f - m.contrast) : 1.0f + m.contrast;
     const size_t count = (size_t)w * h;
     for (size_t i = 0; i < count; ++i, pixels += 4) {
@@ -348,6 +326,13 @@ bool UsesPixelSampling(const TextureModifierStack& stack) {
     return false;
 }
 
+void ApplySourcePixel(const TextureModifier& m, unsigned char* pixel, const unsigned char* source) {
+    if (m.type == TextureMask) {
+        const float coverage = Luminance(source) * (source[3] / 255.0f);
+        pixel[3] = Byte(pixel[3] / 255.0f * (1.0f + m.factor * (coverage - 1.0f)));
+    } else BlendPixel(pixel, source, m.factor, m.blend);
+}
+
 void ApplyMix(const TextureModifier& m, unsigned char* pixels, int w, int h,
               std::set<std::string>& active) {
     if (m.mixSource.empty() || m.factor <= 0) return;
@@ -361,35 +346,24 @@ void ApplyMix(const TextureModifier& m, unsigned char* pixels, int w, int h,
     if (image.w == w && image.h == h && m.mixScaleX == 1 && m.mixScaleY == 1 &&
         m.mixRotation == 0 && m.mixX == 0 && m.mixY == 0) {
         for (size_t i = 0, n = (size_t)w * h * 4; i < n; i += 4)
-            BlendPixel(pixels + i, image.px + i, m.factor, m.blend);
+            ApplySourcePixel(m, pixels + i, image.px + i);
         return;
     }
-    float fitX = (float)w / image.w, fitY = (float)h / image.h;
-    if (m.mixFit != TextureStretch) {
-        const float contain = (std::min)(fitX, fitY);
-        float fit = contain;
-        if (m.mixFit == TextureCover) fit = (std::max)(fitX, fitY);
-        if (m.mixFit == TextureOriginal) fit = 1.0f;
-        if (m.mixFit == TextureScaleDown) fit = (std::min)(1.0f, contain);
-        fitX = fitY = fit;
-    }
-    const float radians = m.mixRotation * 0.01745329252f;
-    const float cosA = cosf(radians), sinA = sinf(radians);
-    const float sx = 1.0f / (fitX * (std::max)(0.001f, m.mixScaleX));
-    const float sy = 1.0f / (fitY * (std::max)(0.001f, m.mixScaleY));
-    const float cx = (0.5f + m.mixX) * w, cy = (0.5f + m.mixY) * h;
+    const TextureMixTransform map(m, w, h, image.w, image.h);
     for (int y = 0; y < h; ++y) {
-        const float dy = y + 0.5f - cy;
+        const float dy = y + 0.5f - map.cy;
         for (int x = 0; x < w; ++x, pixels += 4) {
-            const float dx = x + 0.5f - cx;
-            const float u = (cosA * dx + sinA * dy) * sx + 0.5f * image.w - 0.5f;
-            const float v = (-sinA * dx + cosA * dy) * sy + 0.5f * image.h - 0.5f;
-            if (!m.mixRepeat && (u < -0.5f || v < -0.5f || u >= image.w - 0.5f || v >= image.h - 0.5f))
+            float u, v;
+            map.SourcePixels(x + 0.5f - map.cx, dy, u, v);
+            u -= 0.5f; v -= 0.5f;
+            if (!m.mixRepeat && (u < -0.5f || v < -0.5f || u >= image.w - 0.5f || v >= image.h - 0.5f)) {
+                if (m.type == TextureMask) pixels[3] = Byte(pixels[3] / 255.0f * (1.0f - m.factor));
                 continue;
+            }
             if (nearest) {
                 const int px = BorderTexel((int)floorf(u + 0.5f), image.w, m.mixRepeat);
                 const int py = BorderTexel((int)floorf(v + 0.5f), image.h, m.mixRepeat);
-                BlendPixel(pixels, image.px + ((size_t)py * image.w + px) * 4, m.factor, m.blend);
+                ApplySourcePixel(m, pixels, image.px + ((size_t)py * image.w + px) * 4);
                 continue;
             }
             const int iu = (int)floorf(u), iv = (int)floorf(v);
@@ -403,7 +377,7 @@ void ApplyMix(const TextureModifier& m, unsigned char* pixels, int w, int h,
             rgba.Add(image.px + ((size_t)y1 * image.w + x1) * 4, fx*fy);
             unsigned char pixel[4];
             rgba.Write(pixel, 1);
-            BlendPixel(pixels, pixel, m.factor, m.blend);
+            ApplySourcePixel(m, pixels, pixel);
         }
     }
 }
@@ -425,7 +399,7 @@ void EvaluateStack(const std::string& key, const TextureModifierStack& stack, Te
             image.px = &image.evaluated[0];
         }
         unsigned char* pixels = image.own ? image.own : &image.evaluated[0];
-        if (mod.type == TextureMix) ApplyMix(mod, pixels, image.w, image.h, active);
+        if (TexModUsesSource(mod.type)) ApplyMix(mod, pixels, image.w, image.h, active);
         else Apply(mod, pixels, image.w, image.h);
     }
     active.erase(key);
@@ -522,6 +496,7 @@ struct BakedTexture {
 };
 std::set<BakedTexture*> bakeEntries;
 void SwapBakedPixels(BakedTexture& before, TextureEditable& edit) {
+    TexEditDropRawPreview(&edit);
     before.rgba.swap(edit.rgba);
     before.indices.swap(edit.index);
     before.palette.swap(edit.palette);
@@ -557,7 +532,7 @@ void FreeBake(void* data) {
 
 void RenameMixSources(TextureModifierStack& stack, const std::string& before, const std::string& after) {
     for (size_t i = 0; i < stack.size(); ++i)
-        if (stack[i].type == TextureMix && W3dTextureKey(stack[i].mixSource) == before)
+        if (TexModUsesSource(stack[i].type) && W3dTextureKey(stack[i].mixSource) == before)
             stack[i].mixSource = after;
 }
 
@@ -587,23 +562,69 @@ std::string SaveTextureRef(W3dContainerWriter& writer, std::string path,
 }
 }
 
-TextureControlPoint::TextureControlPoint(float position, float value) : x(position), segment(-1), handleMode(CurveHandleAuto) {
-    rgba[0] = rgba[1] = rgba[2] = value;
-    rgba[3] = 1.0f;
+TextureMixTransform::TextureMixTransform()
+    : canvasW(1), canvasH(1), sourceW(1), sourceH(1),
+      cx(0.5f), cy(0.5f), sx(1), sy(1), cosine(1), sine(0), repeat(false) {}
+
+TextureMixTransform::TextureMixTransform(const TextureModifier& m, int w, int h, int sw, int sh)
+    : canvasW((float)w), canvasH((float)h), sourceW((float)sw), sourceH((float)sh),
+      cx((0.5f + m.mixX) * w), cy((0.5f + m.mixY) * h), repeat(m.mixRepeat) {
+    float fitX = canvasW / sourceW, fitY = canvasH / sourceH;
+    if (m.mixFit != TextureStretch) {
+        const float contain = (std::min)(fitX, fitY);
+        float fit = contain;
+        if (m.mixFit == TextureCover) fit = (std::max)(fitX, fitY);
+        if (m.mixFit == TextureOriginal) fit = 1.0f;
+        if (m.mixFit == TextureScaleDown) fit = (std::min)(1.0f, contain);
+        fitX = fitY = fit;
+    }
+    const float radians = m.mixRotation * 0.01745329252f;
+    cosine = cosf(radians); sine = sinf(radians);
+    sx = 1.0f / (fitX * (std::max)(0.001f, m.mixScaleX));
+    sy = 1.0f / (fitY * (std::max)(0.001f, m.mixScaleY));
+}
+
+void TextureMixTransform::SourcePixels(float dx, float dy, float& u, float& v) const {
+    u = (cosine * dx + sine * dy) * sx + 0.5f * sourceW;
+    v = (-sine * dx + cosine * dy) * sy + 0.5f * sourceH;
+}
+
+void TextureMixTransform::ToSource(float& u, float& v) const {
+    SourcePixels(u * canvasW - cx, v * canvasH - cy, u, v);
+    u /= sourceW; v /= sourceH;
+}
+
+void TextureMixTransform::ToCanvas(float& u, float& v) const {
+    const float dx = (u - 0.5f) * sourceW / sx, dy = (v - 0.5f) * sourceH / sy;
+    u = (cx + cosine * dx - sine * dy) / canvasW;
+    v = (cy + sine * dx + cosine * dy) / canvasH;
+}
+
+bool TexModsMixTransform(Texture* owner, int slot, const Texture* source, TextureMixTransform& out) {
+    if (!owner || !source || source->width <= 0 || source->height <= 0 || slot < 0) return false;
+    const TextureModifierStack& stack = TexModsGet(owner->path);
+    if ((size_t)slot >= stack.size() || !TexModUsesSource(stack[slot].type)) return false;
+    TextureEditable* raw = TexEditGet(owner);
+    if (!raw || raw->w <= 0 || raw->h <= 0) return false;
+    int w = raw->w, h = raw->h;
+    for (int i = 0; i < slot; ++i) {
+        const TextureModifier& m = stack[i];
+        if (m.enabled && m.type == TexturePixelate && m.blockSize > 1) {
+            w = PixelatedSize(w, m.blockSize);
+            h = PixelatedSize(h, m.blockSize);
+        }
+    }
+    out = TextureMixTransform(stack[slot], w, h, source->width, source->height);
+    return true;
 }
 TextureModifier::TextureModifier(TextureModifierType kind)
-    : type(kind), enabled(true), factor(1), brightness(0), contrast(0), hue(0.5f), saturation(1), value(1),
+    : W3dColorMapping(kind == TextureRGBCurve ? 4 : kind == TextureColorRamp ? 1 : 0),
+      type(kind), enabled(true), factor(1), brightness(0), contrast(0), hue(0.5f), saturation(1), value(1),
       strength(1), radiusX(kind == TextureBlur || kind == TextureGaussianBlur ? 5 : 1),
-      radiusY(radiusX), method(0), interpolation(kind == TextureRGBCurve ? 2 : 0),
+      radiusY(radiusX), method(0),
       blockSize(8), blend(BrushBlendNormal), mixX(0), mixY(0), mixScaleX(1), mixScaleY(1),
       mixRotation(0), mixFit(TextureStretch), mixRepeat(false), blurRepeat(false),
-      invertX(false), invertY(false), invertZ(false) {
-    const int channels = kind == TextureRGBCurve ? 4 : kind == TextureColorRamp ? 1 : 0;
-    for (int i = 0; i < channels; ++i) {
-        points[i].push_back(TextureControlPoint(0, 0));
-        points[i].push_back(TextureControlPoint(1, 1));
-    }
-}
+      invertX(false), invertY(false), invertZ(false) {}
 const char* TexModName(TextureModifierType type) { return typeNames[type]; }
 int TexModBlendCount() { return MixCount; }
 const char* TexModBlendName(int blend) {
@@ -622,7 +643,7 @@ void TexModsListInputs(std::vector<std::string>& paths) {
     for (StackMap::const_iterator p = stacks.begin(); p != stacks.end(); ++p)
         for (size_t i = 0; i < p->second.size(); ++i) {
             const TextureModifier& m = p->second[i];
-            if (m.type == TextureMix && !m.mixSource.empty()) paths.push_back(m.mixSource);
+            if (TexModUsesSource(m.type) && !m.mixSource.empty()) paths.push_back(m.mixSource);
         }
 }
 bool TexModsCanMix(const std::string& owner, const std::string& source) {
@@ -636,7 +657,7 @@ bool TexModsCanMix(const std::string& owner, const std::string& source) {
         if (!seen.insert(path).second) continue;
         const TextureModifierStack& stack = TexModsGet(path);
         for (size_t j = 0; j < stack.size(); ++j)
-            if (stack[j].type == TextureMix && !stack[j].mixSource.empty())
+            if (TexModUsesSource(stack[j].type) && !stack[j].mixSource.empty())
                 pending.push_back(W3dTextureKey(stack[j].mixSource));
     }
     return true;
@@ -647,7 +668,7 @@ void TexModsSourceChanged(const std::string& path) {
     for (StackMap::const_iterator p = stacks.begin(); p != stacks.end(); ++p)
         for (size_t i = 0; i < p->second.size(); ++i) {
             const TextureModifier& m = p->second[i];
-            if (m.type == TextureMix && m.enabled && m.factor > 0 && !m.mixSource.empty())
+            if (TexModUsesSource(m.type) && m.enabled && m.factor > 0 && !m.mixSource.empty())
                 dependents[W3dTextureKey(m.mixSource)].push_back(p->first);
         }
     if (!dependents.count(key)) return;
@@ -675,7 +696,7 @@ bool TexModsSet(Texture* texture, const TextureModifierStack& stack, bool undo) 
     const std::string key = W3dTextureKey(texture->path);
     if (key.empty()) return false;
     for (size_t i = 0; i < stack.size(); ++i)
-        if (stack[i].type == TextureMix && !TexModsCanMix(key, stack[i].mixSource)) return false;
+        if (TexModUsesSource(stack[i].type) && !TexModsCanMix(key, stack[i].mixSource)) return false;
     TextureModifierStack before = TexModsGet(key);
     Store(key, stack);
     if (!Refresh(texture)) { Store(key, before); return false; }
@@ -744,62 +765,22 @@ void TexModsErase(const std::string& path) { stacks.erase(W3dTextureKey(path)); 
 void TexModsClear() { stacks.clear(); }
 
 W3dFalloff TexModCurve(const TextureModifier& m, int channel) {
-    W3dFalloff curve;
-    curve.type = FoCustom;
-    curve.bezier = true;
-    static const int formats[] = {CurveSegmentLinear, CurveSegmentConstant, CurveSegmentBezier,
-                                  CurveSegmentCardinal, CurveSegmentBSpline};
-    curve.defaultSegment = formats[m.interpolation];
-    curve.points.clear();
-    for (size_t i = 0; i < m.points[channel].size(); ++i) {
-        const TextureControlPoint& src = m.points[channel][i];
-        W3dFalloffPoint point(src.x, src.rgba[0]);
-        point.segment = src.segment;
-        point.handleMode = src.handleMode;
-        point.handles[0] = src.handles[0];
-        point.handles[1] = src.handles[1];
-        curve.points.push_back(point);
-    }
-    return curve;
+    return W3dColorCurve(m, channel);
 }
-
 void TexModSamplePoints(const TextureModifier& m, int channel, float x, float rgba[4]) {
     if (m.type == TextureRGBCurve) {
-        rgba[0] = rgba[1] = rgba[2] = TexModCurve(m, channel).Eval(x);
+        rgba[0] = rgba[1] = rgba[2] = W3dColorCurve(m, channel).Eval(x);
         rgba[3] = 1.0f;
-        return;
-    }
-    const std::vector<TextureControlPoint>& points = m.points[channel];
-    size_t right = 0;
-    while (right < points.size() && points[right].x <= x) ++right;
-    if (points.empty() || right == 0 || right == points.size()) {
-        for (int c = 0; c < 4; ++c)
-            rgba[c] = points.empty() ? (c < 3 ? x : 1.0f) : points[right ? right - 1 : 0].rgba[c];
-        return;
-    }
-    const size_t left = right - 1;
-    const float dx = points[right].x - points[left].x;
-    const float t = (x - points[left].x) / dx;
-    const float t2 = t * t, t3 = t2 * t;
-    for (int c = 0; c < 4; ++c) {
-        const float a = points[left].rgba[c], b = points[right].rgba[c];
-        const float p = points[left ? left - 1 : left].rgba[c];
-        const float q = points[right + 1 < points.size() ? right + 1 : right].rgba[c];
-        switch (m.interpolation) {
-            case TextureConstant: rgba[c] = a; break;
-            case TextureEase: rgba[c] = a + (b - a) * t2 * (3.0f - 2.0f * t); break;
-            case TextureCardinal:
-                rgba[c] = Unit(a + (b - a) * (3*t2 - 2*t3) +
-                               0.5f * ((b-p) * (t3-2*t2+t) + (q-a) * (t3-t2)));
-                break;
-            case TextureBSpline:
-                rgba[c] = Unit(((left ? p : 2*a-b)*(1-3*t+3*t2-t3) + a*(4-6*t2+3*t3) +
-                                b*(1+3*t+3*t2-3*t3) + (right + 1 < points.size() ? q : 2*b-a)*t3) / 6.0f);
-                break;
-            default: rgba[c] = a + (b - a) * t; break;
-        }
-    }
+    } else W3dSampleColorRamp(m, channel, x, rgba);
 }
+bool TexModsHasMask(const std::string& path) {
+    const TextureModifierStack& stack = TexModsGet(path);
+    for (size_t i = 0; i < stack.size(); ++i)
+        if (stack[i].type == TextureMask && stack[i].enabled && stack[i].factor > 0 && !stack[i].mixSource.empty())
+            return true;
+    return false;
+}
+
 bool TexModsEvaluate(const std::string& path, const unsigned char* source, int& w, int& h,
                      std::vector<unsigned char>& result) {
     if (!source || w <= 0 || h <= 0 || !TexModsActive(path)) return false;
@@ -826,6 +807,13 @@ bool TexModsUpdatePaint(Texture* texture, const unsigned char* source, int w, in
     }
     w3dEngine::UpdateRGBA(texture->iID, 0, 0, ww, hh, &rgba[0], !stroke);
     return true;
+}
+
+void TexModsPreviewPaint(Texture* owner) {
+    if (!owner || !owner->iID || !TexModsActive(owner->path)) return;
+    TextureEditable* raw = TexEditGet(owner);
+    if (raw && !raw->rgba.empty())
+        TexModsUpdatePaint(owner, &raw->rgba[0], raw->w, raw->h, true);
 }
 
 void TexModsWriteJson(std::string& json, W3dContainerWriter& writer, bool (*discarded)(const std::string&)) {
@@ -856,33 +844,12 @@ void TexModsWriteJson(std::string& json, W3dContainerWriter& writer, bool (*disc
                 WriteNumber(rows, values[v]);
             }
             rows += ']';
-            if (m.type == TextureMix && !m.mixSource.empty()) {
+            if (TexModUsesSource(m.type) && !m.mixSource.empty()) {
                 rows += ", \"mixSource\": ";
                 WriteString(rows, SaveTextureRef(writer, m.mixSource, moved));
             }
             rows += ", \"points\": [";
-            for (int c = 0; c < 4; ++c) {
-                if (c) rows += ", ";
-                rows += '[';
-                for (size_t p = 0; p < m.points[c].size(); ++p) {
-                    if (p) rows += ", ";
-                    rows += '[';
-                    WriteNumber(rows, m.points[c][p].x);
-                    for (int k = 0; k < 4; ++k) { rows += ", "; WriteNumber(rows, m.points[c][p].rgba[k]); }
-                    if (m.type == TextureRGBCurve) {
-                        for (int side = 0; side < 2; ++side) {
-                            const W3dCurveHandle& h = m.points[c][p].handles[side];
-                            rows += ", "; WriteNumber(rows, h.manual ? 1 : 0);
-                            rows += ", "; WriteNumber(rows, h.dx);
-                            rows += ", "; WriteNumber(rows, h.dy);
-                        }
-                        rows += ", "; WriteNumber(rows, m.points[c][p].segment);
-                        rows += ", "; WriteNumber(rows, m.points[c][p].handleMode);
-                    }
-                    rows += ']';
-                }
-                rows += ']';
-            }
+            W3dWriteColorPoints(rows, m, m.type == TextureRGBCurve, WriteNumber);
             rows += "]}";
         }
         rows += "]}";
@@ -940,40 +907,12 @@ void TexModsReadJson(JVal* root, const std::string& base,
                 m.mixRepeat = JRowNum(v, 22, 0) != 0;
                 m.blurRepeat = JRowNum(v, 23, 0) != 0;
             }
-            if (m.type == TextureMix) {
+            if (TexModUsesSource(m.type)) {
                 const std::string source = JS(item, "mixSource", "");
                 if (!source.empty() && source != "ext:") m.mixSource = W3dTextureKey(resolve(source, base));
             }
             JVal* channels = JChild(item, "points", 5);
-            for (size_t c = 0; channels && c < channels->list.size() && c < 4; ++c) {
-                JVal* channel = channels->list[c];
-                if (!channel || channel->type != 5 || m.points[c].empty()) continue;
-                std::vector<TextureControlPoint> points;
-                for (size_t p = 0; p < channel->list.size() && p < 128; ++p) {
-                    JVal* point = channel->list[p];
-                    if (!point || point->type != 5 || JRowLen(point) < 5) continue;
-                    TextureControlPoint value(Unit(JRowNum(point, 0, 0)));
-                    for (int k = 0; k < 4; ++k) value.rgba[k] = Unit(JRowNum(point, k + 1, k == 3 ? 1.0f : 0.0f));
-                    if (m.type == TextureRGBCurve && JRowLen(point) >= 11)
-                        for (int side = 0; side < 2; ++side) {
-                            W3dCurveHandle& h = value.handles[side];
-                            const int k = 5 + 3 * side;
-                            h.manual = JRowNum(point, k, 0) != 0;
-                            h.dx = Limit(JRowNum(point, k + 1, 0), -1, 1);
-                            h.dy = Limit(JRowNum(point, k + 2, 0), -1, 1);
-                        }
-                    if (m.type == TextureRGBCurve) {
-                        value.segment = (int)Limit(JRowNum(point, 11, -1), -1, CurveSegmentConstant);
-                        value.handleMode = (int)Limit(JRowNum(point, 12,
-                            value.handles[0].manual || value.handles[1].manual ? CurveHandleFree : CurveHandleAuto),
-                            CurveHandleAuto, CurveHandleVector);
-                    }
-                    points.push_back(value);
-                }
-                if (points.size() < 2) continue;
-                std::stable_sort(points.begin(), points.end(), PointOrder);
-                m.points[c].swap(points);
-            }
+            W3dReadColorPoints(channels, m, m.type == TextureRGBCurve);
             stack.push_back(m);
         }
         Store(W3dTextureKey(path), stack);
@@ -982,12 +921,15 @@ void TexModsReadJson(JVal* root, const std::string& base,
     for (StackMap::iterator i = stacks.begin(); i != stacks.end(); ++i)
         for (size_t j = 0; j < i->second.size(); ++j) {
             TextureModifier& mod = i->second[j];
-            if (mod.type == TextureMix && !TexModsCanMix(i->first, mod.mixSource)) mod.mixSource.clear();
+            if (TexModUsesSource(mod.type) && !TexModsCanMix(i->first, mod.mixSource)) mod.mixSource.clear();
         }
 }
 
 namespace {
 struct RegisterTextureModifiers {
-    RegisterTextureModifiers() { w3dEngine::TextureDerivedLoader = LoadEvaluated; }
+    RegisterTextureModifiers() {
+        w3dEngine::TextureDerivedLoader = LoadEvaluated;
+        Texture2DHasMask = TexModsHasMask;
+    }
 } registerModifiers;
 }

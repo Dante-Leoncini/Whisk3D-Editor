@@ -1,3 +1,4 @@
+#include "ViewPorts/Editor2D.h"
 // ============================================================================
 //  SaveW3D.cpp — ver SaveW3D.h.
 //
@@ -39,6 +40,7 @@
 #include "io/SaveW3D.h"
 #include "io/JsonW3d.h"                // JsonNumText: floats con round-trip EXACTO
 #include "WhiskUI/io/UI2DFormat.h"
+#include "io/VideoProxy.h"
 #include "io/W3dContainer.h"          // FORMATO v4: el .w3d ES un zip y todo va adentro
 #include "io/W3dZip.h"                // el contenedor VIEJO (las entradas de escenas/prefabs que ya no son de nadie)
 #include "io/EditedTexture.h"   // texturas generadas/pintadas que solo viven en memoria: entran al zip
@@ -63,6 +65,10 @@
 #include "objects/Routine.h"             // objeto Rutina (lista de pasos del render)
 #include "objects/Fog.h"                 // objeto Niebla (glFog en el arbol)
 #include "objects/Sound.h"               // objeto Sonido (audio puesto en la escena)
+#include "objects/W3dVideoModifiers.h"
+#include "WhiskUI/objects/Element2D.h"
+#include "objects/W3dStrip.h"
+#include "ViewPorts/StripEditor.h"
 #include "objects/ClipRegion.h"          // ClearZ / Recorte
 #include "objects/Hitbox.h"              // HITBOX (sus campos los escribe objects/Hitbox.cpp)
 #include "objects/LightProbe.h"   // la sonda de luz (sus campos)
@@ -240,8 +246,8 @@ int W3dCompileBackendOf(int p) {
 static int gNotCovered = 0;    // curvas SIN archivo de origen (unico caso que el guardado no cubre)
 
 static std::string Folder(const std::string& r) {
-    size_t s = r.find_last_of("/\\");
-    return (s == std::string::npos) ? std::string(".") : r.substr(0, s);
+    const std::string dir = w3dFileSystem::ParentPath(r);
+    return dir.empty() ? "." : dir;
 }
 static std::string Base(const std::string& r) {
     size_t s = r.find_last_of("/\\");
@@ -407,6 +413,10 @@ static std::string RoutineEmitTexture(std::string& path, void* cx) { return Asse
 static void CommonFields(std::string& s, int ind, Object* o) {
     JSang(s, ind); s += "\"name\": "; JEsc(s, o->name); s += ",\n";
     if (!o->visible) { JSang(s, ind); s += "\"visible\": false,\n"; }
+    if (const W3dStrip* strip = W3dStripOf(o)) {
+        JSang(s, ind);
+        s += "\"strip\": " + W3dStripJson(*strip) + ",\n";
+    }
     // ESTATICO: solo se escribe cuando es DINAMICO (default true = estatico), asi los proyectos que no lo
     // tocan quedan igual. Lo usa W3dGridCull (celda cacheada vs re-evaluada por frame).
     if (!o->isStatic) { JSang(s, ind); s += "\"static\": false,\n"; }
@@ -902,6 +912,10 @@ static void WriteMaterials(std::string& s, CtxSave* cx) {
         }
         // LA FUERZA DE LA EMISION (formato/material-animado.md): solo si no es el default
         if (mt->emissionStrength != 1.0f) { s += ",\n      \"emissionStrength\": "; JNum(s, mt->emissionStrength); }
+        if (mt->textureOffset[0] != 0.0f || mt->textureOffset[1] != 0.0f) {
+            s += ",\n      \"textureOffset\": [";
+            JNum(s, mt->textureOffset[0]); s += ", "; JNum(s, mt->textureOffset[1]); s += "]";
+        }
         // SHADER ESCRITO (objects/WrittenShader.h): el archivo (la entrada "shaders/x.glsl" o una ruta del disco) y el tilde
         if (mt->fastShader) s += ",\n      \"shaderModel\": \"fast\"";
         if (!mt->shaderFile.empty()) {
@@ -1158,6 +1172,9 @@ static void LayoutWriteNode(std::string& s, ViewportBase* v, int ind) {
         JSang(s, ind + 1); s += "rotQY: "; JNum(s, v3->viewRot.y); s += "\n";
         JSang(s, ind + 1); s += "rotQZ: "; JNum(s, v3->viewRot.z); s += "\n";
         JSang(s, ind + 1); s += "rotQW: "; JNum(s, v3->viewRot.w); s += "\n";
+        if (v3->ViewFromCameraActive && W3dStripAny()) {
+            JSang(s, ind + 1); s += "ViewFromCameraActive: true\n";
+        }
         // OVERLAYS POR TIPO (submenu Overlays > Objects): el lector ya los entendia pero no se escribian, asi
         // que apagar el overlay del esqueleto (o de las luces...) se perdia al guardar. Solo si difieren del
         // default del viewport: un layout comun sale igual que antes.
@@ -1196,6 +1213,8 @@ static void LayoutWriteNode(std::string& s, ViewportBase* v, int ind) {
             const int vi = (int)v3->view;
             if (vi >= 0 && vi < 8) { JSang(s, ind + 1); s += "view: "; s += kView[vi]; s += "\n"; }
         }
+        if (v3->viewFov != 45.0f) { JSang(s, ind + 1); s += "fov: "; JNum(s, v3->viewFov); s += "\n"; }
+        if (v3->nearClip != 0.01f) { JSang(s, ind + 1); s += "nearClip: "; JNum(s, v3->nearClip); s += "\n"; }
         if (v3->farClip != 1000.0f) { JSang(s, ind + 1); s += "farClip: "; JNum(s, v3->farClip); s += "\n"; }
         JSang(s, ind); s += "}\n";
         return;
@@ -1266,16 +1285,46 @@ static void LayoutWriteNode(std::string& s, ViewportBase* v, int ind) {
         Timeline* tl = (Timeline*)v;
         JSang(s, ind); s += name; s += " {\n";
         JSang(s, ind + 1); s += "mode: ";
-        s += (tl->mode == Timeline::TL_MODE_CURVES) ? "curves" : "dope";
+        s += tl->mode == W3D_TIMELINE_VIDEO ? "video" :
+             (tl->mode == Timeline::TL_MODE_CURVES ? "curves" : "dope");
         s += "\n";
         JSang(s, ind + 1); s += "zoomFrame: ";  JNum(s, tl->pxPerFrame);  s += "\n"; // px por frame
         JSang(s, ind + 1); s += "frameLeft: ";   JNum(s, tl->viewStartF);  s += "\n"; // frame del borde izquierdo
+        if (W3dStripEditorHeight(tl) != 32.0f) {
+            JSang(s, ind + 1); s += "stripHeight: "; JNum(s, W3dStripEditorHeight(tl)); s += "\n";
+        }
+        if (W3dStripEditorSnap(tl)) { JSang(s, ind + 1); s += "stripSnap: 1\n"; }
+        if (!W3dStripEditorChannels(tl)) { JSang(s, ind + 1); s += "stripChannels: 0\n"; }
+        if (!W3dStripEditorWaveOption(tl)) { JSang(s, ind + 1); s += "stripWave: 0\n"; }
+        if (!W3dStripEditorThumbnailOption(tl)) { JSang(s, ind + 1); s += "stripThumbnails: 0\n"; }
+        if (!W3dStripEditorHideNamesOption(tl)) { JSang(s, ind + 1); s += "stripHideNames: 0\n"; }
+        const float channelsWidth = W3dStripEditorPanelWidth(tl);
+        if (channelsWidth != 96.0f) { JSang(s, ind + 1); s += "stripPanelWidth: "; JNum(s, channelsWidth); s += "\n"; }
         if (tl->mode == Timeline::TL_MODE_CURVES) {
             JSang(s, ind + 1); s += "zoomValue: ";   JNum(s, tl->pxPerUnit);   s += "\n"; // px por unidad de valor
             JSang(s, ind + 1); s += "centerValue: "; JNum(s, tl->viewCenterV); s += "\n"; // valor en el centro
         }
         JSang(s, ind); s += "}\n";
         return;
+    }
+    if (v->ViewportKind() == 6) {
+        const Editor2D* ed = static_cast<const Editor2D*>(v);
+        if (ed->orientation != Orient2DGlobal || ed->pivotMode != Pivot2DMedian || ed->cursorPlaced ||
+            !ed->showOverlays || !ed->showGizmo || ed->showCursor || ed->snap) {
+            JSang(s, ind); s += name; s += " {\n";
+            JSang(s, ind + 1); s += "orientation: "; JNum(s, ed->orientation); s += "\n";
+            JSang(s, ind + 1); s += "pivot: "; JNum(s, ed->pivotMode); s += "\n";
+            if (ed->cursorPlaced) {
+                JSang(s, ind + 1); s += "cursorX: "; JNum(s, ed->cursor2DX); s += "\n";
+                JSang(s, ind + 1); s += "cursorY: "; JNum(s, ed->cursor2DY); s += "\n";
+            }
+            if (!ed->showOverlays) { JSang(s, ind + 1); s += "overlays: 0\n"; }
+            if (!ed->showGizmo) { JSang(s, ind + 1); s += "gizmo: 0\n"; }
+            if (ed->showCursor) { JSang(s, ind + 1); s += "showCursor: 1\n"; }
+            if (ed->snap) { JSang(s, ind + 1); s += "snap: 1\n"; }
+            JSang(s, ind); s += "}\n";
+            return;
+        }
     }
     // ---- LA VISTA DEL OUTLINER (por recursos) VIAJA CON EL LAYOUT ----------------
     //  Como el modo del timeline: es de ESA hoja (puede haber dos outliners, uno en la
@@ -1448,7 +1497,7 @@ static void WriteLayers(std::string& s, const std::vector<W3dLayerAnim>& layers,
 // el bloque raiz "mix": el modo Mix del timeline, su rango y las capas de escena. Ausente = sin mix.
 // LA TARJETA RENDER (Properties.cpp, g_render de render/RenderOptions.h): el
 // formato, el tamano, los pases, la composicion final y el audio. Se escribe solo lo que no es el valor de fabrica (sin
-// nada distinto, no hay bloque); la carpeta, solo si no es la de salida por defecto (una ruta de ESTA maquina)
+// nada distinto, no hay bloque); la carpeta se guarda relativa al archivo si está en el mismo volumen.
 static void WriteRender(std::string& s, CtxSave* cx) {
     const W3dRenderOpt d;
     const W3dRenderOpt& r = g_render;
@@ -1459,7 +1508,7 @@ static void WriteRender(std::string& s, CtxSave* cx) {
         static void I(std::string& c, const char* k, int v) { c += ", \""; c += k; c += "\": "; JInt(c, v); }
         static void Tx(std::string& c, const char* k, const std::string& v) { c += ", \""; c += k; c += "\": "; JEsc(c, v); }
     };
-    if (!r.folder.empty() && r.folder != w3dFileSystem::GetDefaultOutputDir()) E::Tx(c, "folder", r.folder);
+    if (!r.folder.empty()) E::Tx(c, "folder", w3dFileSystem::RelativeDiskPath(r.folder, cx->dirW3d));
     if (r.name != d.name) E::Tx(c, "name", r.name);
     if (r.w != d.w) E::F(c, "width", r.w);
     if (r.h != d.h) E::F(c, "height", r.h);
@@ -1490,6 +1539,7 @@ static void WriteRender(std::string& s, CtxSave* cx) {
     { const W3dShadowsOpt so = g_shadows, sd;
       if (so.on != sd.on) E::B(c, "shadows", so.on);
       if (so.renderOnly != sd.renderOnly) E::B(c, "shadowsRenderOnly", so.renderOnly);
+      if (so.minDistance != sd.minDistance) E::F(c, "shadowMinDistance", so.minDistance);
       if (so.distance != sd.distance) E::F(c, "shadowDistance", so.distance);
       if (so.cascades != sd.cascades) E::I(c, "shadowCascades", so.cascades);
       if (so.cuts[0] != sd.cuts[0] || so.cuts[1] != sd.cuts[1] || so.cuts[2] != sd.cuts[2]) {
@@ -1754,6 +1804,7 @@ static const char* ModTypeStr(int t) {
         case ModifierType::Screw:              return "screw";
         case ModifierType::Mirror:             return "mirror";
         case ModifierType::Array:              return "array";
+        case ModifierType::Curve:              return "curve";
         case ModifierType::SubdivisionSurface: return "subsurf";
         case ModifierType::Boolean:            return "boolean";
         case ModifierType::CullingTri:         return "cullingtri";
@@ -1800,6 +1851,13 @@ static void WriteModifiers(std::string& s, Mesh* m, int ind, CtxSave* cx) {
             if (md->target) { s += ", \"target\": "; JEsc(s, md->target->name); }
             s += ", \"merge\": "; s += md->arrMerge ? "true" : "false";
             s += ", \"mergeDist\": "; JNum(s, md->arrMergeDist);
+        } else if (md->type == ModifierType::Curve) {
+            const CurveDeformOptions& curve = md->curve;
+            if (md->target) { s += ", \"target\": "; JEsc(s, md->target->name); }
+            s += ", \"axis\": "; JInt(s, curve.axis);
+            if (curve.bounds)  s += ", \"bounds\": true";
+            if (curve.stretch) s += ", \"stretch\": true";
+            if (!curve.radius) s += ", \"radius\": false";
         } else if (md->type == ModifierType::SubdivisionSurface) {
             s += ", \"level\": "; JNum(s, md->subLevel);
             s += ", \"renderLevel\": "; JNum(s, md->subRenderLevel);
@@ -2334,6 +2392,16 @@ static void WriteObject(std::string& s, Object* o, int ind, CtxSave* cx, bool* f
             s += ",\n"; JSang(s, ind + 1); s += "\"focus\": "; JNum(s, c->focusDist);
             if (!c->focusObject.empty()) { s += ",\n"; JSang(s, ind + 1); s += "\"focusObject\": "; JEsc(s, c->focusObject); }
         }
+        int guides = 0;
+        for (int i = 0; i < CameraComposition::Count; ++i)
+            if (c->composition.enabled[i]) guides |= 1 << i;
+        if (guides) { s += ",\n"; JSang(s, ind + 1); s += "\"compositionGuides\": "; JInt(s, guides); }
+        const CameraComposition defaults;
+        if (memcmp(c->composition.color, defaults.color, sizeof(defaults.color)) != 0) {
+            s += ",\n"; JSang(s, ind + 1); s += "\"compositionGuideColor\": [";
+            for (int i = 0; i < 4; ++i) { if (i) s += ", "; JNum(s, c->composition.color[i]); }
+            s += "]";
+        }
         if (c->target) { s += ",\n"; JSang(s, ind + 1); s += "\"target\": "; JEsc(s, c->target->name); }
         // RIEL de la camara (AUDIT versiones: el texto viejo lo traia y el JSON lo perdia):
         // referencia POR NOMBRE a una Curve de la escena + el offset sobre el riel
@@ -2472,7 +2540,8 @@ static void WriteObject(std::string& s, Object* o, int ind, CtxSave* cx, bool* f
         Sound* so = (Sound*)o;
         JSang(s, ind + 1); s += "\"type\": \"sound\",\n";
         CommonFields(s, ind + 1, o);
-        s += ",\n"; JSang(s, ind + 1); s += "\"file\": "; JEsc(s, so->file);
+        s += ",\n"; JSang(s, ind + 1); s += "\"file\": ";
+        JEsc(s, W3dStripOf(so) ? Asset(cx, so->file) : so->file);
         s += ",\n"; JSang(s, ind + 1); s += "\"active\": "; s += so->active ? "true" : "false";
         s += ",\n"; JSang(s, ind + 1); s += "\"volume\": "; JNum(s, so->volume);
         s += ",\n"; JSang(s, ind + 1); s += "\"pitch\": "; JNum(s, so->tone);
@@ -2513,10 +2582,17 @@ static void WriteObject(std::string& s, Object* o, int ind, CtxSave* cx, bool* f
             if (i) s += ", ";
             s += "{ \"type\": "; JInt(s, e.type);
             s += ", \"active\": "; s += e.active ? "true" : "false";
-            s += ", \"opt\": "; s += e.opt ? "true" : "false";
+            s += e.type == W3dPostBloom ? ", \"simplifyViewport\": " : ", \"opt\": ";
+            s += e.opt ? "true" : "false";
             const int nv = W3dPostNumbers(e.type);
             s += ", \"v\": ["; for (int k = 0; k < nv; k++) { if (k) s += ", "; JNum(s, e.v[k]); } s += "]";
             if (e.type == W3dPostBloom) { s += ", \"col\": ["; for (int k = 0; k < 3; k++) { if (k) s += ", "; JNum(s, e.col[k]); } s += "]"; }
+            if (W3dPostUsesMapping(e.type)) {
+                s += ", \"interpolation\": "; JInt(s, e.mapping.interpolation);
+                s += ", \"points\": [";
+                W3dWriteColorPoints(s, e.mapping, e.type == W3dPostColorCurve, JNum);
+                s += "]";
+            }
             s += " }";
         }
         s += "]";
@@ -3297,6 +3373,9 @@ struct RestOne {
     GLenum lightID;
     bool  directional;
     std::vector<float> particleValues;
+    W3dVideoModifierStack modifiers;
+    float rotation2D, opacity, width, height;
+    int mix;
 };
 
 class RestAnimObjects {
@@ -3354,6 +3433,12 @@ class RestAnimObjects {
                 if (!o) continue;
                 o->pos = g.pos; o->scale = g.scale; o->SetRotSnapshot(g.rot, g.rotEuler);
                 o->visible = g.visible; o->renderable = g.renderable;
+                if (UI2D_IsElement2D(o)) {
+                    Element2D& element = *static_cast<Element2D*>(o);
+                    element.rot2d = g.rotation2D; element.opacity = g.opacity; element.mix = g.mix;
+                    element.width = g.width; element.height = g.height;
+                    if (!g.modifiers.empty()) W3dSetVideoModifiers(o, g.modifiers);
+                }
                 if (o->getType() == ObjectType::camera) {
                     Camera* c = (Camera*)o;
                     c->fov = g.fov; c->nearClip = g.nearClip; c->farClip = g.farClip; c->focusDist = g.focusDist;
@@ -3431,7 +3516,13 @@ class RestAnimObjects {
         }
         // la pose de la pantalla de 'o' (el destructor se la devuelve)
         void Snapshot(Object* o) {
-            RestOne g;
+            RestOne g = RestOne();
+            if (UI2D_IsElement2D(o)) {
+                const Element2D& element = *static_cast<const Element2D*>(o);
+                g.rotation2D = element.rot2d; g.opacity = element.opacity; g.mix = element.mix;
+                g.width = element.width; g.height = element.height;
+                g.modifiers = W3dVideoModifiers(o);
+            }
             g.o = o;
             o->UpdateDisplayRot();
             g.pos = o->pos; g.scale = o->scale; g.rot = o->Rot(); g.rotEuler = o->rotEuler;
@@ -4147,6 +4238,7 @@ bool SaveW3D(const std::string& path) {
                 if (isRoot && !newValue.count(e)) esc.Discard(e);
             }
         }
+        if (ok) ok = W3dSaveVideoProxies(esc);
         if (ok) esc.PreserveTransient();
         if (ok) esc.WriteExternal();
         std::string missing;
@@ -4187,6 +4279,7 @@ bool SaveW3D(const std::string& path) {
         if (!W3dContainerMount(path))
             w3dLogfE("[W3D] guarde %s pero no lo pude volver a montar", path.c_str());
         // las mallas en memoria siguen al archivo: entradas, nombres y objetos re-vinculados
+        W3dVideoProxiesSaved();
         if (meshesResource) W3dMeshesSaveConfirm();
         SaveAnimSetsConfirm();  // el registro en memoria = el escrito; los recursos, a sus entradas nuevas
         // (Confirmar pasa las vistas de los clips de una biblioteca que se junto con otra a la que queda; si aun
@@ -4268,6 +4361,7 @@ static void SavePendingNow() {
     std::string r = g_savePending;
     if (SaveW3D(r)) {
         w3dPath = r;   // el proximo Ctrl+S va directo aca
+        g_render.folder = w3dFileSystem::RelativeDiskPath(g_render.folder, Folder(r));
         extern void ProjectSyncFields();
         ProjectSyncFields();
     }
@@ -4278,6 +4372,12 @@ static void SavePendingNow() {
 // antes se le pegaba ".w3d" a la carpeta y salia "/ruta/Documentos.w3d".
 // Si el .w3d de destino YA EXISTE se pide confirmacion antes de pisarlo (antes se
 // escribia encima sin decir nada; Render y Export si preguntan).
+#ifdef W3D_3DS
+static void SaveProjectBrowser(const std::string& title) {
+    OpenFileBrowserSaveAs(title, T("Save"), ".w3d", ProjectNameSuggested(), std::string(),
+                          [](const std::string& path) { g_savePending = path; SavePendingNow(); });
+}
+#else
 static void SavePicked(const std::string& picked) {
     g_savePending = W3dOutputPath(picked, ProjectNameSuggested(), ".w3d");
     if (w3dFileSystem::FileExists(g_savePending)) {
@@ -4288,12 +4388,16 @@ static void SavePicked(const std::string& picked) {
     }
     SavePendingNow();
 }
+static void SaveProjectBrowser(const std::string& title) {
+    OpenFileBrowser(title, T("Save"), ".w3d", SavePicked, true);
+}
+#endif
 
 void SaveProject() {
     if (!w3dPath.empty()) { SaveW3D(w3dPath); return; }
-    OpenFileBrowser(T("Save project"), T("Save"), ".w3d", SavePicked, true /*guardar*/);
+    SaveProjectBrowser(T("Save project"));
 }
 
 void SaveProjectAs() {
-    OpenFileBrowser(T("Save As"), T("Save"), ".w3d", SavePicked, true /*guardar*/);
+    SaveProjectBrowser(T("Save As"));
 }

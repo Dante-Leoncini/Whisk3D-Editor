@@ -47,6 +47,8 @@
     #include <windows.h>
 #endif
 #include "Outliner.h"
+#include "ViewPorts/StripEditor.h"
+#include "io/StripMedia.h"
 #include "io/ResourceData.h"    // W3dBytesText (el tamano de cada recurso, la fila de memoria)
 #include "w3dTexture.h"         // TexturesMemory (la memoria de video)
 #include "LayoutInput.h"                     // LayoutKey, LayoutMenuOpen
@@ -714,7 +716,7 @@ static void ActionPickedView(int id) {
 // ---- el OJO de la barra: COMO se ve lo que se ve. Biblioteca: lista / cuadricula, la fila de memoria y los tamanos;
 //      escena: el Constructor, las rutinas y las columnas de ojo y camara ----
 static PopupMenu* gMenuOptions = NULL;
-enum { OPT_LIST = 870, OPT_GRID, OPT_MEMORY, OPT_SIZES, OPT_TYPE, OPT_USES, OPT_ZOOM };
+enum { OPT_LIST = 870, OPT_GRID, OPT_MEMORY, OPT_SIZES, OPT_TYPE, OPT_USES, OPT_ZOOM, OPT_REFRESH_FILES };
 static float gZoomPct = 100.0f;   // (la fila Zoom del menu: el tamanio de las celdas en %)
 void OutlinerZoomCells(Outliner* o, float zoom);   // (Outliner.cpp)
 static void ActionPickedOption(int id) {
@@ -723,6 +725,7 @@ static void ActionPickedOption(int id) {
     if (id == OPT_LIST)      { o->ChangeGrid(false); return; }
     if (id == OPT_GRID) { o->ChangeGrid(true); return; }
     if (id == OPT_ZOOM)       { OutlinerZoomCells(o, gZoomPct * 0.01f); return; }
+    if (id == OPT_REFRESH_FILES) { W3dRefreshExternalMedia(); return; }
     o->lastContentRows = -1;   // (la fila de memoria y la columna del tamano cambian lo que hay que scrollear)
     o->Resize(o->width, o->height);
     g_redraw = true;   // (los checks ya cambiaron su bool)
@@ -747,6 +750,7 @@ static void BuildMenuOptions(Outliner* o) {
         gMenuOptions->AddCheck(T("Type"), OPT_TYPE, &o->showType);
         gMenuOptions->AddCheck(T("Sizes"), OPT_SIZES, &o->showSizes);
         if (!o->ViewReadOnly()) gMenuOptions->AddCheck(T("Users"), OPT_USES, &o->showUses);
+        gMenuOptions->Add(T("Refresh files"), OPT_REFRESH_FILES, IconType::reload)->lineUp = true;
     } else {
         gMenuOptions->AddCheck(T("Constructor"), VIS_SHOW_CONSTRUCTOR, &g_outShowConstructor);
         gMenuOptions->AddCheck(T("Routines"), VIS_SHOW_ROUTINES, &g_outShowRoutines);
@@ -980,7 +984,7 @@ static void BuildMenuObject(Outliner* o) {
         Gray(it, !has);
         it = WithShortcut(gMenuObject->Add(T("Rename"), OBJ_RENAME, IconType::list), "@out.rename");
         Gray(it, (ActiveObj == NULL));
-        it = WithShortcut(gMenuObject->Add(T("Move"), OBJ_MOVE, IconType::arrowRight), "@out.move");
+        it = WithShortcut(gMenuObject->Add(T("Move"), OBJ_MOVE, IconType::move), "@out.move");
         Gray(it, (ActiveObj == NULL));
         it = WithShortcut(gMenuObject->Add(T("Hide/Show"), OBJ_HIDE, IconType::visible), "@out.hide");
         Gray(it, !has);
@@ -1961,7 +1965,7 @@ void Outliner::ClickResources(int mx, int my) {
     } else PickRow(f, !f.folder);
 }
 
-// el DESTINO de un arrastre AFUERA del outliner: un viewport 3D o un desplegable de Properties bajo el
+// el DESTINO de un arrastre AFUERA del outliner: viewport 3D, Properties o el editor de video bajo el
 // puntero. onlyTest = solo decir que haria (el resaltado mientras se arrastra).
 extern void W3dReleasePreviewViewEnd();   // (DropResource.cpp: la parte con el material / shader de prueba vuelve)
 static bool ReleaseOutside(int mx, int my, int type, const std::string& id, bool onlyTest, std::string* that) {
@@ -1970,7 +1974,7 @@ static bool ReleaseOutside(int mx, int my, int type, const std::string& id, bool
     if (!under || !under->isLeaf()) return false;
     if (under->ViewportKind() == 1) return W3dReleaseResourceIn3D((Viewport3D*)under, mx, my, type, id, onlyTest, that);
     if (under->ViewportKind() == 3) return PropsReleaseResource((Properties*)under, mx, my, type, id, onlyTest, that);
-    return false;
+    return W3dStripEditorDrop(under, mx, my, type, id, onlyTest, that);
 }
 
 void Outliner::MotionResources(int mx, int my) {
@@ -1984,7 +1988,7 @@ void Outliner::MotionResources(int mx, int my) {
     if (!recDragging) return;
     recDropRow = -1;
     g_redraw = true;
-    // AFUERA del outliner: un RECURSO (no una carpeta) se lleva al 3D o a Properties
+    // AFUERA del outliner: un RECURSO (no una carpeta) se lleva al 3D, a Properties o al timeline
     if (!Contains(mx, my)) {
         g_outDrag.active = false;
         if (recDragFolder) return;
@@ -2010,7 +2014,8 @@ void Outliner::MotionResources(int mx, int my) {
             std::string that;
             const bool ok = ReleaseOutside(mx, my, t, idRelease, true, &that);
             ViewportBase* under = FindViewportUnderMouse(rootViewport, mx, my);
-            const bool isDestination = under && under->isLeaf() && (under->ViewportKind() == 1 || under->ViewportKind() == 3);
+            const bool isDestination = under && under->isLeaf() && (under->ViewportKind() == 1 ||
+                under->ViewportKind() == 3 || W3dStripEditorDropTarget(under, mx, my));
             g_outDrag.destination = ok ? 1 : (isDestination && !that.empty() ? -1 : 0);
             g_outDrag.destinationText = that;
         }
@@ -2135,7 +2140,7 @@ void Outliner::ReleaseResources(int mx, int my) {
         }
         return;
     }
-    // AFUERA: el recurso se SUELTA en el viewport 3D o en un desplegable de Properties
+    // AFUERA: el recurso se SUELTA en el viewport 3D, en Properties o en el timeline
     if (!Contains(mx, my)) {
         if (!outside || wasFolder) return;
         int t = 0; std::string id;

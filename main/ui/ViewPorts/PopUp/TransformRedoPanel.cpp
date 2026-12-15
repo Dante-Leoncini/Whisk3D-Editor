@@ -16,8 +16,6 @@
 #include "WhiskUI/text/bitmapText.h"
 #include "ViewPorts/ViewPort3D.h"
 #include "ViewPorts/LayoutInput.h"          // LayoutKey, EditXform*
-#include "ViewPorts/TransformUI.h"          // ToolbarUsesTouch
-#include "NumPad.h"
 #include "objects/ObjectMode.h"             // BeginTranslate / BeginRotate / BeginScale / SetNumericTransform
 #include "objects/Mesh.h"
 #include "edit/Proportional.h"
@@ -308,8 +306,9 @@ void TransformRedoPanel::ListRect(int& lx, int& ly, int& lw, int& lh) const {
     lx = group->colLabel + 2 * borderGS;
     lw = group->propertiBox->width - bordersGS;
     lh = ListCount() * (RowHeightGS + gapGS) + gapGS;
-    ly = RowY(idx) - lh - gapGS;
-    if (ly < 0) ly = RowY(idx) + RowHeightGS + gapGS;
+    const int rowTop = group->RowTop(idx);
+    ly = rowTop - lh - gapGS;
+    if (ly < 0) ly = rowTop + RowHeightGS + gapGS;
 }
 
 void TransformRedoPanel::Render() {
@@ -321,7 +320,7 @@ void TransformRedoPanel::Render() {
     const int y0 = y; y += top; popUpWindow->Resize(popUpWindow->width, popUpWindow->height - top);
     initView();
     // ARRASTRANDO un valor: la tarjeta translucida (se ve detras el cambio) y la fila que se edita opaca, al final
-    const int rowDrag = (dragField && dragMoved) ? group->IndexOf(dragField) : -1;
+    const int rowDrag = group->IndexOf(numberDrag.MovingField());
     if (rowDrag >= 0) w3dEngine::g_alphaColor = kAlphaCardDrag;
     w3dEngine::PushMatrix();
     w3dEngine::Translatef(0, (GLfloat)(-top - dz.scroll), 0);

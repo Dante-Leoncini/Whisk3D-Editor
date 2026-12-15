@@ -1,3 +1,5 @@
+#include "io/StripMedia.h"
+#include "render/ScreenShaderFrame.h"
 #include <algorithm>   // std::fill (el sello de los texels pintados en cada toque)
 #include "objects/Empty.h"          // la REFERENCIA (Vacio con imagen) encima de la imagen trazada
 #include "objects/LightProbe.h"        // LightProbeNewPass: las sondas de luz tambien en el render a archivo
@@ -95,6 +97,14 @@ void RebindMaterialMeshPart(); // (def en Properties.cpp) refresca el panel de m
 #include "W3dProfile.h" // g_profShow (ms por categoria) para el overlay Statistics; se define en config/W3dProfile.cpp
 #include "render/MotionVectors.h"   // el pase de vectores de movimiento del render a PNG
 #include "render/PostProcess.h"     // el postprocesado de la vista Rendered
+struct ViewportTemporalAA {
+    W3dTAAScreenHistory history;
+    Matrix4 projection, camera;
+    const Object* scene;
+    int x, y, width, height, mode, frame;
+    int samples, phase;
+    ViewportTemporalAA() : scene(NULL), x(0), y(0), width(0), height(0), mode(-1), frame(0), samples(0), phase(0) {}
+};
 #include "objects/PostProcessObj.h" // ...puesto en el arbol (el objeto Postproceso)
 #include "script/W3dScript.h"   // la pantalla dividida (W3dVistas*: setVistas / setVistaCamara de lua)
 #include "ui/ViewPorts/Eyedropper.h"   // con el cuentagotas armado no se dibujan las ayudas del cursor (las tomaba)
@@ -185,10 +195,15 @@ int BarRoleIdx(std::vector<Button*>& B, int role){
 // linea punteada pivot->mouse.
 // gTrackballCap es GLOBAL (variables.h): BeginRotate() lo resetea al arrancar
 static float gTrackballAng0 = 0.0f;
+static Viewport3D* gRotationPointerView = NULL;
+static int gRotationPointerX = 0, gRotationPointerY = 0;
 static float gTrackPivX = 0, gTrackPivY = 0, gTrackMouseX = 0, gTrackMouseY = 0;
 static bool  gLineValid = false; // hay endpoints validos para la linea punteada
 
 Viewport3D::Viewport3D(Vector3 pos){
+    temporalAA = NULL;
+    rasterJitter[0] = rasterJitter[1] = 0.0f;
+    rasterTemporalBlend = false;
     // barra: [0] tipo de viewport (BarCreate), [1] Select, [2] Add,
     //        [3] Object (solo con algo seleccionado), [4] Overlays
     // barra: [0] tipo de viewport, [1] Mode (selector de modo, con icono),
@@ -262,10 +277,14 @@ Viewport3D::Viewport3D(Vector3 pos){
     b = new Button("", IconType::lockOpen); b->role = TBR_CameraLock; b->centered = true; b->square = true;
     b->visible = false; b->help = "Lock the camera to the view"; ToolButtons.push_back(b);
     b = new Button("", (int)IconType::notifOk);    b->role = TBR_Accept;  b->centered = true; ToolButtons.push_back(b);
+    b = new Button("", (int)IconType::notifError); b->role = TBR_Cancel; b->centered = true; ToolButtons.push_back(b);
     // "Repeat" (solo en extrude): acepta el extrude y vuelve a extruir la seleccion, sin buscar el boton Extrude.
     b = new Button(T("Repeat")); b->role = TBR_Repeat; b->centered = true; ToolButtons.push_back(b);
     b = new Button(T("Next point")); b->role = TBR_KnifeNext; b->centered = true; b->visible = false; ToolButtons.push_back(b);
-    b = new Button("", (int)IconType::notifError); b->role = TBR_Cancel; b->centered = true; ToolButtons.push_back(b);
+    // Las primeras acciones del historial quedan a mano incluso con la barra angosta del teléfono.
+    for (int i = 0; i < 3; i++){
+        b = new Button(""); b->role = TBR_Hist + i; b->visible = false; ToolButtons.push_back(b);
+    }
     // modificadores TACTILES (Android/WebGL sin teclado): Shift y Ctrl. Toggle -> quedan encendidos (verde) y
     // togglean LShiftPressed/LCtrlPressed (multi-seleccion, shortest path). Solo visibles con pantalla tactil.
     // Van ANTES de orientacion/ejes: sino durante un transform quedaban al final y se salian de la pantalla.
@@ -314,7 +333,7 @@ Viewport3D::Viewport3D(Vector3 pos){
     // EL OJO de la pintura: lo oculto con H en Edit Mode (cerrado, por defecto) o a la vista (abierto)
     b = new Button("", (int)IconType::hidden); b->role = TBR_ShowHidden; b->centered = true; b->square = true; b->visible = false;
     b->help = "Show the geometry hidden in Edit Mode"; ToolButtons.push_back(b);
-    for (int i = 0; i < 8; i++){ // historial de acciones (MRU, hasta 8)
+    for (int i = 3; i < 8; i++){ // resto del historial (MRU, hasta 8)
         b = new Button(""); b->role = TBR_Hist + i; b->visible = false; ToolButtons.push_back(b);
     }
     PaintBarCreate(ToolButtons);   // la BARRA DE PINTURA (pincel / texel / colores), en la de herramientas: SOLO en Texture Paint
@@ -343,9 +362,9 @@ Viewport3D::Viewport3D(Vector3 pos){
     if (!MenuObject){
         // submenu Transform (Move/Rotate/Scale = G/R/S)
         MenuTransform = new PopupMenu();
-        MenuTransform->Add(T("Move"), 100)->shortcut = "@3d.move";
-        MenuTransform->Add(T("Rotate"), 101)->shortcut = "@3d.rotate";
-        MenuTransform->Add(T("Scale"), 102)->shortcut = "@3d.scale";
+        MenuTransform->Add(T("Move"), 100, (int)IconType::move)->shortcut = "@3d.move";
+        MenuTransform->Add(T("Rotate"), 101, (int)IconType::reload)->shortcut = "@3d.rotate";
+        MenuTransform->Add(T("Scale"), 102, (int)IconType::scale)->shortcut = "@3d.scale";
         // submenu Set Origin (mueve el origen y/o la geometria)
         MenuSetOrigin = new PopupMenu();
         MenuSetOrigin->Add(T("Geometry to Origin"), 200);
@@ -360,8 +379,8 @@ Viewport3D::Viewport3D(Vector3 pos){
         MenuApply = new PopupMenu();
         MenuApply->title = T("Apply"); // titulo visible tambien cuando se abre standalone con Ctrl+A
         MenuApply->Add(T("Location"), 220);
-        MenuApply->Add(T("Rotation"), 221);
-        MenuApply->Add(T("Scale"), 222);
+        MenuApply->Add(T("Rotation"), 221, (int)IconType::reload);
+        MenuApply->Add(T("Scale"), 222, (int)IconType::scale);
         MenuApply->Add(T("All Transforms"), 223);
         // REGLA DE DISENO de los titulos: un menu que se abre desde algo SIN TEXTO (un icono, o un atajo de
         // teclado) lleva titulo -- es lo unico que te dice que estas mirando. Si lo abre un boton/item que YA
@@ -406,7 +425,7 @@ Viewport3D::Viewport3D(Vector3 pos){
         { extern void LayoutActionObject(int); MenuInsertKey->action = LayoutActionObject; }
         MenuInsertKey->Add(T("All"), 530, IconType::keyframe);  // localizacion + rotacion + escala
         MenuInsertKey->Add(T("Location Only"), 531);
-        MenuInsertKey->Add(T("Rotation Only"), 532);
+        MenuInsertKey->Add(T("Rotation Only"), 532, (int)IconType::reload);
         MenuInsertKey->Add(T("Scale Only"), 533);
         MenuAnimation = new PopupMenu();
         MenuAnimation->title = T("Animation");   // el boton es un icono sin texto -> el menu lleva titulo
@@ -436,21 +455,14 @@ Viewport3D::Viewport3D(Vector3 pos){
         { extern void LayoutActionObject(int); MenuClearPose->action = LayoutActionObject; }   // (ids 520-523: ver MenuInsertKey)
         MenuClearPose->Add(T("All"), 520, IconType::armature);          // T+R+S -> PoseClearTransform(0)
         MenuClearPose->Add(T("Translation"), 521)->shortcut = "@3d.clearPos";     // PoseClearTransform(1)
-        MenuClearPose->Add(T("Rotation"), 522)->shortcut = "@3d.clearRot";        // PoseClearTransform(2)
-        MenuClearPose->Add(T("Scale"), 523)->shortcut = "@3d.clearScale";           // PoseClearTransform(3)
+        MenuClearPose->Add(T("Rotation"), 522, (int)IconType::reload)->shortcut = "@3d.clearRot";        // PoseClearTransform(2)
+        MenuClearPose->Add(T("Scale"), 523, (int)IconType::scale)->shortcut = "@3d.clearScale";           // PoseClearTransform(3)
         MenuPose->Add(T("Clear Transform"), 0, -1, MenuClearPose);
         // menu "Mesh" (Edit Mode): comun a vertice/borde/cara. Transform (arriba), Snap y Delete (abajo). Los
         // submenus Snap/Delete se reusan de LayoutInput.cpp. La accion (LayoutActionMesh) se asigna al abrirlo.
-        // submenu Transform de EDIT (como el de objeto pero + Shrink/Fatten, que solo tiene sentido en malla)
-        static PopupMenu* MenuTransformEdit = NULL;
-        MenuTransformEdit = new PopupMenu();
-        MenuTransformEdit->Add(T("Move"), 100)->shortcut = "@3d.move";
-        MenuTransformEdit->Add(T("Rotate"), 101)->shortcut = "@3d.rotate";
-        MenuTransformEdit->Add(T("Scale"), 102)->shortcut = "@3d.scale";
-        MenuTransformEdit->Add(T("Shrink/Fatten"), 103)->shortcut = "@3d.clearScale"; // cada vert por su normal
         MenuMesh = new PopupMenu();
         MenuMesh->title = T("Mesh");
-        MenuMesh->Add(T("Transform"), 0, IconType::empty, MenuTransformEdit);
+        MenuMesh->Add(T("Transform"), 0, IconType::empty, LayoutSubmenuEditTransform(false));
         MenuMesh->Add(T("Vertex"), 0, IconType::selVertex, LayoutSubmenuEditVertex());
         MenuMesh->Add(T("Edge"), 0, IconType::selEdge, LayoutSubmenuEditEdge());
         MenuMesh->Add(T("Face"), 0, IconType::selFace, LayoutSubmenuEditFace());
@@ -495,6 +507,8 @@ Viewport3D::Viewport3D(Vector3 pos){
         MenuView->Add(T("Frame Selected"), 420)->shortcut = "@3d.focus"; // enfocar la seleccion (FocusObject)
         MenuItemLocalView = MenuView->Add(T("Local View"), 422); // aisla la seleccion en ESTE viewport (tilde = activo)
         MenuItemLocalView->shortcut = "@3d.viewLocal";
+        extern PopupMenu* LayoutViewProjectionMenu();
+        MenuView->Add(T("Projection"), 0, -1, LayoutViewProjectionMenu());
         MenuView->Add(T("Perspective/Ortho"), 407)->shortcut = "@3d.perspective"; // alterna perspectiva/ortografica
         // Lock Orbit: item REGULAR (no checkbox) -> al tocarlo togglea Y CIERRA el menu. El
         // tilde (verde) se refresca al abrir el menu, con el estado del viewport activo (LayoutInput).
@@ -591,6 +605,7 @@ Viewport3D::Viewport3D(Vector3 pos){
     localViewActive = false;   // local view ("/") apagado
     lvSpawned = 0;
     view = RenderType::MaterialPreview;
+    viewFov = 45.0f;
     nearClip = 0.01f;
     farClip = 1000.0f;
     aspect = 1.0f;
@@ -602,6 +617,8 @@ Viewport3D::Viewport3D(Vector3 pos){
 }
 
 Viewport3D::~Viewport3D() {
+    delete temporalAA;
+    if (gRotationPointerView == this) gRotationPointerView = NULL;
     if (W3dArActive(this)) W3dArStop();
     // si este viewport era el dueno del lienzo del juego (modo juego con UI
     // dinamica), soltarlo: un override colgado apuntaria a un viewport muerto
@@ -706,10 +723,17 @@ void Viewport3D::event_mouse_wheel(float dy, int mx, int my) {
 // vista alejada, la grilla del piso se veia a traves del cubo. En la orbita se usa un near proporcional a la distancia al
 // pivot (2%: a 5 m, 10 cm -> ~4 mm de precision): lo que quede a menos de eso de la camara se recorta, como en cualquier
 // visor. La PC (z de 24) queda con el de siempre. Lo usa tambien el pick
+void Viewport3D::SetViewProjection(float fov, float nearDistance, float farDistance) {
+    viewFov = (std::max)(1.0f, (std::min)(179.0f, fov));
+    farClip = (std::max)(0.002f, (std::min)(1000000.0f, farDistance));
+    nearClip = (std::max)(0.001f, (std::min)(farClip * 0.999f, nearDistance));
+    g_redraw = true;
+}
+
 float Viewport3D::NearView() const {
 #if defined(W3D_SYMBIAN) || defined(W3D_PSP)
     const float n = orbitDistance * 0.02f;
-    return (!orthographic && n > nearClip) ? n : nearClip;
+    return (!orthographic && n > nearClip) ? (std::min)(n, farClip * 0.999f) : nearClip;
 #else
     return nearClip;
 #endif
@@ -779,7 +803,7 @@ void Viewport3D::FrameRadius(const Vector3& center, float radius){
     // (moviendo la camara: SU lente y el aspecto de SU marco)
     float aspect = (height > 0) ? (float)width / (float)height : 1.0f;
     if (moveCamera) aspect = FrameAspect(aspect);
-    float halfV = (moveCamera ? CameraActive->fov : fovDeg) * 0.5f * 3.14159265f / 180.0f;
+    float halfV = (moveCamera ? CameraActive->fov : viewFov) * 0.5f * 3.14159265f / 180.0f;
     float halfH = atanf(tanf(halfV) * aspect);
     float ang = halfV < halfH ? halfV : halfH;
     float s = sinf(ang); if (s < 0.01f) s = 0.01f;
@@ -1172,7 +1196,7 @@ Viewport3D::Lens Viewport3D::CurrentLens() const {
     }
     const bool camFrame = (ViewFromCameraActive && CameraActive);
     const float va = (height > 0) ? (float)width / (float)height : 1.0f;
-    float fov = fovDeg, ra = va, nx = 1.0f, ny = 1.0f;
+    float fov = viewFov, ra = va, nx = 1.0f, ny = 1.0f;
     L.ortho = orthographic; L.zoom = 1.0f; L.panX = 0.0f; L.panY = 0.0f;
     if (camFrame) {                            // la MISMA cuenta que Render() + W3dScene3DProjection
         fov = CameraActive->fov; L.ortho = CameraActive->orthographic;
@@ -1277,12 +1301,27 @@ void Viewport3D::UpdateLineTransform(int mx, int my){
 
 void Viewport3D::RotateFromView(int mx, int my){
     if (!ActiveObj) return;
+    const bool camera = TransformingViewedCamera();
     float px, py;
-    if (!ProjectPoint(GizmoPivot(), px, py)) return; // el angulo se mide desde el PIVOTE
-    float lmx = (float)mx - (float)x, lmy = (float)my - (float)y;
-    float ang = 180.0f - atan2f(lmy - py, lmx - px) * 180.0f / 3.14159265f;
+    if (camera) {
+        // The camera is at the eye, so its origin cannot be projected.
+        px = (camViewPanX * 0.5f + 0.5f) * width;
+        py = (0.5f - camViewPanY * 0.5f) * height;
+    } else if (!ProjectPoint(GizmoPivot(), px, py)) return;
+    const float cx = (float)(mx - x) - px, cy = (float)(my - y) - py;
+    if (camera && cx*cx + cy*cy < 16.0f) return;
+    float ang = 180.0f - atan2f(cy, cx) * 180.0f / 3.14159265f;
     if (!gTrackballCap) { gTrackballCap = true; gTrackballAng0 = ang; }
     float delta = ang - gTrackballAng0;
+    if (camera) {
+        if (delta > 180.0f) delta -= 360.0f;
+        if (delta < -180.0f) delta += 360.0f;
+        gAngleTransform = delta;
+        // Turning the camera moves the image in the opposite direction.
+        extern void RollViewedCamera(float);
+        RollViewedCamera(delta);
+        return;
+    }
     gAngleTransform = delta; // barra de estado (angulo del mouse)
     Vector3 cf = RotView() * Vector3(0, 0, -1);
     // -delta: el giro del objeto sigue el sentido del puntero
@@ -1520,7 +1559,7 @@ static void WeightPaintUpdate() {
 static bool g_wp3dPainting = false; // hay un trazo en curso en un viewport 3D (mouse apretado)
 static int g_wpStrokeMode = ObjectMode;
 // TRAZO PENDIENTE (pantalla tactil): al apoyar un dedo NO se pinta enseguida; se espera un ratito
-// (o que el dedo se mueva) por si viene un 2do dedo, que es un gesto de camara. Asi no se pintan
+// aunque el dedo se mueva, por si viene un 2do dedo, que es un gesto de camara. Asi no se pintan
 // pesos/colores sin querer al querer orbitar o hacer zoom. Un tap solo (levantar sin mover) pinta
 // UNA pasada en ese punto al soltar.
 static bool   g_wpPend = false;
@@ -1535,7 +1574,6 @@ static unsigned int WP3DTicksMs() { return SDL_GetTicks(); }
 static unsigned int WP3DTicksMs() { return (unsigned int)User::NTickCount(); } // ~ms (mismo reloj que LayoutTickFPS)
 #endif
 unsigned int W3dUVTicksMs() { return WP3DTicksMs(); }   // (el reloj del motor de pinceles en el editor UV)
-void WP3DPaintCancelPending() { g_wpPend = false; }
 int  WP3DPaintState() { return g_wp3dPainting ? 2 : (g_wpPend ? 1 : 0); }   // harness: 0 nada, 1 esperando, 2 pintando
 
 // posicion VIVA del cursor en modo pintura (-1 = todavia no se movio). lastMouseX/Y
@@ -1990,7 +2028,9 @@ static void WP3DStamp(const WP3DProj& c, WP3DStrokeDab& dab) {
     if (!dab.touched && dab.r <= 1.0f && WP3DTexelAt(c, dab.bx, dab.by, tx, ty, NULL, NULL))
         dab.Texel(tx, ty, dab.bx, dab.by);
 }
-// el ORIGEN del clonado con Ctrl + click sobre la malla: el lugar de la textura que esta debajo
+static Viewport3D* g_cloneSourceDrag = NULL;
+
+// El origen del clonado es la coordenada de textura debajo del puntero.
 bool Viewport3DCloneSource(Viewport3D* vp, int mx, int my) {
     Mesh* m = (ActiveObj && ActiveObj->getType() == ObjectType::mesh) ? (Mesh*)ActiveObj : NULL;
     if (!vp || !m || !m->uv) return false;
@@ -2004,7 +2044,7 @@ bool Viewport3DCloneSource(Viewport3D* vp, int mx, int my) {
     int tx, ty; float uv[2];
     if (!WP3DTexelAt(c, (float)(mx - vp->x), (float)(my - vp->y), tx, ty, NULL, uv)) return false;
     BrushCloneSetSource(uv[0], uv[1]);
-    Notify(T("Clone: copying from here"), false);
+    if (!BrushCloneSourceMode()) Notify(T("Clone: copying from here"), false);
     g_redraw = true;
     return true;
 }
@@ -2311,14 +2351,14 @@ static bool WP3DStrokeStart(Mesh* m) {
 // cierra el trazo: un paso de undo por trazo, como en pesos (se descarta si no cambio nada)
 static bool WP3DStrokeStart(Mesh* m);
 static void WP3DPass(Viewport3D* vp, int mx, int my);
-// resuelve el trazo pendiente: 2 dedos -> se descarta; se movio / paso la espera / forzar (soltar) -> arranca
+// Resuelve el trazo al vencer la espera o al soltar un solo dedo.
 static void WP3DPendingResolve(Viewport3D* vp, int mx, int my, bool force) {
     if (!g_wpPend) return;
     if (W3dActiveFingers() >= 2) { g_wpPend = false; return; }
     const int threshold = 6 * GlobalScale;
     const bool moved    = (mx - g_wpPendX > threshold) || (g_wpPendX - mx > threshold) || (my - g_wpPendY > threshold) || (g_wpPendY - my > threshold);
     const bool step     = (WP3DTicksMs() - g_wpPendTicks) >= kWpWaitMs;
-    if (!force && !moved && !step) return;
+    if (!force && !step) return;
     g_wpPend = false;
     Mesh* m = (ActiveObj && ActiveObj->getType() == ObjectType::mesh) ? (Mesh*)ActiveObj : NULL;
     if (!m || !WP3DStrokeStart(m)) return;
@@ -2334,6 +2374,14 @@ static void WP3DStrokeEnd() {
     if (mode == TexturePaint) { TexEditEndStroke(g_wpTexEd); UndoTextureConfirm(g_wpTexChange); g_wpTexEd = NULL; g_wpTexChange = false; BrushStrokeEnd(); TexEditCloneEnd(); TexEditWriteMask(NULL); return; }
     if (mode == VertexPaint) { UndoColorConfirm(g_wpChangeColor); g_wpChangeColor = false; }
     else                                  WeightPaintStrokeEnd();
+}
+
+void WP3DPaintEndForGesture() {
+    g_wpPend = false;
+    if (g_wp3dPainting) {
+        g_wp3dPainting = false;
+        WP3DStrokeEnd();
+    }
 }
 
 static void WP3DSculptRelease() {
@@ -2568,7 +2616,7 @@ int WP3DVisibleCorners(Mesh* m) {
 }
 
 void WP3DPaintTick(Viewport3D* vp) {   // por frame (lo llama el render): la espera vence aunque el dedo no se mueva
-    if (!g_wpPend) return;
+    if (!g_wpPend || viewPortActive != vp) return;
     if (!leftMouseDown) { g_wpPend = false; return; }
     WP3DPendingResolve(vp, g_wpCursorX, g_wpCursorY, false);
     g_redraw = true;   // seguir redibujando hasta resolver
@@ -2931,8 +2979,8 @@ void Viewport3D::LoadProjectionView() {
     const bool camFrame = (ViewFromCameraActive && CameraActive);
     const float camNX = camFrameOn ? camFrameNX : 1.0f, camNY = camFrameOn ? camFrameNY : 1.0f;
     // al MIRAR POR LA CAMARA se usa SU lente (fov + ortografica PROPIOS de la camara, editables/animables);
-    // en la orbita del visor se usa la del viewport (fovDeg global / orthographic del visor).
-    float projFov = camFrame ? CameraActive->fov : fovDeg;
+    // en la orbita del visor se usa la del viewport (FOV y ortogonalidad del visor).
+    float projFov = camFrame ? CameraActive->fov : viewFov;
     bool  projOrtho = camFrame ? CameraActive->orthographic : orthographic;
     // distancia MINIMA/MAXIMA de dibujado: la de la camara al mirar por ella (animables), la del visor en la orbita
     float projNear = camFrame ? CameraActive->nearClip : NearView();
@@ -2969,12 +3017,15 @@ void Viewport3D::LoadProjectionView() {
 }
 
 void Viewport3D::Render() {
+    extern bool W3dDrawLastTimelineViewport(const ViewportBase&, int);
+    if (!onlyScene && W3dDrawLastTimelineViewport(*this, W3dScreenHeight)) return;
     if (!onlyScene) W3dArUpdate(this);
     const bool arView = !onlyScene && W3dArActive(this);
     const RenderType drawMode = arView ? RenderType(RenderType::MaterialPreview) : view;
     g_editPointPx = 6.0f * (float)(GlobalScale > 0 ? GlobalScale : 1);   // los puntos del Edit Mode, con la escala de la UI
     // la PANTALLA DIVIDIDA (setVistas(2) de un juego): las dos mitades y el HUD, ver RenderSplit
     if (!arView && !gSessionView && W3dViewsCount() > 1 && RenderSplit()) return;
+    w3dCameraGuideOrthoDistance = orbitDistance;
     double _tVp0 = W3dNowMs(); // profiler: tiempo total de este viewport 3D
     ReloadLights();
 
@@ -3213,6 +3264,45 @@ void Viewport3D::Render() {
 
     WeightPaintUpdate(); // prende/apaga el degradado de peso en el mesh activo (modo Weight Paint)
 
+    const bool canAA = !onlyScene && !arView && !analysisMode && width > 0 && height > 0 &&
+                       !(drawMode == RenderType::Rendered && g_rt.on) && w3dEngine::PassesWithShader();
+    const int aa = canAA ? cfg.ViewportAA(W3dViewportAABackend()) : W3dViewportAAOff;
+    const bool temporal = aa == W3dRenderOpt::TemporalAA && InteractionMode == ObjectMode &&
+                          state == editNavigation && !ViewPortClickDown && !gSessionView && !GameSimActive();
+    Matrix4 projectionBeforeAA;
+    if (temporal) {
+        if (!temporalAA) temporalAA = new ViewportTemporalAA();
+        ViewportTemporalAA& taa = *temporalAA;
+        Matrix4 camera;
+        w3dEngine::GetMatrix(w3dEngine::Projection, projectionBeforeAA.m);
+        w3dEngine::GetMatrix(w3dEngine::ModelView, camera.m);
+        const bool adjacent = CurrentFrame == taa.frame || (PlayAnimation && CurrentFrame == taa.frame + 1);
+        if (!adjacent || taa.scene != SceneCollection || taa.x != x || taa.y != glY ||
+            taa.width != width || taa.height != height || taa.mode != (int)(RenderType::Enum)drawMode ||
+            memcmp(taa.projection.m, projectionBeforeAA.m, sizeof(camera.m)) != 0 ||
+            memcmp(taa.camera.m, camera.m, sizeof(camera.m)) != 0) {
+            taa.samples = taa.phase = 0;
+        }
+        taa.scene = SceneCollection; taa.x = x; taa.y = glY; taa.width = width; taa.height = height;
+        taa.mode = (int)(RenderType::Enum)drawMode; taa.frame = CurrentFrame;
+        taa.camera = camera; taa.projection = projectionBeforeAA;
+        float jitterX, jitterY;
+        W3dTAAJitter(taa.phase, jitterX, jitterY);
+        Matrix4 jittered = projectionBeforeAA;
+        // Add a subpixel offset in clip space for both orthographic and perspective views.
+        for (int col = 0; col < 16; col += 4) {
+            jittered.m[col]     += (2.0f * jitterX / width) * jittered.m[col + 3];
+            jittered.m[col + 1] += (2.0f * jitterY / height) * jittered.m[col + 3];
+        }
+        w3dEngine::MatrixMode(w3dEngine::Projection); w3dEngine::LoadMatrix(jittered.m);
+        w3dEngine::MatrixMode(w3dEngine::ModelView);
+    } else if (temporalAA && aa == W3dRenderOpt::TemporalAA) {
+        temporalAA->samples = temporalAA->phase = 0;
+    } else if (temporalAA) {
+        delete temporalAA;
+        temporalAA = NULL;
+    }
+
     const unsigned clears0 = g_w3dClearsColor;   // (si el proyecto limpio el color en este cuadro: las barras)
     // Renderiza la escena recursivamente
     { double _tScn0 = W3dNowMs();
@@ -3272,6 +3362,11 @@ void Viewport3D::Render() {
         if (Viewport3DActive == this) { g_renderFaces = statTrisFrame; g_renderDraws = statDrawsFrame; } }
       g_prof.scene += W3dNowMs() - _tScn0; } // profiler: escena (skinning + modelos)
 
+    if (temporal) {
+        w3dEngine::MatrixMode(w3dEngine::Projection); w3dEngine::LoadMatrix(projectionBeforeAA.m);
+        w3dEngine::MatrixMode(w3dEngine::ModelView);
+    }
+
     // la GRILLA de un proyecto que limpia el solo: despues de la escena (su "Clear" la habria borrado), con el estado
     // que espera (la escena dejo cualquiera) y contra el z de la escena
     if (floorAfter && showOverlays && !g_pureGame && (showFloor || showXaxis || showYaxis)) {
@@ -3288,6 +3383,27 @@ void Viewport3D::Render() {
     }
     if (cropScene) w3dEngine::Disable(w3dEngine::ScissorTest);
     if (arView) g_w3dClearColorFixed = false;
+
+    if (aa >= W3dRenderOpt::FXAAFast && (!cleanProject || g_w3dClearsColor != clears0)) {
+        w3dEngine::Viewport(x, glY, width, height);
+        bool spatial = true;
+        if (temporal) {
+            ViewportTemporalAA& taa = *temporalAA;
+            if (taa.history.Resolve(x, glY, width, height, taa.samples)) {
+                spatial = taa.samples == 0;
+                taa.phase = (taa.phase + 1) % W3dTAAJitterSamples;
+                if (taa.samples < W3dTAAJitterSamples - 1) {
+                    ++taa.samples;
+                    g_redraw = true;
+                }
+            } else {
+                taa.samples = taa.phase = 0;
+            }
+        }
+        if (spatial) W3dFXAAScreen(x, glY, width, height, aa != W3dRenderOpt::FXAAFast);
+    } else if (temporalAA) {
+        temporalAA->samples = temporalAA->phase = 0;
+    }
 
     // TRAZADO DE RAYOS (vista Rendered con "Ray Tracing" tildado): avanza unos tiles y pega la imagen trazada
     // sobre la escena GL (una textura del tamano del viewport). Los overlays del editor siguen encima con GL.
@@ -3681,6 +3797,77 @@ void Viewport3D::RenderSnapIndicator(){
     gfx::Invalidate();
 }
 
+// Recorta por eje antes de generar los guiones, conservando su fase al mover o ampliar el marco.
+static bool ClipLineAxis(float origin, float dir, float limit, float& start, float& end) {
+    if (fabsf(dir) < 1e-6f) return origin >= 0.0f && origin <= limit;
+    float enter = -origin / dir, leave = (limit - origin) / dir;
+    if (enter > leave) std::swap(enter, leave);
+    start = (std::max)(start, enter);
+    end = (std::min)(end, leave);
+    return start < end;
+}
+
+static void AppendDashedLine2D(std::vector<GLfloat>& vertices, float ax, float ay, float bx, float by,
+                              float width, float height) {
+    const float dx = bx - ax, dy = by - ay, length = sqrtf(dx * dx + dy * dy);
+    if (length < 2.0f) return;
+    const float ux = dx / length, uy = dy / length;
+    float start = 0.0f, end = length;
+    if (width > 0.0f && (!ClipLineAxis(ax, ux, width, start, end) || !ClipLineAxis(ay, uy, height, start, end))) return;
+    const float dash = 6.0f, period = 11.0f;
+    for (float t = floorf(start / period) * period; t < end; t += period) {
+        const float a = (std::max)(t, start), b = (std::min)(t + dash, end);
+        if (b <= a) continue;
+        vertices.push_back(ax + ux * a); vertices.push_back(ay + uy * a);
+        vertices.push_back(ax + ux * b); vertices.push_back(ay + uy * b);
+    }
+}
+
+static void DrawCompositionGuides(const CameraComposition& guides, float x, float y, float w, float h,
+                                  float viewW, float viewH) {
+    if (w < 2.0f || h < 2.0f) return;
+    struct Lines {
+        float x, y, w, h, viewW, viewH;
+        std::vector<GLfloat> vertices;
+        void Segment(float a, float b, float c, float d) {
+            AppendDashedLine2D(vertices, x + a * w, y + b * h, x + c * w, y + d * h, viewW, viewH);
+        }
+        void Cross(float f) {
+            Segment(f, 0, f, 1);
+            Segment(0, f, 1, f);
+        }
+        void Triangle(float offset, bool flip) {
+            const float top = flip ? 1.0f : 0.0f, bottom = 1.0f - top;
+            Segment(0, top, 1, bottom);
+            if (w >= h) {
+                Segment(0, bottom, offset, top);
+                Segment(1, top, 1.0f - offset, bottom);
+            } else {
+                Segment(0, bottom, 1, bottom + (top - bottom) * offset);
+                Segment(1, top, 0, top + (bottom - top) * offset);
+            }
+        }
+    };
+    Lines lines;
+    lines.x = x; lines.y = y; lines.w = w; lines.h = h; lines.viewW = viewW; lines.viewH = viewH;
+    const bool* on = guides.enabled;
+    const float golden = 0.381966011f;
+    if (on[CameraComposition::Thirds]) { lines.Cross(1.0f / 3.0f); lines.Cross(2.0f / 3.0f); }
+    if (on[CameraComposition::Center]) lines.Cross(0.5f);
+    if (on[CameraComposition::Diagonal]) { lines.Segment(0, 0, 1, 1); lines.Segment(0, 1, 1, 0); }
+    if (on[CameraComposition::GoldenRatio]) { lines.Cross(golden); lines.Cross(1.0f - golden); }
+    if (on[CameraComposition::GoldenA]) lines.Triangle(golden, false);
+    if (on[CameraComposition::GoldenB]) lines.Triangle(golden, true);
+    const float shortOverLong = (std::min)(w, h) / (std::max)(w, h);
+    if (on[CameraComposition::HarmonyA]) lines.Triangle(shortOverLong * shortOverLong, false);
+    if (on[CameraComposition::HarmonyB]) lines.Triangle(shortOverLong * shortOverLong, true);
+    if (lines.vertices.empty()) return;
+    const float* c = guides.color;
+    w3dEngine::Color4f(c[0], c[1], c[2], c[3]);
+    w3dEngine::VertexPointer2f(0, &lines.vertices[0]);
+    w3dEngine::DrawLines((int)lines.vertices.size() / 2);
+}
+
 // PASSEPARTOUT de camara: al mirar DESDE la camara, dibuja el BORDE BLANCO del render y OSCURECE afuera (0.5 negro).
 // Lo de adentro del marco es EXACTAMENTE lo que va a salir en el render. Se adapta al viewport y al aspecto del render.
 void Viewport3D::RenderCamPassepartout(){
@@ -3724,6 +3911,8 @@ void Viewport3D::RenderCamPassepartout(){
         GLfloat border[] = { x0,y0, x1,y0,  x1,y0, x1,y1,  x1,y1, x0,y1,  x0,y1, x0,y0 };
         gfx::VertexPointer2f(0, border);
         gfx::DrawLines(8);
+        if (showOverlays && !onlyScene)
+            DrawCompositionGuides(CameraActive->composition, x0, y0, x1 - x0, y1 - y0, W, H);
     }
     // restaurar textura + texcoords para la UI que sigue (texto/botones)
     gfx::Enable(gfx::Texture2D); gfx::EnableArray(gfx::TexCoordArray);
@@ -3740,19 +3929,48 @@ void Viewport3D::RenderCamPassepartout(){
 // ============================================================================
 // cuantos TILES hacen falta para un render de outW x outH (para el total de la barra de progreso).
 // Mismo tope de tile que RenderAPNG (el tamano del viewport).
-// EL ANTIALIASING del render rasterizado (g_render.antialias): cada tile se dibuja 'S' veces mas grande y se promedia
-static int SuperSampled() { const int s = g_render.antialias; return s < 1 ? 1 : (s > 4 ? 4 : s); }
+static int SuperSampled() {
+    const int s = g_render.antialias;
+    return s >= 2 && s <= 4 ? s : 1;
+}
+extern bool W3dRenderFinalWithAlpha();
+namespace {
+struct RasterTileLayout {
+    int width, height, padX, padY;
+};
+
+bool NeedsScreenTiles() {
+    if (!w3dEngine::ShadersWritten()) return false;
+    for (size_t i = 0; i < Materials.size(); ++i) {
+        Material* m = Materials[i];
+        if (W3dShaderMaterial(m) && m->shaderScreen) return true;
+    }
+    return false;
+}
+
+bool RasterFXAA() {
+    const int mode = g_render.antialias;
+    return (mode >= W3dRenderOpt::FXAAFast && mode <= W3dRenderOpt::TemporalAA) &&
+           w3dEngine::PassesWithShader() && !W3dRenderFinalWithAlpha();
+}
+
+RasterTileLayout RasterTiles(int width, int height, int outW, int outH, int samples, bool screen, bool fxaa) {
+    const int capW = width > 0 ? (std::max)(1, width / samples) : outW;
+    const int capH = height > 0 ? (std::max)(1, height / samples) : outH;
+    // Give screen reads neighboring samples without exceeding the framebuffer.
+    const int margin = (std::max)(screen ? (outH + 15) / 16 : 0, fxaa ? (int)W3dFXAAPadding : 0);
+    const int padX = outW > capW ? (std::min)(margin, capW / 4) : 0;
+    const int padY = outH > capH ? (std::min)(margin, capH / 4) : 0;
+    RasterTileLayout tiles = { (std::min)(outW, capW - 2 * padX),
+                               (std::min)(outH, capH - 2 * padY), padX, padY };
+    return tiles;
+}
+}
+
 int Viewport3D::NeededTiles(int outW, int outH) const {
     if (outW <= 0 || outH <= 0) return 0;
-    const int S = SuperSampled();
-    int capW = (width  > 0) ? width / S : outW;
-    int capH = (height > 0) ? height / S : outH;
-    if (capW < 1) capW = 1;
-    if (capH < 1) capH = 1;
-    int tileW = (outW < capW) ? outW : capW;
-    int tileH = (outH < capH) ? outH : capH;
-    if (tileW <= 0 || tileH <= 0) return 0;
-    return ((outW + tileW - 1) / tileW) * ((outH + tileH - 1) / tileH);
+    const RasterTileLayout tiles = RasterTiles(width, height, outW, outH, SuperSampled(), NeedsScreenTiles(), RasterFXAA());
+    return ((outW + tiles.width - 1) / tiles.width) * ((outH + tiles.height - 1) / tiles.height);
 }
 
 #ifdef __EMSCRIPTEN__
@@ -3795,7 +4013,7 @@ void Viewport3D::LensImage(bool& ortho, float& fov, float& n, float& f) const {
     if (CameraActive) {
         ortho = CameraActive->orthographic; fov = CameraActive->fov;
         n = CameraActive->nearClip; f = CameraActive->farClip;
-    } else { ortho = orthographic; fov = fovDeg; n = nearClip; f = farClip; }
+    } else { ortho = orthographic; fov = viewFov; n = NearView(); f = farClip; }
     if (n <= 0.0f) n = 0.001f;
     if (f <= n) f = n + 1.0f;
     if (ortho) f += orbitDistance;   // (far corrido: no cortar el objeto al alejar)
@@ -3842,6 +4060,18 @@ void Viewport3D::DatumView(bool depth, bool ownZ) {
     gfx::PolygonOffset(0.0f, 0.0f); gfx::Disable(gfx::PolygonOffsetFill);
     gfx::DepthMask(true); gfx::DepthFunc(gfx::DepthLess);
 }
+static void CaptureMotionViewPose(Object* obj, std::vector<SaveState>& pose) {
+    if (!obj) return;
+    SaveState saved;
+    saved.obj = obj;
+    saved.pos = obj->pos;
+    saved.rot = obj->Rot();
+    saved.rotEuler = obj->rotEuler;
+    saved.scale = obj->scale;
+    pose.push_back(saved);
+    for (size_t i = 0; i < obj->Childrens.size(); ++i) CaptureMotionViewPose(obj->Childrens[i], pose);
+}
+
 void Viewport3D::MotionView(bool data, float far) {
     namespace gfx = w3dEngine;
     extern int CurrentFrame;
@@ -3849,8 +4079,13 @@ void Viewport3D::MotionView(bool data, float far) {
     gfx::GetMatrix(gfx::Projection, P);
     gfx::GetMatrix(gfx::ModelView, V);
     MatMul16(P, V, VP);
-    const bool byCamera = ViewFromCameraActive && CameraActive;
+    Camera* const currentCamera = CameraActive;
+    const bool byCamera = ViewFromCameraActive && currentCamera;
     const int f = CurrentFrame;
+    // Sampling animation at the previous frame must preserve live edits at
+    // the current frame, including changes that haven't been keyframed yet.
+    std::vector<SaveState> pose;
+    CaptureMotionViewPose(SceneCollection, pose);
     CurrentFrame = f - 1; ApplyObjectAnimationPose();
     if (byCamera) { gfx::MatrixMode(gfx::ModelView); gfx::LoadIdentity(); UpdateViewOrbit(); gfx::GetMatrix(gfx::ModelView, Vant); }
     else memcpy(Vant, V, sizeof(Vant));
@@ -3858,6 +4093,19 @@ void Viewport3D::MotionView(bool data, float far) {
     W3dVecUseSlot(1);
     W3dVecRemember(SceneCollection, VPant);
     CurrentFrame = f; ApplyObjectAnimationPose();
+    CameraActive = currentCamera;
+    for (size_t i = 0; i < pose.size(); ++i) {
+        const SaveState& saved = pose[i];
+        Object* obj = saved.obj;
+        obj->pos = saved.pos;
+        obj->scale = saved.scale;
+        const Quaternion& rot = obj->Rot();
+        if (rot.w != saved.rot.w || rot.x != saved.rot.x || rot.y != saved.rot.y || rot.z != saved.rot.z ||
+            obj->rotEuler.x != saved.rotEuler.x || obj->rotEuler.y != saved.rotEuler.y ||
+            obj->rotEuler.z != saved.rotEuler.z) {
+            obj->SetRotSnapshot(saved.rot, saved.rotEuler);
+        }
+    }
     if (byCamera) { gfx::MatrixMode(gfx::ModelView); gfx::LoadIdentity(); UpdateViewOrbit(); }
     gfx::Invalidate();
     if (data) W3dVecDrawData(SceneCollection, VP, width, height, far);
@@ -4013,7 +4261,7 @@ void Viewport3D::RunPostProcess(int glY) {
         for (size_t i = 0; i < prof.size(); i++) prof[i] = n0 + (1.0f - aux[i * 4] / 255.0f) * range;   // (la niebla: blanco cerca)
         profP = &prof[0];
     }
-    W3dPostCPU(&img[0], w, h, profP, vecP, seed);
+    W3dPostCPU(&img[0], w, h, profP, vecP, seed, true);
     // la imagen de vuelta, en una textura del tamanio de la vista (potencia de 2: el N95)
     static unsigned int tex = 0; static int tw = 0, th = 0;
     int pw = 64, ph = 64; while (pw < w) pw <<= 1; while (ph < h) ph <<= 1;
@@ -4092,13 +4340,16 @@ bool Viewport3D::RenderStripes(int outW, int outH, RenderType::Enum pass, W3dStr
     // tope de tile = lo que entra seguro en el framebuffer (el viewport ya entra en la ventana). Con ANTIALIASING ('S'
     // muestras por lado; no en los vectores, que son datos) cada tile se dibuja S veces mas grande y se promedia
     const int S = (pass == RenderType::Vectors) ? 1 : SuperSampled();
-    int capW = (width  > 0) ? width / S : outW;
-    int capH = (height > 0) ? height / S : outH;
-    if (capW < 1) capW = 1;
-    if (capH < 1) capH = 1;
-    int tileW = (outW < capW) ? outW : capW;
-    int tileH = (outH < capH) ? outH : capH;
-    if (tileW <= 0 || tileH <= 0) return false;
+    const bool imageFinal = pass == RenderType::Rendered;
+    const bool jittered = rasterJitter[0] != 0.0f || rasterJitter[1] != 0.0f;
+    const bool aaPadding = imageFinal && RasterFXAA();
+    bool fxaa = aaPadding && !rasterTemporalBlend;
+    extern bool W3dRenderCleanVideoAlpha();
+    const bool transparentBackground = imageFinal && W3dRenderCleanVideoAlpha();
+    const RasterTileLayout tiles = RasterTiles(width, height, outW, outH, S, imageFinal && NeedsScreenTiles(), aaPadding);
+    const int tileW = tiles.width, tileH = tiles.height;
+    const int rasterMaxW = (std::min)(outW, tileW + 2 * tiles.padX);
+    const int rasterMaxH = (std::min)(outH, tileH + 2 * tiles.padY);
 
     unsigned char* stripe = new unsigned char[(size_t)outW * tileH * 4];   // (una fila de tiles: lo unico entero en memoria)
     unsigned char* tile = new unsigned char[(size_t)tileW * tileH * 4];
@@ -4111,6 +4362,11 @@ bool Viewport3D::RenderStripes(int outW, int outH, RenderType::Enum pass, W3dStr
     float top, bottom, left, right;
     bool lOrtho; float lFov, lNear, lFar; LensImage(lOrtho, lFov, lNear, lFar);   // (el de la camara activa)
     ExtensionImage(lOrtho, lFov, orbitDistance, lNear, outW, outH, left, right, bottom, top);
+    if (jittered && pass != RenderType::Vectors) {
+        const float dx = rasterJitter[0] * (right - left) / outW;
+        const float dy = rasterJitter[1] * (top - bottom) / outH;
+        left -= dx; right -= dx; bottom -= dy; top -= dy;
+    }
     // el pase de VECTORES cuenta en pixeles de la imagen entera: su matriz (desde la misma camara)
     float VPImage[16];
     if (pass == RenderType::Vectors) MatrixImage(outW, outH, VPImage);
@@ -4119,7 +4375,7 @@ bool Viewport3D::RenderStripes(int outW, int outH, RenderType::Enum pass, W3dStr
     RenderType viewPrev = view; bool overlaysPrev = showOverlays;
     bool camPrev = ViewFromCameraActive;
     // el render se hace DESDE la camara activa: si hay camara, forzamos su POV.
-    // Sin camara queda la vista del viewport (orbita). La proyeccion sigue con fovDeg (la Camera del editor
+    // Sin camara queda la vista del viewport (orbita). La proyeccion sigue con viewFov (la Camera del editor
     // no tiene lente propio todavia). El gizmo de la camara no sale (showOverlays=false + este flag).
     if (CameraActive) ViewFromCameraActive = true;
     view = pass; showOverlays = false;
@@ -4139,12 +4395,14 @@ bool Viewport3D::RenderStripes(int outW, int outH, RenderType::Enum pass, W3dStr
     // pantalla"): su "Clear" limpia la profundidad pero no el color, como en la vista (QUIEN LIMPIA, en Render). Sin
     // esto el pase de alfa salia con el "Clear color" del proyecto (rosa) en vez de negro
     const bool clearFixedPrev = g_w3dClearColorFixed;
-    g_w3dClearColorFixed = W3dHasConstructor() && (pass == RenderType::ZBuffer || pass == RenderType::Alpha ||
-                                                    pass == RenderType::NormalView || passVec);
+    g_w3dClearColorFixed = transparentBackground ||
+        (W3dHasConstructor() && (pass == RenderType::ZBuffer || pass == RenderType::Alpha ||
+                                pass == RenderType::NormalView || passVec));
 
     // color de fondo del pase
     float bg[4];
-    if (pass == RenderType::ZBuffer || pass == RenderType::Alpha){ bg[0]=bg[1]=bg[2]=0.0f; bg[3]=1.0f; } // NEGRO (matte blanco sobre negro)
+    if (transparentBackground) { bg[0]=bg[1]=bg[2]=bg[3]=0.0f; }
+    else if (pass == RenderType::ZBuffer || pass == RenderType::Alpha){ bg[0]=bg[1]=bg[2]=0.0f; bg[3]=1.0f; } // NEGRO (matte blanco sobre negro)
     else if (passVec) W3dVecBackgroundColor(bg);                                                                  // quieto: (128,128,0)
     else if (pass == RenderType::NormalView){ bg[0]=0.5f; bg[1]=0.5f; bg[2]=1.0f; bg[3]=1.0f; } // AZUL normal-map: normal (0,0,1) de frente = (0.5,0.5,1.0)
     else if (pass == RenderType::Rendered){
@@ -4154,16 +4412,27 @@ bool Viewport3D::RenderStripes(int outW, int outH, RenderType::Enum pass, W3dStr
     // las filas de tiles de ARRIBA hacia abajo ('arriba' = la primera fila de la franja contando desde arriba); cada
     // tile en coords BOTTOM-LEFT (como GL: ty)
     int tileIdx = 0; // para la barra: frac = (progBase + tiles hechos) / progTotal
+    const bool overlapping = tiles.padX > 0 || tiles.padY > 0;
+    unsigned lastProgress = w3dGetTicks();
     for (int up = 0; up < outH && ok && !ProgressCanceled(); up += tileH){
         const int th = (up + tileH <= outH) ? tileH : (outH - up);
         const int ty = outH - up - th;
         for (int tx = 0; tx < outW; tx += tileW){
             int tw = (tx + tileW <= outW) ? tileW : (outW - tx);
 
-            float l = left   + (right  - left)   * (float)tx        / (float)outW;
-            float r = left   + (right  - left)   * (float)(tx + tw) / (float)outW;
-            float b = bottom + (top    - bottom) * (float)ty        / (float)outH;
-            float t = bottom + (top    - bottom) * (float)(ty + th) / (float)outH;
+            // Draw overlapping tiles, then read just the center. The extra
+            // pixels are available to screen-space refraction across the seam.
+            const int rx = (std::max)(0, tx - tiles.padX), ry = (std::max)(0, ty - tiles.padY);
+            const int rxEnd = (std::min)(outW, tx + tw + tiles.padX), ryEnd = (std::min)(outH, ty + th + tiles.padY);
+            const int rw = rxEnd - rx, rh = ryEnd - ry;
+            const int readX = (tx - rx) * S, readY = (ty - ry) * S;
+
+            const float l = left   + (right - left) * (float)rx    / outW;
+            const float r = left   + (right - left) * (float)rxEnd / outW;
+            const float b = bottom + (top - bottom) * (float)ry    / outH;
+            const float t = bottom + (top - bottom) * (float)ryEnd / outH;
+            const W3dScreenShaderFrame frame = {{(float)rx / outW, (float)ry / outH,
+                                                  (float)rw / outW, (float)rh / outH}, (float)S};
 
             // LA FRANJA SE DIBUJA DE NUEVO si la GPU perdio lo dibujado (w3dDrawsLost): en la VideoCore IV (Android 2.3)
             // el primer draw de un programa que no le entra falla con GL_OUT_OF_MEMORY y se lleva lo que ya estaba en la
@@ -4173,13 +4442,13 @@ bool Viewport3D::RenderStripes(int outW, int outH, RenderType::Enum pass, W3dStr
             for (int attempt = 0; ; attempt++) {
             const unsigned lost0 = w3dEngine::w3dDrawsLost;
             // (en el N95, la franja en una superficie APARTE: dibujada en la ventana se veia entre la barra de progreso)
-            const bool outsideTile = W3dOutsideScreenBegin && W3dOutsideScreenBegin(tileW * S, tileH * S);
+            const bool outsideTile = W3dOutsideScreenBegin && W3dOutsideScreenBegin(rasterMaxW * S, rasterMaxH * S);
             w3dEngine::MatrixMode(w3dEngine::Projection);
             w3dEngine::LoadIdentity();
             if (lOrtho) w3dEngine::Ortho(l, r, b, t, lNear, lFar);
             else       w3dEngine::Frustum(l, r, b, t, lNear, lFar);
 
-            w3dEngine::Viewport(0, 0, tw * S, th * S); // el tile en la esquina del framebuffer (S veces mas grande con antialiasing)
+            w3dEngine::Viewport(0, 0, rw * S, rh * S);
 
             w3dEngine::MatrixMode(w3dEngine::ModelView);
             w3dEngine::LoadIdentity();
@@ -4216,8 +4485,9 @@ bool Viewport3D::RenderStripes(int outW, int outH, RenderType::Enum pass, W3dStr
             // LA IMAGEN FINAL lleva lo mismo que la vista (render/SceneRender.cpp, W3dScene3DPass): las SONDAS DE LUZ
             // y las SOMBRAS EN TIEMPO REAL. Sin esto el render a archivo (PNG, JPG, el MP4 del telefono) salia sin ellas.
             // (Los pases de analisis -profundidad, normales, alfa- no: son datos)
-            const bool imageFinal = (pass == RenderType::Rendered);
-            if (imageFinal) { LightProbeNewPass(); W3dShadowsPass(true); W3dScene3DBackgroundFile(); }
+            const W3dScreenShaderFrame previousFrame = g_w3dScreenShaderFrame;
+            if (imageFinal) g_w3dScreenShaderFrame = frame;
+            if (imageFinal) { LightProbeNewPass(); W3dShadowsPass(true); W3dScene3DBackgroundFile(!transparentBackground); }
             W3dLightsPrePass(SceneCollection);   // las luces ANTES de la geometria (el fogonazo ilumina todo)
             SceneCollection->Render();
             W3dLightsPrePassEnd();
@@ -4233,11 +4503,16 @@ bool Viewport3D::RenderStripes(int outW, int outH, RenderType::Enum pass, W3dStr
     W3dLightsDrawPending();      // chispas/halos aditivos (tambien en el render a PNG)
     W3dParticlesDrawPending();   // translucidas despues de los opacos (tambien en el render a PNG)
             if (imageFinal) { W3dShadowsEnd(); W3dScene3DBackgroundFileEnd(); }   // (como en la vista: despues de las calcomanias y las particulas)
+            g_w3dScreenShaderFrame = previousFrame;
             }
 
+            if (fxaa && !W3dFXAAScreen(0, 0, rw, rh, g_render.antialias != W3dRenderOpt::FXAAFast)) {
+                w3dLogfW("[render] FXAA could not filter the render tile");
+                fxaa = false;
+            }
             if (S > 1) {
                 // el ANTIALIASING: cada pixel, el promedio de sus S x S muestras
-                w3dEngine::ReadPixelsRGBA(0, 0, tw * S, th * S, big);
+                w3dEngine::ReadPixelsRGBA(readX, readY, tw * S, th * S, big);
                 const int gw = tw * S, n = S * S;
                 for (int y = 0; y < th; y++)
                     for (int x = 0; x < tw; x++) {
@@ -4249,7 +4524,7 @@ bool Viewport3D::RenderStripes(int outW, int outH, RenderType::Enum pass, W3dStr
                         unsigned char* o = tile + ((size_t)y * tw + x) * 4;
                         for (int k = 0; k < 4; k++) o[k] = (unsigned char)((acc[k] + (unsigned)n / 2) / (unsigned)n);
                     }
-            } else w3dEngine::ReadPixelsRGBA(0, 0, tw, th, tile);
+            } else w3dEngine::ReadPixelsRGBA(readX, readY, tw, th, tile);
             if (outsideTile) W3dOutsideScreenFinish();   // (la barra de progreso, en la ventana)
             if (w3dEngine::w3dDrawsLost == lost0 || attempt >= 5) break;   // (cada achique queda en el cache: se terminan)
             w3dLogf("[render] la franja %d se dibuja de nuevo: la GPU perdio lo que tenia", tileIdx + 1);
@@ -4259,10 +4534,15 @@ bool Viewport3D::RenderStripes(int outW, int outH, RenderType::Enum pass, W3dStr
                        tile + (size_t)(row * tw) * 4,
                        (size_t)tw * 4);
             }
-            // barra de progreso: redibujo COMPLETO por tile (el render pisa el framebuffer). progTotal
-            // cuenta pases x tiles (lo arma ActionRenderImage); progBase = tiles de los pases anteriores.
+            // Overlap adds more tiles. Keep updates responsive without waiting
+            // for a window swap after every small tile.
             ++tileIdx;
-            if (progTotal > 0) ProgressUpdateFull((float)(progBase + tileIdx) / (float)progTotal);
+            const unsigned now = w3dGetTicks();
+            if (progTotal > 0 && (!overlapping || now - lastProgress >= 50u ||
+                                  (tx + tw == outW && up + th == outH))) {
+                ProgressUpdateFull((float)(progBase + tileIdx) / (float)progTotal);
+                lastProgress = now;
+            }
         }
         if (!fn(ctx, stripe, up, th)) ok = false;
     }
@@ -4522,25 +4802,7 @@ void Viewport3D::Render3Dcursor() {
     // se veia en otro lado que su pivote/los snaps.
     w3dEngine::Translatef(cursor3D.pos.x, cursor3D.pos.y, cursor3D.pos.z);
 
-    w3dEngine::Enable(w3dEngine::Texture2D);
-    w3dEngine::Enable(w3dEngine::Blend);
-    w3dEngine::Enable(w3dEngine::PointSprite);
-    w3dEngine::PointSize(16 * GlobalScale); // cursor 3D: 16 relativo a la UI
-    w3dEngine::VertexPointer3s(0, pointVertex);
-    w3dEngine::BindTexture(Textures[2]->iID);
-#ifndef W3D_SYMBIAN
-    // pixel perfect: sin filtrado
-    w3dEngine::TexFilter(false);
-    w3dEngine::TexFilter(false);
-#endif
-    w3dEngine::PointSpriteCoordReplace(true);
-    SetColorID(ColorID::accent);
-    w3dEngine::DrawPoints(1);
-    w3dEngine::PointSpriteCoordReplace(false);
-
-    w3dEngine::Disable(w3dEngine::Texture2D);
-    w3dEngine::Disable(w3dEngine::PointSprite);
-    w3dEngine::Disable(w3dEngine::Blend);
+    W3dDrawCursorSprite();
 
     w3dEngine::VertexPointer3f(0, Cursor3DVertices);
     w3dEngine::LineWidth(2);
@@ -4759,6 +5021,12 @@ void Viewport3D::RenderUI() {
         if (!showUIGame) W3dCapturesDoWithHud();   // (las capturas que esperaban el HUD no se quedan colgadas)
         // (el HUD ya se dibujo EN SU LUGAR DEL ARBOL si la UI lo pide: ver UIInTree)
         if (showUIGame && !gHudInTree) DrawHUDGame();
+        if (camFrameOn && !AnimIsGame) {
+            const float w = camFrameNX * camViewZoom * width;
+            const float h = camFrameNY * camViewZoom * height;
+            W3dStripDrawComposite((0.5f + 0.5f * camViewPanX) * width - w * 0.5f,
+                                  (0.5f - 0.5f * camViewPanY) * height - h * 0.5f, w, h);
+        }
         // MODO JUEGO PURO (VERDE+0): el HUD del juego ya se dibujo; todo lo que
         // sigue es CHROME del editor (barras, botones, toolbar, estadisticas).
         // Un corte temprano = cero draws y cero texto del editor por frame.
@@ -5130,27 +5398,17 @@ static std::string W3dTextTransform(){
 // linea PUNTEADA 2D (coords de pantalla del viewport, Y abajo) entre dos puntos.
 // (la usa tambien el timeline: la misma linea pivote -> mouse al rotar / escalar keyframes)
 void DrawDashedLine2D(float ax, float ay, float bx, float by){
-    float dx = bx - ax, dy = by - ay;
-    float len = sqrtf(dx * dx + dy * dy);
-    if (len < 2.0f) return;
-    float ux = dx / len, uy = dy / len;
-    const float dash = 6.0f, gap = 5.0f, step = dash + gap;
-    GLfloat v[4 * 128]; // hasta 128 guiones
-    int n = 0;
-    for (float t = 0.0f; t < len && n < 128; t += step){
-        float t2 = t + dash; if (t2 > len) t2 = len;
-        v[n*4+0] = ax + ux*t;  v[n*4+1] = ay + uy*t;
-        v[n*4+2] = ax + ux*t2; v[n*4+3] = ay + uy*t2;
-        n++;
-    }
+    std::vector<GLfloat> vertices;
+    AppendDashedLine2D(vertices, ax, ay, bx, by, 0.0f, 0.0f);
+    if (vertices.empty()) return;
     w3dEngine::Disable(w3dEngine::Texture2D);
     w3dEngine::DisableArray(w3dEngine::TexCoordArray);
     w3dEngine::DisableArray(w3dEngine::ColorArray);
     // verde como el acento de la UI
     SetColorID(ColorID::accent, 0.9f);
     w3dEngine::LineWidth(1);
-    w3dEngine::VertexPointer2f(0, v);
-    w3dEngine::DrawLines(n * 2);
+    w3dEngine::VertexPointer2f(0, &vertices[0]);
+    w3dEngine::DrawLines((int)vertices.size() / 2);
     // RESTAURAR textura: si no, el fondo/texto de la barra (que sigue) salen
     // como bloques solidos sin textura ni alpha.
     w3dEngine::Enable(w3dEngine::Texture2D);
@@ -5244,6 +5502,12 @@ void Viewport3D::Accept() {
 }
 
 void Viewport3DPaintDown(Viewport3D* vp, int mx, int my) {
+    if (InteractionMode == TexturePaint && BrushCloneSourceMode()) {
+        g_cloneSourceDrag = vp;
+        ViewPortClickDown = true;
+        Viewport3DCloneSource(vp, mx, my);
+        return;
+    }
     Mesh* m = (ActiveObj && ActiveObj->getType() == ObjectType::mesh) ? (Mesh*)ActiveObj : NULL;
     if (InteractionMode == TexturePaint && StencilEditing() && StencilHere(vp)) {
         if (StencilKeyActive()) StencilKeyConfirm();
@@ -5256,6 +5520,7 @@ void Viewport3DPaintDown(Viewport3D* vp, int mx, int my) {
         Viewport3DCloneSource(vp, mx, my);
     } else if (m && g_lastDownTouch) {
         g_wpPend = true; g_wpPendX = mx; g_wpPendY = my; g_wpPendTicks = WP3DTicksMs();
+        g_wpCursorX = mx; g_wpCursorY = my;
         g_redraw = true;
     } else if (m && WP3DStrokeStart(m)) {
         g_wp3dPainting = true;
@@ -5298,7 +5563,8 @@ void Viewport3D::mouse_button_up(int button){
     if (!W3dEventByControls() && !LayoutVirtualPaintActive()) return;
 #endif
     if (GizmoDragging()) { GizmoRelease(this); ViewPortClickDown = false; return; }   // soltar la manija = confirmar
-    if (g_wpPend) WP3DPendingResolve(this, g_wpPendX, g_wpPendY, true);   // tap sin mover: UNA pasada ahi
+    if (g_cloneSourceDrag == this && button == W3dMB_IZQ) g_cloneSourceDrag = NULL;
+    if (g_wpPend) WP3DPendingResolve(this, g_wpCursorX, g_wpCursorY, true);
     if (g_wp3dPainting){ g_wp3dPainting = false; WP3DStrokeEnd(); } // fin del trazo -> commit del undo
     if (BrushRadiusDragActive()) BrushRadiusDragEnd();               // (Shift + arrastrar: el tamanio del pincel)
     if (StencilGizmo(this) && Gizmo2DRelease(this)) { ViewPortClickDown = false; g_redraw = true; return; }   // (el stencil)
@@ -5310,6 +5576,9 @@ void Viewport3D::mouse_button_up(int button){
 
 extern bool g_altNavActive;   // controls.cpp: arrastre izquierdo con Alt = navegar (orbitar / con Shift desplazar)
 void Viewport3D::event_mouse_motion(int mx, int my){
+    gRotationPointerView = this;
+    gRotationPointerX = mx;
+    gRotationPointerY = my;
     // el viewport 3D bajo el mouse pasa a ser el ACTIVO (multi-viewport)
     Viewport3DActive = this;
     // POSE MODE: si hay un transform de huesos en curso (G/R/S), el arrastre lo aplica a la pose y NO orbita/transforma
@@ -5325,6 +5594,15 @@ void Viewport3D::event_mouse_motion(int mx, int my){
 #ifdef W3D_SYMBIAN
     if (!W3dEventByControls() && !LayoutVirtualPaintActive()) return;
 #endif
+    if (g_cloneSourceDrag == this) {
+        if (leftMouseDown && InteractionMode == TexturePaint && BrushCloneSourceMode()) {
+            if (mx >= x && mx < x + width && my >= y && my < y + height &&
+                !OnBar(mx, my) && !OnToolbar(mx, my) && !OnBrushBar(mx, my))
+                Viewport3DCloneSource(this, mx, my);
+            return;
+        }
+        g_cloneSourceDrag = NULL;
+    }
     // EL STENCIL moviendose: el gizmo agarrado, o el arrastre / el G-R-S del teclado
     if (StencilGizmo(this) && Gizmo2DDragging()) { Gizmo2DMotion(this, mx, my); return; }
     if (StencilKeyActive()) {
@@ -5423,6 +5701,9 @@ void Viewport3D::event_mouse_motion(int mx, int my){
         }
     }
     else if (state == translation || state == rotation || state == EditScale){
+        const bool cameraTransform = TransformingViewedCamera();
+        const int cameraDx = cameraTransform ? mx - lastMouseX : 0;
+        const int cameraDy = cameraTransform ? my - lastMouseY : 0;
         // PRIMER motion de un transform nuevo: el delta dx/dy todavia es el del frame
         // anterior (CheckWarpMouseInViewport lo recalcula DESPUES de esto) -> lo ignoro
         // para que el transform arranque en CERO y no pegue un salto.
@@ -5442,7 +5723,6 @@ void Viewport3D::event_mouse_motion(int mx, int my){
         // Edit Mode: el transform actua sobre los VERTICES seleccionados (no el
         // objeto). Mismo eje/orientacion/pivot, otro target (modulo en LayoutInput).
         const bool edit = (InteractionMode == EditMode && EditXformActive());
-        const bool cameraTransform = TransformingViewedCamera();
         if (cameraTransform) PublishAxesView();
         switch (state) {
             case translation:
@@ -5456,12 +5736,13 @@ void Viewport3D::event_mouse_motion(int mx, int my){
             case rotation:
                 // GIZMO de rotar: el semicirculo de un eje gira por el angulo alrededor del centro (absoluto)
                 if (GizmoDragging() && GizmoMotion(this, mx, my)) break;
-                if (axisSelect == ViewAxis && !cameraTransform) {
+                if (axisSelect == ViewAxis) {
                     RotateFromView(mx, my); // trackball (ramifica a edit adentro)
                 } else if (axisSelect == OrbitalAxis) {
                     gTrackballCap = false;   // orbital: izq/der=camUp, arr/ab=camRight
                     if (edit) EditXformRotOrbital(dx, dy);
-                    else      RotateOrbital(dx, dy);
+                    else if (cameraTransform) RotateOrbital(cameraDx, cameraDy);
+                    else RotateOrbital(dx, dy);
                 } else {
                     gTrackballCap = false;   // constreñido a un eje: incremental
                     if (edit) EditXformRotAxis(dx, dy);
@@ -5532,7 +5813,12 @@ bool Viewport3D::ArrowCommon(int fx, int fy){
     if (TransformingViewedCamera()) {
         PublishAxesView();
         if (state == translation) SetTranslationObjects(fx * 5, fy * 5, DragVelocityWorld());
-        else SetRotation(fx * 10, fy * 10);
+        else if (axisSelect == OrbitalAxis) RotateOrbital(fx * 10, fy * 10);
+        else if (axisSelect == ViewAxis) {
+            extern void RollViewedCamera(float);
+            gAngleTransform += (float)(fx + fy);
+            RollViewedCamera(gAngleTransform);
+        } else SetRotation(fx * 10, fy * 10);
         g_redraw = true;
         return true;
     }
@@ -6099,10 +6385,19 @@ void Viewport3D::event_key_down(int keyCode, bool repeat){
                 // R arranca la rotacion (trackball); R de nuevo alterna
                 // trackball <-> orbital/gimbal (sin tener que ciclar X/Y/Z).
                 // En Edit Mode el transform actua sobre los vertices seleccionados.
-                if (state == rotation) ToggleRotationOrbital();
+                if (state == rotation) {
+                    ToggleRotationOrbital();
+                    if (TransformingViewedCamera()) {
+                        SaveMousePos();
+                        if (axisSelect == ViewAxis && gRotationPointerView == this)
+                            RotateFromView(gRotationPointerX, gRotationPointerY);
+                    }
+                }
                 else { // EditXformStart en Edit Mode CAPTURA el undo (Ctrl+Z); en Object Mode -> BeginRotate
                     valueRotation = 0;
                     if (!EditXformStart(rotation, ViewAxis)) BeginRotate();
+                    if (TransformingViewedCamera() && gRotationPointerView == this)
+                        RotateFromView(gRotationPointerX, gRotationPointerY);
                 }
                 break;
             case W3dK_G:

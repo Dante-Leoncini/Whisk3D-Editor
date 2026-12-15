@@ -2,6 +2,7 @@
 #define W3D_COLORS_H
 
 #include <string>
+#include <cstdio>
 
 #ifdef _WIN32
 #ifndef W3D_SYMBIAN
@@ -52,5 +53,10 @@ const char* W3dThemeLabel(int theme);
 int W3dThemeFromKey(const std::string& key);
 int W3dThemeActive();
 void W3dThemeApply(int theme);
+
+enum W3dVideoColor { VideoColorClip, VideoColorImage, VideoColorAudio, VideoColorObject, VideoColorCache, VideoColorCount };
+float* W3dThemeVideoColor(W3dVideoColor role);
+void W3dThemeReadVideoColor(const std::string& key, const std::string& value);
+void W3dThemeWriteVideoColors(FILE* config);
 
 #endif // W3D_COLORS_H

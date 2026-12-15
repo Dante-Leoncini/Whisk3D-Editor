@@ -105,31 +105,37 @@ struct EditorTheme {
     unsigned long ui[ColorID::Count];
     unsigned long grid;
     unsigned long inactiveSelection;
+    unsigned long video[VideoColorCount];
 };
 
 // Paleta en el orden de ColorID. Las últimas dos filas de cada paleta son la regla/casillas y los controles.
 const EditorTheme kThemes[] = {
-    { "original", "Original", { 0 }, 0, 0 },
+    { "original", "Original", { 0 }, 0, 0,
+      { 0x20C9A7, 0xD06AF0, 0x63ACFF, 0xEDAB41, 0xF45E60 } },
     { "light", "Light theme",
       { 0xE8EAF0, 0x20242E, 0x1A4FC4, 0xCCD9FF, 0xD6DAE3, 0xF5F6FA, 0xDFE4EF,
         0, 0x424B60, 0xABB4C6,
         0xD6E0F1, 0xD8DEE8, 0x2354BE, 0xF7FAFF,
-        0xE8EAF0, 0xF5F6FA, 0x1A4FC4 }, 0xA0AABD, 0x5875B7 },
+        0xE8EAF0, 0xF5F6FA, 0x1A4FC4 }, 0xA0AABD, 0x5875B7,
+      { 0x13889B, 0x9647C9, 0x21845A, 0xBC7320, 0xCA283A } },
     { "dark-pink", "Dark pink theme",
       { 0x18131C, 0xFAEAF6, 0xF493C6, 0x713960, 0x100C14, 0x281D2B, 0x3B2B40,
         0, 0xD9C6D8, 0x5B435E,
         0x4B3449, 0x534953, 0xE992BF, 0x271329,
-        0x18131C, 0x281D2B, 0xF493C6 }, 0x392943, 0xC077AA },
+        0x18131C, 0x281D2B, 0xF493C6 }, 0x392943, 0xC077AA,
+      { 0xF775B7, 0xB18EFF, 0x48D6B2, 0xF2AC54, 0xFB6265 } },
     { "dark-blue", "Dark blue theme",
       { 0x111924, 0xEDF5FF, 0x85B8FF, 0x294F86, 0x0B121B, 0x1A2636, 0x25374F,
         0, 0xBDCBDE, 0x415775,
         0x284460, 0x414F63, 0x82B0F2, 0x101B31,
-        0x111924, 0x1A2636, 0x85B8FF }, 0x2B405B, 0x648DC7 },
+        0x111924, 0x1A2636, 0x85B8FF }, 0x2B405B, 0x648DC7,
+      { 0x49ACFF, 0xBD88FF, 0x39DBA7, 0xF0AE58, 0xFD6665 } },
     { "dark-red", "Dark red accent theme",
       { 0x171516, 0xFCF3F2, 0xFF7B7D, 0x703239, 0x100E0F, 0x252123, 0x37292C,
         0, 0xD9C8C8, 0x584348,
         0x4A3036, 0x514548, 0xF99093, 0x2D0E15,
-        0x171516, 0x252123, 0xFF7B7D }, 0x403034, 0xCC6B72 }
+        0x171516, 0x252123, 0xFF7B7D }, 0x403034, 0xCC6B72,
+      { 0xFF8197, 0xE5AE4D, 0x48D3C5, 0xAC90F4, 0xFF5854 } }
 };
 
 int g_activeTheme = W3dThemeOriginal;
@@ -146,6 +152,24 @@ void SetPaletteRGB(unsigned long rgb, float* values, GLubyte* bytes) {
     bytes[3] = 255;
     values[3] = 1.0f;
 }
+
+const char* const kVideoColorKeys[] = { "video", "image", "audio", "object", "cache" };
+const char kVideoColorPrefix[] = "videoColors.";
+
+struct VideoPalettes {
+    float rgba[sizeof(kThemes) / sizeof(kThemes[0])][VideoColorCount][4];
+    VideoPalettes() {
+        GLubyte bytes[4];
+        for (int i = 0; i < W3dThemeCount(); ++i)
+            for (int role = 0; role < VideoColorCount; ++role)
+                SetPaletteRGB(kThemes[i].video[role], rgba[i][role], bytes);
+    }
+};
+
+VideoPalettes& ThemeVideoPalettes() {
+    static VideoPalettes colors;
+    return colors;
+}
 }
 
 int W3dThemeCount() { return sizeof(kThemes) / sizeof(kThemes[0]); }
@@ -157,6 +181,43 @@ int W3dThemeFromKey(const std::string& key) {
     for (int i = 0; i < W3dThemeCount(); i++)
         if (key == kThemes[i].key) return i;
     return W3dThemeOriginal;
+}
+
+float* W3dThemeVideoColor(W3dVideoColor role) { return ThemeVideoPalettes().rgba[g_activeTheme][role]; }
+
+void W3dThemeReadVideoColor(const std::string& key, const std::string& value) {
+    const size_t prefix = sizeof(kVideoColorPrefix) - 1;
+    if (key.compare(0, prefix, kVideoColorPrefix) || value.size() != 8 ||
+        value.find_first_not_of("0123456789abcdefABCDEF") != std::string::npos) return;
+    const size_t dot = key.find('.', prefix);
+    if (dot == std::string::npos) return;
+    const std::string theme = key.substr(prefix, dot - prefix);
+    const int index = W3dThemeFromKey(theme);
+    if (theme != W3dThemeKey(index)) return;
+    const std::string role = key.substr(dot + 1);
+    unsigned long packed = 0;
+    if (sscanf(value.c_str(), "%lx", &packed) != 1) return;
+    for (int i = 0; i < VideoColorCount; ++i) if (role == kVideoColorKeys[i]) {
+        GLubyte bytes[4];
+        float* color = ThemeVideoPalettes().rgba[index][i];
+        SetPaletteRGB(packed >> 8, color, bytes);
+        color[3] = (packed & 255) / 255.0f;
+        return;
+    }
+}
+
+void W3dThemeWriteVideoColors(FILE* config) {
+    const VideoPalettes& palettes = ThemeVideoPalettes();
+    for (int i = 0; i < W3dThemeCount(); ++i)
+        for (int role = 0; role < VideoColorCount; ++role) {
+            unsigned long packed = 0;
+            for (int c = 0; c < 4; ++c) {
+                const float channel = palettes.rgba[i][role][c];
+                packed = (packed << 8) | (unsigned long)(channel * 255.0f + 0.5f);
+            }
+            if (packed != ((kThemes[i].video[role] << 8) | 255))
+                fprintf(config, "%s%s.%s = %08lX\n", kVideoColorPrefix, W3dThemeKey(i), kVideoColorKeys[role], packed);
+        }
 }
 
 void W3dThemeApply(int theme) {

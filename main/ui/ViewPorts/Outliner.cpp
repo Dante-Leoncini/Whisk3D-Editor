@@ -4,6 +4,7 @@
 #endif
 
 #include "Outliner.h"
+#include "ViewPorts/StripEditor.h"
 #include "app/W3dTouchEditor.h"   // W3D_ONLY_BY_CONTROLS (Symbian: el soltar de PC solo con el dedo o el mouse)
 #include "WhiskUI/draw/glesdraw.h"
 #include "render/RenderOptions.h" // g_redraw (CenterSelection pide redibujar)
@@ -120,7 +121,6 @@ static int OutBoneCount(Object* o) {
 }
 
 static int OutVirtualCount(Object* o) { return Arm2DCount(o) + OutBoneCount(o); }
-static bool OutHasChildren(Object* o) { return !o->Childrens.empty() || OutVirtualCount(o) > 0; }
 
 struct OutBoneRow {
     int index, depth;
@@ -177,8 +177,16 @@ bool g_outShowRoutines = true;
 bool g_outShowEyes = true;
 bool g_outShowRender = true;
 static bool OutHidden(Object* o) {
+    if (W3dStripIsAttachedAudio(o)) return true;
     if (!o || o->getType() != ObjectType::routine) return false;
     return IsConstructor(o) ? !g_outShowConstructor : !g_outShowRoutines;
+}
+
+static bool OutHasChildren(Object* o) {
+    if (OutVirtualCount(o) > 0) return true;
+    for (size_t i = 0; i < o->Childrens.size(); ++i)
+        if (!OutHidden(o->Childrens[i])) return true;
+    return false;
 }
 
 // ===================================================================================================

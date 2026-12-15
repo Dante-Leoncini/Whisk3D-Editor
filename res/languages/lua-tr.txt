@@ -44,12 +44,24 @@ getColor	getColor(light) -> r, g, b	Bir ışığın rengi.
 getConfig	getConfig(clave [, def]) -> text	Oyun seçeneklerini okuma ve yazma (rekor, ses düzeyi...).
 getEnergy	getEnergy(light) -> e	Parlaklığı, 0'dan 1'e (titremesi ya da yavaş yavaş sönmesi için).
 getFog	getFog(obj)	Sisi okuma ve değiştirme.
+getGlobalPosition	getGlobalPosition(obj) -> x, y, z	Üst nesnelerin dönüşümleri dahil, nesnenin başlangıç noktasının dünya konumu.
+getGlobalPositionX	getGlobalPositionX(obj)	Tek eksendeki dünya konumu.
+getGlobalPositionY	getGlobalPositionY(obj)	Tek eksendeki dünya konumu.
+getGlobalPositionZ	getGlobalPositionZ(obj)	Tek eksendeki dünya konumu.
+getGlobalRotation	getGlobalRotation(obj) -> x, y, z	Üst nesnelerin dönüşümleri dahil dünya dönüşü, derece cinsinden. Dönüşüm aynalıysa veya bir eksen çökmüşse nil döndürür.
+getGlobalRotationX	getGlobalRotationX(obj)	Tek eksendeki dünya dönüşü, derece cinsinden.
+getGlobalRotationY	getGlobalRotationY(obj)	Tek eksendeki dünya dönüşü, derece cinsinden.
+getGlobalRotationZ	getGlobalRotationZ(obj)	Tek eksendeki dünya dönüşü, derece cinsinden.
 getLens	getLens(cam) -> fov, near, far	Görüş açısı ve kırpma mesafeleri.
+getLocalPosition	getLocalPosition(obj) -> x, y, z	Üst nesneye göre yerel konum.
 getMemory	getMemory(name, i)	Belleklere yazma ve onlardan okuma (dizin 0'dan 255'e gider).
 getName	getName(obj) -> text	Nesnenin adı.
-getPosition	getPosition(obj) -> x, y, z	Nerede olduğu.
+getPosition	getPosition(obj) -> x, y, z	Üst nesneye göre yerel konum.
+getPositionX	getPositionX(obj)	Tek eksendeki yerel konum.
+getPositionY	getPositionY(obj)	Tek eksendeki yerel konum.
+getPositionZ	getPositionZ(obj)	Tek eksendeki yerel konum.
 getPosPx	getPosPx(obj) -> x, y	Bir 2D öğenin konumu (nil o ekseni olduğu gibi bırakır).
-getRotation	getRotation(obj) -> x, y, z	Derece cinsinden dönüşü.
+getRotation	getRotation(obj) -> x, y, z	Dönüştür kartında gösterilen yerel dönüş, derece cinsinden.
 getRotationX	getRotationX(obj)	Tek bir eksenin dönüşü. getRotationZ, dikey eksen etrafındaki dönüştür.
 getRotationY	getRotationY(obj)	Tek bir eksenin dönüşü. getRotationZ, dikey eksen etrafındaki dönüştür.
 getRotationZ	getRotationZ(obj) -> derece	Tek bir eksenin dönüşü. getRotationZ, dikey eksen etrafındaki dönüştür.
@@ -192,4 +204,4 @@ vertexPos	vertexPos(m, i)	Köşeleri tek tek okuma ve taşıma.
 vibrate	vibrate(ms [, force])	ms milisaniye boyunca, 0'dan 1'e force ile titreştirir: telefonun titreşim motoru (Android, tarayıcı) ve kumandaların motoru (PC). Telefonda güç, darbeyi kısaltır. Titreştirecek bir şey olmayan yerde ya da oyuncu titreşimi kapattıysa hiçbir şey yapmaz.
 view	view() -> i, n	O an çizilen görünüm (1 ya da 2; çizimin dışında 0) ve kaç görünüm olduğu.
 warning	warning(msg)	Günlüğe bilgi, uyarı ya da hata mesajları yazar. error script'i durdurmaz.
-worldPoint	worldPoint(obj, x, y, z) -> x, y, z	Nesnenin bir noktasını dünya koordinatlarına çevirir.
+worldPoint	worldPoint(obj [, x, y, z]) -> x, y, z	Yerel bir noktayı dünya koordinatlarına çevirir. Verilmeyen her koordinat sıfırdır. worldPoint(obj) başlangıç noktasının dünya konumunu döndürür.

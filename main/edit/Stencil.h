@@ -28,8 +28,8 @@ void     StencilResetTransform();    // de nuevo en el centro, derecho y del tam
 void     StencilRelease();           // suelta sus pixeles (fuera de la pintura): se vuelven a leer al pintar
 
 // LA TRANSFORMACION, relativa al MARCO (el viewport, o el de la camara): el centro (0..1), el alto como fraccion del alto
-// del marco (el ancho sale de la proporcion de la imagen) y el giro en radianes (Y abajo: positivo = horario)
-struct StencilXform { float cx, cy, height, rot; };
+// del marco, un factor de ancho sobre la proporcion original y el giro en radianes.
+struct StencilXform { float cx, cy, height, rot, widthFactor; };
 StencilXform& StencilTransform();
 // el marco en px LOCALES de ese viewport: el de la camara mirando desde ella, si no el viewport entero
 void StencilFrame(ViewportBase* vp, float& x0, float& y0, float& w, float& h);

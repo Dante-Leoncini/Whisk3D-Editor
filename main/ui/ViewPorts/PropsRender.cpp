@@ -8,6 +8,7 @@
 #include "importers/import_obj.h"
 #include "importers/stl.h"
 #include "io/ProjectMeshes.h"
+#include "io/StripMedia.h"
 #include "io/W3dContainer.h"
 #include "io/W3dFfmpegWindows.h"
 #include "io/W3dWeb.h"
@@ -23,8 +24,10 @@
 #include "render/PostProcess.h"
 #include "render/RayTracer.h"
 #include "render/RTGpu.h"
+#include "Undo.h"
 #include "ViewPorts/LayoutInput.h"
 #include "ViewPorts/Timeline.h"
+#include "ViewPorts/TextureModifiersPanel.h"
 #include "ViewPorts/ViewPort3D.h"
 #include "WhiskUI/widgets/PopupMenu.h"
 #include "variables.h"
@@ -155,11 +158,10 @@ static void ActionExport(){
     std::string dir  = PropsActive->propExportPath ? PropsActive->propExportPath->field.text : std::string();
     std::string name = PropsActive->propExportName->field.text;
     std::string defaultValue = std::string("model") + ExtOfFormat(f);
-    std::string full   = W3dOutputPathFields(dir, name, defaultValue.c_str());
 #ifdef W3D_SYMBIAN
-    // N95: carpeta FIJA E:/whisk3d/models/ (creada en AppInit). Toma solo el nombre.
-    full = std::string("E:/whisk3d/models/") + OnlyName(name.empty() ? defaultValue : name);
+    if (w3dPath.empty() && (dir.empty() || dir == ".")) dir = "E:/whisk3d/models/";
 #endif
+    const std::string full = W3dOutputPathFields(dir, name, defaultValue.c_str());
     g_pendingExportPath = full;
     // OBJ con rig: un SOLO cartel que avisa la perdida (y que se sobrescribe si existe) -> Continuar = exportar.
     if (f == 0 && ExportMeshLosesRig(SceneCollection, PropsActive->exportSelectedOnly)) {
@@ -207,10 +209,10 @@ static void ExportPickedFolder(const std::string& picked){
     // punto en el nombre ("v1.2") se tomaba como archivo.
     bool isFile = !picked.empty() && !w3dFileSystem::IsDir(picked);
     if (isFile) {
-        PropsActive->propExportPath->field.SetText(w3dFileSystem::ParentPath(picked));
+        PropsActive->propExportPath->field.SetText(W3dOutputFolderFromPicker(w3dFileSystem::ParentPath(picked)));
         if (PropsActive->propExportName) PropsActive->propExportName->field.SetText(OnlyName(picked));
     } else {
-        PropsActive->propExportPath->field.SetText(picked);
+        PropsActive->propExportPath->field.SetText(W3dOutputFolderFromPicker(picked));
     }
 }
 // boton de la carpeta: abre el explorador para elegir la carpeta de salida
@@ -224,28 +226,57 @@ static void ActionBrowseExport(){
 static std::string g_pendingRenderBase;
 static std::string RenderFolder() {
     if (!g_render.folder.empty()) return g_render.folder;
+    if (!w3dPath.empty()) return ".";
 #ifdef W3D_SYMBIAN
     return "E:/whisk3d/render/";
 #else
     return w3dFileSystem::GetDefaultOutputDir();
 #endif
 }
-// los campos RUTA y NOMBRE de la tarjeta Render y g_render: mientras se edita un campo, el campo manda; si no, lo que
-// dice g_render (lo puede haber cambiado el formato, el explorador u otro panel)
+// El texto en edicion se aplica al confirmar. Los otros paneles muestran el destino confirmado.
 void RenderRowsFormat(Properties* P);
 void SyncFieldsRender(Properties* P){
     if (!P) return;
     if (P->renderSeenGen != g_renderGen) { P->renderSeenGen = g_renderGen; RenderRowsFormat(P); }
-    PropText* c[2] = { P->propRenderPath, P->propRenderOutput };
-    std::string* v[2] = { &g_render.folder, &g_render.name };
-    for (int i = 0; i < 2; i++) {
-        if (!c[i]) continue;
-        if (g_activeTextField == &c[i]->field) *v[i] = c[i]->field.text;
-        else {
-            const std::string text = (i == 0) ? RenderFolder() : *v[i];
-            if (c[i]->field.text != text) c[i]->field.SetText(text);
-        }
-    }
+    if (P->propRenderPath && g_activeTextField != &P->propRenderPath->field && P->propRenderPath->field.text != RenderFolder())
+        P->propRenderPath->field.SetText(RenderFolder());
+    if (P->propRenderOutput && g_activeTextField != &P->propRenderOutput->field && P->propRenderOutput->field.text != g_render.name)
+        P->propRenderOutput->field.SetText(g_render.name);
+}
+
+struct RenderDestinationUndo {
+    std::string folder, name;
+    int format;
+    bool alpha, changeFolder, changeName, changeFormat, changeAlpha;
+};
+
+static void SwapRenderDestination(void* data) {
+    RenderDestinationUndo& saved = *static_cast<RenderDestinationUndo*>(data);
+    if (saved.changeFolder) saved.folder.swap(g_render.folder);
+    if (saved.changeName) saved.name.swap(g_render.name);
+    if (saved.changeFormat) std::swap(saved.format, g_render.format);
+    if (saved.changeAlpha) std::swap(saved.alpha, g_render.finalAlpha);
+    if (saved.changeFormat || saved.changeAlpha) RenderRowsFormat(PropsActive);
+    g_redraw = true;
+}
+
+static void FreeRenderDestination(void* data) { delete static_cast<RenderDestinationUndo*>(data); }
+
+static void SetRenderDestination(const std::string& folder, const std::string& name, int format, bool alpha) {
+    const RenderDestinationUndo change = { folder, name, format, alpha, folder != g_render.folder,
+        name != g_render.name, format != g_render.format, alpha != g_render.finalAlpha };
+    if (!change.changeFolder && !change.changeName && !change.changeFormat && !change.changeAlpha) return;
+    RenderDestinationUndo* saved = new RenderDestinationUndo(change);
+    SwapRenderDestination(saved);
+    UndoExternal command;
+    command.apply = SwapRenderDestination;
+    command.free = FreeRenderDestination;
+    UndoPushExternal(command, saved);
+}
+
+void PropsSetRenderOutputText(bool folder, const std::string& value) {
+    SetRenderDestination(folder ? value : g_render.folder, folder ? g_render.name : value,
+                         g_render.format, g_render.finalAlpha);
 }
 // los VIDEOS segun la plataforma: en la PC, el ffmpeg de la maquina; en Android, el codificador del telefono; en la
 // web, el del navegador (WebCodecs)
@@ -258,23 +289,22 @@ void SyncFieldsRender(Properties* P){
 #elif defined(W3D_SYMBIAN)
 #define W3D_VIDEO_SYMBIAN 1   // el codificador del telefono (DevVideoRecord: H.264 o MPEG-4) + el contenedor W3dMp4
 #endif
-// ===== EL FORMATO DEL RENDER A ARCHIVO (tarjeta Render) =====
-// PNG y JPG: una imagen por pase y por cuadro (base_pase_0001.png). MKV y MP4: Render Animation hace UN video por pase
-// (base_pase.mp4) con FFmpeg. Render Image con un formato de video guarda la imagen en PNG.
-static const char* const kRenderFormats[] = { "PNG", "JPG", "MKV", "MP4" };
-static const int kRenderFormatsN = 4;
-static bool g_renderSequenceVideo = false;   // Render Animation esta escribiendo videos (no imagenes sueltas)
+// The first four IDs are stored in existing .w3d projects.
+enum { RenderPng, RenderJpg, RenderMkv, RenderMp4, RenderMov, RenderWebm, RenderFormatCount };
+static const char* const kRenderFormats[RenderFormatCount] = {
+    "PNG", "JPG", "MKV", "MP4", "MOV (ProRes 4444)", "WebM (VP9)"
+};
+static const char* const kRenderExtensions[RenderFormatCount] = {
+    ".png", ".jpg", ".mkv", ".mp4", ".mov", ".webm"
+};
+static bool g_renderSequenceVideo = false;
+static bool IsAlphaVideoFormat(int f) { return f == RenderMov || f == RenderWebm; }
 static int RenderFormat() {
-#ifdef W3D_SYMBIAN
-    // (el telefono: PNG, JPG y MP4 con su codificador; MKV no)
-    return g_render.format == 1 ? 1 : (g_render.format >= 2 ? 3 : 0);
-#else
     const int f = g_render.format;
-#if defined(W3D_VIDEO_ANDROID) || defined(W3D_VIDEO_WEB)
-    if (f == 2) return 3;   // (Android y la web no escriben MKV: MP4)
+#if defined(W3D_VIDEO_ANDROID) || defined(W3D_VIDEO_SYMBIAN) || defined(W3D_VIDEO_WEB)
+    if (f == RenderMkv) return RenderMp4;
 #endif
-    return (f >= 0 && f < kRenderFormatsN) ? f : 0;
-#endif
+    return (f >= 0 && f < RenderFormatCount) ? f : RenderPng;
 }
 static int RenderQuality() {
     int q = (int)(g_render.quality + 0.5f);
@@ -291,33 +321,41 @@ static int PickedVideoKbps() { int k = (int)(g_render.videoKbps + 0.5f); return 
 static const char* const kVideoCodecs[] = { "H.264", "MPEG-4" };
 // UN VIDEO es solo la composicion final (con el postprocesado si esta tildado): sin pases. Los pases son de las
 // secuencias de imagenes (PNG / JPG)
-static bool RenderIsVideo() { return RenderFormat() >= 2; }
+static bool RenderIsVideo() { return RenderFormat() >= RenderMkv; }
 static bool RenderWithFinal() { return RenderIsVideo() || g_render.final; }
 static bool RenderPassZ()   { return !RenderIsVideo() && g_render.zbuffer; }
 static bool RenderPassN()   { return !RenderIsVideo() && g_render.normal; }
 static bool RenderPassA()   { return !RenderIsVideo() && g_render.alpha; }
 static bool RenderPassVec() { return !RenderIsVideo() && g_render.vectors; }
-// la composicion final va con ALFA (RGBA): PNG con el tilde (el alfa sale del pase de alfa)
-static bool RenderFinalWithAlpha() {
+static bool RenderAllowsFinalAlpha() {
 #ifdef W3D_SYMBIAN
     return false;
 #else
-    return g_render.final && g_render.finalAlpha && RenderFormat() == 0;
+    const int format = RenderFormat();
+    return (g_render.final && format == RenderPng) || IsAlphaVideoFormat(format);
 #endif
 }
+bool W3dRenderFinalWithAlpha() {
+    return g_render.finalAlpha && RenderAllowsFinalAlpha();
+}
+
+bool W3dRenderCleanVideoAlpha() {
+    return IsAlphaVideoFormat(RenderFormat()) && W3dRenderFinalWithAlpha() && !g_rt.on;
+}
+
 static std::string RenderFileNamePNG(const char* tag){
     std::string base = g_pendingRenderBase;
     if (base.empty()) base = "render";
     if (tag && tag[0]) { base += "_"; base += tag; }
     const int fmt = RenderFormat();
-    if (g_renderSequenceVideo && fmt >= 2) return base + (fmt == 2 ? ".mkv" : ".mp4");   // (el video: la composicion final)
+    if (g_renderSequenceVideo && RenderIsVideo()) return base + kRenderExtensions[fmt];
     int frame = 0;
 #ifndef W3D_SYMBIAN
     extern int CurrentFrame; // frame de animacion actual (Animation.cpp; en N95 no se linkea todavia)
     frame = CurrentFrame;
 #endif
     char suf[24];
-    snprintf(suf, sizeof(suf), "_%04d.%s", frame, fmt == 1 ? "jpg" : "png");
+    snprintf(suf, sizeof(suf), "_%04d.%s", frame, fmt == RenderJpg ? "jpg" : "png");
     base += suf;
     return base;
 }
@@ -355,6 +393,7 @@ struct W3dVideoOutput { FfmpegPipe pipe; int w, h; bool ok; };
 static std::string Quotes(const std::string& r);
 static std::string AudioArgsFfmpeg(int f, bool mp4);
 static int AudioFormat();
+static int AudioKbps();
 static std::map<std::string, W3dVideoOutput> g_videos;   // pase -> su ffmpeg abierto
 // lo que sabe hacer el ffmpeg de la maquina: -1 = no se pregunto; 0 = no hay; 1 = hay; 2 = hay y trae H.264. Sus
 // codificadores quedan en g_ffmpegCod (los de audio: libmp3lame, aac, libopus, flac...)
@@ -386,6 +425,12 @@ static bool FfmpegRun(const std::string& args) {
     char b[256]; while (fgets(b, sizeof(b), pipe.file)) {}
     return pipe.Close() == 0;
 }
+static const char* WebmAudioEncoder() {
+    if (FfmpegHas("libopus")) return "libopus";
+    if (FfmpegHas("libvorbis")) return "libvorbis";
+    return NULL;
+}
+
 static bool VideoFrame(const char* tag, const unsigned char* rgba, int w, int h) {
     const std::string key = tag ? tag : "";
     std::map<std::string, W3dVideoOutput>::iterator it = g_videos.find(key);
@@ -393,20 +438,46 @@ static bool VideoFrame(const char* tag, const unsigned char* rgba, int w, int h)
         // el primer cuadro de este pase: arranca su ffmpeg
         extern int AnimFPS;
         const int fps = AnimFPS > 0 ? AnimFPS : 24;   // (los de la animacion activa: los de la tarjeta Render)
-        // el CODEC y el BITRATE de la tarjeta (H.264 si ese ffmpeg trae libx264; si no, MPEG-4 parte 2)
-        char cod[128];
+        const int format = RenderFormat();
+        const bool mov = format == RenderMov;
+        const bool webm = format == RenderWebm;
+        const bool alpha = W3dRenderFinalWithAlpha();
+        char codec[160];
         const int kb = PickedVideoKbps();
-        if (VideoCodec() == 0) snprintf(cod, sizeof(cod), "-c:v libx264 -preset medium -b:v %dk -maxrate %dk -bufsize %dk", kb, kb * 2, kb * 2);
-        else                   snprintf(cod, sizeof(cod), "-c:v mpeg4 -b:v %dk -maxrate %dk -bufsize %dk", kb, kb * 2, kb * 2);
-        // CON SONIDO: el audio de la escena (ya renderizado a un WAV) entra como segunda fuente
-        const bool mp4 = RenderFormat() == 3;
+        if (mov) {
+            snprintf(codec, sizeof(codec), "-c:v prores_ks -profile:v 4444 -pix_fmt %s -alpha_bits %d",
+                     alpha ? "yuva444p10le" : "yuv444p10le", alpha ? 16 : 0);
+        } else if (webm) {
+            snprintf(codec, sizeof(codec),
+                     "-c:v libvpx-vp9 -deadline good -cpu-used 4 -row-mt 1 -auto-alt-ref 0 -b:v %dk -pix_fmt %s",
+                     kb, alpha ? "yuva420p" : "yuv420p");
+        } else if (VideoCodec() == 0) {
+            snprintf(codec, sizeof(codec), "-c:v libx264 -preset medium -b:v %dk -maxrate %dk -bufsize %dk -pix_fmt yuv420p",
+                     kb, kb * 2, kb * 2);
+        } else {
+            snprintf(codec, sizeof(codec), "-c:v mpeg4 -b:v %dk -maxrate %dk -bufsize %dk -pix_fmt yuv420p",
+                     kb, kb * 2, kb * 2);
+        }
         std::string audio;
-        if (!g_renderAudioTmp.empty())
-            audio = " -i " + Quotes(g_renderAudioTmp) + " -map 0:v:0 -map 1:a:0 " + AudioArgsFfmpeg(AudioFormat(), mp4) + " -shortest";
+        if (!g_renderAudioTmp.empty()) {
+            audio = " -i " + Quotes(g_renderAudioTmp) + " -map 0:v:0 -map 1:a:0 ";
+            if (webm) {
+                const char* encoder = WebmAudioEncoder();
+                if (!encoder) return false;
+                char options[64];
+                snprintf(options, sizeof(options), "-c:a %s -b:a %dk", encoder, AudioKbps());
+                audio += options;
+            } else {
+                const int af = AudioFormat();
+                audio += AudioArgsFfmpeg(mov && (af == 1 || af == 4) ? 0 : af, format == RenderMp4);
+            }
+            audio += " -shortest";
+        }
         char input[160];
         snprintf(input, sizeof(input), "-hide_banner -loglevel error -y -f rawvideo -pix_fmt rgba -s %dx%d -framerate %d -i pipe:0", w, h, fps);
-        const std::string args = std::string(input) + audio + " -vf \"pad=ceil(iw/2)*2:ceil(ih/2)*2\" " + cod
-                               + " -pix_fmt yuv420p" + (mp4 ? " -movflags +faststart " : " ")
+        const std::string padding = (mov || webm) ? " " : " -vf " + Quotes("pad=ceil(iw/2)*2:ceil(ih/2)*2") + " ";
+        const std::string args = std::string(input) + audio + padding + codec
+                               + ((mov || format == RenderMp4) ? " -movflags +faststart " : " ")
                                + Quotes(RenderFileNamePNG(tag));
         w3dLogf("[render] video: ffmpeg %s", args.c_str());
         W3dVideoOutput v; v.w = w; v.h = h; v.ok = true;
@@ -753,13 +824,16 @@ static bool VideoAvailable() {
 #endif
 }
 static bool FormatOffered(int f) {
-    if (f <= 1) return true;
+    if (f < 0 || f >= RenderFormatCount) return false;
+    if (f <= RenderJpg) return true;
 #if defined(W3D_VIDEO_FFMPEG)
+    if (f == RenderMov) return FfmpegHas("prores_ks");
+    if (f == RenderWebm) return FfmpegHas("libvpx-vp9");
     return true;
 #elif defined(W3D_VIDEO_ANDROID) || defined(W3D_VIDEO_SYMBIAN)
-    return f == 3;
+    return f == RenderMp4;
 #elif defined(W3D_VIDEO_WEB)
-    return f == 3 && W3dWebVideoHas();   // (sin WebCodecs, solo imagenes)
+    return f == RenderMp4 && W3dWebVideoHas();
 #else
     return false;
 #endif
@@ -823,9 +897,18 @@ static std::string AudioArgsFfmpeg(int f, bool mp4) {
     return "-c:a " + AudioCodecFfmpeg(f, mp4) + b + " -strict -2";
 }
 static std::string Quotes(const std::string& r) {
+#ifdef _WIN32
     std::string s = "\"";
     for (size_t i = 0; i < r.size(); i++) { if (r[i] == '"') s += '\\'; s += r[i]; }
     return s + "\"";
+#else
+    std::string s = "'";
+    for (size_t i = 0; i < r.size(); ++i) {
+        if (r[i] == '\'') s += "'\\''";
+        else s += r[i];
+    }
+    return s + "'";
+#endif
 }
 #endif
 namespace w3dEngine { int W3dAudioRate(); bool W3dAudioRecord(short* out, int frames); void W3dAudioPause(bool pause); bool W3dAudioPaused(); }
@@ -978,14 +1061,17 @@ static std::string RenderOutputPath() {
 
 static bool ComputeRenderBase(){
     const std::string full = RenderOutputPath();
+    const std::string dir = w3dFileSystem::ParentPath(full);
 #ifdef W3D_SYMBIAN
     extern bool W3dSymbianEnsureDirectory(const char*);
-    const std::string dir = w3dFileSystem::ParentPath(full);
-    if (!W3dSymbianEnsureDirectory(dir.c_str())) {
+    const bool ready = W3dSymbianEnsureDirectory(dir.c_str());
+#else
+    const bool ready = w3dFileSystem::DiskEnsureDirectory(dir);
+#endif
+    if (!ready) {
         Notify(std::string(T("Cannot open render folder")) + " " + dir, true);
         return false;
     }
-#endif
     // sacar la extension -> queda dir/nombre
     size_t dot = full.find_last_of('.'), sl = full.find_last_of("/\\");
     g_pendingRenderBase = (dot != std::string::npos && dot > (sl == std::string::npos ? 0 : sl + 1))
@@ -995,14 +1081,14 @@ static bool ComputeRenderBase(){
 // carpeta elegida para el render -> al campo Path
 static void RenderPickedFolder(const std::string& picked){
     // igual que el export: se pregunta al disco, no por la extension
-    bool isPng = !picked.empty() && !w3dFileSystem::IsDir(picked);
-    if (isPng) { g_render.folder = w3dFileSystem::ParentPath(picked); g_render.name = OnlyName(picked); }
-    else g_render.folder = picked;
-    if (PropsActive) SyncFieldsRender(PropsActive);
+    const bool isFile = !picked.empty() && !w3dFileSystem::IsDir(picked);
+    const std::string folder = isFile ? w3dFileSystem::ParentPath(picked) : picked;
+    SetRenderDestination(W3dOutputFolderFromPicker(folder), isFile ? OnlyName(picked) : g_render.name,
+                         g_render.format, g_render.finalAlpha);
 }
 static void ActionBrowseRender(){
     const std::string dir = w3dFileSystem::ParentPath(RenderOutputPath());
-    OpenFileBrowser(T("Render to..."), T("Use this file"), ".png", RenderPickedFolder, true,
+    OpenFileBrowser(T("Render to..."), T("Use this file"), kRenderExtensions[RenderFormat()], RenderPickedFolder, true,
                     w3dFileSystem::IsDir(dir) ? dir : std::string());
 }
 
@@ -1050,7 +1136,7 @@ static bool WithVectors(){
            (RenderWithFinal() && (BlurVectors() || (g_render.post && PostFile(2))));
 }
 // el pase de alfa se renderiza para guardarlo y/o para el alfa de la composicion final (PNG RGBA)
-static bool WithAlpha(){ return RenderPassA() || RenderFinalWithAlpha(); }
+static bool WithAlpha(){ return RenderPassA() || W3dRenderFinalWithAlpha(); }
 static int ActivePasses(){
     return (RenderWithFinal()?1:0) + (RenderPassZ()?1:0) + (RenderPassN()?1:0) +
            (WithAlpha()?1:0) + (WithVectors()?1:0);
@@ -1072,16 +1158,38 @@ static void PreparePrev(Viewport3D* vp, int w, int h, int frame){
     CurrentFrame = saved; ApplyObjectAnimationPose();
     RegenerateModsScene(SceneCollection);
 }
+struct RenderTemporalHistory {
+    std::vector<unsigned char> rgba;
+    float camera[16];
+    const Camera* activeCamera;
+    int samples, phase;
+    RenderTemporalHistory() : activeCamera(NULL), samples(0), phase(0) {}
+    void Reset() { samples = phase = 0; rgba.clear(); }
+};
+
 // rendea los pases de UN frame, avanzando la barra de progreso desde 'progBase' hacia 'progTotal' (contados en
 // TILES). Devuelve cuantos tiles consumio (para que el caller acumule el base entre frames). Suma a 'fallos'.
 // El 'total' NO se resetea aca -> Render Image usa 1 frame; Render Animation usa frames x pases x tiles.
-static int RenderPassesFrame(Viewport3D* vp, int w, int h, int progBase, int progTotal, int& failed){
+static int RenderPassesFrame(Viewport3D* vp, int w, int h, int progBase, int progTotal, int& failed,
+                             RenderTemporalHistory* taa = NULL){
     const bool doZ = RenderPassZ(), doN = RenderPassN(), doA = RenderPassA();
-    const bool final = RenderWithFinal(), alphaFinal = RenderFinalWithAlpha();
+    const bool final = RenderWithFinal(), alphaFinal = W3dRenderFinalWithAlpha();
     int tpp = vp->NeededTiles(w, h);
     // Subdivision (y cualquier modificador con nivel de render): regenerar con el nivel de RENDER antes de renderizar
     extern bool g_modRenderMode;
     g_modRenderMode = true; RegenerateModsScene(SceneCollection);
+    const int mode = g_render.antialias;
+    const bool temporal = final && !g_rt.on && w3dEngine::PassesWithShader() && mode == W3dRenderOpt::TemporalAA;
+    if (temporal && taa) {
+        float camera[16];
+        vp->MatrixImage(w, h, camera);
+        if (taa->samples && (taa->activeCamera != CameraActive || memcmp(taa->camera, camera, sizeof(camera)) != 0))
+            taa->Reset();
+        memcpy(taa->camera, camera, sizeof(camera));
+        taa->activeCamera = CameraActive;
+        vp->rasterTemporalBlend = taa->samples > 0;
+        W3dTAAJitter(taa->phase, vp->rasterJitter[0], vp->rasterJitter[1]);
+    }
     int base = progBase;
     // un pase de ANALISIS a su archivo (Z-Buffer, Normal, Alfa): al buffer y de ahi al formato de la tarjeta
     // (sin 'quiero' -la imagen no hace falta en memoria- y en PNG, va POR FRANJAS directo al archivo)
@@ -1103,7 +1211,8 @@ static int RenderPassesFrame(Viewport3D* vp, int w, int h, int progBase, int pro
     // LA COMPOSICION FINAL (el beauty): rasterizada o trazada, desenfocada a lo largo de sus vectores, con el
     // POSTPROCESADO (tarjeta "Post Processing", la misma pila que la vista Rendered, por CPU sobre la imagen entera) y
     // con el alfa del pase de alfa
-    if (final && RenderStripesPossible() && !blur && !post && !alphaFinal) {
+    const bool stripComposite = final && W3dStripHasComposite();
+    if (final && RenderStripesPossible() && !blur && !post && !alphaFinal && !stripComposite && !(temporal && taa)) {
         // por FRANJAS directo al PNG (trazada o rasterizada)
         // (trazada: el trazador cuenta de 0 a 1 SU imagen; la barra, su parte de todo el render)
         if (g_rt.on && progTotal > 0) ProgressRange((float)base / progTotal, (float)(base + tpp) / progTotal);
@@ -1115,7 +1224,10 @@ static int RenderPassesFrame(Viewport3D* vp, int w, int h, int progBase, int pro
         if (g_rt.on && progTotal > 0) ProgressRange((float)base / progTotal, (float)(base + tpp) / progTotal);
         const bool ok = g_rt.on ? RTRenderToBuffer(vp, w, h, img, msg) : vp->RenderABuffer(w, h, RenderType::Rendered, img, base, progTotal);
         ProgressRange(0.0f, 1.0f);
-        if (!ok || img.size() != (size_t)w * h * 4) failed++;
+        if (!ok || img.size() != (size_t)w * h * 4 || (alphaFinal && alpha.size() != img.size())) {
+            if (taa) taa->Reset();
+            failed++;
+        }
         else {
             if (blur && img.size() == vec.size())
                 W3dMotionBlur(&img[0], &vec[0], w, h, g_render.shutter, 12, &img[0]);
@@ -1129,33 +1241,51 @@ static int RenderPassesFrame(Viewport3D* vp, int w, int h, int progBase, int pro
                     for (size_t i = 0; i < prof.size(); i++) prof[i] = n0 + (1.0f - zb[i * 4] / 255.0f) * range;
                 }
                 extern int CurrentFrame;
+                const unsigned char* matte = alphaFinal && W3dRenderCleanVideoAlpha() ? &alpha[0] : NULL;
                 std::vector<PostProcess*> ps; W3dPostProcessesOf(SceneCollection, ps);
                 for (size_t k = 0; k < ps.size(); k++) {
                     W3dPostUse(&ps[k]->opt);
                     W3dPostCPU(&img[0], w, h, prof.empty() ? NULL : &prof[0], vec.size() == img.size() ? &vec[0] : NULL,
-                               (unsigned)CurrentFrame * 7919u + 17u);
+                               (unsigned)CurrentFrame * 7919u + 17u, false, matte);
                 }
                 W3dPostUse(NULL);
             }
-            if (alphaFinal && alpha.size() == img.size())
-                for (size_t i = 0; i < (size_t)w * h; i++) img[i * 4 + 3] = alpha[i * 4];   // (el matte: blanco = opaco)
-            if (!SaveImageRender("", &img[0], w, h, alphaFinal && alpha.size() == img.size())) failed++;
+            if (alphaFinal) {
+                const bool straight = W3dRenderCleanVideoAlpha();
+                for (size_t i = 0; i < img.size(); i += 4) {
+                    const unsigned a = alpha[i];
+                    img[i + 3] = (unsigned char)a;
+                    if (straight && a < 255u) {
+                        // Beauty is over black. Convert its premultiplied RGB to straight alpha for compositing.
+                        for (int c = 0; c < 3; ++c)
+                            img[i + c] = a ? (unsigned char)(std::min)(255u, (img[i + c] * 255u + a / 2u) / a) : 0;
+                    }
+                }
+                const bool fxaa = mode == W3dRenderOpt::FXAAFast || mode == W3dRenderOpt::FXAAQuality ||
+                                  (temporal && !vp->rasterTemporalBlend);
+                if (fxaa && !g_rt.on && w3dEngine::PassesWithShader() &&
+                    !W3dFXAAImage(img, alpha, w, h, vp->width, vp->height, mode != W3dRenderOpt::FXAAFast))
+                    w3dLogfW("[render] FXAA could not filter the alpha image");
+            }
+            if (temporal && taa) {
+                W3dTAAImage(img, taa->rgba, w, h, taa->samples, alphaFinal, vp->rasterTemporalBlend);
+                taa->phase = (taa->phase + 1) % W3dTAAJitterSamples;
+                if (taa->samples < W3dTAAJitterSamples - 1) ++taa->samples;
+            }
+            const bool mediaOK = !stripComposite || W3dStripComposite(&img[0], w, h, alphaFinal);
+            if (!mediaOK || !SaveImageRender("", &img[0], w, h, alphaFinal)) failed++;
         }
         base += tpp;
     }
     if (doZ) { std::vector<unsigned char> b; P::Pass(vp, w, h, RenderType::ZBuffer,    "zbuffer", b, false, base, tpp, progTotal, failed); }
     if (doN) { std::vector<unsigned char> b; P::Pass(vp, w, h, RenderType::NormalView, "normal",  b, false, base, tpp, progTotal, failed); }
+    vp->rasterTemporalBlend = false;
+    vp->rasterJitter[0] = vp->rasterJitter[1] = 0.0f;
     if (WithVectors()) RememberFrame(vp, w, h);   // este cuadro es el "anterior" del que sigue (Render Animation)
     g_modRenderMode = false; RegenerateModsScene(SceneCollection); // volver al nivel de VIEWPORT
     return base - progBase; // tiles consumidos por este frame (nPases * tpp)
 }
 
-// "Motion blur": la fila del obturador solo con el tilde puesto
-static void ActionRenderBlur(){
-    if (!PropsActive || !PropsActive->propRenderShutter) return;
-    PropsActive->propRenderShutter->value = g_render.blur ? &g_render.shutter : NULL;
-    PropsLayoutDirty();
-}
 // "Ray Tracing" (tarjeta Render): con el tilde se muestran Rays/Samples/Passes; sin el, las filas no ocupan lugar.
 void RTRowsPanel(Properties* P){
     if (!P || !P->propRT || !P->propRTRays) return;
@@ -1298,6 +1428,8 @@ void PostRowsPanel(Properties* P) {
     for (int k = 0; k < 6; k++) if (P->propPostBloom[k]) P->propPostBloom[k]->value = (t == W3dPostBloom) ? &e->v[k] : NULL;
     if (P->propPostBloomColor)  P->propPostBloomColor->value  = (t == W3dPostBloom) ? e->col : NULL;
     if (P->propPostFastBloom) P->propPostFastBloom->value = (t == W3dPostBloom) ? &e->opt : NULL;
+    P->propPostColorFactor->value = W3dPostColor(t) ? &e->v[0] : NULL;
+    UpdatePostColorPanel(*P);
     PropsLayoutDirty();
 }
 static void ActionPostChange() { PostRowsPanel(PropsActive); g_redraw = true; }
@@ -1348,12 +1480,14 @@ static void ActionRTBlur() {
     if (g_rt.blur && (g_rt.shutter < 0.01f || g_rt.shutter > 1.0f)) g_rt.shutter = 0.5f;
     RTRowsPanel(PropsActive);
     PropsLayoutDirty();
+    RTInvalidate();
     g_redraw = true;
 }
 static PopupMenu* MenuRTObtPos = NULL;
 static void ActionRTPickedObtPos(int id) {
     g_rt.shutterPos = (id >= 0 && id <= 2) ? id : 0;
     RTRowsPanel(PropsActive);
+    RTInvalidate();
     g_redraw = true;
 }
 static void ActionMenuRTObtPos() {
@@ -1409,12 +1543,14 @@ static void ActionMenuDenoiser() {
 static const char* AntialiasText(int s);   // (el menu del antialiasing: mas abajo)
 void RenderRowsFormat(Properties* P){
     if (!P || !P->propRenderFormat) return;
-    if (g_render.format < 0 || g_render.format >= kRenderFormatsN) g_render.format = 0;
-    const bool video = g_render.format >= 2;
+    if (g_render.format < 0 || g_render.format >= RenderFormatCount) g_render.format = RenderPng;
+    const bool video = RenderIsVideo();
+    const bool alphaVideo = IsAlphaVideoFormat(RenderFormat());
     P->propRenderFormat->button->text = kRenderFormats[g_render.format];
     P->propRenderQuality->value = (RenderFormat() == 1) ? &g_render.quality : NULL;   // (JPG; el video va por su bitrate)
-    if (P->propRenderVideoCodec) { P->propRenderVideoCodec->hidden = !video; P->propRenderVideoCodec->button->text = kVideoCodecs[VideoCodec()]; }
-    if (P->propRenderVideoKbps) P->propRenderVideoKbps->value = video ? &g_render.videoKbps : NULL;
+    if (P->propRenderVideoCodec) { P->propRenderVideoCodec->hidden = !video || alphaVideo;
+        if (!P->propRenderVideoCodec->hidden) P->propRenderVideoCodec->button->text = kVideoCodecs[VideoCodec()]; }
+    if (P->propRenderVideoKbps) P->propRenderVideoKbps->value = (video && RenderFormat() != RenderMov) ? &g_render.videoKbps : NULL;
     // el ANTIALIASING: solo sin trazado de rayos (el trazado ya promedia sus muestras)
     if (P->propRenderAntialias) { P->propRenderAntialias->hidden = g_rt.on; P->propRenderAntialias->button->text = AntialiasText(g_render.antialias); }
     if (P->propRenderZbuffer)  P->propRenderZbuffer->value  = video ? NULL : &g_render.zbuffer;
@@ -1422,11 +1558,7 @@ void RenderRowsFormat(Properties* P){
     if (P->propRenderAlpha)    P->propRenderAlpha->value    = video ? NULL : &g_render.alpha;
     if (P->propRenderVectors) P->propRenderVectors->value = video ? NULL : &g_render.vectors;
     P->propRenderFinal->value = video ? NULL : &g_render.final;
-#ifdef W3D_SYMBIAN
-    P->propRenderFinalAlpha->value = NULL;   // (el N95 guarda PNG sin alfa)
-#else
-    P->propRenderFinalAlpha->value = (g_render.final && g_render.format == 0) ? &g_render.finalAlpha : NULL;
-#endif
+    P->propRenderFinalAlpha->value = RenderAllowsFinalAlpha() ? &g_render.finalAlpha : NULL;
     P->propRenderPost->value = (video || g_render.final) ? &g_render.post : NULL;
     // el AUDIO: "Con sonido" es de los videos; el formato y el bitrate, del sonido del video y de "Renderizar audio"
     if (P->propRenderSound) P->propRenderSound->value = video ? &g_render.sound : NULL;
@@ -1464,11 +1596,20 @@ static void ActionMenuAudioFormat(){
     }
     PropsOpenMenuUnderButton(MenuAudioFormat, PropsActive->propRenderAudioFmt->button);
 }
-// el menu del ANTIALIASING (supermuestreo del render rasterizado: no / 2x / 3x / 4x)
+// Antialiasing del render rasterizado.
 static PopupMenu* MenuAntialias = NULL;
-static const char* AntialiasText(int s) { static const char* const t[] = { "", "", "2x", "3x", "4x" }; return (s >= 2 && s <= 4) ? t[s] : T("Off"); }
+static const char* AntialiasText(int s) {
+    static const char* const labels[] = { "2x", "3x", "4x" };
+    if (s >= 2 && s <= 4) return labels[s - 2];
+    if (w3dEngine::PassesWithShader()) {
+        if (s == W3dRenderOpt::FXAAFast) return T("FXAA Fast");
+        if (s == W3dRenderOpt::FXAAQuality) return T("FXAA Quality");
+        if (s == W3dRenderOpt::TemporalAA) return T("Temporal (TAA)");
+    }
+    return T("Off");
+}
 static void ActionPickedAntialias(int id){
-    if (id < 1 || id > 4) return;
+    if (id < 1 || id > W3dRenderOpt::TemporalAA || (id > 4 && !w3dEngine::PassesWithShader())) return;
     g_render.antialias = id;
     RenderRowsFormat(PropsActive);
 }
@@ -1477,7 +1618,12 @@ static void ActionMenuAntialias(){
     if (!MenuAntialias) { MenuAntialias = new PopupMenu(); MenuAntialias->action = ActionPickedAntialias; }
     MenuAntialias->Clear();
     MenuAntialias->title = T("Antialiasing");
-    for (int i = 1; i <= 4; i++) { MenuItem* it = MenuAntialias->Add(AntialiasText(i), i); if (it) it->green = (g_render.antialias == i || (i == 1 && g_render.antialias < 1)); }
+    const int last = w3dEngine::PassesWithShader() ? (int)W3dRenderOpt::TemporalAA : 4;
+    const int current = g_render.antialias >= 1 && g_render.antialias <= last ? g_render.antialias : 1;
+    for (int i = 1; i <= last; ++i) {
+        MenuItem* item = MenuAntialias->Add(AntialiasText(i), i);
+        if (item) item->green = (current == i);
+    }
     PropsOpenMenuUnderButton(MenuAntialias, PropsActive->propRenderAntialias->button);
 }
 // el menu del CODEC del video (los que esta maquina tiene)
@@ -1500,7 +1646,7 @@ static void ActionMenuVideoCodec(){
 }
 static PopupMenu* MenuRenderFormat = NULL;
 static void ActionRenderPickedFormat(int id){
-    if (!PropsActive || id < 0 || id >= kRenderFormatsN) return;
+    if (!PropsActive || id < 0 || id >= RenderFormatCount) return;
     if (!FormatOffered(id)) return;
 #ifdef W3D_VIDEO_SYMBIAN
     if (id >= 2 && !VideoAvailable()) { Notify(T("This phone has no video encoder for MP4"), true); return; }
@@ -1509,24 +1655,20 @@ static void ActionRenderPickedFormat(int id){
     if (id >= 2 && !VideoAvailable()) { Notify(T("This browser cannot encode MP4 video"), true); return; }
 #endif
     if (id >= 2 && !VideoAvailable()) { Notify(T("MKV and MP4 need ffmpeg installed"), true); return; }
-    g_render.format = id;
     // el NOMBRE del archivo sigue al formato (render.png -> render.jpg)
-    {
-        std::string n = g_render.name;
-        const size_t point = n.find_last_of('.');
-        static const char* const kExt[] = { ".png", ".jpg", ".mkv", ".mp4" };
-        if (point != std::string::npos) n = n.substr(0, point);
-        if (!n.empty()) g_render.name = n + kExt[id];
-    }
-    SyncFieldsRender(PropsActive);
-    RenderRowsFormat(PropsActive);
+    std::string name = g_render.name;
+    const size_t point = name.find_last_of('.');
+    if (point != std::string::npos) name.resize(point);
+    if (!name.empty()) name += kRenderExtensions[id];
+    const bool alpha = g_render.finalAlpha || (IsAlphaVideoFormat(id) && !IsAlphaVideoFormat(g_render.format));
+    SetRenderDestination(g_render.folder, name, id, alpha);
 }
 static void ActionMenuRenderFormat(){
     if (!PropsActive || !PropsActive->propRenderFormat) return;
     if (!MenuRenderFormat) { MenuRenderFormat = new PopupMenu(); MenuRenderFormat->action = ActionRenderPickedFormat; }
     MenuRenderFormat->Clear();
     MenuRenderFormat->title = T("Format");
-    for (int i = 0; i < kRenderFormatsN; i++) {
+    for (int i = 0; i < RenderFormatCount; i++) {
         if (!FormatOffered(i)) continue;   // (los videos: con ffmpeg en la PC; MP4 con el telefono en Android)
         MenuItem* it = MenuRenderFormat->Add(kRenderFormats[i], i); if (it) it->green = (RenderFormat() == i);
     }
@@ -1652,6 +1794,7 @@ struct WebRenderVideo {
     Viewport3D* vp; int w, h, f0, f1, f, saved, total, base, failed;
     bool canceled;          // (Cancelar / Escape: el video sale con los cuadros que se llegaron a hacer)
     double from; std::string path;
+    RenderTemporalHistory taa;
 };
 static WebRenderVideo g_webRV;
 bool W3dWebRenderInProgress() { return g_webRV.active; }
@@ -1684,6 +1827,8 @@ static void WebVideoEnd() {
     if (!g_renderAudioTmp.empty()) { remove(g_renderAudioTmp.c_str()); g_renderAudioTmp.clear(); }
     g_renderSequenceVideo = false;
     t.active = false;
+    t.taa.Reset();
+    std::vector<unsigned char>().swap(t.taa.rgba);
     RTSequenceEnd();
     ProgressEnd();
     CurrentFrame = t.saved;
@@ -1732,7 +1877,7 @@ bool W3dWebRenderTick() {
             if (ProgressCanceled()) { t.canceled = true; break; }
             CurrentFrame = t.f;
             ApplyAnimationObjects();
-            t.base += RenderPassesFrame(t.vp, t.w, t.h, t.base, t.total, t.failed);
+            t.base += RenderPassesFrame(t.vp, t.w, t.h, t.base, t.total, t.failed, &t.taa);
             t.f++;
             if (emscripten_get_now() - t0 > 40.0) break;
         }
@@ -1748,6 +1893,10 @@ bool W3dWebRenderTick() {
 
 static void DoRenderAnimation(){
     if (RenderIsGame()) return;   // (el boton esta en gris: un juego no tiene animacion)
+    if (IsAlphaVideoFormat(RenderFormat()) && !FormatOffered(RenderFormat())) {
+        Notify(std::string(T("Video encoder unavailable")) + " (" + kRenderFormats[RenderFormat()] + ")", true);
+        return;
+    }
     RenderWaitTextures();
     Viewport3D* vp = RenderView();
     extern int CurrentFrame, StartFrame, EndFrame;
@@ -1777,6 +1926,12 @@ static void DoRenderAnimation(){
         // CON SONIDO (y la escena tiene sonidos): su audio primero, a un WAV que ffmpeg mete en el video
         g_renderAudioTmp.clear();
         if (g_render.sound && W3dSoundsInScene() > 0 && w3dEngine::W3dAudioRate() > 0) {
+#ifdef W3D_VIDEO_FFMPEG
+            if (RenderFormat() == RenderWebm && !WebmAudioEncoder()) {
+                Notify(std::string(T("Video encoder unavailable")) + " (Opus / Vorbis)", true);
+                return;
+            }
+#endif
             int a0, a1, afps; RenderRange(a0, a1, afps);
             g_renderAudioTmp = g_pendingRenderBase + ".audio.tmp.wav";
             if (!RenderAudioWav(g_renderAudioTmp, a0, a1, afps)) { remove(g_renderAudioTmp.c_str()); g_renderAudioTmp.clear(); Notify(T("Error rendering audio"), true); return; }
@@ -1796,12 +1951,13 @@ static void DoRenderAnimation(){
     bool canceled = false;
     PreparePrev(vp, w, h, f0);   // (los vectores del primer cuadro: desde f0-1; los demas, del que se acaba de renderizar)
     RTSequenceBegin();   // (el trazado arma la escena una vez y despues solo renueva lo que se mueve)
+    RenderTemporalHistory taa;
     for (int f = f0; f <= f1; f++){
         ProgressFrame(f - f0 + 1, nFrames);   // "Cuadro N de M", lo que tarda cada uno y lo que falta
         if (ProgressCanceled()) { canceled = true; break; }
         CurrentFrame = f;
         ApplyAnimationObjects(); // transform de objetos al frame f
-        base += RenderPassesFrame(vp, w, h, base, total, failed); // rendea el frame; avanza la barra GLOBAL
+        base += RenderPassesFrame(vp, w, h, base, total, failed, &taa);
     }
     RTSequenceEnd();
 #ifdef W3D_VIDEO
@@ -1823,7 +1979,7 @@ static void ActionRenderAnimation(){
     if (!ComputeRenderBase()) return;
     // UN VIDEO que ya existe: preguntar antes de pisarlo (Si = se reemplaza; Cancelar = nada)
     if (RenderFormat() >= 2 && !RenderIsGame()) {
-        const std::string video = g_pendingRenderBase + (RenderFormat() == 2 ? ".mkv" : ".mp4");
+        const std::string video = g_pendingRenderBase + kRenderExtensions[RenderFormat()];
         if (w3dFileSystem::FileExists(video)) {
             if (!confirmPopup) confirmPopup = new ConfirmPopup();
             confirmPopup->Open(std::string(T("The video \"")) + OnlyName(video) + T("\" already exists. Do you want to replace it?"), DoRenderAnimation);
@@ -2019,17 +2175,25 @@ void Properties::BuildRenderGroups() {
     // VECTORES DE MOVIMIENTO (base_vectores_0001.png) y DESENFOQUE DE MOVIMIENTO del beauty, con su obturador (0..1)
     propRenderVectors = new PropBool(T("Motion vectors")); propRenderVectors->value = &g_render.vectors;
     propRender->properties.push_back(propRenderVectors);
-    propRenderBlur = new PropBool(T("Motion blur")); propRenderBlur->value = &g_render.blur;
-    propRenderBlur->onChange = ActionRenderBlur;
-    propRender->properties.push_back(propRenderBlur);
-    propRenderShutter = new PropFloat(T("Shutter")); propRenderShutter->SetRange(0.0f, 1.0f);
-    propRenderShutter->fineStep = 0.05f; propRenderShutter->thickStep = 0.25f; propRenderShutter->dragStep = 0.01f;
-    propRenderShutter->value = NULL;   // (la fila solo con el desenfoque tildado)
-    propRender->properties.push_back(propRenderShutter);
     // TRAZADO DE RAYOS por CPU (render/RayTracer): apagado por defecto. Con el tilde aparecen los rayos de sombra por
     // luz, las muestras por pixel (bajas) y los pases hasta "done" (16). Las filas se ocultan (value NULL) si esta apagado.
     propRT = new PropBool(T("Ray Tracing")); propRT->value = &g_rt.on; propRT->onChange = ActionRTToggle;
     propRender->properties.push_back(propRT);
+    // el DESENFOQUE DE MOVIMIENTO por trazado: el obturador 0.01..1 y donde cae en el cuadro
+    propRTBlur = new PropBool(T("Motion blur"));
+    propRTBlur->onChange = ActionRTBlur;
+    propRender->properties.push_back(propRTBlur);
+    propRTShutter = new PropFloat(T("Shutter")); propRTShutter->SetRange(0.01f, 1.0f);
+    propRTShutter->fineStep = 0.05f; propRTShutter->thickStep = 0.25f; propRTShutter->dragStep = 0.01f;
+    propRTShutter->value = NULL;   // (la fila solo con el tilde puesto)
+    propRTShutter->onChange = RTInvalidate;
+    propRender->properties.push_back(propRTShutter);
+    propRTObtPos = new PropButton(T("Position"));   // (debajo de "Shutter": la posicion del obturador)
+    propRTObtPos->withLabel = true;
+    propRTObtPos->button->dropdown = true;
+    propRTObtPos->action = ActionMenuRTObtPos;
+    propRTObtPos->hidden = true;
+    propRender->properties.push_back(propRTObtPos);
     propRTRays = new PropFloat(T("Rays")); propRTRays->SetRange(1.0f, 64.0f); propRTRays->integer = true;
     propRTRays->fineStep = 1.0f; propRTRays->thickStep = 4.0f; propRTRays->dragStep = 1.0f; propRTRays->onChange = ActionRTValues;
     propRender->properties.push_back(propRTRays);
@@ -2065,20 +2229,6 @@ void Properties::BuildRenderGroups() {
     propRTSeed = new PropBool(T("New noise each image"));   // (prendido de fabrica)
     propRTSeed->onChange = RTInvalidate;
     propRender->properties.push_back(propRTSeed);
-    // el DESENFOQUE DE MOVIMIENTO por trazado (solo el render a archivo): el obturador 0.01..1 y donde cae en el cuadro
-    propRTBlur = new PropBool(T("Ray traced motion blur"));
-    propRTBlur->onChange = ActionRTBlur;
-    propRender->properties.push_back(propRTBlur);
-    propRTShutter = new PropFloat(T("Shutter")); propRTShutter->SetRange(0.01f, 1.0f);
-    propRTShutter->fineStep = 0.05f; propRTShutter->thickStep = 0.25f; propRTShutter->dragStep = 0.01f;
-    propRTShutter->value = NULL;   // (la fila solo con el tilde puesto)
-    propRender->properties.push_back(propRTShutter);
-    propRTObtPos = new PropButton(T("Position"));   // (debajo de "Shutter": la posicion del obturador)
-    propRTObtPos->withLabel = true;
-    propRTObtPos->button->dropdown = true;
-    propRTObtPos->action = ActionMenuRTObtPos;
-    propRTObtPos->hidden = true;
-    propRender->properties.push_back(propRTObtPos);
     propRTGpu = new PropButton(T("Device"));
     propRTGpu->withLabel = true;
     propRTGpu->button->dropdown = true;
@@ -2232,9 +2382,15 @@ void Properties::BuildRenderGroups() {
         }
         propPostBloomColor = new PropColor(T("Color")); propPostBloomColor->value = NULL;
         propPost->properties.push_back(propPostBloomColor);
-        propPostFastBloom = new PropBool(T("Fast Mode"));
+        propPostFastBloom = new PropBool(T("Simplify in viewport"));
         propPost->properties.push_back(propPostFastBloom);
     }
+    propPostColorFactor = new PropFloat(T("Factor"));
+    propPostColorFactor->SetRange(0.0f, 1.0f);
+    propPostColorFactor->fineStep = propPostColorFactor->dragStep = 0.01f;
+    propPostColorFactor->thickStep = 0.1f;
+    propPost->properties.push_back(propPostColorFactor);
+    BuildPostColorPanel(*this, *propPost);
     GroupProperties.push_back(propPost);
     PostRowsPanel(this);
     // LOS TRES BOTONES juntos, abajo de todo: Renderizar Imagen, Renderizar Animacion (la secuencia es del RENDER) y
@@ -2268,7 +2424,7 @@ void Properties::BuildExportGroup() {
     pbXf->value = &exportApplyTransforms;
     propExport->properties.push_back(pbXf);
     // salida partida en dos: Path (carpeta) + File name (nombre + extension del formato). Default: Descargas en Android.
-    propExportPath = new PropText(T("Path"), w3dFileSystem::GetDefaultOutputDir());
+    propExportPath = new PropText(T("Path"), ".");
     propExportPath->onClick = ActionBrowseExport; // el campo Path ES el "Browse folder": al clickear abre el explorador
     propExport->properties.push_back(propExportPath);
     propExportName = new PropText(T("File name"), std::string("model") + ExtOfFormat(exportFormat));

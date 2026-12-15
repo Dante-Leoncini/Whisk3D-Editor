@@ -1,0 +1,50 @@
+# La guía se proyecta con el lienzo, y los trazos conservan su tamaño en texels.
+add cube
+selobj Cubo.001
+newtex pincel_uv 128 64 blank
+texassign
+vpkind 5 3
+uvedit
+uvkeypad maximize
+uvkeypad view 2 0 0 0
+brush whisk3d/pixel
+pixelsize 1
+brushcolor 1 0 0 1 1
+uvkeypad cursor 0.50390625 0.5078125
+uvkeypad guide 0.50390625 0.5
+uvkeypad down
+uvkeypad up
+texpixel 0.50390625 0.5078125 255 0 0 0
+texpixel 0.51171875 0.5078125 128 128 128 0
+undo
+uvkeypad view 3 -100 30 30
+uvkeypad cursor 0.50390625 0.5078125
+uvkeypad guide 0.50390625 0.5
+uvkeypad down
+uvkeypad up
+texpixel 0.50390625 0.5078125 255 0 0 0
+texpixel 0.51171875 0.5078125 128 128 128 0
+undo
+brush whisk3d/basic
+brushradius 8
+uvkeypad down
+uvkeypad up
+texpixel 0.52734375 0.5078125 215 40 40 20
+texpixel 0.57421875 0.5078125 128 128 128 0
+brush whisk3d/clone
+brushradius 1
+uvkeypad view 2 -100 30 30
+uvkeypad cursor 0.50390625 0.5078125
+uvkeypad key 1
+uvkeypad cursor 0.62890625 0.6328125
+uvkeypad down
+uvkeypad guide 0.50390625 0.5078125
+uvkeypad moveuv 0.75390625 0.6328125
+uvkeypad guide 0.62890625 0.5078125
+uvkeypad guide 0.50390625 0.5078125 off
+uvkeypad up
+uvkeypad guide 0.50390625 0.5078125
+uvkeypad guide 0.62890625 0.5078125 off
+uvkeypad view 1 90 -65 -28
+uvkeypad cursor 0.45 0.36
+uvkeypad guide 0.50390625 0.5078125

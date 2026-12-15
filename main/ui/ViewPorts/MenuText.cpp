@@ -34,7 +34,7 @@ static void Picked(int id) {
         return;
     }
     if (!gField) return;
-    if (g_activeTextField != gField) g_activeTextField = gField;   // (el foco vuelve al campo del menu)
+    if (g_activeTextField != gField) g_activeTextField = gField;
     switch (id) {
         case MT_CUT: TextFieldCut(); break;
         case MT_COPY: TextFieldCopy(); break;
@@ -62,14 +62,19 @@ static void Open(int x, int y) {
     g_redraw = true;
 }
 
-bool MenuTextInField(int mx, int my, int menuX, int menuY) {
-    if (!g_activeTextField || !TextFieldPointInActive(mx, my)) return false;
+bool MenuTextForActiveField(int mx, int my) {
+    if (!g_activeTextField) return false;
     gIde = NULL; gField = g_activeTextField;
     gHasSel = gField->HasSelection();
     gHasText = !gField->text.empty();
     gHasCut = gHasSel && !gField->readOnly; gHasPaste = !gField->readOnly;   // (solo lectura: copiar y nada mas)
-    Open(menuX >= 0 ? menuX : mx, menuY >= 0 ? menuY : my);
+    Open(mx, my);
     return true;
+}
+
+bool MenuTextInField(int mx, int my, int menuX, int menuY) {
+    if (!TextFieldPointInActive(mx, my)) return false;
+    return MenuTextForActiveField(menuX >= 0 ? menuX : mx, menuY >= 0 ? menuY : my);
 }
 
 bool MenuTextIDE(IDE* ide, int mx, int my) {

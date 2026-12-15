@@ -1,6 +1,12 @@
+#include "WhiskUI/render/UIOverlay.h"
 #include "objects/Particles.h"
+#include "objects/W3dVideoModifiers.h"
 #include "WhiskUI/text/font.h"   // UTF8_Largo
 #include "ViewPorts/Timeline.h"
+#include "ViewPorts/NumericExpression.h"
+#include "ViewPorts/StripEditor.h"
+#include "ViewPorts/NumInput.h"
+#include "ViewPorts/ViewPort3D.h"
 #include "ViewPorts/TransformUI.h"     // TbGreenBg: el verde de un boton ACTIVO (como el proportional editing)
 #include "edit/BoxSelect.h"             // la caja de seleccion (verde = entero adentro, azul = rozar)
 #include "PopUp/TimePopup.h"            // el reloj: Inicio / Fin / FPS
@@ -17,6 +23,8 @@
 #include "objects/Armature.h"
 #include "objects/Textures.h"          // Textures[0] = atlas (RenderBar/bordes)
 #include "animation/Animation.h"       // StartFrame/EndFrame/CurrentFrame/PlayAnimation/AnimPlayDir + AnimProperty
+#include "io/StripMedia.h"
+#include "io/VideoProxy.h"
 #include "animation/SkeletalAnimation.h"
 #include "animation/W3dAnimSet.h"   // clips COMPARTIDOS: la curva que se edita desde el dope es de un clip PROPIO
 #include "animation/VertexAnimation.h"   // fila Vertex del dope: mover/borrar/interpolar frames
@@ -68,7 +76,7 @@ enum { TL_ROLE_T0 = 300, TL_ROLE_START = 320, TL_ROLE_END = 321, TL_ROLE_ANIM = 
        TL_TB_INTERP0 = 400, TL_TB_HANDLE0 = 420, TL_TB_EASE0 = 440,
        // ...y los de siempre (a la izquierda): deshacer / rehacer y, con el dedo, el Shift y el modo del arrastre
        TL_TB_UNDO = 460, TL_TB_REDO = 461, TL_TB_SHIFT = 462, TL_TB_SELEC = 463, TL_TB_VIEW = 464,
-       TL_TB_TRIM = 465 };
+       TL_TB_TRIM = 465, TL_TB_MOVE = 466, TL_TB_SNAP = 467 };
 bool g_tlViewMode = true;   // (Timeline.h) con el dedo, arrastrar mueve la vista; false = caja de seleccion
 static Timeline* g_tlFingerPanel = NULL;
 void TimelineFingerPanel(Timeline* t) { g_tlFingerPanel = t; }
@@ -107,9 +115,6 @@ static PopupMenu* g_tlMenuPivot = NULL;  // menu Pivot del dope sheet (Center / 
 static PopupMenu* g_tlMenuKey = NULL;    // menu Key (Transform > Move/Rotate/Scale, Duplicate, Delete)
 static PopupMenu* g_tlMenuCtx = NULL;
 static PopupMenu* g_tlMenuEase = NULL;
-static bool g_tlPlayheadHover = false;     // el mouse sobre la linea del frame actual: se pinta BLANCA
-static bool g_tlFrameButtonPressed = false;   // click para editar o arrastre para recorrer los fotogramas
-static int  g_tlFrameButtonX0 = 0;
 static Timeline* g_tlBox = NULL;         // el timeline que armo la caja de seleccion (si no, es la del 3D)   // Ctrl+E / Key > Easing Type: Set Keyframe Easing Type    // click derecho en el strip: Cortar / Copiar / Pegar / Duplicar / Borrar
 static PopupMenu* g_tlMenuKeyXf = NULL;  // submenu Transform del menu Key
 static PopupMenu* g_tlMenuKeyIn = NULL;  // submenu Interpolation Mode del menu Key ('t')
@@ -578,8 +583,7 @@ static bool g_dopeHXform = false;
 static std::string g_dopeHOwner; static int g_dopeHProp = -1, g_dopeHComp = -1, g_dopeHFrame = 0;
 static keyFrame g_dopeHOrig;          // handles ANTES del transform (absoluto -> sin drift al arrastrar)
 // entrada NUMERICA propia del timeline (acepta matematica: "2", "(3+1)/2", ...)
-static bool g_dopeNumOn = false; static std::string g_dopeNumBuf; static bool g_dopeNumNeg = false;
-extern bool W3dEvalExpr(const std::string& s, float& out); // LayoutInput.cpp (mismo parser que la barra 3D)
+static Timeline* g_dopeTransform = NULL;
 struct DopeMovProp { std::string ownerKey; int propId, compId; std::vector<keyFrame> orig; std::vector<int> selFrames;
                      std::vector<char> still; };   // quieto[k]: orig[k] es un PISADO (ver g_dopeOverwritten): nunca se mueve
 static std::vector<DopeMovProp> g_dopeMovSnap;
@@ -879,9 +883,9 @@ static void DopeJoin(std::vector<int>& dst, const std::vector<int>& src){
 }
 // UNION de los frames de las 3 propiedades (lo que marca la fila PADRE, este o no desplegada)
 static std::vector<int> DopeUnionProps(const std::vector<AnimProperty>& props){
-    const int propId[6] = { AnimPosition, AnimRotation, AnimScale, AnimVisible, AnimRender, AnimSound };
+    const int propId[] = { AnimPosition, AnimRotation, AnimScale, AnimVisible, AnimRender, AnimSound, AnimElement2D };
     std::vector<int> uni;
-    for (int g=0;g<6;g++){ std::vector<int> ks; DopeKeysOfProp(props, propId[g], ks); DopeJoin(uni, ks); }
+    for (size_t g = 0; g < sizeof propId / sizeof propId[0]; ++g){ std::vector<int> ks; DopeKeysOfProp(props, propId[g], ks); DopeJoin(uni, ks); }
     return uni;
 }
 // agrega las filas de CANAL (X/Y/Z de Location / Euler Rotation / Scale). Cada canal es una CURVA propia y muestra
@@ -898,7 +902,8 @@ static void DopeChannels(const std::vector<AnimProperty>& props, std::vector<Tim
         // (Hasta el 2026-11-11 solo la posicion: la rotacion y la escala iban con los ejes del motor, y "Y Escala" era
         // la altura.)
         const int compZUp[3] = { AnimX, AnimZ, AnimY };
-        const int* compId = compZUp;
+        const int comp2D[] = { AnimX, AnimY, AnimZ };
+        const int* compId = obj && UI2D_IsElement2D(obj) ? comp2D : compZUp;
         for (int c=0;c<3;c++){
             std::vector<int> ks; DopeCurveKeys(props, propId[g], compId[c], ks); // los keyframes de ESTE canal
             if (ks.empty()) continue;                                            // canal sin animacion: no se lista
@@ -920,6 +925,39 @@ static void DopeChannels(const std::vector<AnimProperty>& props, std::vector<Tim
         char cb[24]; snprintf(cb,sizeof cb,"|p%d|c0", propOne[u]);
         r.keyRow = ownerKey + cb;
         out.push_back(r);
+    }
+    if (obj && UI2D_IsElement2D(obj)) {
+        const char* names2D[] = {"Rotation", "Opacity", "Blend", "Width", "Height"};
+        for (size_t p = 0; p < props.size(); ++p) {
+            if (props[p].Property != AnimElement2D || props[p].keyframes.empty()) continue;
+            const int c = props[p].component;
+            const W3dVideoModifier* effect = c >= MediaStride ? W3dVideoChannel(obj, c) : NULL;
+            if (c < 0 || (c > ElementHeight && !effect)) continue;
+            std::vector<int> keys;
+            DopeCurveKeys(props, AnimElement2D, c, keys);
+            if (keys.empty()) continue;
+            Timeline::DopeRow row;
+            row.type = 3; row.level = level; row.keys.swap(keys);
+            if (effect) {
+                const int field = c % MediaStride;
+                char id[20]; snprintf(id, sizeof id, " %d · ", effect->id);
+                row.name = std::string(T(W3dVideoEffectName(effect->type))) + id + T(effect->Label(field));
+                if (field >= MediaPoints) {
+                    const int index = (field - MediaPoints) / 8;
+                    char point[32]; snprintf(point, sizeof point, " %c%d", "CRGB"[index / 128 % 4], index % 128 + 1);
+                    row.name += point;
+                }
+                if (effect->NumberColor(field - field % 4)) {
+                    row.name += " ";
+                    row.name += "RGBA"[field % 4];
+                }
+            } else row.name = T(names2D[c]);
+            row.ownerKey = ownerKey; row.propId = AnimElement2D; row.compId = c;
+            char suffix[32];
+            snprintf(suffix, sizeof suffix, "|p%d|c%d", AnimElement2D, c);
+            row.keyRow = ownerKey + suffix;
+            out.push_back(row);
+        }
     }
     // un SONIDO: volumen / tono / reverb (AnimSound X / Y / Z)
     const char* nameSound[3] = { "Volume", "Pitch", "Reverb" };
@@ -1056,6 +1094,7 @@ static void DopeChannelsMat(const std::vector<AnimProperty>& props, std::vector<
 void Timeline::BuildDopeRows(){
     dopeRows.clear(); dopeVisible = 0; panelW = 0;
     rowH = RowHeightGS;
+    if (mode == W3D_TIMELINE_VIDEO) { W3dStripEditorLayout(this); return; }
     // "JUEGO" (el estado base de un juego, ver W3dRoots.h): un juego NO tiene keyframes propios (el cabezal
     // lo lleva la simulacion); las curvas se ven eligiendo uno de sus CLIPS en el selector de animacion.
     if (ActiveAnimKind == 2) return;
@@ -1400,7 +1439,19 @@ static void TL_menuSelAction(int id){
 }
 // menu View del dope sheet: encuadrar los keyframes seleccionados
 enum { TL_VIEW_FRAMESEL = 0, TL_VIEW_AUTOFRAME = 1, TL_VIEW_PANEL = 2, TL_VIEW_SOLOSEL = 3, TL_VIEW_WAVE = 4, TL_VIEW_VOLUME = 5,
-       TL_VIEW_DOPE = 6, TL_VIEW_CURVES = 7, TL_VIEW_HANDLES = 8, TL_VIEW_GIZMO = 9, TL_VIEW_SCRUB = 10 };
+       TL_VIEW_DOPE = 6, TL_VIEW_CURVES = 7, TL_VIEW_HANDLES = 8, TL_VIEW_GIZMO = 9, TL_VIEW_SCRUB = 10,
+       TL_VIEW_VIDEO = 11, TL_VIEW_VIDEO_CHANNELS = 12, TL_VIEW_VIDEO_WAVE = 13, TL_VIEW_VIDEO_THUMBS = 14,
+       TL_VIEW_VIDEO_REFRESH, TL_VIEW_VIDEO_HIDE_NAMES, TL_VIEW_PROXY_REFRESH,
+       TL_VIEW_PROXY_CANCEL, TL_VIEW_PROXY_SIZE, TL_VIEW_QUALITY = TL_VIEW_PROXY_SIZE + W3dProxySizeCount };
+static bool proxyChecks[W3dProxySizeCount + 2];
+static bool proxyMenuBusy = false;
+static int ProxyQualityAt(int index) {
+    return index == 0 ? 0 : index > W3dProxySizeCount ? -1 : W3dProxySizes[index - 1];
+}
+static void SyncProxyChecks() {
+    for (int i = 0; i < W3dProxySizeCount + 2; ++i)
+        proxyChecks[i] = ProxyQualityAt(i) == g_w3dProxyQuality;
+}
 static void TL_menuViewAction(int id){
     // el CHECKBOX ya lo toggleo PopupMenu::Click, que a proposito NO cierra el menu (asi se prenden/apagan
     // varios de una). Cerrarlo aca romperia eso.
@@ -1411,8 +1462,32 @@ static void TL_menuViewAction(int id){
     if (id == TL_VIEW_HANDLES){ g_redraw = true; return; }   // (el checkbox ya toco g_tlShowHandles)
     if (id == TL_VIEW_GIZMO){ g_redraw = true; return; }     // (el checkbox ya toco g_gizmoOn)
     if (id == TL_VIEW_SCRUB){ g_redraw = true; return; }     // (el checkbox ya toco g_soundScrub)
+    if (id >= TL_VIEW_QUALITY && id < TL_VIEW_QUALITY + W3dProxySizeCount + 2) {
+        const int chosen = ProxyQualityAt(id - TL_VIEW_QUALITY);
+        if (chosen != g_w3dProxyQuality) {
+            g_w3dProxyQuality = chosen;
+            W3dResetVideoPreview();
+        }
+        SyncProxyChecks();
+        g_redraw = true;
+        return;
+    }
+    if (id == TL_VIEW_PROXY_REFRESH) W3dGenerateVideoProxies(0);
+    if (id == TL_VIEW_PROXY_CANCEL) W3dCancelVideoProxies();
+    if (id >= TL_VIEW_PROXY_SIZE && id < TL_VIEW_QUALITY)
+        W3dGenerateVideoProxies(W3dProxySizes[id - TL_VIEW_PROXY_SIZE]);
+    if (id == TL_VIEW_VIDEO_REFRESH) W3dRefreshExternalMedia();
+    if (id == TL_VIEW_VIDEO_CHANNELS || id == TL_VIEW_VIDEO_WAVE || id == TL_VIEW_VIDEO_THUMBS ||
+        id == TL_VIEW_VIDEO_HIDE_NAMES) {
+        g_redraw = true;
+        return;
+    }
     if (g_tlActive && id == TL_VIEW_FRAMESEL) g_tlActive->DopeFrameSelected();
     if (g_tlActive && (id == TL_VIEW_DOPE || id == TL_VIEW_CURVES)) g_tlActive->ChangeMode(id == TL_VIEW_CURVES);
+    if (g_tlActive && id == TL_VIEW_VIDEO) {
+        g_tlActive->mode = W3D_TIMELINE_VIDEO;
+        g_tlActive->PosY = 0;
+    }
     TL_CloseMenu(g_tlMenuView);
     g_redraw = true;
 }
@@ -1482,7 +1557,8 @@ Timeline::Timeline(){
     mode = TL_MODE_DOPE;
     pxPerUnit = (float)GlobalScale * 7.0f; // zoom vertical propio (curvas); INDEPENDIENTE del horizontal
     viewCenterV = 0.0f;                    // el CENTRO del strip es el CERO
-    scrubbing = false; lastMx = lastMy = 0;
+    scrubbing = frameButtonPressed = playheadHover = scrubRelative = false;
+    scrubStartX = scrubStartFrame = lastMx = lastMy = 0;
     stripY = numY = barH2 = 0; curBtnX = curBtnW = 0;
     panelW = 0; panelWUser = 0; panelResize = false; rowH = RowHeightGS; hoverRow = -1; dopeVisible = 0;
     panelFocus = -1;
@@ -1523,8 +1599,10 @@ Timeline::Timeline(){
     btnAutoKey = new Button("", (int)IconType::record); btnAutoKey->role = TL_ROLE_AUTOKEY; btnAutoKey->square = true;
     btnAutoKey->help = "Auto Keyframe";
     BarButtons.push_back(btnAutoKey);
-    // switch DOPE SHEET <-> CURVES: el texto dice a que modo se PASA (es un boton, no un dropdown)
-    btnMode = new Button(T("Curves")); btnMode->role = TL_ROLE_MODE;
+    // Add media in the video timeline.
+    btnMode = new Button("", IconType::plus); btnMode->role = TL_ROLE_MODE;
+    btnMode->help = "Add media";
+    btnMode->dropdown = true;
     btnMode->visible = false;
     BarButtons.push_back(btnMode);
     // (el MISMO icono que el Select de la vista 3D y del outliner: el cuadrado punteado)
@@ -1549,6 +1627,7 @@ Timeline::Timeline(){
     btnSelMode = new Button("", (int)IconType::mouse); btnSelMode->role = TL_ROLE_SELMODE; btnSelMode->dropdown = true;
     btnSelMode->help = "Select with click and pencil"; btnSelMode->visible = false;
     BarButtons.push_back(btnSelMode);
+    ToolbarCreateTransform2D(ToolButtons);
     // ---- TOOLBAR de abajo (estilo Inkscape): solo iconos, con su cartelito; cada GRUPO arranca con una linea ----
     { struct B { static Button* New(std::vector<Button*>& v, int icon, int role, const char* help, bool sep){
           Button* b = new Button("", icon); b->role = role; b->square = true; b->centered = true; b->help = help;
@@ -1560,8 +1639,10 @@ Timeline::Timeline(){
       B::New(ToolButtons, IconType::redo,  TL_TB_REDO, "Redo", false);
       { Button* sh = B::New(ToolButtons, -1, TL_TB_SHIFT, "Shift", true); sh->text = "Shift"; sh->square = false; }
       B::New(ToolButtons, IconType::selection, TL_TB_SELEC, "Select", false);
+      B::New(ToolButtons, IconType::move, TL_TB_MOVE, "Move strips", false);
       B::New(ToolButtons, IconType::monitor,   TL_TB_VIEW, "Move the view", false);
       // la TIJERA: corta el sonido elegido en el frame actual (queda en dos: el original y su copia)
+      B::New(ToolButtons, IconType::snap, TL_TB_SNAP, "Snap", false);
       B::New(ToolButtons, IconType::scissors,    TL_TB_TRIM,  "Cut the sound at the current frame (trim)", true);
       B::New(ToolButtons, IconType::interp_constant, TL_TB_INTERP0 + KfConstant, "Constant", true);
       B::New(ToolButtons, IconType::interp_linear,   TL_TB_INTERP0 + KfLinear,   "Linear", false);
@@ -1600,6 +1681,7 @@ Timeline::Timeline(){
     g_tlActive = this;
 }
 Timeline::~Timeline(){
+    W3dStripEditorForget(this);
     // el cuerpo va al FINAL del archivo: necesita el estado del transform/handle, declarado mas abajo
     DestroyTimelineState();
     delete pfStart; delete pfEnd; delete pfCur; delete pfFps;
@@ -1715,14 +1797,14 @@ void Timeline::SyncFields(){
         btnAnim->icon = W3dAnimIsClip(ActiveSceneAnim) ? (int)IconType::object : (int)IconType::camera;
     }
     bool hasRows = !dopeRows.empty();
-    btnMode->visible   = false;             // Dope Sheet / Curves: en el menu View (el monitor)
-    btnMode->text      = T((mode == TL_MODE_CURVES) ? "Dope Sheet" : "Curves");  // dice a DONDE va
+    const bool video = mode == W3D_TIMELINE_VIDEO;
+    btnMode->visible   = video;
     btnSelect->visible = hasRows;          // menu Select: solo cuando el dope sheet tiene filas
-    btnView->visible   = hasRows;          // menu View: idem (sin keyframes no hay nada que encuadrar)
+    btnView->visible   = true;             // el selector de editor debe estar disponible sin keyframes
     // el menu Key esta SIEMPRE: es un menu, no un boton de accion. Sus opciones actuan sobre lo que
     // haya seleccionado; que aparezca y desaparezca hace que la barra baile y no se sepa donde estan
     // las cosas.
-    btnKey->visible    = true;
+    btnKey->visible    = !video;
     btnPivot->visible  = hasRows;          // menu Pivot: idem (sin keyframes no hay nada que escalar)
     btnSelMode->visible = hasRows;         // el MOUSE: que se elige (sin keyframes no hay nada)
     btnPivot->icon = (g_dopePivot == DOPE_PIV_CURFRAME) ? (int)IconType::pivotCursor :
@@ -1730,7 +1812,19 @@ void Timeline::SyncFields(){
 }
 
 // ------------------------------------------------------------------ Render
+// Con suficiente zoom cada fotograma ocupa [f, f+1), igual que los strips.
+static bool ShowFrameSpan(const Timeline& t) { return t.pxPerFrame >= 12.0f * GlobalScale; }
+
 void Timeline::Render(){
+    // A job may finish while View is still open. Refresh it outside the menu's event handler.
+    if (mode == W3D_TIMELINE_VIDEO && g_tlActive == this && g_tlMenuView &&
+        g_tlMenuView->open && OpenMenu == g_tlMenuView && proxyMenuBusy != W3dVideoProxiesBusy()) {
+        const int mx = g_tlMenuView->x, my = g_tlMenuView->y;
+        const int scroll = g_tlMenuView->scroll;
+        g_tlMenuView->Close();
+        OpenMenuView(mx, my);
+        g_tlMenuView->scroll = (std::min)(scroll, g_tlMenuView->MaxScroll());
+    }
     gfx::MatrixMode(gfx::Projection); gfx::LoadIdentity();
     gfx::MatrixMode(gfx::ModelView);  gfx::LoadIdentity();
 
@@ -1782,7 +1876,8 @@ void Timeline::Render(){
     }
 
     // MODO CURVAS: en vez de los rombos por fila, el editor grafico (tiempo x valor).
-    if (mode == TL_MODE_CURVES && !dopeRows.empty()) RenderCurves();
+    if (mode == W3D_TIMELINE_VIDEO) W3dStripEditorDraw(this);
+    else if (mode == TL_MODE_CURVES && !dopeRows.empty()) RenderCurves();
     // KEYFRAMES. Con dope sheet: un rombo por FILA, a la altura de su renglon (scrolleable en vertical).
     // Sin dope sheet (nada seleccionado/animado): la fila unica clasica abajo, igual que siempre.
     else if (!dopeRows.empty()){
@@ -1829,12 +1924,22 @@ void Timeline::Render(){
     SetCol(ColorID::timelineRuler, 1.0f);
     FillRect(0, numY, width, barH2);
 
-    // La línea y el indicador usan la misma pareja de colores que una casilla marcada.
-    float px = FrameToX((float)CurrentFrame);
-    if (px >= (float)panelW - GlobalScale && px <= width+GlobalScale){
-        SetCol(g_tlPlayheadHover && !scrubbing ? ColorID::white : ColorID::checkboxOn);
-        const float areaWidth = (g_tlPlayheadHover || scrubbing) ? 2.5f : 1.5f;
-        FillRect((int)(px - GlobalScale*areaWidth*0.4f), numY, (int)(GlobalScale*areaWidth), height - numY);
+    const bool showSpan = ShowFrameSpan(*this);
+    const float px = FrameToX((float)CurrentFrame);
+    const float labelOffset = showSpan ? pxPerFrame * 0.5f : 0.0f;
+    const float labelX = px + labelOffset;
+    const int thickness = (int)(GlobalScale * ((playheadHover || scrubbing) ? 2.5f : 1.5f));
+    SetCol(playheadHover && !scrubbing ? ColorID::white : ColorID::checkboxOn);
+    for (int edge = 0; edge < (showSpan ? 2 : 1); ++edge) {
+        const float edgeX = px + edge * pxPerFrame;
+        if (edgeX < panelW - thickness || edgeX >= width + thickness) continue;
+        const int frame = CurrentFrame + edge;
+        const int x0 = (int)edgeX - thickness / 2;
+        const int left = (std::max)(panelW, x0);
+        const int right = (std::min)(width, x0 + thickness);
+        if (left >= right) continue;
+        const int endY = W3dStripEditorShowsSnapGuide(this, frame) ? stripY : height;
+        FillRect(left, numY, right - left, endY - numY);
     }
 
     // ---------------- rect del boton del fotograma actual ----------------
@@ -1843,7 +1948,7 @@ void Timeline::Render(){
     std::string curTxt; { bool ec=(g_propFloatEditing==pfCur);
         if (ec) curTxt = pfCur->field.text; else { char b[16]; snprintf(b,sizeof b,"%d",CurrentFrame); curTxt=b; } }
     int curTw = UTF8_Length(curTxt)*CharacterWidthGS;
-    curBtnW = curTw + GlobalScale*8; curBtnX = (int)px - curBtnW/2;
+    curBtnW = curTw + GlobalScale*8; curBtnX = (int)labelX - curBtnW/2;
     int curBtnY = numY, curBtnH = barH2;
 
     // ---------------- FASE CON TEXTURA: numeros de frame (solo sobre lineas oscuras) ----------------
@@ -1853,7 +1958,7 @@ void Timeline::Render(){
     SetCol(ColorID::grayUI, 1.0f);
     for (int f = f0; f <= fN; f += step){
         if (((f / step) & 1) != 0) continue;         // clara -> sin numero
-        float fx = FrameToX((float)f);
+        float fx = FrameToX((float)f) + labelOffset;
         if (fx < (float)panelW || fx > width+GlobalScale*8) continue; // no invadir el panel del dope sheet
         if (fx > curBtnX - GlobalScale && fx < curBtnX + curBtnW + GlobalScale) continue; // lo tapa el indicador
         char b[16]; snprintf(b,sizeof b,"%d",f);
@@ -1869,10 +1974,10 @@ void Timeline::Render(){
       cbtn->RenderBorder(false);
       gfx::PopMatrix(); }
     SetCol(ColorID::checkboxMark);
-    CenteredText(px, numY + (barH2 - LetterHeightGS)/2, curTxt);
+    CenteredText(labelX, numY + (barH2 - LetterHeightGS)/2, curTxt);
 
     // ---------------- PANEL del dope sheet: TAPA el playhead/recuadro (van detras) ----------------
-    RenderDopePanel();
+    if (mode != W3D_TIMELINE_VIDEO) RenderDopePanel();
     // ---------------- la CAJA de seleccion (si la armo este timeline) ----------------
     if (g_tlBox == this && BoxSelectActive()){
         gfx::Disable(gfx::Texture2D); gfx::DisableArray(gfx::TexCoordArray);
@@ -1915,11 +2020,10 @@ void Timeline::Render(){
     gfx::Enable(gfx::Texture2D); gfx::Enable(gfx::Blend); gfx::BlendAlpha();
 
     // ---------------- barra del viewport ----------------
-    // Durante un transform de keyframes ('g'/'s'/'r') la barra de menu se reemplaza por el readout (Move/Scale/
-    // Rotate + eje) con RenderBarInfo, IGUAL que el 3D y el 2D. Sin transform: barra normal (transporte + campos).
+    // La barra de transform muestra el desplazamiento o la expresión en edición.
     gfx::EnableArray(gfx::TexCoordArray);
     if (!Textures.empty() && Textures[0]) gfx::BindTexture(Textures[0]->iID);
-    std::string ttBar = DopeTextTransform();
+    std::string ttBar = XformTextBar();
     if (!ttBar.empty()) {
         RenderBarInfo(ttBar);
     } else {
@@ -2293,7 +2397,10 @@ bool Timeline::PanelBarH(int& bx, int& by, int& bw, int& bh, int& tx, int& tw) c
 }
 // banda de unos px alrededor del separador del panel (arrastrarla cambia su ancho)
 bool Timeline::PanelInBorder(int lx, int ly) const {
-    return panelW > 0 && ly >= numY && ly < height && (float)lx >= (float)panelW - LineRadius() && (float)lx <= (float)panelW + LineRadius();
+    const bool video = mode == W3D_TIMELINE_VIDEO;
+    const int top = video ? stripY : numY;
+    const int bottom = video ? height - TimelineToolbarHeight(this) : height;
+    return panelW > 0 && ly >= top && ly < bottom && fabsf((float)(lx - panelW)) <= LineRadius();
 }
 
 void Timeline::RenderDopePanel(){
@@ -2792,11 +2899,39 @@ int Timeline::SmartEulerSel(){
 // (el timeline de la PC es bajito y la barra le comeria casi todo: ahi estan Ctrl+Z y Shift). Nunca moviendo keyframes.
 // Los grupos de la interpolacion / los handles / el ease, solo con keyframes elegidos (ver ToolbarSync)
 bool Timeline::ToolbarVisible() const {
-    if (g_dopeMov) return false;
+    if (mode == W3D_TIMELINE_VIDEO) return true;
+    if (g_dopeTransform == this) return true;
     // (tambien con un SONIDO elegido: ahi esta la tijera)
     return ToolbarUsesTouch() || (!g_dopeKeySel.empty() && !dopeRows.empty()) || PickedStrip() != NULL;
 }
 void Timeline::ToolbarSync(){
+    const bool video = mode == W3D_TIMELINE_VIDEO;
+    const bool moving = XformInProgress();
+    if (video || moving) {
+        const float* accent = ColorList[(int)ColorID::accent];
+        for (size_t i = 0; i < ToolButtons.size(); ++i) {
+            Button* b = ToolButtons[i];
+            const int role = b->role;
+            b->visible = (video && role == TL_TB_SNAP) ||
+                         (!moving && (role == TL_TB_UNDO || role == TL_TB_REDO || role == TL_TB_MOVE ||
+                                      role == TL_TB_SHIFT || role == TL_TB_VIEW || role == TL_TB_TRIM));
+            if (!b->visible) continue;
+            const bool active = (role == TL_TB_MOVE && !W3dStripEditorPan(this)) ||
+                                (role == TL_TB_VIEW && W3dStripEditorPan(this)) ||
+                                (role == TL_TB_SHIFT && LShiftPressed) ||
+                                (role == TL_TB_SNAP && W3dStripEditorSnap(this));
+            b->tint = active ? TbGreenBg() : NULL;
+            b->textColor = active ? accent : NULL;
+            if ((role == TL_TB_UNDO && !UndoHasSomething()) || (role == TL_TB_REDO && !UndoHasRedo()))
+                b->textColor = ColorList[(int)ColorID::grayUI];
+            if (role == TL_TB_TRIM) b->help = "Cut strips at the playhead";
+        }
+        if (moving) {
+            const int axis = video ? (int)W3dStripEditorAxis(this) : mode == TL_MODE_CURVES ? g_dopeMovAxis : -1;
+            ToolbarSyncTransform2D(ToolButtons, true, axis);
+        }
+        return;
+    }
     // lo que tienen los keyframes elegidos: si TODOS comparten la interpolacion / el handle / el ease, ese boton
     // queda VERDE. El grupo del EASE sale con un TRAMO elegido (sus dos puntas) o con una curva de easing.
     int interp = -2, handle = -2, ease = -2; bool segment = false;
@@ -2822,13 +2957,14 @@ void Timeline::ToolbarSync(){
         Button* b = ToolButtons[i]; const int r = b->role;
         bool on = false;
         b->visible = hasKeys;
+        if (r == TL_TB_MOVE || r == TL_TB_SNAP || r == TBR_Accept || r == TBR_Cancel || r == TBR_AxisX || r == TBR_AxisY) { b->visible = false; continue; }
         if (r == TL_TB_UNDO || r == TL_TB_REDO){
             b->visible = true;
             const bool has = (r == TL_TB_UNDO) ? UndoHasSomething() : UndoHasRedo();   // (gris = no hay nada que des/rehacer)
             b->tint = NULL; b->textColor = has ? ColorList[(int)ColorID::white] : ColorList[(int)ColorID::grayUI];
             continue;
         }
-        if (r == TL_TB_TRIM){ b->visible = (PickedStrip() != NULL); b->tint = NULL; b->textColor = NULL; continue; }
+        if (r == TL_TB_TRIM){ b->help = "Cut the sound at the current frame (trim)"; b->visible = (PickedStrip() != NULL); b->tint = NULL; b->textColor = NULL; continue; }
         if (r == TL_TB_SHIFT || r == TL_TB_SELEC || r == TL_TB_VIEW){
             b->visible = touch;
             on = (r == TL_TB_SHIFT) ? LShiftPressed : (r == TL_TB_VIEW) ? g_tlViewMode : !g_tlViewMode;
@@ -2850,7 +2986,13 @@ void Timeline::ToolbarActionRole(int role){
     if (role == TL_TB_REDO){ UndoRedo(); RebindMaterialMeshPart(); g_redraw = true; return; }
     if (role == TL_TB_SHIFT){ LShiftPressed = !LShiftPressed; g_redraw = true; return; }   // (el mismo Shift del 3D)
     if (role == TL_TB_SELEC){ g_tlViewMode = false; g_redraw = true; return; }
-    if (role == TL_TB_VIEW){ g_tlViewMode = true; g_redraw = true; return; }
+    if (role == TL_TB_MOVE || role == TL_TB_VIEW){
+        if (mode == W3D_TIMELINE_VIDEO) W3dStripEditorSetPan(this, role == TL_TB_VIEW);
+        else g_tlViewMode = true;
+        g_redraw = true; return;
+    }
+    if (role == TL_TB_SNAP){ W3dStripEditorSetSnap(this, !W3dStripEditorSnap(this)); return; }
+    if (ToolbarActionTransform2D(this, role)) return;
     if (role == TL_TB_TRIM){ StripCut(); g_redraw = true; return; }
     if (role >= TL_TB_EASE0)          SetEasingSel(role - TL_TB_EASE0);
     else if (role >= TL_TB_HANDLE0)   SetHandleTypeSel(role - TL_TB_HANDLE0);
@@ -2919,6 +3061,12 @@ void Timeline::SetInterpolationSel(int interp){
 void Timeline::ChangeMode(bool curves){
     const int newValue = curves ? TL_MODE_CURVES : TL_MODE_DOPE;
     if (newValue == mode) return;
+    if (mode == W3D_TIMELINE_VIDEO) {
+        W3dStripEditorRelease(this, true);
+        if (g_tlBox == this) { BoxSelectCancel(); g_tlBox = NULL; }
+        panelResize = false;
+        PosY = 0;
+    }
     mode = newValue;
     // AUTO-ENCUADRE al ENTRAR al modo curvas: el zoom vertical viene de la nada (el dope sheet no tiene eje de valor)
     // y la curva podia quedar fuera de pantalla. Las filas tienen que estar armadas ANTES de medir el rango.
@@ -3241,9 +3389,11 @@ static void TL_menuCtxAction(int id){
 bool Timeline::MenuContextKeyboard(){
     // (un punto del strip: el menu obra sobre los keyframes ELEGIDOS, no sobre el punto)
     const int mx = x + panelW + (width - panelW) / 2, my = y + stripY + (height - stripY) / 2;
+    if (mode == W3D_TIMELINE_VIDEO) return W3dStripEditorMenu(this, mx, my, mx, my, false, true);
     return MenuContext(mx, my, mx, my);
 }
 bool Timeline::MenuContext(int mx, int my, int menuX, int menuY){
+    if (mode == W3D_TIMELINE_VIDEO) return W3dStripEditorMenu(this, mx, my, menuX, menuY);
     if (dopeRows.empty() || g_dopeMov) return false;
     const int lx = mx - x, ly = my - y;
     if (lx < panelW || lx >= width || ly < stripY || ly >= height) return false;   // solo el strip
@@ -3434,7 +3584,7 @@ static bool DopePivotLive(const Timeline* t, float& pf, float& pv){
     return true;
 }
 void Timeline::DopeMoveStart(int modeT){  // DOPE_MOV ('g') / DOPE_ESC ('s') / DOPE_ROT ('r', solo curvas)
-    if (g_dopeKeySel.empty()) return;
+    if (g_dopeKeySel.empty() || TimelineTransformViewport()) return;
     // Si habia un handle agarrado (click sostenido) y se apreta G/S/R, hay que soltarlo ANTES: sino queda prendido
     // y, al terminar el transform, el proximo movimiento del mouse seguiria arrastrandolo. Ademas cierra su undo,
     // que si no lo pisaria el UndoKeyframesStart de aca abajo.
@@ -3528,6 +3678,8 @@ void Timeline::DopeMoveStart(int modeT){  // DOPE_MOV ('g') / DOPE_ESC ('s') / D
     // DopeDuplicateSelection antes de crear las copias -> no pisarlo, o el undo se comeria solo el movimiento y
     // dejaria las copias tiradas.
     if (!g_dopeDup) UndoKeyframesStart();
+    g_dopeTransform = this;
+    g_tlActive = this;
     g_dopeMov = true; g_dopeMovMode = modeT; g_dopeMovAxis = DOPE_AXIS_FREE;
     g_dopeEscXY = false;
     g_dopeMovVal = (modeT==DOPE_ESC) ? 1.0f : 0.0f;   // escalar arranca en x1; mover en 0; rotar en 0 grados
@@ -3547,7 +3699,7 @@ void Timeline::DopeMoveStart(int modeT){  // DOPE_MOV ('g') / DOPE_ESC ('s') / D
         float pxp = (float)x + FrameToX(g_dopePivotF), pyp = (float)y + ValueToY(g_dopePivotV);
         g_dopeRotAng0 = atan2f((float)lastMy - pyp, (float)lastMx - pxp);
     }
-    g_dopeNumOn = false; g_dopeNumBuf.clear(); g_dopeNumNeg = false;
+    NumInputReset();
     g_redraw = true;
 }
 // re-aplica el transform DESDE EL SNAPSHOT (absoluto -> sin drift). Los frames son ENTEROS: se redondea.
@@ -3676,7 +3828,7 @@ void Timeline::DopeXformApply(){
     InvalidateAnimAndRedraw();
 }
 void Timeline::DopeMoveApply(int mx, int my){
-    if (!g_dopeMov || g_dopeNumOn) return;             // tipeando un valor exacto: el mouse no interfiere
+    if (!g_dopeMov || NumInputActive()) return;             // tipeando un valor exacto: el mouse no interfiere
     const bool curves = (mode == TL_MODE_CURVES);
     if (g_dopeMovMode == DOPE_ESC){
         // ESCALAR: razon entre la distancia del mouse al PIVOTE ahora y la que habia al arrancar. En curvas se mide
@@ -3712,13 +3864,14 @@ void Timeline::DopeMoveApply(int mx, int my){
 void Timeline::DopeCycleAxis(int axis){
     if (!g_dopeMov || mode != TL_MODE_CURVES) return;
     g_dopeMovAxis = (g_dopeMovAxis == axis) ? DOPE_AXIS_FREE : axis;
-    DopeXformApply();
+    float value;
+    if (NumInputActive() && NumInputValue(value)) XformNumValue(value);
+    else DopeXformApply();
 }
-// valor NUMERICO exacto: mover N frames (G 2) o escalar xN (S 2 -> lo que duraba 2 frames pasa a durar 4)
-void Timeline::DopeNumApply(){
-    if (!g_dopeMov) return;
-    float v; if (!W3dEvalExpr(g_dopeNumBuf, v)) return;  // expresion incompleta: esperar mas teclas
-    float val = g_dopeNumNeg ? -v : v;
+
+void Timeline::XformNumValue(float val){
+    if (W3dStripEditorMoving(this)) { W3dStripEditorApplyOffset(this, val); return; }
+    if (g_dopeTransform != this) return;
     // MOVER limitado al eje Y (curvas): el numero es el VALOR. En cualquier otro caso son frames / factor / grados.
     if (g_dopeMovMode == DOPE_MOV && mode == TL_MODE_CURVES && g_dopeMovAxis == DOPE_AXIS_Y){
         g_dopeMovValV = val; g_dopeMovVal = 0.0f;
@@ -3795,6 +3948,7 @@ void TimelineRedoCancel(){
 bool TimelineRedoReapplying(){ return g_tlRedoReapplying; }
 
 void Timeline::DopeMoveConfirm(){
+    if (g_dopeTransform != this || !TransformUICanConfirm()) return;
     // LA FOTO para la tarjeta de ajustar (antes de que se borre); con filas de vertices no se puede re-hacer
     const bool redoOk = g_transformRedoAuto && !g_tlRedoReapplying && g_dopeMovVtx.empty() && !g_dopeMovSnap.empty() &&
                         !(g_dopeMovMode == DOPE_MOV && fabsf(g_dopeMovVal) < 1e-6f && fabsf(g_dopeMovValV) < 1e-6f);
@@ -3854,7 +4008,7 @@ void Timeline::DopeMoveConfirm(){
     g_dopeMov=false; g_dopeMovMode=0; g_dopeMovAxis=DOPE_AXIS_FREE; g_dopeMovSnap.clear(); g_dopeHXform=false;
     ViewPortClickDown = false;   // el warp lo dejaba trabado para no perder el foco (ver controls.cpp)
     g_dopeDup=false; g_dopeDupPre.clear(); g_dopeDupVtxPre.clear();   // si venia de Shift+D, la duplicacion queda firme
-    g_dopeNumOn=false; g_dopeNumBuf.clear(); g_dopeEscXY=false;
+    g_dopeTransform = NULL; NumInputReset(); g_dopeEscXY=false;
     UndoKeyframesConfirm(); g_redraw=true;
     // dejo un paso de undo: la tarjeta para ajustarlo (si no cambio nada, no hay nada que ajustar)
     if (redoOk){
@@ -3862,19 +4016,6 @@ void Timeline::DopeMoveConfirm(){
         if (u && u != g_tlRedo.prev){ g_tlRedo.undo = u; TimelineRedoOpen(); }
         else g_tlRedo.valid = false;
     }
-}
-// tecla durante un transform de keyframes: arma el valor numerico (acepta matematica: 2, (3+1)/2, ...).
-// '-' invierte el signo; backspace borra. Devuelve true si consumio la tecla.
-bool Timeline::DopeNumChar(int c){
-    if (!g_dopeMov) return false;
-    if (c == 8){ if (!g_dopeNumBuf.empty()) g_dopeNumBuf.erase(g_dopeNumBuf.size()-1); else g_dopeNumNeg = false; }
-    else if (c == '-'){ g_dopeNumNeg = !g_dopeNumNeg; }
-    else if ((c>='0'&&c<='9') || c=='.' || c=='(' || c==')' || c=='*' || c=='/' || c=='+'){ g_dopeNumBuf += (char)c; }
-    else return false;
-    g_dopeNumOn = !(g_dopeNumBuf.empty() && !g_dopeNumNeg);
-    if (!g_dopeNumOn){ DopeMoveApply(g_dopeVirtX, g_dopeVirtY); }  // se vacio -> vuelve el mouse (el virtual)
-    else DopeNumApply();
-    g_redraw = true; return true;
 }
 // ---- View > Frame Selected: encuadra el timeline en los keyframes SELECCIONADOS ----
 // Varios keyframes: el primero pegado al borde IZQUIERDO y el ultimo al DERECHO (ajusta zoom + paneo).
@@ -4048,12 +4189,6 @@ void Timeline::DopeFrameSelected(){
     g_redraw = true;
 }
 
-// Entrada numerica del transform de keyframes. Gemela de NumInputChar (LayoutInput.cpp): cada plataforma le
-// pasa los caracteres tipeados (PC: SDL_TEXTINPUT -> respeta el layout del teclado, parentesis incluidos;
-// Symbian: su keypad). Devuelve false si no hay transform de keyframes en curso.
-bool DopeNumInputChar(int c){
-    return g_tlActive ? g_tlActive->DopeNumChar(c) : false;
-}
 // Hay un transform de keyframes en curso? Lo pregunta controls.cpp para ENVOLVER el cursor dentro del timeline
 // (como al panear): sin eso, al llegar al borde de la pantalla te quedas sin recorrido y no podes seguir escalando.
 bool DopeXformActive(){ return g_dopeMov; }
@@ -4064,7 +4199,7 @@ bool DopeXformActive(){ return g_dopeMov; }
 // del que llama)
 int DopeXformMode(){ return !g_dopeMov ? 0 : (g_dopeMovMode == Timeline::DOPE_ESC ? 3 : g_dopeMovMode == Timeline::DOPE_ROT ? 2 : 1); }
 void DopeXformKey(float dx, float dy){
-    if (!g_dopeMov || !g_tlActive || g_dopeNumOn) return;
+    if (!g_dopeMov || !g_tlActive || NumInputActive()) return;
     Timeline* tl = g_tlActive;
     const bool curves = (tl->mode == Timeline::TL_MODE_CURVES);
     if (g_dopeMovMode == Timeline::DOPE_ESC){
@@ -4082,7 +4217,7 @@ void DopeXformKey(float dx, float dy){
 }
 // el angulo de una (rotar inclinando el telefono)
 void DopeXformSetDegrees(float g){
-    if (!g_dopeMov || !g_tlActive || g_dopeMovMode != Timeline::DOPE_ROT || g_dopeNumOn) return;
+    if (!g_dopeMov || !g_tlActive || g_dopeMovMode != Timeline::DOPE_ROT || NumInputActive()) return;
     g_dopeMovVal = g; g_tlActive->DopeXformApply(); g_redraw = true;
 }
 // 1 / 2 durante el transform: el eje X (tiempo) / Y (valor), como en la Vista 3D (de nuevo = libre)
@@ -4093,7 +4228,12 @@ void DopeXformAxisKey(int n){
     g_redraw = true;
 }
 // barra de espacio: play/pausa desde CUALQUIER viewport (no hace falta tener el timeline enfocado)
-bool TL_TogglePlay(){ if (!g_tlActive) return false; g_tlActive->TogglePlay(+1); return true; }
+static void TlTogglePlayback(int dir);
+bool TL_TogglePlay(){
+    if (!g_tlActive && (!viewPortActive || viewPortActive->ViewportKind() != 6)) return false;
+    TlTogglePlayback(+1);
+    return true;
+}
 // ---- lapiz (+flechas) de Symbian sobre el TIMELINE: navega KEYFRAMES. Devuelve false si el timeline no esta
 // activo, para que el llamador siga con lo suyo (ciclar objetos/huesos).
 bool DopeNavKey(int dir){
@@ -4266,27 +4406,51 @@ void DopeActiveKeyframeReFrame(int newFrame){
 // Cancela el transform de keyframes desde AFUERA. Lo llama el Tab (que cicla de viewport por encima del ruteo a
 // los viewports): irse del timeline con un transform a medio hacer dejaba ViewPortClickDown trabado en true -> el
 // foco quedaba congelado y no se podia volver a cambiar de viewport, y el transform seguia vivo y huerfano.
-void DopeXformCancel(){ if (g_tlActive && g_dopeMov) g_tlActive->DopeMoveCancel(); if (g_tlActive && g_tlActive->StripActive()) g_tlActive->StripCancel(); }
+void DopeXformCancel(){ if (g_dopeTransform) g_dopeTransform->DopeMoveCancel(); if (g_tlActive && g_tlActive->StripActive()) g_tlActive->StripCancel(); }
 // ...y aceptarlo. Lo llaman el click IZQUIERDO (PC) y el OK/Enter de Symbian, igual que el transform del 3D.
-void DopeXformAccept(){ if (g_tlActive && g_dopeMov) g_tlActive->DopeMoveConfirm(); if (g_tlActive && g_tlActive->StripActive()) g_tlActive->StripConfirm(); }
-// readout del transform de keyframes (lo dibuja Render arriba del strip)
+void DopeXformAccept(){ if (g_dopeTransform) g_dopeTransform->DopeMoveConfirm(); if (g_tlActive && g_tlActive->StripActive()) g_tlActive->StripConfirm(); }
+Timeline* TimelineTransformViewport() {
+    Timeline* strip = W3dStripMovingTimeline();
+    return strip ? strip : g_dopeTransform;
+}
+
+bool Timeline::XformInProgress() const { return TimelineTransformViewport() == this; }
+bool Timeline::NoWrapCursor() const { return scrubbing || W3dStripEditorMoving(this); }
+
+void Timeline::XformConfirm() {
+    if (W3dStripEditorMoving(this)) W3dStripEditorRelease(this, false);
+    else DopeMoveConfirm();
+}
+
+void Timeline::XformCancel() {
+    if (W3dStripEditorMoving(this)) W3dStripEditorRelease(this, true);
+    else DopeMoveCancel();
+}
+
+void Timeline::XformToggleAxis(int axis) {
+    if (W3dStripEditorMoving(this)) W3dStripEditorToggleAxis(this, axis == 1 ? StripAxisX : StripAxisY);
+    else DopeCycleAxis(axis == 1 ? DOPE_AXIS_X : DOPE_AXIS_Y);
+}
+
+std::string Timeline::XformTextBar() {
+    return W3dStripEditorMoving(this) ? W3dStripEditorTextBar() : DopeTextTransform();
+}
+
 std::string Timeline::DopeTextTransform() const {
-    if (!g_dopeMov) return "";
+    if (g_dopeTransform != this) return "";
     const char* op = T((g_dopeMovMode==DOPE_ESC) ? "Scale" : (g_dopeMovMode==DOPE_ROT) ? "Rotate" : "Move");
     const std::string uniS  = (g_dopeMovMode==DOPE_ESC) ? std::string("x") : std::string(" ") + T((g_dopeMovMode==DOPE_ROT) ? "deg" : "frames");
     const std::string axisS = (g_dopeMovAxis==DOPE_AXIS_X) ? std::string("  ") + T("[X: time]") : (g_dopeMovAxis==DOPE_AXIS_Y) ? std::string("  ") + T("[Y: value]") : std::string();
-    const char* uni  = uniS.c_str();
     const char* axis = axisS.c_str();
     const char* piv  = T((g_dopePivot==DOPE_PIV_CURFRAME) ? "current frame" : (g_dopePivot==DOPE_PIV_MEDIAN) ? "median point" :
                         (g_dopePivot==DOPE_PIV_ACTIVE) ? "active keyframe" : "center");
     char b[256];
-    if (g_dopeNumOn){
-        float v; bool ok = W3dEvalExpr(g_dopeNumBuf, v);
-        std::string expr = (g_dopeNumNeg?"-[":"[") + g_dopeNumBuf + "]";
-        if (ok) snprintf(b, sizeof b, "%s: %s = %.2f%s%s", op, expr.c_str(), g_dopeNumNeg?-v:v, uni, axis);
-        else    snprintf(b, sizeof b, "%s: %s = ?%s", op, expr.c_str(), axis);
+    if (NumInputActive()) {
+        const std::string unit = (g_dopeMovMode == DOPE_MOV && g_dopeMovAxis == DOPE_AXIS_Y)
+                                 ? std::string(" ") + T("value") : uniS;
+        return std::string(op) + ": " + TransformUITextNum(unit.c_str()) + axisS;
     }
-    else if (g_dopeMovMode==DOPE_ESC) snprintf(b, sizeof b, T("Scale: %.2fx  (pivot %s)%s"), g_dopeMovVal, piv, axis);
+    if (g_dopeMovMode==DOPE_ESC) snprintf(b, sizeof b, T("Scale: %.2fx  (pivot %s)%s"), g_dopeMovVal, piv, axis);
     else if (g_dopeMovMode==DOPE_ROT) snprintf(b, sizeof b, T("Rotate: %.1f deg  (pivot %s)"), g_dopeMovVal, piv);
     else if (mode==TL_MODE_CURVES)    snprintf(b, sizeof b, T("Move: %d frames, %.3f value%s"), (int)floorf(g_dopeMovVal+0.5f), g_dopeMovValV, axis);
     else                              snprintf(b, sizeof b, T("Move: %d frames"), (int)floorf(g_dopeMovVal+0.5f));
@@ -4297,15 +4461,16 @@ std::string Timeline::DopeTextTransform() const {
 // timeline se va con algo a medio hacer hay que apagarlo, o queda prendido para el proximo (y ViewPortClickDown
 // trabado dejaria el foco congelado en un viewport que ya no existe).
 void Timeline::DestroyTimelineState(){
+    if (g_tlBox == this) { BoxSelectCancel(); g_tlBox = NULL; }
+    if (g_dopeTransform == this) DopeMoveCancel();
     if (g_tlActive != this) return;
-    if (g_dopeMov) DopeMoveCancel();
     if (g_hOn) HandleRelease();
     ViewPortClickDown = false;
     g_tlActive = NULL;
 }
 
 void Timeline::DopeMoveCancel(){
-    if (!g_dopeMov) return;
+    if (g_dopeTransform != this) return;
     std::set<std::string> old;
     if (g_dopeDup){
         // el move venia de un Shift+D: cancelar tiene que volver a ANTES de duplicar (borrar las copias), no solo
@@ -4364,14 +4529,14 @@ void Timeline::DopeMoveCancel(){
     g_dopeMovVtx.clear();
     g_dopeKeySel.swap(old);
     g_dopeMov=false; g_dopeMovMode=0; g_dopeMovAxis=DOPE_AXIS_FREE; g_dopeMovSnap.clear(); g_dopeHXform=false;
-    g_dopeNumOn=false; g_dopeNumBuf.clear(); g_dopeNumNeg=false;
+    g_dopeTransform = NULL; NumInputReset();
     ViewPortClickDown = false;
     UndoKeyframesConfirm(); // cierra el snapshot que abrio DopeMoveStart (sin cambios -> se descarta solo)
     InvalidateAnimAndRedraw();
 }
 
 // ------------------------------------------------------------------ acciones
-void Timeline::TogglePlay(int dir){
+static void TlTogglePlayback(int dir){
     bool starts = !(PlayAnimation && AnimPlayDir==dir);
     if (starts && AnimIsGame && dir > 0) {
         // NO SE JUEGA CON TEXTURAS A MEDIO CARGAR: si la cola diferida tiene algo,
@@ -4386,6 +4551,7 @@ void Timeline::TogglePlay(int dir){
     if (!starts) PlayAnimation=false; else { PlayAnimation=true; AnimPlayDir=dir; }
     g_redraw = true;
 }
+void Timeline::TogglePlay(int dir) { TlTogglePlayback(dir); }
 void Timeline::GotoStart(){ CurrentFrame = StartFrame; g_redraw=true; }
 void Timeline::GotoEnd(){
     // (modo juego: no hay Fin al que ir)
@@ -4393,6 +4559,15 @@ void Timeline::GotoEnd(){
     g_redraw=true;
 }
 // el cuadro anterior / siguiente desde CUALQUIER lado (las flechas del viewport 3D): lo mismo que el <| |> del timeline
+static void SetPlayhead(int frame) {
+    // En pausa se puede seguir después del final para extender la animación.
+    const int first = (std::max)(0, StartFrame);
+    if (PlayAnimation && !AnimIsGame) frame = (std::min)(frame, EndFrame);
+    extern bool SimActive();
+    if (ActiveAnimKind == 2 && !SimActive()) frame = first;
+    CurrentFrame = (std::max)(first, frame);
+    g_redraw = true;
+}
 void W3dStepFrame(int d);
 void Timeline::StepFrame(int d){ W3dStepFrame(d); }
 void W3dStepFrame(int d){
@@ -4400,23 +4575,13 @@ void W3dStepFrame(int d){
     // graba su pasado
     { extern bool SimActive(); extern bool SimStep(int);
       if (SimActive() && !PlayAnimation && SimStep(d)) { g_redraw = true; return; } }
-    CurrentFrame += d;
-    // en PAUSA (animacion normal) se scrubbea LIBRE, tambien FUERA de inicio/fin y a
-    // negativos: los keyframes pueden caer fuera del rango y hay que poder llegar a ellos.
-    // Reproduciendo o en modo juego, si se clampea al rango.
-    if (PlayAnimation || AnimIsGame){
-        if (CurrentFrame < StartFrame) CurrentFrame = StartFrame;
-        if (CurrentFrame > EndFrame && !AnimIsGame) CurrentFrame = EndFrame;
-    }
-    // "Juego" SIN partida: lo que hay es el estado base (su frame 1)
-    { extern bool SimActive(); if (ActiveAnimKind == 2 && !SimActive()) CurrentFrame = StartFrame; }
-    g_redraw=true;
+    SetPlayhead(CurrentFrame + d);
 }
 void Timeline::StepKeyframe(int d){
     std::vector<int> kfs; CollectKeyframes(kfs);
     if (kfs.empty()) return;   // no hay a donde saltar: quieto (mover el frame no es lo que se pidio)
-    if (d>0){ for (size_t i=0;i<kfs.size();i++) if (kfs[i]>CurrentFrame){ CurrentFrame=kfs[i]; g_redraw=true; return; } }
-    else    { for (int i=(int)kfs.size()-1;i>=0;i--) if (kfs[i]<CurrentFrame){ CurrentFrame=kfs[i]; g_redraw=true; return; } }
+    if (d>0){ for (size_t i=0;i<kfs.size();i++) if (kfs[i]>CurrentFrame){ SetPlayhead(kfs[i]); return; } }
+    else    { for (int i=(int)kfs.size()-1;i>=0;i--) if (kfs[i]<CurrentFrame){ SetPlayhead(kfs[i]); return; } }
 }
 // tope de paneo hacia la izquierda: ~1 pantalla hacia el lado negativo (comodo, nunca se pierde)
 float Timeline::MinView() const {
@@ -4462,16 +4627,21 @@ void Timeline::ViewApply(float zoomF, float frameLeft, float zoomV, float center
     viewCenterV = (W3dFinite(centerV) && fabsf(centerV)  <= kBoundV)    ? centerV           : 0.0f;
 }
 void Timeline::SetFrameFromX(int lx){
-    int f = (int)(XToFrame((float)lx) + 0.5f);
-    // igual que StepFrame: en PAUSA (animacion normal) el playhead va LIBRE fuera del
-    // rango; reproduciendo o en modo juego se clampea (el juego arranca en Start).
-    if (PlayAnimation || AnimIsGame){
-        if (f < StartFrame) f = StartFrame;
-        if (f > EndFrame && !AnimIsGame) f = EndFrame;   // en modo juego no hay Fin
-    }
-    // "Juego" SIN partida: lo que hay es el estado base (su frame 1)
-    { extern bool SimActive(); if (ActiveAnimKind == 2 && !SimActive()) f = StartFrame; }
-    CurrentFrame = f; g_redraw = true;
+    // FrameToX se trunca al píxel de la línea. En ese píxel empieza el cuadro nuevo.
+    if (ShowFrameSpan(*this)) {
+        int frame = (int)floorf(XToFrame((float)lx));
+        if ((int)FrameToX((float)frame + 1.0f) <= lx) ++frame;
+        SetPlayhead(frame);
+    } else SetPlayhead((int)floorf(XToFrame((float)lx) + 0.5f));
+}
+
+void Timeline::ScrubTo(int lx) {
+    if (!scrubbing) return;
+    const int dx = lx - scrubStartX;
+    if (frameButtonPressed && abs(dx) <= 4 * GlobalScale) return;
+    frameButtonPressed = false;
+    if (scrubRelative) SetPlayhead(scrubStartFrame + (int)floorf(dx / pxPerFrame + 0.5f));
+    else SetFrameFromX(lx);
 }
 void Timeline::ApplyStart(){ int v=(int)(fStart+0.5f); if(v<0)v=0;
     AnimSetStart(v);   // editar Start = editar el Start PROPIO de la animacion activa (escena o clip)
@@ -4479,7 +4649,7 @@ void Timeline::ApplyStart(){ int v=(int)(fStart+0.5f); if(v<0)v=0;
 void Timeline::ApplyEnd(){   int v=(int)(fEnd+0.5f);   if(v<0)v=0;
     AnimSetEnd(v);     // editar End = editar el End PROPIO de la animacion activa (escena o clip)
     if(CurrentFrame>EndFrame && EndFrame>=StartFrame)CurrentFrame=EndFrame; g_redraw=true; }
-void Timeline::ApplyCur(){   int v=(int)(fCur+0.5f);   if(v<0)v=0; CurrentFrame=v; g_redraw=true; }
+void Timeline::ApplyCur(){ SetPlayhead((int)(fCur + 0.5f)); fCur = (float)CurrentFrame; }
 void Timeline::ApplyFps(){   int v=(int)(fFpsTL+0.5f); if(v<1)v=1; if(v>120)v=120; AnimSetFps(v); fFpsTL=(float)v; g_redraw=true; }
 void Timeline::EditField(int i){
     g_tlActive = this;
@@ -4651,6 +4821,7 @@ void Timeline::OpenMenuAnim(int mx, int my){
 // menu View: Frame Selected + Auto frame (checkbox). Se rearma en cada apertura para que el checkbox lea el
 // bool VIVO.
 void Timeline::OpenMenuView(int mx, int my){
+    g_tlActive = this;
     if (!g_tlMenuView){
         // REGLA DE DISENO de los titulos: un menu que se abre desde algo SIN TEXTO (un icono, o un atajo de
         // teclado) lleva titulo -- es lo unico que te dice que estas mirando. Si lo abre un boton/item que YA
@@ -4659,8 +4830,47 @@ void Timeline::OpenMenuView(int mx, int my){
     }
     g_tlMenuView->Clear();
     // el MODO del editor: Dope Sheet (rombos por fila) o Curves (el grafico tiempo x valor). El activo en verde
-    g_tlMenuView->Add(T("Dope Sheet"), TL_VIEW_DOPE, IconType::keyframe)->green = (mode != TL_MODE_CURVES);
+    g_tlMenuView->Add(T("Dope Sheet"), TL_VIEW_DOPE, IconType::keyframe)->green = (mode == TL_MODE_DOPE);
     g_tlMenuView->Add(T("Curves"), TL_VIEW_CURVES, IconType::interp_bezier)->green = (mode == TL_MODE_CURVES);
+    g_tlMenuView->Add(T("Video Editing"), TL_VIEW_VIDEO, IconType::camera)->green = (mode == W3D_TIMELINE_VIDEO);
+    if (mode == W3D_TIMELINE_VIDEO) {
+        MenuItem* channels = g_tlMenuView->AddCheck(T("Show channels"), TL_VIEW_VIDEO_CHANNELS, &W3dStripEditorChannelOption(this));
+        if (channels) channels->lineUp = true;
+        g_tlMenuView->AddCheck(T("Show audio waveform"), TL_VIEW_VIDEO_WAVE, &W3dStripEditorWaveOption(this), IconType::sound);
+        g_tlMenuView->AddCheck(T("Show thumbnails"), TL_VIEW_VIDEO_THUMBS, &W3dStripEditorThumbnailOption(this), IconType::video);
+        g_tlMenuView->AddCheck(T("Hide strip names"), TL_VIEW_VIDEO_HIDE_NAMES, &W3dStripEditorHideNamesOption(this));
+        extern bool g_soundScrub;
+        g_tlMenuView->AddCheck(T("Audio scrubbing"), TL_VIEW_SCRUB, &g_soundScrub, IconType::sound);
+        g_tlMenuView->Add(T("Refresh files"), TL_VIEW_VIDEO_REFRESH, IconType::reload)->lineUp = true;
+        static PopupMenu* quality = new PopupMenu();
+        static PopupMenu* generate = new PopupMenu();
+        quality->action = generate->action = TL_menuViewAction;
+        quality->Clear();
+        generate->Clear();
+        SyncProxyChecks();
+        quality->AddCheck(T("Automatic proxy selection"), TL_VIEW_QUALITY, &proxyChecks[0]);
+        for (int i = 0; i < W3dProxySizeCount; ++i) {
+            char label[16];
+            sprintf(label, "%dp", W3dProxySizes[i]);
+            quality->AddCheck(label, TL_VIEW_QUALITY + i + 1, &proxyChecks[i + 1]);
+            generate->Add(label, TL_VIEW_PROXY_SIZE + i);
+        }
+        if (W3dCanGenerateVideoProxies())
+            quality->AddCheck(T("Original"), TL_VIEW_QUALITY + W3dProxySizeCount + 1,
+                              &proxyChecks[W3dProxySizeCount + 1])->lineUp = true;
+        g_tlMenuView->Add(T("Proxies"), -1, IconType::video, quality)->lineUp = true;
+        proxyMenuBusy = W3dVideoProxiesBusy();
+        if (proxyMenuBusy) {
+            g_tlMenuView->Add(T("Cancel proxy generation"), TL_VIEW_PROXY_CANCEL, IconType::close);
+        } else if (W3dCanGenerateVideoProxies()) {
+            g_tlMenuView->Add(T("Generate proxies"), -1, IconType::video, generate);
+            g_tlMenuView->Add(T("Rebuild proxies"), TL_VIEW_PROXY_REFRESH, IconType::reload)->lineUp = true;
+        }
+        if (OpenMenu && OpenMenu != g_tlMenuView) OpenMenu->Close();
+        g_tlMenuView->Open(mx, my, MenuScreenW, MenuScreenH);
+        OpenMenu = g_tlMenuView;
+        return;
+    }
     { MenuItem* it = g_tlMenuView->Add(T("Frame Selected"), TL_VIEW_FRAMESEL); it->shortcut = "@tl.focus"; it->lineUp = true; }
     g_tlMenuView->AddCheck(T("Show Panel"), TL_VIEW_PANEL, &g_dopePanelOn);
     if (mode == TL_MODE_CURVES) g_tlMenuView->AddCheck(T("Show Handles"), TL_VIEW_HANDLES, &g_tlShowHandles);
@@ -4715,6 +4925,8 @@ void Timeline::OpenMenuHandle(int mx, int my){
 // ruteo compartido lo llama al PASAR EL MOUSE sin click, para poder deslizarse de un menu a otro (lo mismo que
 // hace la barra del viewport 3D). Deslizarse por encima no puede disparar una accion.
 bool Timeline::OpenBarMenu(int mx, int my){
+    if (btnMode->visible && btnMode->Contains(mx,my))
+        return W3dStripEditorMenu(this, mx, my, btnMode->sx, btnMode->sy + btnMode->height, true);
     if (btnSelect->visible && btnSelect->Contains(mx,my)){ OpenMenuSelect(btnSelect->sx, btnSelect->sy + btnSelect->height); return true; }
     if (btnView->visible   && btnView->Contains(mx,my)){   OpenMenuView(btnView->sx, btnView->sy + btnView->height); return true; }
     if (btnKey->visible    && btnKey->Contains(mx,my)){    OpenMenuKey(btnKey->sx, btnKey->sy + btnKey->height); return true; }
@@ -4737,8 +4949,6 @@ bool Timeline::ClickBarButton(int mx, int my){
         AutoKeyOn = !AutoKeyOn;   // solo esta sesion: el editor SIEMPRE arranca con el auto key apagado
         g_redraw = true; return true;
     }
-    // switch DOPE SHEET <-> CURVES
-    if (btnMode->visible && btnMode->Contains(mx,my)){ ChangeMode(mode != TL_MODE_CURVES); return true; }
     // ...y los MENUS: el mismo camino que usa el hover para deslizarse entre ellos (no se duplica el if de cada uno)
     if (OpenBarMenu(mx, my)) return true;
     return false;
@@ -4748,6 +4958,19 @@ void Timeline::button_left(){
     if (PopUpActive) return;
     g_tlActive = this;   // re-latch (idem ClickBarButton): el timeline clickeado es el que manda
     int lx = lastMx - x, ly = lastMy - y;
+    if (mode == W3D_TIMELINE_VIDEO) {
+        if (W3dStripEditorPress(this, lastMx, lastMy)) return;
+        if (PanelInBorder(lx, ly)) { panelResize = true; g_redraw = true; return; }
+        // Los clips conservan la prioridad. En el espacio libre se pueden agarrar ambos bordes.
+        if (ly >= stripY && !PlayheadIn(lastMx, lastMy)) {
+            if (lx >= panelW && lx < width && ly < height - TimelineToolbarHeight(this)) {
+                BoxSelectBuild();
+                BoxSelectDown(lastMx, lastMy);
+                g_tlBox = this;
+            }
+            return;
+        }
+    }
     // moviendo keyframes ('g' tipeada): el click ACEPTA. (El arrastre DIRECTO no pasa por aca: lo confirma el
     //  soltar del boton, ver mouse_button_up.)
     if (g_dopeMov){ DopeMoveConfirm(); return; }
@@ -4762,15 +4985,19 @@ void Timeline::button_left(){
     if (mode == TL_MODE_CURVES){ if (CurveClickStrip(lastMx, lastMy)) return; }
     else if (DopeClickStrip(lastMx, lastMy)) return;
     else if (StripClick(lastMx, lastMy)) return;     // (los rombos tienen prioridad: se puede clickear uno sobre la tira)
-    // El botón del fotograma actual permite editar el número o arrastrar como al agarrar la línea. Soltarlo
-    // sin arrastrar = editar el numero por texto. Antes el apretar ya abria la edicion y arrastrar desde ahi no hacia nada
-    if (ly >= numY - GlobalScale*2 && ly < stripY && lx >= curBtnX && lx <= curBtnX + curBtnW){
-        scrubbing = true; g_tlFrameButtonPressed = true; g_tlFrameButtonX0 = lastMx; g_redraw = true; return; }
-    // EL FRAME ACTUAL se cambia SOLO en la banda de los NUMEROS (click = ir ahi, arrastre = scrub) o agarrando la
-    // LINEA del frame actual. Antes cualquier click en el cuerpo movia el frame: se perdia el frame al querer
-    // elegir o deseleccionar keyframes.
-    if (ly >= numY - GlobalScale*2 && ly < stripY){ scrubbing = true; SetFrameFromX(lx); return; }
-    if (PlayheadIn(lastMx, lastMy)){ scrubbing = true; g_redraw = true; return; }
+    // Un clic en el número edita el valor. Al arrastrar el número o un borde,
+    // conservar el punto de agarre para que el cabezal no salte un cuadro.
+    const bool ruler = ly >= numY - GlobalScale*2 && ly < stripY;
+    if (ruler || PlayheadIn(lastMx, lastMy)) {
+        scrubbing = true;
+        frameButtonPressed = ruler && lx >= curBtnX && lx < curBtnX + curBtnW;
+        scrubRelative = !ruler || frameButtonPressed;
+        scrubStartX = lx;
+        scrubStartFrame = CurrentFrame;
+        if (!scrubRelative) SetFrameFromX(lx);
+        g_redraw = true;
+        return;
+    }
     if (ly < stripY || lx < panelW || dopeRows.empty()) return;
     // CURVAS: click sobre la LINEA de una curva = elige ese tramo (el keyframe de antes y el de despues)
     if (mode == TL_MODE_CURVES && CurveSegmentIn(lastMx, lastMy, LShiftPressed)) return;
@@ -4781,9 +5008,10 @@ void Timeline::button_left(){
 // la LINEA del frame actual (el cabezal): banda de unos px a cada lado, en el cuerpo
 bool Timeline::PlayheadIn(int mx, int my) const {
     const int lx = mx - x, ly = my - y;
-    if (ly < stripY || ly >= height || lx < panelW) return false;
+    if (ly < stripY || ly >= height - TimelineToolbarHeight(this) || lx < panelW || lx >= width) return false;
     const float px = FrameToX((float)CurrentFrame);
-    return fabsf((float)lx - px) <= LineRadius();
+    return fabsf(lx - px) <= LineRadius() ||
+           (ShowFrameSpan(*this) && fabsf(lx - px - pxPerFrame) <= LineRadius());
 }
 // muestrea el tramo i (A = i-1, B = i) de la curva en coords LOCALES, cada ~3 px (con cualquier interpolacion:
 // EvalF da lo mismo que corre la animacion)
@@ -4844,6 +5072,11 @@ bool Timeline::CurveSegmentIn(int mx, int my, bool add){
 // LA CAJA: VERDE (tocar = false) = solo los keyframes ADENTRO. AZUL (tocar = true) = ademas, en CURVAS, el tramo
 // que la caja ROCE (aunque sea un pedazo de la linea) queda elegido entero: el keyframe de antes y el de despues.
 void Timeline::BoxApply(int sx0, int sy0, int sx1, int sy1, bool touch, bool add){
+    if (mode == W3D_TIMELINE_VIDEO) {
+        W3dStripEditorBox(this, sx0, sy0, sx1, sy1, touch, add);
+        g_redraw = true;
+        return;
+    }
     const int x0 = sx0 - x, y0 = sy0 - y, x1 = sx1 - x, y1 = sy1 - y;   // a locales
     if (!add) g_dopeKeySel.clear();
     std::vector<float> xy;
@@ -4890,15 +5123,35 @@ void Timeline::BoxApply(int sx0, int sy0, int sx1, int sy1, bool touch, bool add
 // (controls.cpp) la caja en curso es de un timeline? -> su soltar va a el y no al 3D
 bool TimelineBoxOwn(){ return g_tlBox != NULL && BoxSelectActive(); }
 void TimelineBoxForget(){ g_tlBox = NULL; }
+void TimelineBoxMove(int x, int y) {
+    if (g_tlBox) {
+        g_tlBox->lastMx = x;
+        g_tlBox->lastMy = y;
+    }
+}
 void TimelineBoxRelease(bool had, int x0, int y0, int x1, int y1, bool touch, bool add){
     Timeline* t = g_tlBox; g_tlBox = NULL;
     if (!t) return;
     if (had) t->BoxApply(x0, y0, x1, y1, touch, add);
-    else if (!add){ t->DopeSelectNone(); }   // un click suelto en un lugar vacio: deselecciona
+    else if (!add){
+        if (t->mode == W3D_TIMELINE_VIDEO) W3dStripEditorDeselect();
+        else t->DopeSelectNone();
+    }
     g_redraw = true;
 }
 void Timeline::event_mouse_motion(int mx, int my){
     if (PopUpActive){ lastMx=mx; lastMy=my; return; }
+    if (mode == W3D_TIMELINE_VIDEO) {
+        if (g_tlBox == this && BoxSelectDragging()) { BoxSelectMove(mx, my); lastMx=mx; lastMy=my; return; }
+        if (panelResize && leftMouseDown) {
+            const float pixels = (float)(std::min)(mx - x, width / 2);
+            W3dStripEditorSetPanelWidth(this, pixels / GlobalScale);
+            W3dStripEditorLayout(this);
+            lastMx=mx; lastMy=my; g_redraw = true;
+            return;
+        }
+        if (W3dStripEditorMotion(this, mx, my)) { lastMx=mx; lastMy=my; return; }
+    }
     if (Gizmo2DDragging()){ Gizmo2DMotion(this, mx, my); lastMx=mx; lastMy=my; return; }   // el gizmo 2D agarrado
     if (ToolbarVisible()){ bool h = false;
         for (size_t i=0;i<ToolButtons.size();i++){ Button* b = ToolButtons[i];
@@ -4967,12 +5220,10 @@ void Timeline::event_mouse_motion(int mx, int my){
         lastMx = mx; lastMy = my; g_redraw = true; return;
     }
     { bool h = !leftMouseDown && PlayheadIn(mx, my);   // la linea del frame actual se pinta BLANCA con el mouse encima
-      if (h != g_tlPlayheadHover){ g_tlPlayheadHover = h; g_redraw = true; } }
+      if (h != playheadHover){ playheadHover = h; g_redraw = true; } }
     DopeHover(mx, my); // mouse-over de las filas del panel
     if (!leftMouseDown) StripHover(mx, my);   // la punta de una tira bajo el mouse (blanca)
-    // (el boton verde: hasta no correrse unos pixeles sigue siendo un click, que al soltar edita el numero)
-    if (scrubbing && leftMouseDown && g_tlFrameButtonPressed && abs(mx - g_tlFrameButtonX0) > 4 * GlobalScale) g_tlFrameButtonPressed = false;
-    if (scrubbing && leftMouseDown && !g_tlFrameButtonPressed) SetFrameFromX(mx - x);
+    if (scrubbing && leftMouseDown) ScrubTo(mx - x);
     else if (middleMouseDown){       // MEDIO: PANEA. Horizontal = frames; vertical = filas del dope sheet.
         // Se usan las GLOBALES dx/dy, NO (mx-lastMx): al llegar al borde el cursor SE ENVUELVE al otro lado
         // (CheckWarpMouseInViewport) y ahi mx/my pegan un salto del ancho/alto del viewport -> el delta salia
@@ -4981,19 +5232,30 @@ void Timeline::event_mouse_motion(int mx, int my){
         // SHIFT + boton del medio (solo curvas) = ESTIRAR la vista, no panearla: arrastrar en horizontal estira el
         // eje X (tiempo) y en vertical el eje Y (valor). Es el zoom de 2 ejes a mano, para dejar la curva como se
         // vea mejor. Sin shift, el boton del medio panea como siempre.
-        if (mode == TL_MODE_CURVES && LShiftPressed){
+        if ((mode == TL_MODE_CURVES || mode == W3D_TIMELINE_VIDEO) && LShiftPressed){
             if (dx) ZoomBy(powf(1.012f, (float)dx), CenterTimeline());   // derecha = estira el tiempo
-            if (dy) ZoomVBy(powf(1.012f, -(float)dy));                   // arriba  = estira el valor
+            if (dy) {
+                const float factor = powf(1.012f, -(float)dy);
+                if (mode == W3D_TIMELINE_VIDEO) W3dStripEditorZoom(this, factor, (float)(my-y));
+                else ZoomVBy(factor);
+            }
             lastMx = mx; lastMy = my; return;
         }
         PanFrames(-(float)dx / (pxPerFrame>0.01f?pxPerFrame:0.01f));
         // vertical: en DOPE scrollea las filas; en CURVAS panea el VALOR (no hay filas que scrollear)
         if (mode == TL_MODE_CURVES){ if (dy) PanValue((float)dy / (pxPerUnit>1e-6f?pxPerUnit:1e-6f)); }
+        else if (mode == W3D_TIMELINE_VIDEO && dy) W3dStripEditorScroll(this, dy);
         else if (!dopeRows.empty() && dy){ ScrollY(dy); g_redraw=true; }
     }
     lastMx = mx; lastMy = my;
 }
 bool Timeline::event_finger_scroll(int px, int py, int dx, int dy){
+    if (mode == W3D_TIMELINE_VIDEO) {
+        if (g_tlFingerPanel != this) PanFrames(-(float)dx / (pxPerFrame > 0.01f ? pxPerFrame : 0.01f));
+        W3dStripEditorScroll(this, dy);
+        g_redraw = true;
+        return true;
+    }
     if (g_tlFingerPanel == this){ PanelScrollBy(dx, dy); return true; }       // el dedo arrastra el PANEL de canales
     PanFrames(-(float)dx / (pxPerFrame>0.01f?pxPerFrame:0.01f));              // horizontal: frames
     if (mode == TL_MODE_DOPE && !dopeRows.empty() && dy){ ScrollByTouch(0, dy); g_redraw=true; } // vertical: filas
@@ -5018,6 +5280,9 @@ void Timeline::PanelScrollBy(int dx, int dy){
 bool Timeline::DragMovesView(int mx, int my){
     const int lx = mx - x, ly = my - y;
     if (lx < panelW || lx >= width || ly < stripY || ly >= height) return false;   // fuera del strip (numeros, panel)
+    if (mode == W3D_TIMELINE_VIDEO)
+        return ly < height - TimelineToolbarHeight(this) && !PanelInBorder(lx, ly) && W3dStripEditorPanAt(this, mx, my);
+    if (!g_tlViewMode) return false;
     if (OnToolbar(mx, my) || PlayheadIn(mx, my) || Gizmo2DOver(this, mx, my)) return false;
     if (StripActive() || g_dopeMov) return false;
     if (HandleUnder(mx, my, false)) return false;   // sobre un HANDLE a la vista: el dedo lo edita
@@ -5025,7 +5290,7 @@ bool Timeline::DragMovesView(int mx, int my){
     return true;
 }
 void Timeline::event_finger_gesture(float zoomDelta, float panDx, float panDy){
-    scrubbing = false; // 2 dedos: es zoom/paneo de VISTA -> NO tocar el frame (cancela cualquier scrub)
+    scrubbing = frameButtonPressed = false; // 2 dedos: es zoom/paneo de VISTA -> NO tocar el frame (cancela cualquier scrub)
     if (zoomDelta > 1.0f) ZoomBy(1.1f, CenterTimeline()); else if (zoomDelta < -1.0f) ZoomBy(1.0f/1.1f, CenterTimeline());
     if (panDx != 0.0f) PanFrames(-panDx / (pxPerFrame>0.01f?pxPerFrame:0.01f));
 }
@@ -5079,11 +5344,12 @@ void Timeline::Gizmo2DCancel(){ if (g_dopeMov) DopeMoveCancel(); }
 //    en el que los dedos estan casi alineados no hay zoom (su separacion es chica y la razon seria puro temblor).
 static float g_tlPinchRestY = 0.0f;   // fraccion de pixel del scroll vertical de las filas (dope)
 bool Timeline::event_finger_pinch(float cx, float cy, float panDx, float panDy, float sx0, float sy0, float sx1, float sy1){
-    scrubbing = false;   // 2 dedos: es la VISTA, no el frame
+    scrubbing = frameButtonPressed = false;   // 2 dedos: es la VISTA, no el frame
     const bool curves = (mode == TL_MODE_CURVES);
     if (panDx != 0.0f) PanFrames(-panDx / (pxPerFrame>0.01f?pxPerFrame:0.01f));
     if (panDy != 0.0f) {
         if (curves) PanValue(panDy / (pxPerUnit>1e-6f?pxPerUnit:1e-6f));
+        else if (mode == W3D_TIMELINE_VIDEO) W3dStripEditorScroll(this, (int)panDy);
         else if (!dopeRows.empty()) {
             g_tlPinchRestY += panDy;
             const int iy = (int)g_tlPinchRestY; g_tlPinchRestY -= (float)iy;
@@ -5092,7 +5358,11 @@ bool Timeline::event_finger_pinch(float cx, float cy, float panDx, float panDy, 
     }
     const float lx = cx - (float)x, ly = cy - (float)y;
     const float minSep = 24.0f * (float)GlobalScale;
-    if (curves) {
+    if (mode == W3D_TIMELINE_VIDEO) {
+        if (fabsf(sx0) >= minSep && fabsf(sx1) >= minSep) ZoomBy(fabsf(sx1) / fabsf(sx0), (int)(lx + 0.5f));
+        if (fabsf(sy0) >= minSep && fabsf(sy1) >= minSep)
+            W3dStripEditorZoom(this, fabsf(sy1) / fabsf(sy0), ly);
+    } else if (curves) {
         if (fabsf(sx0) >= minSep && fabsf(sx1) >= minSep) ZoomBy(fabsf(sx1) / fabsf(sx0), (int)(lx + 0.5f));
         if (fabsf(sy0) >= minSep && fabsf(sy1) >= minSep) ZoomVIn(fabsf(sy1) / fabsf(sy0), ly);
     } else {
@@ -5104,6 +5374,15 @@ bool Timeline::event_finger_pinch(float cx, float cy, float panDx, float panDy, 
 }
 void Timeline::event_mouse_wheel(float dy, int mx, int my){
     if (PopUpActive) return;
+    if (mode == W3D_TIMELINE_VIDEO && LShiftPressed && my >= y + stripY) {
+        W3dStripEditorZoom(this, powf(1.1f, dy), (float)(my-y));
+        return;
+    }
+    if (mode == W3D_TIMELINE_VIDEO && mx < x + panelW && my >= y + stripY) {
+        W3dStripEditorScroll(this, (int)(dy * rowH));
+        g_redraw = true;
+        return;
+    }
     { if (BarScrollHorizontal(mx,my,(int)(dy*40))) return; }
     if (OnToolbar(mx, my)){ ToolbarScrollBy((int)(dy * 40)); return; }   // la toolbar de abajo: scroll horizontal
     // sobre el PANEL de curvas la rueda scrollea SUS filas (Shift = el texto en horizontal), no hace zoom
@@ -5132,14 +5411,27 @@ void Timeline::event_mouse_wheel(float dy, int mx, int my){
 }
 void Timeline::mouse_button_up(int button){
     (void)button;
+    if (mode == W3D_TIMELINE_VIDEO && g_tlBox == this && BoxSelectDragging()) {
+        int x0, y0, x1, y1;
+        bool touch = false;
+        const bool add = LShiftPressed || BoxSelectExtends();
+        const bool had = BoxSelectRelease(x0, y0, x1, y1, touch);
+        TimelineBoxRelease(had, x0, y0, x1, y1, touch, add);
+        ViewPortClickDown = false;
+        return;
+    }
+    if (mode == W3D_TIMELINE_VIDEO && W3dStripEditorMouseUp(this)) {
+        ViewPortClickDown = false;
+        return;
+    }
     if (Gizmo2DRelease(this)){ scrubbing=false; ViewPortClickDown=false; g_redraw=true; return; }   // (confirma / modo siguiente)
-    if (g_tlFrameButtonPressed){   // soltar sin arrastrar abre la edición por texto
-        g_tlFrameButtonPressed = false; scrubbing = false; ViewPortClickDown = false; EditField(2); g_redraw = true; return; }
+    if (frameButtonPressed){   // soltar sin arrastrar abre la edición por texto
+        frameButtonPressed = false; scrubbing = false; ViewPortClickDown = false; EditField(2); g_redraw = true; return; }
     // el frame YA se fijo en el DOWN + el arrastre (scrub); al soltar solo se limpia el estado.
     if (g_hOn) HandleRelease();   // soltar el handle CIERRA su undo (curvar el tramo = 1 comando de Ctrl+Z)
     // ARRASTRE DIRECTO: soltar CONFIRMA (arrastrar y soltar es un gesto completo). Si nunca se movio, el
     // pendiente se descarta y el click queda como una simple seleccion.
-    if (g_dopeMov && !g_dopeDragPend) DopeMoveConfirm();
+    if (g_dopeTransform == this && !g_dopeDragPend && !NumInputActive()) DopeMoveConfirm();
     g_dopeDragPend = false;
     if (StripActive()) StripRelease();   // arrastrar una tira y soltar = listo ('g' sigue hasta el click)
     scrubbing=false; panelResize=false; panelBarH=false; panelPan=0; ViewPortClickDown=false; g_redraw=true;
@@ -5158,6 +5450,16 @@ void Timeline::event_key_up(int key){
 void Timeline::event_key_down(int keyCode, bool repeat){
     if (PopUpActive || g_activeTextField) return;
     const int k = keyCode;
+    if (mode == W3D_TIMELINE_VIDEO) {
+        if (W3dStripEditorKey(this, k, LCtrlPressed, repeat)) return;
+        if (k == W3dK_B && !LCtrlPressed) {
+            if (!repeat) { BoxSelectBuild(true); BoxSelectMove(lastMx, lastMy); g_tlBox = this; }
+            return;
+        }
+        if (k == W3dK_ESCAPE && g_tlBox == this && BoxSelectActive()) {
+            BoxSelectCancel(); g_tlBox = NULL; return;
+        }
+    }
     // ---- DOPE SHEET (solo si hay filas) ----
     if (StripActive()){ // corriendo una tira con 'g': Enter acepta, Esc cancela
         if (k==W3dK_RETURN || k==W3dK_KP_ENTER){ StripConfirm(); return; }
@@ -5165,8 +5467,8 @@ void Timeline::event_key_down(int keyCode, bool repeat){
         return;
     }
     if (g_dopeMov){ // transformando keyframes: Enter acepta, Esc cancela. El valor numerico lo alimenta
-        if (k==W3dK_RETURN || k==W3dK_KP_ENTER){ DopeMoveConfirm(); return; }  // DopeNumInputChar (SDL_TEXTINPUT en
-        if (k==W3dK_ESCAPE){ DopeMoveCancel(); return; }                       // PC, keypad en Symbian), igual que el 3D
+        if (k==W3dK_RETURN || k==W3dK_KP_ENTER){ DopeMoveConfirm(); return; }
+        if (k==W3dK_ESCAPE){ DopeMoveCancel(); return; }
         // X / Y: limitan el transform a un eje (solo en curvas, que es donde hay dos)
         if (k==W3dK_X){ DopeCycleAxis(DOPE_AXIS_X); return; }
         if (k==W3dK_Y){ DopeCycleAxis(DOPE_AXIS_Y); return; }
@@ -5740,6 +6042,8 @@ void TimelineStripKey(float dx) {
     g_tlActive->StripApply(g_stripX0 + (int)g_stripKeyAccum);
 }
 bool TimelineStripActive() { return g_tlActive && g_tlActive->StripActive() && g_stripGrab; }
+
+bool W3dTimelineScrubbing() { return g_tlActive && g_tlActive->scrubbing && !AnimIsGame; }
 // el sonido que corta la TIJERA: el elegido con el lapiz, o el unico sonido seleccionado; y que el frame actual caiga
 // adentro de su tira (si no, no hay nada que cortar)
 // el SONIDO elegido: el de la parte elegida con el lapiz, o el objeto activo si es un sonido con su tira a la vista
@@ -5759,6 +6063,7 @@ Sound* Timeline::StripToCut() const {
 // LA TIJERA (trim): el sonido queda en DOS en el frame actual. El original termina ahi; su COPIA (otro objeto Sonido,
 // con todo lo mismo) arranca ahi y sigue con el resto. Un solo Ctrl+Z deshace los dos pasos
 bool Timeline::StripCut() {
+    if (mode == W3D_TIMELINE_VIDEO) return W3dStripEditorCut(this);
     Sound* s = StripToCut();
     if (!s) {
         if (PickedStrip()) { extern void Notify(const std::string&, bool); Notify(T("Move the current frame inside the sound to cut it"), true); }

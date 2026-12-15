@@ -109,11 +109,6 @@ void FindPopup::Relocate() {
     if (y + dz.visible > MenuScreenH - gapGS) y = MenuScreenH - gapGS - dz.visible;
     if (y < gapGS) y = gapGS;
 }
-int FindPopup::RowY(int idx) const {
-    int yRow = borderGS + RowHeightGS + gapGS;
-    for (int j = 0; j < idx && j < (int)group->properties.size(); j++) yRow += group->properties[j]->Resize(group->width);
-    return yRow;
-}
 
 void FindPopup::Sync() {
     if (!ide) return;
@@ -177,41 +172,26 @@ void FindPopup::Render() {
 
 void FindPopup::ClickInRow(int mx, int my) {
     const int myL = my - y + dz.scroll, lx = mx - x;
-    const int boxStart = group->colLabel + 2 * borderGS;
-    int yRow = borderGS + RowHeightGS + gapGS;
-    for (size_t j = 0; j < group->properties.size(); j++) {
-        PropertieBase* p = group->properties[j];
-        const int h = p->Resize(group->width);
-        if (p->Selectable() && myL >= yRow && myL < yRow + h) {
-            group->selectIndex = (int)j;
-            const PropertyType::Enum type = p->GetType();
-            if (type == PropertyType::Text) {
-                g_activeTextField = NULL;
-                p->EditPropertie();
+    const int index = group->SelectableRowAt(myL);
+    if (index < 0) return;
+    PropertieBase* p = group->properties[index];
+    group->selectIndex = index;
+    const PropertyType::Enum type = p->GetType();
+    if (type == PropertyType::Text || type == PropertyType::Bool ||
+        type == PropertyType::Button || type == PropertyType::ButtonRow)
+        g_activeTextField = NULL;
+    if (type == PropertyType::Text) {
+        p->EditPropertie();
 #ifndef W3D_SYMBIAN
-                if (ToolbarUsesTouch()) KeyboardTextOpen();
+        if (ToolbarUsesTouch()) KeyboardTextOpen();
 #endif
-            } else if (type == PropertyType::Bool || type == PropertyType::Button) {
-                g_activeTextField = NULL;
-                p->EditPropertie();
-            } else if (type == PropertyType::ButtonRow) {
-                g_activeTextField = NULL;
-                PropButtonRow* row = static_cast<PropButtonRow*>(p);
-                const int cw = row->CellWidth(group->width), x0 = boxStart - group->colLabel;
-                int cell = -1, vis = 0;
-                for (size_t b = 0; b < row->buttons.size(); b++) {
-                    if (!row->buttons[b]->visible) continue;
-                    const int cx = x0 + vis * (cw + gapGS);
-                    if (lx >= cx && lx < cx + cw) { cell = (int)b; break; }
-                    vis++;
-                }
-                if (cell >= 0) { row->active = cell; if (row->actions[(size_t)cell]) row->actions[(size_t)cell](); }
-            }
-            g_redraw = true;
-            return;
-        }
-        yRow += h;
+    } else if (type == PropertyType::Bool || type == PropertyType::Button) {
+        p->EditPropertie();
+    } else if (type == PropertyType::ButtonRow) {
+        PropButtonRow* row = static_cast<PropButtonRow*>(p);
+        row->Fire(row->CellAtX(lx - 2 * borderGS, group->width));
     }
+    g_redraw = true;
 }
 bool FindPopup::Click(int mx, int my) {
     if (!Contains(mx, my)) return false;   // afuera: NO se cierra (no es modal); el click sigue al IDE
@@ -235,7 +215,7 @@ bool FindPopup::Key(int key) {
             int s = group->selectIndex; if (s < 0) s = (dir > 0) ? -1 : 0;
             for (int k = 0; k < n; k++) { s += dir; if (s < 0) s = n - 1; if (s >= n) s = 0; if (group->properties[(size_t)s]->Selectable()) break; }
             group->selectIndex = s;
-            dz.ToView(RowY(s), group->properties[(size_t)s]->Resize(group->width));
+            dz.ToView(group->RowTop(s), group->properties[(size_t)s]->Resize(group->width));
             break;
         }
         case LayoutKey::Left:

@@ -41,7 +41,7 @@ vpstate lock no toolbar
 vpstate inspeccion 1 0 0
 rendersize 1280 720
 
-# G desplaza la cámara y R cambia su dirección desde el mismo punto.
+# G desplaza la cámara. R inclina el encuadre y R R cambia la dirección de la cámara.
 add camera
 objname Toma
 camactive set Toma
@@ -62,23 +62,57 @@ vpstate camera equal
 
 pivot 0
 cursor3d 3 1 0
-mouse move 295 205
+# R gira el encuadre con el mouse alrededor del centro de la vista.
+mouseview3d 100 0
 keyreal 3d R
-mouse move 320 205
-mouse move 380 222
-mouse move 452 235
-vpstate camera turned 0.12
+mouseview3d 0 100
+checkcameraworld 0 1 6 0 0 -1 -1 0 0
 vpstate view si
 keyreal 3d Esc
 vpstate camera equal
+
+mouseview3d 100 0
 keyreal 3d R
-mouse move 475 235
-mouse move 539 257
-mouse move 607 275
+mouseview3d 0 100
+keyreal 3d Enter
+checkcameraworld 0 1 6 0 0 -1 -1 0 0
+keyreal 3d Ctrl+Z
+vpstate camera equal
+keyreal 3d Ctrl+Y
+checkcameraworld 0 1 6 0 0 -1 -1 0 0
+keyreal 3d Ctrl+Z
+
+# R R usa el giro libre de Object Mode, que cambia la dirección desde el mismo punto.
+mouseview3d -100 -60
+keyreal 3d R
+keyreal 3d R
+mouseview3d -80 -50
+mouseview3d 0 -25
+mouseview3d 80 0
 vpstate camera turned 0.12
 keyreal 3d Enter
 vpstate camera turned 0.12
 keyreal 3d Ctrl+Z
 vpstate camera equal
-keyreal 3d Ctrl+Y
-vpstate camera turned 0.12
+
+# Muestrear el cuadro anterior para el desenfoque conserva la edición en vivo
+# de una cámara animada, su confirmación y el historial.
+frame 1
+keychan 1 2
+frame 2
+keychan 1 2
+vpview rendered
+post on
+post add mov 1
+selobj Toma
+drawframe
+vpstate camera save
+mouseview3d 100 0
+keyreal 3d R
+mouseview3d 0 100
+checkcameraworld 0 1 6 0 0 -1 -1 0 0
+keyreal 3d Enter
+drawframe
+checkcameraworld 0 1 6 0 0 -1 -1 0 0
+keyreal 3d Ctrl+Z
+vpstate camera equal

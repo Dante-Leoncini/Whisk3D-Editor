@@ -339,3 +339,32 @@ El trazado de rayos no ejecuta tu shader. Usa los valores del material: **Color*
 | `Fragment: no matching overloaded function` o no compila sin `Fragment` | Falta la función `vec4 Fragment()` o devuelve otro tipo. |
 | `redefinition of main` | No escribas `main`: lo pone Whisk3D. |
 | No se ve lo de atrás | El shader usa `w3d_Screen` pero el material está en **Transparente** con alfa bajo, o lo de atrás se dibuja después (partículas). |
+
+## Modificadores de clip y capas de ajuste
+
+Seleccioná una imagen o un video en el editor 2D o en el timeline. En **Propiedades → Modificadores → Modificadores de clip**, elegí **Agregar modificador**. Los ajustes se guardan en ese objeto. Otra tira que usa el mismo archivo conserva sus propios ajustes.
+
+Para corregir varias tomas juntas, usá **+ → Capa de ajuste** en el timeline de video. La capa empieza en el cabezal y llega al final de la escena. Recortala y ubicala por encima de los clips que querés corregir. Whisk3D aplica los modificadores en orden a la composición acumulada hasta ese canal. Los títulos o imágenes de canales superiores conservan su aspecto. Usá la opacidad de la capa para graduar la corrección completa.
+
+- **Clave de color** permite elegir el color que se vuelve transparente con el cuentagotas. Ajustá la tolerancia, la suavidad del borde y la eliminación del derrame.
+- **Balance de blancos** neutraliza el color de referencia. Elegí un gris o blanco de la toma que tenga una dominante de color.
+- **Curvas RGB** y **Rampa de color** usan los mismos controles que las texturas. Al animar puntos, conservá el orden y la cantidad de puntos. Las curvas de animación identifican los puntos por posición en la lista.
+- **Ruido** y **Bloom** comparten los filtros del postprocesado. En Bloom, **Simplificar en viewport** reduce el trabajo durante la edición. El render usa la calidad completa.
+
+### Glitch y shaders propios
+
+Al agregar **Shader** aparece Glitch con intensidad del 24 % y velocidad de 12 cambios por segundo. Dejá **Factor** en 1 para usar todo el recorrido. Al 0 % se conserva la imagen. Al 100 % queda únicamente la interferencia en los píxeles visibles. Con velocidad 0 se congela el patrón. Los rombos al lado de las propiedades permiten insertar claves y editar la interpolación en el modo Curvas del timeline.
+
+**Cargar shader** importa un archivo de texto `.glsl` y guarda su contenido en el proyecto. Para actualizarlo después de editar el archivo, volvé a cargarlo. Mantené el nombre, tipo y orden de las entradas para conservar sus valores y curvas. **Glitch** vuelve al efecto incluido, cuyo código está en `examples/shaders/glitch.glsl`.
+
+```glsl
+@input float gain 1
+@input color tint 1 1 1 1
+@fragment
+vec4 Fragment() {
+    vec4 pixel = w3d_Texture(w3d_uv);
+    return vec4(pixel.rgb * tint.rgb * gain, pixel.a * tint.a);
+}
+```
+
+El compositor ejecuta un subconjunto de GLSL en CPU, con hasta ocho entradas `float` o `color`. Usá `w3d_uv` para las coordenadas normalizadas, `w3d_Texture(uv)` para leer la imagen que entra al modificador y `w3d_time` para el tiempo del timeline en segundos. El muestreo usa el píxel más cercano y limita las coordenadas al borde. Para repetir, usá `fract(uv)`. El compositor admite una sola imagen de entrada y trabaja con RGBA sin premultiplicar. Glitch tiene una implementación optimizada para equipos con poca memoria. Los shaders personalizados complejos pueden tardar más.

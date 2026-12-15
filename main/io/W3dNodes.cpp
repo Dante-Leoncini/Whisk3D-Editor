@@ -45,68 +45,66 @@ static int CameraNodeInPath(Object* path) {
     return (int)floorf(idx);
 }
 
-static bool OcclusionStep(Object* o) {
-    bool change = false;
-    if (!o) return false;
-    // CULLING metodo Riel: la celda del nodo dice que HIJOS-objetos dibujar (estilo NSD).
-    // Mismo criterio de ojo que el modificador: jugando manda la camara activa; con
-    // onlyCameraActive apagado manda la vista libre (demo en vivo).
-    if (o->getType() == ObjectType::culling) {
-        Culling* cu = (Culling*)o;
-        if (cu->method == Culling::Rail && !cu->railName.empty()) {
-            extern bool PlayAnimation;
-            bool byCamera = (cu->onlyCameraActive || PlayAnimation);
-            bool haveEye = false; Vector3 eye;
-            if (byCamera) {
-                if (CameraActive) { eye = CameraActive->GetGlobalPosition(); haveEye = true; }
-            } else if (Viewport3DActive) {
-                eye = Viewport3DActive->ViewCam().pos; haveEye = true;
-            }
-            if (haveEye) {
-                Object* rail = W3dFindNameFrom(cu, cu->railName, SceneCollection);   // (por scope)
-                if (rail && rail->getType() == ObjectType::curve) {
-                    int node = byCamera ? CameraNodeInPath(rail) : -1;
-                    if (node < 0)
-                        node = ((Curve*)rail)->FindNearestFiltered(eye - rail->GetGlobalPosition(), NULL);
-                    if (node >= 0 && cu->RailApplyNode(node + 1)) change = true;
-                }
-            }
-        }
+extern bool PlayAnimation;
+
+static bool ResolveEye(bool byCamera, Vector3& eye) {
+    if (byCamera) {
+        if (!CameraActive) return false;
+        eye = CameraActive->GetGlobalPosition();
+    } else {
+        if (!Viewport3DActive) return false;
+        eye = Viewport3DActive->ViewCam().pos;
     }
-    if (o->getType() == ObjectType::mesh) {
-        Mesh* m = (Mesh*)o;
-        for (size_t k = 0; k < m->modifiers.size(); k++) {
-            Modifier* mod = m->modifiers[k];
-            if (!mod || mod->type != ModifierType::CullingTri || mod->pathName.empty()) continue;
-            if (!mod->showViewport) continue;                     // modificador apagado: no elige nada
-            // el OJO que manda (ver W3dNodes.h): camara activa jugando, o la vista libre
-            extern bool PlayAnimation;
-            bool byCamera = false;
-            bool haveEye = false; Vector3 eye;
-            if (mod->onlyCameraActive) {
-                if (PlayAnimation && CameraActive) { eye = CameraActive->GetGlobalPosition(); haveEye = true; byCamera = true; }
-                // en pausa: sin auto (el nodo se edita a mano en la card del modificador)
-            } else if (Viewport3DActive) {
-                eye = Viewport3DActive->ViewCam().pos; haveEye = true;   // volar libre = demo en vivo
-            }
-            if (!haveEye) continue;
-            Object* path = W3dFindNameFrom(m, mod->pathName, SceneCollection);   // (por scope)
-            if (!path) continue;                                     // path borrado/renombrado: queda el sector manual
-            int node = byCamera ? CameraNodeInPath(path) : -1;
-            if (node < 0) node = NearestNode(path, eye, &mod->branchesOn);
-            if (node < 0) continue;
-            if (mod->sectorPVS != node + 1) {                        // sectores 1-based (0 = malla completa)
-                mod->sectorPVS = node + 1;
-                W3dPVSSync(m);                                // idempotente: materializa solo si cambio
-                change = true;
-            }
-        }
+    return true;
+}
+
+static bool UpdateRailChildren(Culling* culling) {
+    if (culling->method != Culling::Rail || culling->railName.empty() ||
+        !W3dAttachedTo(culling, SceneCollection)) return false;
+
+    const bool byCamera = culling->onlyCameraActive || PlayAnimation;
+    Vector3 eye;
+    if (!ResolveEye(byCamera, eye)) return false;
+    Object* rail = W3dFindNameFrom(culling, culling->railName, SceneCollection);
+    if (!rail || rail->getType() != ObjectType::curve) return false;
+
+    int node = byCamera ? CameraNodeInPath(rail) : -1;
+    if (node < 0) node = static_cast<Curve*>(rail)->FindNearestFiltered(eye - rail->GetGlobalPosition(), NULL);
+    return node >= 0 && culling->RailApplyNode(node + 1);
+}
+
+static bool UpdateMeshSectors(Mesh* mesh) {
+    bool changed = false;
+    for (size_t k = 0; k < mesh->modifiers.size(); ++k) {
+        Modifier* mod = mesh->modifiers[k];
+        if (!mod || mod->type != ModifierType::CullingTri || mod->pathName.empty() || !mod->showViewport) continue;
+        // En pausa se conserva el nodo manual si el modificador sigue la cámara activa.
+        const bool byCamera = mod->onlyCameraActive;
+        if (byCamera && !PlayAnimation) continue;
+        if (!W3dAttachedTo(mesh, SceneCollection)) return false;
+        Vector3 eye;
+        if (!ResolveEye(byCamera, eye)) continue;
+        Object* path = W3dFindNameFrom(mesh, mod->pathName, SceneCollection);
+        if (!path) continue;
+
+        int node = byCamera ? CameraNodeInPath(path) : -1;
+        if (node < 0) node = NearestNode(path, eye, &mod->branchesOn);
+        if (node < 0 || mod->sectorPVS == node + 1) continue;
+        mod->sectorPVS = node + 1;
+        W3dPVSSync(mesh);
+        changed = true;
     }
-    for (size_t i = 0; i < o->Childrens.size(); i++)
-        if (OcclusionStep(o->Childrens[i])) change = true;
-    return change;
+    return changed;
 }
 
 bool W3dOcclusionTick() {
-    return OcclusionStep(SceneCollection);
+    if (!SceneCollection) return false;
+    bool changed = false;
+    const std::vector<Object*>& cullings = W3dLiveOfType(ObjectType::culling);
+    for (size_t i = 0; i < cullings.size(); ++i)
+        if (UpdateRailChildren(static_cast<Culling*>(cullings[i]))) changed = true;
+    const std::vector<Object*>& meshes = W3dLiveOfType(ObjectType::mesh);
+    for (size_t i = 0; i < meshes.size(); ++i)
+        if (UpdateMeshSectors(static_cast<Mesh*>(meshes[i]))) changed = true;
+    return changed;
 }

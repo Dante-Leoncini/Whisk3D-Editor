@@ -717,7 +717,21 @@ static int   g2DownX = 0, g2DownY = 0;          // donde se agarro (PANTALLA)
 static bool  g2Moved = false;                   // paso el umbral: el transform del editor ya arranco
 static float g2Px = 0.0f, g2Py = 0.0f;          // el pivote al agarrar (LOCAL): rotar y escalar giran alrededor de ESE
 static float g2AngPrev = 0.0f, g2AngAccum = 0.0f;
-static float g2Esc0 = 1.0f;
+static float g2Esc0 = 1.0f, g2FrameAngle = 0.0f;
+
+// X points right and Y points up before applying the viewport's orientation.
+struct Gizmo2DBasis {
+    float c, s;
+    explicit Gizmo2DBasis(float radians) : c(cosf(radians)), s(sinf(radians)) {}
+    void Axis(int axis, float& x, float& y) const {
+        x = axis == Gizmo2DAxisX ? c : s;
+        y = axis == Gizmo2DAxisX ? s : -c;
+    }
+    float Project(int axis, float x, float y) const {
+        float ux, uy; Axis(axis, ux, uy);
+        return x * ux + y * uy;
+    }
+};
 
 Gizmo2DClient* Gizmo2DClientOf(ViewportBase* vp) {
     if (!vp || !vp->isLeaf()) return NULL;
@@ -770,7 +784,7 @@ static Gizmo2DMeasures Measures2D() {
 }
 // el gizmo de ese viewport: cliente + pivote (LOCAL). false = no hay gizmo
 static bool Base2D(ViewportBase* vp, Gizmo2DClient*& cli, float& px, float& py) {
-    if (!vp || PopUpActive) return false;
+    if (!vp || (PopUpActive && !PopUpActive->ClosesWithViewport())) return false;
     cli = Gizmo2DClientOf(vp);
     if (!cli || !cli->Gizmo2DVisible() || Xform2DKeyboard(vp)) return false;
     if (g2Drag && g2Vp == vp && g2Moved && Mode2DIn(cli) != GizmoModeMove) { px = g2Px; py = g2Py; return true; }
@@ -781,8 +795,14 @@ static int Hit2D(Gizmo2DClient* cli, float px, float py, float lx, float ly) {
     const float dx = lx - px, dy = ly - py, d = sqrtf(dx * dx + dy * dy);
     if (Mode2DIn(cli) == GizmoModeRotate) return (d <= md.rotR + md.hit) ? Gizmo2DRing : Gizmo2DNone;
     if (d <= md.ring + md.hit * 0.5f) return Gizmo2DCenter;
-    if (DistSegment(lx, ly, px + md.ring + md.hit, py, px + md.L, py) <= md.hit) return Gizmo2DAxisX;
-    if (cli->Gizmo2DWithAxisY() && DistSegment(lx, ly, px, py - md.ring - md.hit, px, py - md.L) <= md.hit) return Gizmo2DAxisY;
+    const Gizmo2DBasis basis(cli->Gizmo2DAngle(Mode2DIn(cli)));
+    for (int axis = Gizmo2DAxisX; axis <= Gizmo2DAxisY; ++axis) {
+        if (axis == Gizmo2DAxisY && !cli->Gizmo2DWithAxisY()) break;
+        float ux, uy; basis.Axis(axis, ux, uy);
+        const float inner = md.ring + md.hit;
+        if (DistSegment(lx, ly, px + ux * inner, py + uy * inner, px + ux * md.L, py + uy * md.L) <= md.hit)
+            return axis;
+    }
     return Gizmo2DNone;
 }
 
@@ -791,20 +811,27 @@ bool Gizmo2DHandleInScreen(ViewportBase* vp, int handle, float& lx, float& ly) {
     if (!Base2D(vp, cli, px, py)) return false;
     const Gizmo2DMeasures md = Measures2D();
     lx = px; ly = py;
-    if (handle == Gizmo2DAxisX)   { lx = px + (md.r0 + md.base) * 0.5f; return true; }
-    if (handle == Gizmo2DAxisY)   { if (!cli->Gizmo2DWithAxisY()) return false; ly = py - (md.r0 + md.base) * 0.5f; return true; }
+    if (handle == Gizmo2DAxisX || handle == Gizmo2DAxisY) {
+        if (handle == Gizmo2DAxisY && !cli->Gizmo2DWithAxisY()) return false;
+        float ux, uy;
+        Gizmo2DBasis(cli->Gizmo2DAngle(Mode2DIn(cli))).Axis(handle, ux, uy);
+        lx += ux * (md.r0 + md.base) * 0.5f;
+        ly += uy * (md.r0 + md.base) * 0.5f;
+        return true;
+    }
     if (handle == Gizmo2DRing) { lx = px + md.rotR * 0.7071f; ly = py - md.rotR * 0.7071f; return true; }
     return handle == Gizmo2DCenter;
 }
 
 bool Gizmo2DOver(ViewportBase* vp, int mx, int my) {
+    if (PopUpActive && PopUpActive->Contains(mx, my)) return false;
     Gizmo2DClient* cli; float px, py;
     if (!Base2D(vp, cli, px, py)) return false;
     const float lx = (float)(mx - vp->x), ly = (float)(my - vp->y);
     return cli->Gizmo2DInZone(lx, ly) && Hit2D(cli, px, py, lx, ly) != Gizmo2DNone;
 }
 bool Gizmo2DDown(ViewportBase* vp, int mx, int my) {
-    if (g2Drag) return false;
+    if (g2Drag || (PopUpActive && PopUpActive->Contains(mx, my))) return false;
     Gizmo2DClient* cli; float px, py;
     if (!Base2D(vp, cli, px, py)) return false;
     const float lx = (float)(mx - vp->x), ly = (float)(my - vp->y);
@@ -816,6 +843,7 @@ bool Gizmo2DDown(ViewportBase* vp, int mx, int my) {
     g2Drag = true; g2Handle = handle; g2Vp = vp; g2Cli = cli;
     g2DownX = mx; g2DownY = my; g2Moved = false;
     g2Px = px; g2Py = py;
+    g2FrameAngle = cli->Gizmo2DAngle(Mode2DIn(cli));
     g_redraw = true;
     return true;
 }
@@ -823,6 +851,8 @@ bool Gizmo2DDown(ViewportBase* vp, int mx, int my) {
 bool Gizmo2DMotion(ViewportBase* vp, int mx, int my) {
     if (!g2Drag || vp != g2Vp || !g2Cli) return false;
     const int mode = Mode2DIn(g2Cli);
+    const Gizmo2DBasis basis(g2FrameAngle);
+    const bool axisHandle = g2Handle == Gizmo2DAxisX || g2Handle == Gizmo2DAxisY;
     if (!g2Moved) {
         const int ddx = mx - g2DownX, ddy = my - g2DownY;
         if ((ddx < 0 ? -ddx : ddx) + (ddy < 0 ? -ddy : ddy) <= 8 * GlobalScale) return true;   // todavia es un toque
@@ -834,7 +864,7 @@ bool Gizmo2DMotion(ViewportBase* vp, int mx, int my) {
         // ESCALAR: la medida del agarre (sobre el eje, o la distancia al pivote), con un minimo para no dividir por casi 0
         const Gizmo2DMeasures md = Measures2D();
         const float min = md.L * 0.25f;
-        float e0 = (g2Handle == Gizmo2DAxisX) ? ax : (g2Handle == Gizmo2DAxisY) ? -ay : sqrtf(ax * ax + ay * ay);
+        float e0 = axisHandle ? basis.Project(g2Handle, ax, ay) : sqrtf(ax * ax + ay * ay);
         if (fabsf(e0) < min) e0 = (e0 < 0.0f) ? -min : min;
         g2Esc0 = e0;
     }
@@ -848,12 +878,16 @@ bool Gizmo2DMotion(ViewportBase* vp, int mx, int my) {
         ang = g2AngAccum;
     } else if (mode == GizmoModeScale) {
         const float ax = lx - g2Px, ay = ly - g2Py;
-        f = (g2Handle == Gizmo2DAxisX) ? ax / g2Esc0 : (g2Handle == Gizmo2DAxisY) ? -ay / g2Esc0 : sqrtf(ax * ax + ay * ay) / g2Esc0;
+        f = (axisHandle ? basis.Project(g2Handle, ax, ay) : sqrtf(ax * ax + ay * ay)) / g2Esc0;
         if (fabsf(f) < 1e-3f) f = (f < 0.0f) ? -1e-3f : 1e-3f;
     } else {
         dx = (float)(mx - g2DownX); dy = (float)(my - g2DownY);
-        if (g2Handle == Gizmo2DAxisX) dy = 0.0f;
-        if (g2Handle == Gizmo2DAxisY) dx = 0.0f;
+        if (axisHandle) {
+            const float distance = basis.Project(g2Handle, dx, dy);
+            basis.Axis(g2Handle, dx, dy);
+            dx *= distance;
+            dy *= distance;
+        }
     }
     g2Cli->Gizmo2DApply(dx, dy, ang, f);
     g_redraw = true;
@@ -939,12 +973,13 @@ void Gizmo2DRender(ViewportBase* vp) {
         Paint2D(b, 1, 1, 1, 0.8f);
     } else {
         const bool scale = (mode == GizmoModeScale);
+        const Gizmo2DBasis basis(active ? g2FrameAngle : cli->Gizmo2DAngle(mode));
         const int nAxes = cli->Gizmo2DWithAxisY() ? 2 : 1;
         for (int k = 0; k < nAxes; k++) {
             const float* cl = ColAxis(k);
             const bool is   = active && g2Handle == (k == 0 ? Gizmo2DAxisX : Gizmo2DAxisY);
             const float alpha = (active && !is) ? 0.35f : 1.0f;
-            const float ux = (k == 0) ? 1.0f : 0.0f, uy = (k == 0) ? 0.0f : -1.0f;   // X a la derecha, Y para ARRIBA
+            float ux, uy; basis.Axis(k, ux, uy);
             const float vx = -uy, vy = ux;                                          // perpendicular
             Line2D(b, px + ux * md.r0, py + uy * md.r0, px + ux * md.base, py + uy * md.base, (is ? 3.0f : 2.0f) * s);
             if (scale) {   // punta CUADRADA

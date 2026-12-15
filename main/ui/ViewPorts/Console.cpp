@@ -1,4 +1,5 @@
 #include "ViewPorts/Console.h"
+#include "ViewPorts/ViewportDrawing.h"
 #include "app/W3dTouchEditor.h"   // W3D_ONLY_BY_CONTROLS (Symbian: el soltar de PC solo con el dedo o el mouse)
 #include "w3dGraphics.h"                 // w3dEngine (abstraccion grafica)
 #include "WhiskUI/draw/glesdraw.h"       // W3dScreenHeight
@@ -64,24 +65,9 @@ static const float* LineColor(const char* line) {
 }
 
 void Console::Render() {
-    const int glY = W3dScreenHeight - y - height;
 
-    // fondo (igual patron que los demas viewports)
-    gfx::Enable(gfx::ScissorTest);
-    gfx::Scissor(x, glY, width, height);
-    const float* bg = ColorList[static_cast<int>(ColorID::background)];
-    gfx::ClearColor(bg[0], bg[1], bg[2], bg[3]);
-    gfx::Clear(gfx::ColorBuffer | gfx::DepthBuffer);
-
-    gfx::Viewport(x, glY, width, height);
-    gfx::MatrixMode(gfx::Projection); gfx::LoadIdentity();
-    gfx::Ortho(0, width, height, 0, -1, 1);
-    gfx::MatrixMode(gfx::ModelView); gfx::LoadIdentity();
-    gfx::Disable(gfx::DepthTest); gfx::Disable(gfx::Lighting);
-    gfx::Disable(gfx::Fog); gfx::Disable(gfx::CullFace);
-    gfx::Disable(gfx::Texture2D); gfx::Disable(gfx::Blend);
-    gfx::DisableArray(gfx::NormalArray); gfx::DisableArray(gfx::ColorArray);
-    gfx::EnableArray(gfx::VertexArray);
+    const int glY = BeginViewport2D(*this);
+    gfx::Disable(gfx::Texture2D);
 
     const int top = BarTopOffset();
     const int lh = (RowHeightGS > 0) ? RowHeightGS : 12;

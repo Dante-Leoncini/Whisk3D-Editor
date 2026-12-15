@@ -1,6 +1,7 @@
 #ifndef VIDEO2D_CACHE_H
 #define VIDEO2D_CACHE_H
 #include <string>
+#include <vector>
 
 // ============================================================================
 //  Video2DCache — la PREVIEW de los videos del Editor 2D: extrae frames con
@@ -16,5 +17,8 @@
 // Cacheado en /tmp; "" si no se pudo extraer (sin ffmpeg).
 std::string Video2DFramePng(const std::string& path);
 
+enum W3dFirstFrameState { W3dFirstFramePending, W3dFirstFrameUnavailable, W3dFirstFrameReady };
+W3dFirstFrameState W3dVideoFirstFrame(const std::string& path, int side,
+                                     std::vector<unsigned char>& rgba, int& width, int& height);
 
 #endif // VIDEO2D_CACHE_H

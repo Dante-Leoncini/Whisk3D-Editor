@@ -21,6 +21,31 @@ const float kAlphaCardDrag = 0.4f;
  * teclados en pantalla de Symbian (NumPad, QwertyPad). Se dibujan sobre los viewports y capturan el input mientras
  * están abiertos.
  */
+class GroupPropertie;
+class PropFloat;
+
+// Un campo numérico flotante. El arrastre cambia el valor y un toque abre la edición de texto.
+class NumberFieldDrag {
+    public:
+        NumberFieldDrag();
+        void Begin(PropFloat* field, int mx);
+        void Cancel();
+        bool Active() const { return field != NULL; }
+        bool HasValue() const;
+        PropFloat* MovingField() const { return moved ? field : NULL; }
+        void StartMovingAt(int mx);
+        void Move(int mx);
+        void MoveWholeSteps(int mx);
+        bool Release(); // true si había un campo bajo el gesto
+
+    private:
+        void Apply(int mx, float change);
+
+        PropFloat* field;
+        bool moved;
+        int lastX;
+};
+
 class PopUpBase {
     public:
         std::string name;
@@ -72,6 +97,10 @@ class PopUpBase {
         // TECLADO en pantalla (numerico / qwerty): sus teclas EDITAN el campo activo, asi que un click adentro NO
         // commitea la edicion. En cualquier otro popup, un click en otro control APLICA lo tipeado.
         virtual bool IsKeyboard() const { return false; }
+
+    protected:
+        void CenterForm(int formHeight, bool upperThird = false, const PopUpBase* ignoredOverlay = NULL);
+        void DrawFormCard(GroupPropertie& form);
 };
 
 extern PopUpBase* PopUpActive;
@@ -81,7 +110,6 @@ extern PopUpBase* PopUpActive;
 // con el dedo o la rueda y las flechas / OK sobre las filas. Cada panel arma su tarjeta, se dibuja y decide que hace
 // Cancelar (y si tiene algo mas, como la lista de Transformar)
 #include "ScrollablePanel.h"
-class GroupPropertie; class PropFloat;
 class CardPanel : public PopUpBase {
     public:
         CardPanel();
@@ -95,12 +123,11 @@ class CardPanel : public PopUpBase {
         void Expand(bool open);
 
         GroupPropertie* group;
-        PropFloat* dragField; bool dragMoved; int lastDragMx;
+        NumberFieldDrag numberDrag;
         ScrollablePanel dz;          // mas alto que media pantalla: recortado y con desplazamiento
         // la fila bajo el puntero: un numero arma el arrastre; lo demas se toca (onlyBuild: solo arma el arrastre, el
         // toque se resuelve al soltar si el panel se desplaza)
         void ClickRow(int mx, int my, bool onlyBuild);
-        int  RowY(int idx) const;
         bool KeyRows(int key);       // flechas y OK sobre las filas (la tarjeta abierta); false = la tecla no es de ellas
 };
 

@@ -4,9 +4,12 @@
 
 class Properties;
 class PropertieBase;
+class GroupPropertie;
 struct PropsTexModRows;
 void BuildTextureModifierPanel(Properties& panel);
 void UpdateTextureModifierPanel(Properties& panel, bool visible, const std::string& id);
+void BuildPostColorPanel(Properties& panel, GroupPropertie& card);
+void UpdatePostColorPanel(Properties& panel);
 void FreeTextureModifierPanel(PropsTexModRows* rows);
 void UpdateTextureMixPickerThumbnails();
 bool TextureCurveRow(const Properties& panel, const PropertieBase* row);
