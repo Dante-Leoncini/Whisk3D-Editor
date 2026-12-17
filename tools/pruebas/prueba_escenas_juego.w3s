@@ -10,9 +10,9 @@
 #           Render Image del cuadro actual).
 #           Sus animaciones de escena son CLIPS (los dispara Lua): se editan eligiendolos en
 #           el timeline y al volver a "Juego" todo vuelve a su frame 1.
-#  Se prueba tambien: "New Game" en el selector de la barra, el cambio de TIPO en el lugar
+#  Se prueba tambien: Añadir > Escena > Juego en el viewport 3D, el cambio de TIPO en el lugar
 #  (raiztipo: lo que hace "Convert to Scene"; "Convert to Game" DUPLICA la escena como un juego
-#  nuevo, ver prueba_escena_a_juego.w3s) con undo, el "+" desplegable del outliner (UN boton con
+#  nuevo, ver prueba_escena_a_juego.w3s) con undo, el "+" desplegable de la biblioteca (UN boton con
 #  New Scene / New Game / New Prefab), la
 #  vista Scenes con los dos tipos, los ICONOS (escena = la camara, juego = el control de
 #  juego: los que ya existian), el tipo DEDUCIDO de un proyecto de una sola raiz (tiene
@@ -29,8 +29,8 @@ rootmode kind 0 game 0 autokey 1 gamemenu 0
 rootanim game
 rootmode kind 0 game 0
 
-# ---- "New Game" por el selector de la barra del 3D ----
-rootmenu 3d New Game
+# ---- un juego nuevo desde Añadir del viewport 3D ----
+scenemenupick Game
 rootinfo n 2 active Game type game games 1 scenes 1
 rootmode kind 2 game 1 autokey 0 gamemenu 1
 rootbar 3d Game icon gamepad
@@ -71,7 +71,7 @@ rootopen Game
 rootmode kind 2 game 1
 objat Jugador 0 0 0 0.001
 
-# ---- el "+" de la barra del outliner: New Game ----
+# ---- el "+" de la biblioteca: New Game ----
 rootbutton game
 rootinfo n 3 active Game.001 type game games 2
 rootopen Game

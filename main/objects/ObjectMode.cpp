@@ -295,7 +295,9 @@ static std::vector<AnimProperty>& ActiveCurves(Object* o){
 	return AnimObjOf(o).Properties;     // animacion de escena (kind 0)
 }
 // valor ACTUAL de un canal (prop, comp) del objeto: lo que se ve ahora (para keyar)
+#include "script/W3dScript.h"
 static float ChannelCurrentValue(Object* o, int prop, int comp){
+    if (prop == AnimScript) return W3dScriptChannelValue(o, comp, false);
     if (prop == AnimElement2D && UI2D_IsElement2D(o)) {
         if (comp >= MediaStride) {
             const W3dVideoModifier* effect = W3dVideoChannel(o, comp);
@@ -380,7 +382,7 @@ int AnimChannelState(Object* o, int prop, int comp, int frame){
 	}
     for (size_t i = 0; i < c->keyframes.size(); ++i) {
         if (c->keyframes[i].frame != frame) continue;
-        if (UI2D_IsElement2D(o) && (prop == AnimElement2D || prop == AnimPosition || prop == AnimScale)) {
+        if (prop == AnimScript || (UI2D_IsElement2D(o) && (prop == AnimElement2D || prop == AnimPosition || prop == AnimScale))) {
             int components[4];
             const int n = CompsOfChannel(o, prop, comp, components);
             for (int j = 0; j < n; ++j) {
@@ -392,7 +394,7 @@ int AnimChannelState(Object* o, int prop, int comp, int frame){
     }
 	return 1;
 }
-static void KeyStepIfVa(AnimProperty& ap, int prop, int comp, int frame);
+static void KeyStepIfVa(Object* o, AnimProperty& ap, int prop, int comp, int frame);
 
 // pone (si no hay) o QUITA (si hay) un key del canal en 'frame', con el valor actual
 void AnimChannelToggle(Object* o, int prop, int comp, int frame){
@@ -428,10 +430,14 @@ void AnimChannelToggle(Object* o, int prop, int comp, int frame){
 	for (int i = 0; i < n; ++i) {
 		const int c = cs[i];
 		AnimProperty& ap = ListProperty(ActiveCurves(o), prop, c);
-		if (est == 2) DeleteKeyframeKeepingShape(ap, frame);
+		if (est == 2) {
+            DeleteKeyframeKeepingShape(ap, frame);
+            if (prop == AnimScript && ap.keyframes.empty() && W3dScriptChannelOf(o, c))
+                o->scriptData->channels[c].previewing = false;
+        }
 		else {
-			SetKeyCurve(ap, frame, ChannelCurrentValue(o, prop, c), HPlane);
-			KeyStepIfVa(ap, prop, c, frame);
+			SetKeyCurve(ap, frame, prop == AnimScript ? W3dScriptChannelValue(o, c, true) : ChannelCurrentValue(o, prop, c), HPlane);
+			KeyStepIfVa(o, ap, prop, c, frame);
 		}
 	}
 	if (prop == AnimParticle) W3dAnimCurvesInvalidate();
@@ -457,8 +463,9 @@ static bool ChannelEditable(Object* o){
 	return true;
 }
 // visible/render/el on de un paso son SI/NO: su key es un ESCALON (como en el rombo)
-static void KeyStepIfVa(AnimProperty& ap, int prop, int comp, int frame){
-	if (!(prop == AnimVisible || prop == AnimRender || prop == AnimLightMisc ||
+static void KeyStepIfVa(Object* o, AnimProperty& ap, int prop, int comp, int frame){
+	const W3dScriptChannel* lua = prop == AnimScript ? W3dScriptChannelOf(o, comp) : NULL;
+	if (!((lua && lua->type != ScriptNumber) || prop == AnimVisible || prop == AnimRender || prop == AnimLightMisc ||
 	      (prop == AnimStep && comp % AnimStepFields == AnimStepOn) ||
 	      (prop == AnimParticle && W3dParticleChannelIsStep(comp)) ||
           (prop == AnimElement2D && (comp == ElementBlend || (comp % MediaStride >= MediaEnabled && comp % MediaStride <= MediaCanvas))))) return;
@@ -470,8 +477,8 @@ bool AnimChannelInsertKey(Object* o, int prop, int comp, int frame){
 	int cs[4]; const int n = CompsOfChannel(o, prop, comp, cs);
 	for (int i = 0; i < n; i++){
 		AnimProperty& ap = ListProperty(ActiveCurves(o), prop, cs[i]);
-		SetKeyCurve(ap, frame, ChannelCurrentValue(o, prop, cs[i]), HPlane);   // (si ya habia uno, lo actualiza)
-		KeyStepIfVa(ap, prop, cs[i], frame);
+		SetKeyCurve(ap, frame, prop == AnimScript ? W3dScriptChannelValue(o, cs[i], true) : ChannelCurrentValue(o, prop, cs[i]), HPlane);   // (si ya habia uno, lo actualiza)
+		KeyStepIfVa(o, ap, prop, cs[i], frame);
 	}
 	if (prop == AnimParticle) W3dAnimCurvesInvalidate();
 	g_redraw = true;
@@ -485,7 +492,8 @@ bool AnimChannelDeleteAll(Object* o, int prop, int comp){
 	for (int i = 0; i < n; i++)
 		for (size_t k = 0; k < P.size(); k++)
 			if (P[k].Property == prop && P[k].component == cs[i] && !P[k].keyframes.empty()){ P[k].keyframes.clear(); something = true; }
-	if (prop == AnimParticle) W3dAnimCurvesInvalidate();
+	if (prop == AnimScript && W3dScriptChannelOf(o, comp)) o->scriptData->channels[comp].previewing = false;
+    if (prop == AnimParticle) W3dAnimCurvesInvalidate();
 	g_redraw = true;
 	return something;   // (el objeto se queda con el valor que tenia: ya no hay curva que lo mueva)
 }
@@ -859,7 +867,7 @@ void ClearKeyframeObject(){
 // El frame es un PARAMETRO y no el global CurrentFrame porque el guardado necesita evaluar en el CUADRO BASE
 // para no hornear la pose del playhead en el .w3d (ver RestAnimObjects en io/SaveW3D.cpp). Es la UNICA
 // funcion que sabe que campo mueve cada canal: el reposo tiene que deshacer exactamente lo que esta hace.
-void W3dApplyCurvesInFrame(Object* o, std::vector<AnimProperty>& props, int frame){
+void W3dApplyCurvesInFrame(Object* o, std::vector<AnimProperty>& props, int frame, bool previewScripts){
 	if (!o) return;
 	bool hasP=false, hasR=false, hasS=false, hasV=false, hasRnd=false, hasFov=false, hasClip=false;
 	bool hasCol=false, hasAmb=false, hasSpec=false, hasAtt=false, hasSpot=false, hasMisc=false;
@@ -873,6 +881,7 @@ void W3dApplyCurvesInFrame(Object* o, std::vector<AnimProperty>& props, int fram
 		else if (P==AnimAtten)    hasAtt=true; else if (P==AnimSpot)      hasSpot=true;
 		else if (P==AnimLightMisc)hasMisc=true;
         else if (P==AnimSound)   hasCol=true;
+        else if (P == AnimScript && previewScripts) W3dScriptChannelApply(o, props[p].component, props[p].Eval(frame, 0));
         else if (P==AnimElement2D && UI2D_IsElement2D(o)) o->posedByCurves = true;
 		else if (P==AnimLightIntens)hasCol=true;
 		else if (P==AnimCamFocus)  hasFov=true; }   // (el foco de la camara: lo aplica el bloque de la camara)   // (la intensidad la aplica el bloque de la luz, abajo)   // (un sonido animado tambien lo posa el playhead: su volumen)
@@ -1871,10 +1880,10 @@ static void CopyStripSubtree(Object* source, std::vector<Object*>& originals, st
     copy->renderable = source->renderable;
     originals.push_back(source);
     copies.push_back(copy);
-    if (W3dIsInstanceType(source->getType())) return;
     // Each clone starts out under the source's parent. Traverse the original list by value.
     const std::vector<Object*> children = source->Childrens;
     for (size_t i = 0; i < children.size(); ++i) {
+        if (children[i]->IsPrefabRoot()) continue;
         const W3dStrip* strip = W3dStripOf(children[i]);
         if (strip && strip->movieAudio && strip->detachedAudio) continue;
         CopyStripSubtree(children[i], originals, copies);
@@ -3074,7 +3083,7 @@ void MoveSelectionEditLocal(Mesh* m, const Vector3& delta) {
     // persistir: empuja al render + rearma overlay + bordes/normales + preview de modificadores (igual que el confirm de un move)
     e->PushPositions(); e->RefreshOverlay();
     m->ComputeBorders(false);
-    W3dRecalcNormalsEdited(m);   // (las de lo que se movio; el resto queda: Mesh > Normals > Lock Normals)
+    W3dRecalcMovedNormals(m, selV, false);
     if (!m->modifiers.empty()) m->GenerateMeshModified();
     g_redraw = true;
 }

@@ -248,6 +248,7 @@ struct PropertiesRows {
     PropButtonRow* propRowScriptMove;    // Move Up | Move Down (oculta con < 2)
     enum { kMaxScriptCards = 8 };
     GroupPropertie* propScriptCards[kMaxScriptCards];
+    unsigned scriptHostSerial;
     int scriptSignature;             // rebuild de las tarjetas al cambiar de script/objeto
     unsigned scriptTextSeen;         // la version del texto de los scripts que ya se vio (g_ideScriptVersion)
     // tarjeta PALETAS (del PROYECTO, pestania 0): filas dinamicas

@@ -175,6 +175,7 @@ static void ActionPfMenu() {
     if (!gMenuPf) { gMenuPf = new PopupMenu(); gMenuPf->action = ActionPickedPf; }
     gMenuPf->Clear();
     gMenuPfNames.clear();
+    W3dPrefabMenuNew(gMenuPf);
     const std::vector<W3dRootRow>& fs = W3dRoots();
     for (size_t i = 0; i < fs.size(); i++) {
         if (fs[i].type != W3D_ROOT_PREFAB) continue;
@@ -196,16 +197,6 @@ static void ActionPfMenu() {
     gMenuPf->Resize();
     gMenuPf->Open(b->sx + b->width - gMenuPf->width, b->sy + b->height - GlobalScale, MenuScreenW, MenuScreenH);
     OpenMenu = gMenuPf;
-}
-static void ActionPfEdit() {
-    InstancePrefab* ip = PfActive();
-    if (!ip) return;
-    std::string esc;
-    const bool isScene = W3dPrefabIsScene(ip->prefab, &esc);   // (la de una ESCENA: se edita la escena)
-    const int idx = isScene ? W3dRootFind(W3D_ROOT_SCENE, esc) : W3dRootFind(W3D_ROOT_PREFAB, ip->prefab);
-    std::string reason;
-    if (idx < 0) { Notify(std::string(T(isScene ? "There is no such scene" : "There is no such prefab")), true); return; }
-    if (!W3dActivateRoot(idx, &reason)) Notify(std::string(T(reason.c_str())), true);
 }
 static void ActionPfUnpack() {
     InstancePrefab* ip = PfActive();
@@ -300,7 +291,7 @@ void PropsPrefabBuild(Properties* p) {
     p->propPfView->onChange = ActionPreviewView;
     p->propPrefab->properties.push_back(p->propPfView);
     p->propPfEdit = new PropButton(T("Edit Prefab"), IconType::prefab);
-    p->propPfEdit->action = ActionPfEdit;
+    p->propPfEdit->action = W3dEditActivePrefab;
     p->propPrefab->properties.push_back(p->propPfEdit);
     p->propPfUnpack = new PropButton(T("Unpack"), IconType::folder);
     p->propPfUnpack->action = ActionPfUnpack;

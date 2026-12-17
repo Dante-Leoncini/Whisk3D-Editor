@@ -1,0 +1,156 @@
+# Rotar las normales de un cubo no debe mover ni reordenar sus esquinas.
+window 1050 720
+scale 1
+layoutdefault
+add cube
+mode edit
+normalbar mesh open
+menuitem Normals
+keyreal 3d Esc
+drawframe
+mouse down 54 10
+mouse up 54 10
+menuitem Edit Normals
+menupick Edit Normals
+normalbar normals
+selmode face
+select face 0
+normalcheck lines 1
+normalcheck save
+mouseview3d 100 0
+keyreal 3d R
+normalbar normals
+mouseview3d 90 0
+mouseview3d 0 100
+keyreal 3d Esc
+normalcheck changed 0
+mouseview3d 100 0
+keyreal 3d R
+mouseview3d 90 0
+mouseview3d 0 100
+keyreal 3d Enter
+normalcheck changed 4
+selcount 1
+undo
+normalcheck changed 0
+redo
+normalcheck changed 4
+undo
+keyreal 3d R
+keyreal 3d R
+mouseview3d -60 -60
+mouseview3d 0 -25
+mouseview3d 70 30
+keyreal 3d Enter
+normalcheck changed 4
+undo
+normalcheck changed 0
+selmode vertex
+select vert 0
+normalcheck lines 4
+xform rotate 35
+normalcheck changed 2
+undo
+normalcheck changed 0
+selmode edge
+select edge 0
+normalcheck lines 3
+keyreal 3d R
+keyreal 3d R
+mouseview3d -60 -60
+mouseview3d 0 -25
+mouseview3d 70 30
+keyreal 3d Enter
+normalcheck changed 4
+undo
+normalcheck changed 0
+# Angulos exactos por los tres ejes
+selmode vertex
+select vert 0
+mouseview3d 100 0
+keyreal 3d R
+keyreal 3d X
+textreal 3d 30
+keyreal 3d Enter
+normalcheck changed 2
+undo
+normalcheck changed 0
+mouseview3d 100 0
+keyreal 3d R
+keyreal 3d Y
+textreal 3d 30
+keyreal 3d Enter
+normalcheck changed 2
+undo
+normalcheck changed 0
+mouseview3d 100 0
+keyreal 3d R
+keyreal 3d Z
+textreal 3d 30
+keyreal 3d Enter
+normalcheck changed 2
+undo
+normalcheck changed 0
+
+selmode face
+select face 0
+drawframe
+normalbar normals open
+menuitem Recalculate Selected
+menupick Invert Selected
+normalcheck changed 4
+normalbar normals open
+menupick Recalculate Selected
+normalcheck changed 0
+select none
+normalcheck lines 0
+selmode edge
+select edge 0
+normalbar normals open
+menupick Average Normals
+normalcheck changed 4
+undo
+normalcheck changed 0
+selmode face
+select face 0
+normalbar normals open
+menupick Rotate
+textreal 3d 35
+keyreal 3d Enter
+normalcheck changed 4
+undo
+normalcheck changed 0
+# Las normales suavizadas se separan por esquina al editar una cara.
+select all
+normalcheck lines 6
+normalbar normals open
+menupick Shade Smooth
+normalcheck changed 24
+normalcheck save
+select face 2
+xform rotate 35
+normalcheck changed 4
+undo
+normalcheck changed 0
+selmode edge
+select all
+normalbar normals open
+menupick Mark Sharp
+normalcheck changed 24
+normalbar normals open
+menupick Clear Sharp
+normalcheck changed 0
+selmode face
+select face 0
+normalcheck save
+normalbar normals open
+menupick Edit Normals
+normalbar mesh
+normalcheck mode
+normalbar normals
+gizmoon 1
+drawframe
+fingergizmo 8 70 50 10
+normalcheck changed 4
+undo
+normalcheck changed 0

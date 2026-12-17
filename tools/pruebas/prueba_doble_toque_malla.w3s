@@ -1,0 +1,7 @@
+window 1050 720
+scale 1
+layoutdefault
+add cube
+gizmoon 1
+gizmomode 0
+meshtapmodes

@@ -72,6 +72,7 @@ void LayoutModePick(int mode);
 // menu CONTEXTUAL del viewport 3D (click derecho): abre en (mx,my) el menu del modo actual
 // (Object / contexto de malla en Edit / Pose). Es el MISMO menu que el boton de la barra.
 void LayoutMenuContext3D(int mx, int my);
+void LayoutMenuContextPointer3D(int mx, int my);
 // el menu contextual del elemento con el FOCO DE TECLADO del viewport activo (el OK mantenido del N95). Posible = el OK
 // que se apreto puede terminar en un menu (si no, hace lo suyo en el acto)
 bool LayoutMenuContextKeyboardPossible();
@@ -225,6 +226,7 @@ float EditSlideFactor();
 void LayoutSeparateEdit();  // P en edit: mueve las caras seleccionadas a un mesh NUEVO (Separate)
 void LayoutNewFaceEdit();   // F: crea arista/cara desde los verts seleccionados
 void LayoutShade(bool smooth); // Face > Shade Smooth/Flat (redondea/aplana)
+void LayoutAddNormalClipboard(PopupMenu* menu);
 void LayoutRecalcNormals();    // Recalculate Normals (re-orienta hacia afuera + panel Inside)
 void LayoutFlipNormals();      // Flip: invierte las normales de la seleccion (o todas)
 void LayoutTriangulate();      // Face > Triangulate Faces (Ctrl T): parte las caras sel de >3 lados en tris

@@ -71,7 +71,12 @@ endif()
 # Sources
 # ---------------------------------------------------
 
-file(GLOB_RECURSE SRC_FILES
+# Los comandos de --script son modulos independientes bajo main/test/commands.
+# Detectar archivos nuevos tambien cuando se llama cmake --build directamente.
+if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.12)
+    set(W3D_GLOB_OPTIONS CONFIGURE_DEPENDS)
+endif()
+file(GLOB_RECURSE SRC_FILES ${W3D_GLOB_OPTIONS}
     ${CMAKE_SOURCE_DIR}/main/*.cpp
     # el modelo de datos (antes en core/) se unio al engine: engine/objects, animation, ui
     ${CMAKE_SOURCE_DIR}/libs/Whisk3DCore/objects/*.cpp
@@ -217,12 +222,20 @@ endif()
 # Executable
 # ---------------------------------------------------
 
+option(W3D_BUILD_TESTS "Include the editor command runner (--script) and desktop MCP server" ON)
+if(NOT W3D_BUILD_TESTS)
+    list(FILTER SRC_FILES EXCLUDE REGEX "/main/test/")
+endif()
 add_executable(whisk3d ${SRC_FILES})
+if(NOT W3D_BUILD_TESTS)
+    target_compile_definitions(whisk3d PRIVATE W3D_NO_TESTS)
+endif()
 if(W3D_WINDOWS_XP)
     target_sources(whisk3d PRIVATE platform/windows/W3dWindowsXp.cpp)
     target_link_libraries(whisk3d PRIVATE psapi)
     set_source_files_properties(main/ui/ViewPorts/OutlinerResources.cpp PROPERTIES COMPILE_DEFINITIONS "PSAPI_VERSION=1")
-    set_source_files_properties(main/test/W3dScript.cpp PROPERTIES COMPILE_FLAGS "-O0")
+    file(GLOB _xp_commands main/test/commands/*.cpp)
+    set_source_files_properties(main/test/W3dScript.cpp ${_xp_commands} PROPERTIES COMPILE_FLAGS "-O0")
 endif()
 if(WIN32)
     set_target_properties(whisk3d PROPERTIES WIN32_EXECUTABLE TRUE)
@@ -243,7 +256,7 @@ target_compile_definitions(whisk3d PRIVATE W3D_ENABLE_AUDIO)
 
 # MCP (whisk3d --mcp, main/test/W3dMcp.cpp): el editor atiende a una IA por stdin/stdout. Solo en la PC: Android y la
 # web no lo compilan (y Symbian, Dreamcast y 3DS tienen su propio build, sin main/test)
-if(NOT ANDROID AND NOT EMSCRIPTEN)
+if(W3D_BUILD_TESTS AND NOT ANDROID AND NOT EMSCRIPTEN)
     target_compile_definitions(whisk3d PRIVATE W3D_MCP)
 endif()
 

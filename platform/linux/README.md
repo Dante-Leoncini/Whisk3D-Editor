@@ -19,7 +19,16 @@ Con las dependencias instaladas:
 platform/linux/build_linux.sh
 ```
 
-Baja los submódulos, configura y compila en Release → `platform/linux/build/whisk3d`. Para Debug: `BUILD_TYPE=Debug platform/linux/build_linux.sh`.
+El script inicializa los submódulos pendientes y compila en Release. CMake genera el sistema de compilación en `platform/linux/build`. Conservá esa carpeta entre ejecuciones para que se reutilicen los objetos. El script vuelve a generar los paquetes cuando falta alguno o cambian el ejecutable, los recursos o los archivos de empaquetado.
+
+Para iterar más rápido durante el desarrollo usá `platform/linux/build_linux.sh --no-package`. Para recompilar desde cero agregá `--rebuild`. Podés elegir el número de trabajos con `W3D_JOBS=4` y el tipo de compilación con `BUILD_TYPE=Debug`.
+
+Los comandos de prueba y el servidor MCP están habilitados por defecto. Si solo necesitás el editor, podés hacer una compilación aparte sin `--script` ni `--mcp`. El intérprete Lua de los proyectos sigue disponible.
+
+```bash
+cmake -S . -B platform/linux/build-editor -DCMAKE_BUILD_TYPE=Release -DW3D_BUILD_TESTS=OFF
+cmake --build platform/linux/build-editor -j4
+```
 
 ## A mano (es lo que hace el script)
 
@@ -36,7 +45,7 @@ El ejecutable queda en `platform/linux/build/whisk3d`.
 ## Debug
 
 ```bash
-cmake --build platform/linux/build --config Debug -- -j8
+BUILD_TYPE=Debug platform/linux/build_linux.sh --no-package
 gdb ./platform/linux/build/whisk3d
 run
 ```

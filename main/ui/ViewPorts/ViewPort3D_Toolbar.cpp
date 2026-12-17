@@ -1,3 +1,5 @@
+#include <algorithm>
+#include "edit/NormalEdit.h"
 // ===================================================================================================
 //  BARRA DE HERRAMIENTAS tactil del viewport 3D (abajo). Metodos Viewport3D::Toolbar* + helpers.
 //  Extraido de ViewPort3D.cpp (Fase 2 del reorg). Los metodos ya estan declarados en Viewport3D (ViewPort3D.h).
@@ -224,6 +226,7 @@ static bool ToolbarCanDeleteObject() {
 // descubribilidad; los botones de eje y el resto siguen su regla de siempre).
 // Mismos Button de arriba.
 void Viewport3D::ToolbarSync(){
+    const bool normals = NormalEditActive();
     bool transforming = (Viewport3DActive == this) && ToolbarTransforming();
     bool touch = ToolbarUsesTouch();
     const float* accent = ColorList[static_cast<int>(ColorID::accent)];
@@ -231,6 +234,7 @@ void Viewport3D::ToolbarSync(){
     const float* grayUI = ColorList[static_cast<int>(ColorID::grayUI)];
     const bool inset = InsetActive(), bevel = BevelActive();   // (sin orientacion ni ejes: sus opciones)
     const bool knife = KnifeActive();   // el CUCHILLO: tilde / siguiente punto / monitor (tactil) / cruz
+    const bool showMeshTools = !normals && !knife && (InteractionMode == EditMode || InteractionMode == ObjectMode);
     int mask = (transforming && !inset && !bevel) ? ToolbarAxesMask() : 0;
     std::vector<int>& h = ToolbarHist();
     // modo WEIGHT PAINT: la toolbar muestra los CONTROLES DEL PINCEL (tam/fuerza/modo/grupo)
@@ -261,6 +265,7 @@ void Viewport3D::ToolbarSync(){
         }
     }
 
+    size_t moveIndex = ToolButtons.size(), shiftIndex = ToolButtons.size();
     // visibilidad + contenido + colores
     for (size_t i = 0; i < ToolButtons.size(); i++){
         Button* btn = ToolButtons[i];
@@ -316,6 +321,7 @@ void Viewport3D::ToolbarSync(){
             // (transform/extrude/strip) -> ahi estorban. Encendidos (verde) = LShift/LCtrlPressed.
             // ...y tampoco en PINTURA (pesos / vertex color): ahi Shift/Ctrl no sirven; en su lugar va el toggle "vista"
             btn->visible = touch && !transforming && !brush && !knife;
+            if (role == TBR_Shift && btn->visible) shiftIndex = i;
             bool on = (role == TBR_Shift) ? LShiftPressed : LCtrlPressed;
             btn->tint = on ? TbGreenBg() : NULL;       // ON: fondo verde accent
             btn->textColor = on ? accent : white;    // ON: texto verde; OFF: blanco
@@ -331,12 +337,12 @@ void Viewport3D::ToolbarSync(){
         } else if (role == TBR_Snap){
             // el IMAN: toggle de un click (Object / Edit Mode, tambien con un transform en curso: prenderlo a mitad de un
             // movimiento lo engancha). Verde = prendido. En el telefono se llega con el softkey derecho (foco de la barra)
-            btn->visible = !brush && !knife && (InteractionMode == EditMode || InteractionMode == ObjectMode);
+            btn->visible = showMeshTools;
             btn->tint = g_snap.enabled ? TbGreenBg() : NULL;
             btn->textColor = g_snap.enabled ? accent : white;
         } else if (role == TBR_Proportional){
             // PROPORTIONAL EDITING: toggle de un click (Edit/Object Mode, fuera de un transform y del pincel)
-            btn->visible = !transforming && !brush && !knife && (InteractionMode == EditMode || InteractionMode == ObjectMode);
+            btn->visible = showMeshTools && !transforming;
             btn->icon = ProportionalIconType(g_prop.type);
             btn->tint = g_prop.on ? TbGreenBg() : NULL;
             btn->textColor = g_prop.on ? accent : white;
@@ -412,10 +418,12 @@ void Viewport3D::ToolbarSync(){
             btn->visible = !transforming && !brush && hi >= 0 && hi < (int)h.size();
             if (btn->visible) {
                 const int action = h[hi];
-                if (action == TBDelete) btn->visible = canDelete;
+                if (normals) btn->visible = action == TBRotate && canTransform;
+                else if (action == TBDelete) btn->visible = canDelete;
                 else if (action == TBMove || action == TBRotate || action == TBScale) btn->visible = canTransform;
             }
             if (btn->visible){
+                if (h[hi] == TBMove) moveIndex = i;
                 int ic = ToolbarActionIcon(h[hi]);
                 btn->icon = ic;                                   // icono (o -1)
                 btn->help = ToolbarActionLabel(h[hi]);
@@ -430,6 +438,13 @@ void Viewport3D::ToolbarSync(){
         if (!cfg.newUser && !transforming && role != TBR_Undo && role != TBR_Redo && role != TBR_Snap && role != TBR_CameraLock &&
             !(brush && role >= TBR_BrushSize && role <= TBR_ColorBrush) &&
             !(sculpt && (role == TBR_View || (role >= TBR_SculptBrush && role <= TBR_SculptSettings)))) btn->visible = false;
+    }
+    // Move changes position in the history. Keep the two touch modifiers together beside it.
+    if (moveIndex < ToolButtons.size() && shiftIndex < ToolButtons.size()) {
+        std::vector<Button*>::iterator afterMove = ToolButtons.begin() + moveIndex + 1;
+        std::vector<Button*>::iterator shift = ToolButtons.begin() + shiftIndex;
+        if (afterMove < shift) std::rotate(afterMove, shift, shift + 2);
+        else if (afterMove > shift + 2) std::rotate(shift, shift + 2, afterMove);
     }
     // la BARRA DE PINTURA (pincel / texel / colores: PaintBar.h), despues del recorrido (el no la conoce y la ocultaba)
     PaintBarSync(ToolButtons, texture && !transforming);

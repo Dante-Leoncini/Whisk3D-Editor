@@ -11,8 +11,15 @@
 #include <string>
 #include <vector>
 
+class ViewportBase;
+ViewportBase* LayoutVideoEditing(int width, int height);
+void NewVideoEditingProject();
+void NewProjectWithLayout(const std::string& name);
+void LayoutClearOrientationCache();
+
 // los nombres, en el orden en que se guardaron
 std::vector<std::string> W3dLayoutsNames();
+int W3dSavedLayoutIcon(const std::string& name);
 // el texto "Layout { ... }" de uno ("" = no existe)
 std::string W3dLayoutText(const std::string& name);
 // guarda (o reemplaza) uno. false = nombre vacio o no se pudo escribir

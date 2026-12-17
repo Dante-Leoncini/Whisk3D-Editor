@@ -1,0 +1,66 @@
+window 1050 720
+scale 1
+layoutdefault
+add cube
+mode edit
+drawframe
+frame 3
+fingertouch button keyframe 1
+fingertouch item Insert Keyframe
+fingertouch subitem Vertices (Position)
+meshkeylayers 3 P
+frame 8
+fingertouch button keyframe 1
+fingertouch item Insert Keyframe
+fingertouch subitem All
+meshkeylayers 8 PNU
+fingertouch button keyframe 1
+fingertouch item Delete Keyframe
+fingertouch subitem UV
+meshkeylayers 8 PN
+undo
+meshkeylayers 8 PNU
+fingertouch button keyframe 1
+fingertouch item Clear Keyframe
+fingertouch subitem Vertices (Position)
+meshkeylayers 3 -
+meshkeylayers 8 NU
+undo
+meshkeylayers 3 P
+meshkeylayers 8 PNU
+fingertouch button keyframe 1
+fingertouch item Delete Keyframe
+fingertouch subitem All
+meshkeylayers 3 P
+meshkeylayers 8 -
+undo
+meshkeylayers 8 PNU
+fingertouch button keyframe 1
+fingertouch item Clear Keyframe
+fingertouch subitem All
+meshkeylayers 3 -
+meshkeylayers 8 -
+undo
+meshkeylayers 3 P
+meshkeylayers 8 PNU
+drawframe
+fingertouch button mesh 1
+fingertouch item Edit Normals
+normalbar normals
+frame 3
+fingertouch button keyframe 1
+fingertouch item Insert Normal Keyframe
+meshkeylayers 3 PN
+fingertouch button keyframe 1
+fingertouch item Delete Normal Keyframe
+meshkeylayers 3 P
+meshkeylayers 8 PNU
+undo
+meshkeylayers 3 PN
+fingertouch button keyframe 1
+fingertouch item Clear Normal Keyframes
+meshkeylayers 3 P
+meshkeylayers 8 PU
+undo
+meshkeylayers 3 PN
+meshkeylayers 8 PNU

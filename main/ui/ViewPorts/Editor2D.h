@@ -115,6 +115,7 @@ class Editor2D : public ViewportBase, public WithBorder, public Gizmo2DClient {
 
         // estado del ultimo Render (para pasar de pantalla a lienzo fuera del dibujo)
         float lastFx, lastFy, lastEsc;
+        float lastCanvasW, lastCanvasH;
         std::vector<UI2DPos> positions;        // posicion resuelta de cada elemento (pantalla)
 
         Editor2D();
@@ -174,6 +175,7 @@ class Editor2D : public ViewportBase, public WithBorder, public Gizmo2DClient {
         // para que el LIENZO sea el rect util de ESTE viewport. Lo llaman Render (cada frame:
         // sigue los resize) y SimJuego antes de mapear el input (Editor2DFeedOverride).
         void UpdateOverrideCanvas();
+        void PublishGameUI();
     private:
         void PivotInScreen(float* px, float* py);   // el pivote actual, en px de pantalla
         void ApplyDrag(int mx, int my);             // mueve/redimensiona segun el drag activo

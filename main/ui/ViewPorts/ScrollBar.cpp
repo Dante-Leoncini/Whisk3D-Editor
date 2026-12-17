@@ -62,7 +62,7 @@ Scrollable::Scrollable()
       scrollPosFactorX(0.0f), scrollDragFactorX(0.0f),
       viewPortActive(NULL)
 {
-    scrollTopOffset = 0;
+    scrollTopOffset = scrollBottomOffset = 0;
     static const GLshort KDef[16] = {
         0,0,   6,0,   12,0,   18,0,
         0,6,   6,6,   12,6,   18,6
@@ -115,7 +115,7 @@ void Scrollable::ScrollByTouch(int dx, int dy){
 
 void Scrollable::TeleportY(int myLocal, int heightVp){
     if (!scrollY || MaxPosY >= 0 || scrollDragFactor <= 0.0f) return;
-    const float height = (float)(heightVp - scrollTopOffset);
+    const float height = (float)(heightVp - scrollTopOffset - scrollBottomOffset);
     const float range  = (float)(-MaxPosY) / scrollDragFactor;   // lo que recorre el agarre
     const float length = height - range;                     // el largo del agarre
     const float up = (float)(-PosY) * scrollPosFactor;       // donde esta ahora
@@ -135,15 +135,15 @@ void Scrollable::ScrollMouseOver(ViewportBase* current, int mx, int my){
     int barXStart = current->width - borderGS - 7*GlobalScale;
     int barXEnd   = current->width - borderGS - GlobalScale;
     int barYStart = borderGS + GlobalScale + scrollTopOffset;
-    int barYEnd   = current->height - borderGS - GlobalScale;
+    int barYEnd   = current->height - scrollBottomOffset - borderGS - GlobalScale;
 
     mouseOverScrollY = scrollY &&
         (mx >= barXStart && mx <= barXEnd) &&
         (my >= barYStart && my <= barYEnd);
 
     // la barra HORIZONTAL (abajo): mismo hover-agrandar que la vertical
-    int hYStart = current->height - borderGS - 7*GlobalScale;
-    int hYEnd   = current->height - borderGS - GlobalScale;
+    int hYStart = current->height - scrollBottomOffset - borderGS - 7*GlobalScale;
+    int hYEnd   = current->height - scrollBottomOffset - borderGS - GlobalScale;
     mouseOverScrollX = scrollX && !mouseOverScrollY &&
         (my >= hYStart && my <= hYEnd) &&
         (mx >= borderGS && mx < barXStart);
@@ -155,7 +155,8 @@ void Scrollable::ResizeScrollbar(int width, int height, int MaxX, int MaxY,
     // la barra de botones de arriba achica el area visible y corre el
     // tope superior de la barra de scroll
     scrollTopOffset = topOffset;
-    int barHeight = height - topOffset;
+    height = height > scrollBottomOffset ? height - scrollBottomOffset : 0;
+    int barHeight = height > topOffset ? height - topOffset : 0;
     MaxPosX = -MaxX + width - borderGS*2;
     MaxPosY = MaxY + barHeight - borderGS*2;
 
@@ -186,7 +187,7 @@ void Scrollable::ResizeScrollbar(int width, int height, int MaxX, int MaxY,
         float rangeContent = -MaxPosY;
         float rangeScroll = barHeight - scrollHeight;
         scrollPosFactor = rangeScroll / rangeContent;
-        scrollDragFactor = rangeContent / rangeScroll;
+        scrollDragFactor = rangeScroll > 0 ? rangeContent / rangeScroll : 0;
     } else {
         scrollHeight = (float)barHeight;
         scrollPosFactor = 0;

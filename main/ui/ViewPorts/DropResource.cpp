@@ -341,6 +341,12 @@ bool W3dReleaseResourceIn3D(Viewport3D* vp, int mx, int my, int type, const std:
     }
     Ray ray;
     const TouchState t = Touch(vp, mx, my, &ray);
+    const bool editsHit = type == W3D_VIEW_MATERIALS || type == W3D_VIEW_TEXTURES ||
+                          type == W3D_VIEW_SHADERS || type == W3D_VIEW_ANIMATIONS;
+    if (editsHit && (W3dPrefabSelectionOwner(t.m) != t.m || W3dPrefabSelectionOwner(t.e) != t.e)) {
+        if (that) *that = T("It belongs to a prefab instance: edit the prefab or unpack the instance");
+        return false;
+    }
     switch (type) {
         case W3D_VIEW_MESHES: {
             MeshResource* r = W3dMeshResourceByName(id);
@@ -587,24 +593,11 @@ static int CategoryType(const std::string& c) {
     if (c == "shaders")  return W3D_VIEW_SHADERS;
     return -1;
 }
-bool W3dReleaseFile(const std::string& path0, int mx, int my, std::string* that) {
-    if (that) that->clear();
-    // (Windows suelta "C:\carpeta\foto.png" con barras invertidas: la biblioteca nombra todo con '/', y Windows abre
-    //  igual con '/')
-    std::string path = path0;
-    for (size_t i = 0; i < path.size(); i++) if (path[i] == '\\') path[i] = '/';
-    extern ViewportBase* rootViewport;
-    ViewportBase* under = rootViewport ? FindViewportUnderMouse(rootViewport, mx, my) : NULL;
-    const bool in3D = under && under->isLeaf() && under->ViewportKind() == 1;
-    const std::string ext = ExtOf(path);
+static bool ImportResourceFile(const std::string& path, const std::string& folder, Viewport3D* viewport,
+                               int mx, int my, std::string* that) {
+    const bool in3D = viewport != NULL;
     const std::string cat = W3dCategoryByExtension(path);
-    if (W3dStripEditorDropTarget(under, mx, my)) {
-        int type = CategoryType(cat);
-        if (ext == "opus" || ext == "flac" || ext == "m4a") type = W3D_VIEW_SOUNDS;
-        if (ext == "mkv" || ext == "m4v") type = W3D_VIEW_VIDEOS;
-        return W3dStripEditorDrop(under, mx, my, type, path, false, that);
-    }
-    const std::string folder = in3D ? std::string() : FolderUnder(under, mx, my);
+    const std::string ext = ExtOf(path);
     const bool isModel = (ext == "obj" || ext == "fbx" || ext == "gltf" || ext == "glb" || ext == "stl");
     if (!isModel && cat != "textures" && cat != "sounds" && cat != "scripts" && cat != "fonts" && cat != "videos" && cat != "shaders") {
         if (that) *that = std::string(T("This file type can't be added")) + ": " + LeafOf(path);
@@ -613,11 +606,7 @@ bool W3dReleaseFile(const std::string& path0, int mx, int my, std::string* that)
     if (isModel) {
         if (InteractionMode != ObjectMode || state != editNavigation) { if (that) *that = T("Only in Object Mode"); return false; }
         const unsigned int prev = SerialMaxRec(SceneCollection);
-#ifndef W3D_SYMBIAN
         if (!ImportModelByExtension(path)) { if (that) *that = std::string(T("Could not import")) + ": " + LeafOf(path); return false; }
-#else
-        if (that) *that = std::string(T("Could not import")) + ": " + LeafOf(path); return false;   // (el telefono no importa modelos sueltos)
-#endif
         if (in3D) { if (that) *that = std::string(T("Imported")) + ": " + LeafOf(path); return true; }
         // a la BIBLIOTECA: lo que nacio en este import pasa a un prefab nuevo y la instancia se va de la escena
         DeselectAll();
@@ -634,13 +623,17 @@ bool W3dReleaseFile(const std::string& path0, int mx, int my, std::string* that)
         return true;
     }
     // un ARCHIVO de afuera: queda afuera (referencia externa); a meterlo adentro del .w3d, desde la Biblioteca
+    if (!in3D && !W3dContainerEnsure()) {
+        if (that) *that = std::string(T("Could not import")) + ": " + LeafOf(path);
+        return false;
+    }
     const std::string entry = W3dLoadExternal(path, cat.c_str());
     if (entry.empty()) { if (that) *that = std::string(T("Could not import")) + ": " + LeafOf(path); return false; }
     if (cat == "textures") {
         Texture* tex = TextureTake(entry);   // (cargada: la biblioteca la conserva aunque nadie la use todavia)
         if (!tex) { if (that) *that = T("The texture couldn't be loaded"); return false; }
         bool placed = false;
-        if (in3D) placed = W3dReleaseResourceIn3D((Viewport3D*)under, mx, my, W3D_VIEW_TEXTURES, entry, false, that);
+        if (in3D) placed = W3dReleaseResourceIn3D(viewport, mx, my, W3D_VIEW_TEXTURES, entry, false, that);
         TextureRelease(tex);
         W3dResourcesViewInvalidate();
         if (!placed && !folder.empty()) W3dViewRecMove(W3D_VIEW_TEXTURES, entry, folder);
@@ -652,7 +645,7 @@ bool W3dReleaseFile(const std::string& path0, int mx, int my, std::string* that)
     // un SONIDO soltado en la vista 3D: ademas de entrar a la biblioteca, un objeto Sonido donde cayo
     if (cat == "sounds" && in3D) {
         std::string q2;
-        W3dReleaseResourceIn3D((Viewport3D*)under, mx, my, W3D_VIEW_SOUNDS, entry, false, &q2);
+        W3dReleaseResourceIn3D(viewport, mx, my, W3D_VIEW_SOUNDS, entry, false, &q2);
         if (that) *that = std::string(T("New sound object here")) + ": " + LeafOf(path);
         g_redraw = true;
         return true;
@@ -660,7 +653,7 @@ bool W3dReleaseFile(const std::string& path0, int mx, int my, std::string* that)
     // un SHADER soltado sobre una malla: ademas de entrar a la biblioteca, el material de la parte tocada lo usa
     if (cat == "shaders" && in3D) {
         std::string q2;
-        if (W3dReleaseResourceIn3D((Viewport3D*)under, mx, my, W3D_VIEW_SHADERS, entry, false, &q2)) {
+        if (W3dReleaseResourceIn3D(viewport, mx, my, W3D_VIEW_SHADERS, entry, false, &q2)) {
             if (that) *that = q2 + ": " + LeafOf(path);
             g_redraw = true;
             return true;
@@ -670,4 +663,26 @@ bool W3dReleaseFile(const std::string& path0, int mx, int my, std::string* that)
     if (that) *that = std::string(T("Added to the library")) + ": " + LeafOf(path);
     g_redraw = true;
     return true;
+}
+
+
+bool W3dImportLibraryFile(const std::string& path, const std::string& folder, std::string* message) {
+    return ImportResourceFile(path, folder, NULL, 0, 0, message);
+}
+
+bool W3dReleaseFile(const std::string& path0, int mx, int my, std::string* that) {
+    if (that) that->clear();
+    // (Windows suelta "C:\carpeta\foto.png" con barras invertidas: la biblioteca nombra todo con '/', y Windows abre
+    //  igual con '/')
+    std::string path = path0;
+    for (size_t i = 0; i < path.size(); i++) if (path[i] == '\\') path[i] = '/';
+    extern ViewportBase* rootViewport;
+    ViewportBase* under = rootViewport ? FindViewportUnderMouse(rootViewport, mx, my) : NULL;
+    const bool in3D = under && under->isLeaf() && under->ViewportKind() == 1;
+    if (W3dStripEditorDropTarget(under, mx, my)) {
+        const int type = CategoryType(W3dCategoryByExtension(path));
+        return W3dStripEditorDrop(under, mx, my, type, path, false, that);
+    }
+    const std::string folder = in3D ? std::string() : FolderUnder(under, mx, my);
+    return ImportResourceFile(path, folder, in3D ? static_cast<Viewport3D*>(under) : NULL, mx, my, that);
 }

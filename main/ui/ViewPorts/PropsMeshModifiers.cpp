@@ -1358,7 +1358,7 @@ void Properties::UpdateMeshModifierGroups(bool modsTab) {
         // ni sus propiedades). Hornear uno (Apply) toca la geometria: tampoco con una malla de una libreria
         const bool roMods = W3dMeshReadOnly(mm, false);
         HiddenIfChanges(propLblModsLib, !roMods);
-        if (propRowMod && propRowMod->buttons.size() >= 2) {
+        if (propRowMod && !propRowMod->buttons.empty()) {
             VisibleIfChanges(propRowMod->buttons[0], !roMods);
         }
         if (roMods) {

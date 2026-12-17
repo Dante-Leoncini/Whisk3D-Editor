@@ -18,6 +18,8 @@
 #include "ViewPorts/Notifications.h"    // toasts de guardado / refresh
 #include "w3dFilesystem.h"              // ReadTextFile / ListDir (colector + abrir)
 #include "io/W3dContainer.h"
+#include "io/ProjectResources.h"
+#include "ViewPorts/ViewportTabs.h"
 #ifndef W3D_SYMBIAN
     #include <SDL2/SDL.h>               // SDL_StartTextInput: el teclado del celular al tocar el codigo
 #endif            // los .lua del proyecto v4 viven ADENTRO del .w3d
@@ -154,7 +156,7 @@ void IDECollectScripts(std::vector<std::string>* paths) {
     //  - proyecto v3 (JSON plano con los assets sueltos): content/, como siempre.
     if (W3dContainerHasMounted()) {
         std::vector<std::string> ents;
-        W3dContainerListFolder("scripts/", ents);
+        W3dProjectScriptEntries(ents);
         for (size_t i = 0; i < ents.size(); i++)
             if (IdeFinishesIn(ents[i], ".lua")) IdeAddPath(ents[i], paths);
         return;
@@ -2419,11 +2421,25 @@ static void IDEMoveIn(ViewportBase* n, const std::string& old, const std::string
         }
         return;
     }
+    if (n->ContainerKind() == 2 && static_cast<ViewportColumn*>(n)->IsTabs()) {
+        ViewportTabs* tabs = static_cast<ViewportTabs*>(n);
+        for (int i = 0; i < tabs->Count(); ++i) IDEMoveIn(tabs->Content(i), old, newValue);
+        return;
+    }
     if (n->ContainerKind() == 1) { IDEMoveIn(((ViewportRow*)n)->childA, old, newValue); IDEMoveIn(((ViewportRow*)n)->childB, old, newValue); return; }
     IDEMoveIn(((ViewportColumn*)n)->childA, old, newValue); IDEMoveIn(((ViewportColumn*)n)->childB, old, newValue);
 }
 void IDEFileMoved(const std::string& old, const std::string& newValue) {
-    if (old != newValue) IDEMoveIn(LayoutCompleteRoot(), old, newValue);
+    if (old == newValue) return;
+    if (gIdeLast == old) gIdeLast = newValue;
+    if (gIDEOpenPending == old) gIDEOpenPending = newValue;
+    std::map<std::string, std::string>::iterator draft = gIdeDrafts.find(old);
+    if (draft != gIdeDrafts.end()) {
+        gIdeDrafts[newValue].swap(draft->second);
+        gIdeDrafts.erase(draft);
+    }
+    IDEMoveIn(LayoutCompleteRoot(), old, newValue);
+    ++g_ideScriptVersion;
 }
 
 // GUARDAR un script desde afuera del IDE (el boton Guardar de la tarjeta Recurso): los IDE que lo tienen abierto con

@@ -21,11 +21,8 @@ if [[ ! -x "$BUILD/whisk3d" ]]; then
     exit 1
 fi
 
-# version = la del .deb generado por cpack (si esta), sino la fecha de hoy YY.MM.DD (mismo criterio que el resto)
-# -t = por fecha, el MAS NUEVO primero: con varios .deb viejos en build/, el orden
-# alfabetico tomaba uno viejo y el AppImage salia versionado mal (ej AppImage 26.08.01
-# junto a un .deb 26.08.02).
-VER=$(ls -t "$BUILD"/whisk3d-*-Linux.deb 2>/dev/null | sed -E 's#.*/whisk3d-([0-9.]+)-Linux\.deb#\1#' | head -1)
+# Usar la version del binario aunque no se haya generado ningun .deb.
+VER=$(sed -n 's/^#define W3D_VERSION "\(.*\)"/\1/p' "$BUILD/w3dVersionGen.h")
 [[ -n "$VER" ]] || VER=$(date +%y.%m.%d)
 
 # --- herramientas (PATH -> cache -> descargar) ---

@@ -1,3 +1,6 @@
+#include "Outliner.h"
+#include "edit/MeshKeyframes.h"
+#include "edit/NormalEdit.h"
 #include "ViewPorts/VideoPicker.h"
 #include "io/StripMedia.h"
 #include "objects/W3dStrip.h"
@@ -74,6 +77,7 @@
 #include "ViewPorts/TransformUI.h"    // TbGreenBg: la operacion activa del Boolean se pinta como toggle
 #include "w3dFilesystem.h" // FileExists / GetDefaultOutputDir / JoinPath (rutas de salida)
 #include "PopUp/ProgressPopup.h" // barra "Rendering..." durante el render (clave en N95)
+#include "config/W3dLayouts.h"
 #include "ViewPorts/LayoutInput.h" // Notificar (toasts de exito/error)
 #include "ViewPorts/TextureModifiersPanel.h"
 #include "ViewPorts/VideoModifiersPanel.h"
@@ -1006,7 +1010,9 @@ static void DragPropertyNumber(PropFloat* row, float dx) {
     }
 }
 
+static void ActionEditPos();
 static void ReleasePropertyNumber(Properties& panel, PropFloat* row) {
+    if (row && row->onChange == ActionEditPos) NormalEditReleaseAngles();
     FinishRotationProperty(row);
     TextureParameterRelease(panel, row);
 }
@@ -4385,7 +4391,8 @@ static void ActionVidFile(){
 #include "script/W3dScript.h"
 #include "ViewPorts/Notifications.h"   // el progreso de Compilar juego
 // las propiedades expuestas por CADA script del objeto activo (una tarjeta por script)
-static std::vector<std::vector<W3dScriptProp> > gScriptPropsMulti;
+typedef std::vector<std::vector<W3dScriptProp> > ScriptSchema;
+static std::map<Properties*, ScriptSchema> gScriptSchemas;
 static int g_scriptCardSel = -1;    // la tarjeta cuyo menu esta abierto
 static int g_scriptPropSel = -1;    // la propiedad elegida en esa tarjeta
 static int g_scriptChangeIdx = -1;  // el file browser cambia ESTE script (-1 = agrega)
@@ -4406,11 +4413,23 @@ static void PickedScript(const std::string& pickedPath) {
     // (queda afuera: ver T2dFontPicked)
     const std::string path = W3dLoadExternal(pickedPath);
     if (!ActiveObj->scriptData) ActiveObj->scriptData = new W3dScriptData();
-    if (g_scriptChangeIdx >= 0 && g_scriptChangeIdx < (int)ActiveObj->scriptData->scripts.size()) {
-        ActiveObj->scriptData->scripts[g_scriptChangeIdx].path = path;
-    } else {
-        W3dScriptEntry e; e.path = path;
-        ActiveObj->scriptData->scripts.push_back(e);
+    W3dScriptIdentifySlots(ActiveObj);
+    W3dScriptData& data = *ActiveObj->scriptData;
+    int slot = g_scriptChangeIdx;
+    if (slot < 0 || slot >= (int)data.scripts.size()) {
+        slot = (int)data.scripts.size();
+        data.scripts.push_back(W3dScriptEntry());
+    }
+    W3dScriptEntry& entry = data.scripts[slot];
+    if (entry.path != path) {
+        int next = 0;
+        for (size_t i = 0; i < data.scripts.size(); ++i)
+            if (data.scripts[i].path == path) next = (std::max)(next, data.scripts[i].attachment + 1);
+        for (size_t i = 0; i < data.channels.size(); ++i)
+            if (data.channels[i].file == path && !data.channels[i].inherited)
+                next = (std::max)(next, data.channels[i].attachment + 1);
+        entry.path = path;
+        entry.attachment = next;
     }
     g_scriptChangeIdx = -1;
     { extern void SimScriptsChanged(Object*); SimScriptsChanged(ActiveObj); }
@@ -4432,7 +4451,7 @@ static void ActionScriptAddPicked(int id) {
 }
 static void ActionScriptAdd() {
     if (!ActiveObj) return;
-    if (W3dPrefabIsGeneratedNotice(ActiveObj, true)) return;   // (ver PickedScript)
+    if (W3dPrefabIsGeneratedNotice(ActiveObj, true)) return;
     if (!PropsActive || !PropsActive->propRowScript || PropsActive->propRowScript->buttons.empty()) return;
     if (!MenuScriptAdd) { MenuScriptAdd = new PopupMenu(); MenuScriptAdd->action = ActionScriptAddPicked; }
     MenuScriptAdd->Clear();
@@ -4463,20 +4482,39 @@ static int ActiveScriptIdx() {
     return a;
 }
 // guarda el valor elegido para una propiedad de UN script
-static void ScriptAssign(int yes, const std::string& prop, const std::string& value) {
-    if (!ActiveObj || !ActiveObj->scriptData) return;
-    if (yes < 0 || yes >= (int)ActiveObj->scriptData->scripts.size()) return;
-    W3dScriptEntry& e = ActiveObj->scriptData->scripts[yes];
-    for (size_t i = 0; i < e.refs.size(); i++)
-        if (e.refs[i].first == prop) { e.refs[i].second = value; return; }
-    e.refs.push_back(std::make_pair(prop, value));
+static void ScriptAssign(int slot, const W3dScriptProp& p, const std::string& value) {
+    Object* host = W3dScriptPanelHost(ActiveObj);
+    if (!host || !host->scriptData || slot < 0 || slot >= (int)host->scriptData->scripts.size()) return;
+    const int type = p.type == 0 ? ScriptObject : p.type == 1 ? ScriptOption : p.subtype;
+    const int id = W3dScriptBindChannel(ActiveObj, host, slot, p);
+    if (id < 0) return;
+    W3dScriptChannel& channel = ActiveObj->scriptData->channels[id];
+    if (!SimActive() && channel.keyed && W3dKeyframeState && W3dKeyframeState(AnimScript, id)) {
+        channel.preview = value;
+        channel.previewing = true;
+        return;
+    }
+    W3dScriptEntry& e = host->scriptData->scripts[slot];
+    size_t i = 0;
+    while (i < e.refs.size() && e.refs[i].first != p.name) ++i;
+    if (i == e.refs.size()) e.refs.push_back(std::make_pair(p.name, value));
+    else e.refs[i].second = value;
+    channel.previewing = false;
+    W3dScriptEditValue(host, slot, p.name, type, value);
 }
-static const char* ScriptValueOf(Object* o, int yes, const std::string& prop) {
-    if (!o || !o->scriptData || yes < 0 || yes >= (int)o->scriptData->scripts.size()) return "";
-    W3dScriptEntry& e = o->scriptData->scripts[yes];
-    for (size_t i = 0; i < e.refs.size(); i++)
-        if (e.refs[i].first == prop) return e.refs[i].second.c_str();
-    return "";
+static std::string ScriptDisplayValue(Object* host, int slot, const W3dScriptProp& p) {
+    std::string live;
+    if (SimActive() && W3dScriptLiveValue(host, slot, p.name, live)) return live;
+    const W3dScriptEntry& e = host->scriptData->scripts[slot];
+    if (ActiveObj && ActiveObj->scriptData) {
+        const std::vector<W3dScriptChannel>& channels = ActiveObj->scriptData->channels;
+        for (size_t i = 0; i < channels.size(); ++i)
+            if (channels[i].previewing && channels[i].file == e.path && channels[i].attachment == e.attachment && channels[i].name == p.name
+                && channels[i].inherited == (ActiveObj != host)) return channels[i].preview;
+    }
+    for (size_t i = 0; i < e.refs.size(); ++i)
+        if (e.refs[i].first == p.name) return e.refs[i].second;
+    return p.type == 1 && !p.options.empty() ? p.options[0] : p.defaultValue;
 }
 // ---- propiedades de VALOR (tipo 2: numero / bool / texto) -------------------
 // Cada fila tiene su editor nativo (PropFloat/PropBool/PropText) apuntando a un
@@ -4484,46 +4522,58 @@ static const char* ScriptValueOf(Object* o, int yes, const std::string& prop) {
 // W3dScriptEntry.refs (el MISMO canal donde viajan las refs) via ScriptAssign.
 // Las filas viven exactamente lo que las tarjetas: se reconstruyen juntas.
 struct ScriptValRow {
+    int index;
+    PropButton* button;
     int card;           // que tarjeta de script (indice en scriptData->scripts)
-    std::string prop;   // el nombre de la propiedad en el .lua
     PropFloat* pf;      // subtipo 0 (numero); NULL si no
     PropBool*  pb;      // subtipo 1 (bool)
     PropText*  pt;      // subtipo 2 (texto)
     float f; bool b;    // los buffers estables que edita el widget
     std::string last;   // lo ULTIMO escrito/leido (si el widget difiere, hay que guardar)
-    ScriptValRow() : card(-1), pf(NULL), pb(NULL), pt(NULL), f(0.0f), b(false) {}
+    ScriptValRow() : index(0), button(NULL), card(-1), pf(NULL), pb(NULL), pt(NULL), f(0.0f), b(false) {}
 };
-static std::vector<ScriptValRow*> gScriptValRows;
+static std::map<Properties*, std::vector<ScriptValRow*> > gScriptRows;
 static std::string ScriptValFmtFloat(float v) {
-    char buf[48]; snprintf(buf, sizeof(buf), "%g", (double)v); return std::string(buf);
+    char buf[48]; snprintf(buf, sizeof buf, "%.9g", (double)v); return buf;
 }
-// guarda el valor de UNA fila si cambio (y avisa a la sim para verlo en vivo)
-static void ScriptValSave(ScriptValRow* r, const std::string& v) {
-    if (r->last == v || !ActiveObj) return;
-    ScriptAssign(r->card, r->prop, v);
-    r->last = v;
-    // el proyecto queda con cambios (el guardado los lleva) y se ve al instante
-    { extern bool SimActive(); extern void SimReresolve(Object*);
-      if (SimActive()) SimReresolve(ActiveObj); }
-    g_redraw = true;
-}
-// pasa por TODAS las filas de valor y persiste lo que el usuario haya editado.
-// Corre una vez por frame (en el rebind) y tambien como onChange de los widgets:
-// cubre flechas, arrastre, numpad, checkbox y el tipeo del campo de texto.
-static void ScriptValsSync() {
-    for (size_t i = 0; i < gScriptValRows.size(); i++) {
-        ScriptValRow* r = gScriptValRows[i];
-        if (r->pf)      ScriptValSave(r, ScriptValFmtFloat(r->f));
-        else if (r->pb) ScriptValSave(r, r->b ? "true" : "false");
-        else if (r->pt) ScriptValSave(r, r->pt->field.text);
+static void ScriptSyncRows(Properties* panel, int card) {
+    if (!panel || !ActiveObj || panel->target != ActiveObj) return;
+    Object* host = W3dScriptPanelHost(ActiveObj);
+    if (!host || !host->scriptData) return;
+    ScriptSchema& schemas = gScriptSchemas[panel];
+    std::vector<ScriptValRow*>& rows = gScriptRows[panel];
+    for (size_t i = 0; i < rows.size(); ++i) {
+        ScriptValRow* r = rows[i];
+        if (r->card != card || card >= (int)schemas.size() || card >= (int)host->scriptData->scripts.size()) continue;
+        const W3dScriptProp& p = schemas[card][r->index];
+        if (r->button) {
+            const std::string v = ScriptDisplayValue(host, card, p);
+            r->button->button->text = v.empty() ? "-" : v;
+            continue;
+        }
+        std::string edited = r->pf ? ScriptValFmtFloat(r->f) : r->pb ? (r->b ? "true" : "false") : r->pt->field.text;
+        if (edited != r->last) {
+            ScriptAssign(card, p, edited);
+            r->last = edited;
+            g_redraw = true;
+            continue;
+        }
+        if ((r->pt && g_activeTextField == &r->pt->field) || (r->pf && g_propFloatEditing == r->pf)) continue;
+        const std::string v = ScriptDisplayValue(host, card, p);
+        if (r->pf) { r->f = (float)atof(v.c_str()); r->last = ScriptValFmtFloat(r->f); }
+        else if (r->pb) { r->b = v == "true" || v == "1"; r->last = r->b ? "true" : "false"; }
+        else if (v != r->last) { r->pt->field.SetText(v); r->last = v; }
     }
 }
-// las filas se destruyen JUNTO con las tarjetas (rebuild): soltar los buffers y,
-// si el foco de texto estaba en una de estas filas, soltarlo tambien (mismo
-// criterio que la tarjeta Paletas: un puntero colgado = crash al tipear).
-static void ScriptValsClear() {
-    for (size_t i = 0; i < gScriptValRows.size(); i++) delete gScriptValRows[i];
-    gScriptValRows.clear();
+static void ScriptValsSync() {
+    Object* host = W3dScriptPanelHost(ActiveObj);
+    if (host && host->scriptData) ScriptSyncRows(PropsActive, host->scriptData->active);
+}
+static void ScriptValsClear(Properties* panel) {
+    std::vector<ScriptValRow*>& rows = gScriptRows[panel];
+    for (size_t i = 0; i < rows.size(); ++i) delete rows[i];
+    gScriptRows.erase(panel);
+    gScriptSchemas.erase(panel);
 }
 static void CollectNames(Object* o, std::vector<std::string>* v) {
     if (!o) return;
@@ -4531,6 +4581,7 @@ static void CollectNames(Object* o, std::vector<std::string>* v) {
     for (size_t i = 0; i < o->Childrens.size(); i++) CollectNames(o->Childrens[i], v);
 }
 static void ActionPickedScriptRef(int id) {
+    ScriptSchema& gScriptPropsMulti = gScriptSchemas[PropsActive];
     if (g_scriptCardSel < 0 || g_scriptCardSel >= (int)gScriptPropsMulti.size()) return;
     std::vector<W3dScriptProp>& props = gScriptPropsMulti[g_scriptCardSel];
     if (g_scriptPropSel < 0 || g_scriptPropSel >= (int)props.size()) return;
@@ -4538,10 +4589,7 @@ static void ActionPickedScriptRef(int id) {
     std::string value;
     if (p.type == 1) { if (id >= 0 && id < (int)p.options.size()) value = p.options[id]; }
     else             { if (id >= 0 && id < (int)gScriptObjNames.size()) value = gScriptObjNames[id]; }
-    if (!value.empty()) ScriptAssign(g_scriptCardSel, p.name, value);
-    // con el juego ANDANDO el cambio se ve al instante (se re-resuelven las refs)
-    { extern bool SimActive(); extern void SimReresolve(Object*);
-      if (SimActive()) SimReresolve(ActiveObj); }
+    if (!value.empty()) ScriptAssign(g_scriptCardSel, p, value);
     ScriptRefresh();
 }
 // QUITAR un script de un objeto (la ultima fila de su tarjeta). Sale de la UI para que el
@@ -4557,6 +4605,7 @@ static void RemoveObjectScript(Object* o, int card) {
     if (!o || !o->scriptData) return;
     if (card < 0 || card >= (int)o->scriptData->scripts.size()) return;
     if (W3dPrefabIsGeneratedNotice(o, true)) return;   // (los scripts de lo generado son los del prefab)
+    W3dScriptIdentifySlots(o);
     UndoDeletedList(W3dDestRefLua(o, card, 0));
     o->scriptData->scripts.erase(o->scriptData->scripts.begin() + card);
     { extern void SimScriptsChanged(Object*); SimScriptsChanged(o); }
@@ -4585,6 +4634,7 @@ static void MoveScriptOf(Object* o, int i, int j) {
     std::vector<W3dScriptEntry>& v = o->scriptData->scripts;
     if (i < 0 || j < 0 || i >= (int)v.size() || j >= (int)v.size() || i == j) return;
     if (W3dPrefabIsGeneratedNotice(o, true)) return;   // (los scripts de lo generado son los del prefab)
+    W3dScriptIdentifySlots(o);
     W3dScriptEntry t = v[i]; v[i] = v[j]; v[j] = t;
     o->scriptData->active = j;                    // el activo VIAJA con el script que se movio
     UndoMovedList(W3dDestRefLua(o, -1, 0), i, j);
@@ -4622,11 +4672,12 @@ static void ActionScriptCardRow() {
         GroupPropertie* g = PropsActive->propScriptCards[i];
         if (g && g->visible && g->selectIndex >= 0) { card = i; row = g->selectIndex; break; }
     }
-    if (card < 0 || !ActiveObj || !ActiveObj->scriptData) return;
-    if (card >= (int)ActiveObj->scriptData->scripts.size()) return;
+    Object* host = W3dScriptPanelHost(ActiveObj);
+    if (card < 0 || !host || !host->scriptData || card >= (int)host->scriptData->scripts.size()) return;
+    ScriptSchema& gScriptPropsMulti = gScriptSchemas[PropsActive];
     GroupPropertie* g = PropsActive->propScriptCards[card];
     if (row == 0) {                 // [0] el archivo: elegir otro .lua
-        if (W3dPrefabIsGeneratedNotice(ActiveObj, true)) return;   // (ver PickedScript)
+        if (W3dPrefabIsGeneratedNotice(host, true)) return;
         g_scriptChangeIdx = card;
         OpenFileBrowser(T("Load script"), T("Open"), ".lua .luac", PickedScript);
         return;
@@ -4641,7 +4692,7 @@ static void ActionScriptCardRow() {
         // con el juego PARADO lo que haga es un cambio del usuario: va al historial (Ctrl+Z lo deshace entero). Jugando
         // no (SimUndoScriptStart no hace nada): al Parar se repone todo igual
         SimUndoScriptStart();
-        const bool ok = W3dScriptCallButton(ActiveObj, card, p.name);
+        const bool ok = W3dScriptCallButton(host, card, p.name);
         SimUndoScriptConfirm();    // (aunque haya fallado a la mitad: lo que alcanzo a hacer tambien se deshace)
         if (!ok) {
             Notify(std::string(T("The button's function failed")) + ": " + W3dScriptLastError(), true);
@@ -4775,7 +4826,7 @@ static void ActionMenuPalettes(){
         MenuPalettes->Add(ps[i].name, i);
     MenuPalettes->Add(T("New Palette"), n);             // nueva por defecto, asignada al objeto
     if (gPalEdit >= 0 && gPalEdit < n)
-        MenuPalettes->Add(T("Duplicate"), n + 2);      // copia de la actual (necesita una asignada)
+        MenuPalettes->Add(T("Duplicate"), n + 2, IconType::copy);      // copia de la actual (necesita una asignada)
     if (n > 0) {
         // BORRAR: submenu con TODAS las paletas del proyecto. Antes borraba "la actual" y solo
         // aparecia con una asignada al objeto -> heredando no se podia borrar ninguna, que es
@@ -5056,6 +5107,13 @@ static void ActionCamDofOn(){
 // el transform de objeto). Permite dejar un vert EXACTO (ej. X e Y en 0 -> sobre el eje del Screw).
 static void ActionEditPos(){
     if (InteractionMode != EditMode || !g_editMesh || !PropsActive) return;
+    if (NormalEditActive()) {
+        bool gesture = false;
+        for (int i = 0; i < 3; ++i)
+            if (PropsNumberGestureActive(PropsActive->propEditItem->properties[i])) gesture = true;
+        NormalEditSetAngles(Vector3(PropsActive->editPosX, PropsActive->editPosY, PropsActive->editPosZ), gesture);
+        return;
+    }
     Mesh* m = (Mesh*)g_editMesh; m->EnsureEdit();
     if (!m->edit) return;
     float cx, cy, cz; if (!m->edit->SelectionCenter(cx, cy, cz)) return; // centro LOCAL actual
@@ -5567,7 +5625,7 @@ void AnimSelVertex(Mesh* m, int idx){
     ActiveAnimKind = 3; ActiveAnimMesh = m;
     AnimIsGame = false;
     VertexAnimationActive* va = FindTargetAnim(m);
-    if (!va) { NewActiveVertexAnimation(m, m->animations[idx]); va = FindTargetAnim(m); }
+    if (!va) { va = new VertexAnimationActive(m); VertexAnimationActives.push_back(va); }
     if (va) { va->currentAnim = va->nextAnim = idx; va->currentFrame = va->nextFrame = 0; va->blendStep = 0.0f; va->playFrame = (float)m->animations[idx]->startFrame; }
     // cargar el rango/fps PROPIOS de esta animacion (cada una los suyos)
     VertexAnimation* an = m->animations[idx];
@@ -6322,67 +6380,85 @@ static Mesh* AnimActiveObjectOrCreate(const char* thatFault){
     NewVertexAnimation(m);                       // nace vacia + queda ACTIVA en el timeline
     return (ActiveAnimKind == 3 && ActiveAnimMesh) ? ActiveAnimMesh : NULL;
 }
-// nucleo COMPARTIDO de los dos insert (capa VERTICES / capa UV): asegura la animacion DEL
-// OBJETO activa (kind 3 + malla; la crea si no hay) y captura el keyframe en el playhead.
-// layerUV=false guarda posiciones (+normales) - la curva "Vertices"; layerUV=true guarda SOLO
-// las UV - la curva "UV". Son curvas SEPARADAS: insertar una NO pisa la otra en el mismo
-// cuadro (VertexAnimSetKey conserva las capas que no vienen).
-// OJO: cuando lo que se anima son VERTICES no hay canales Loc/Rot/Scl que
-// elegir (una pose de vertices es UNA sola cosa) -> la tecla I inserta DIRECTO, sin menu
-// desplegable. El menu de canales es solo para objetos y para poses de huesos (3D y 2D).
-// capa: 0 = posiciones (+normales si la anim las usa), 1 = UV, 2 = SOLO normales.
-// "Vertex animation", "normal animation" y "animar los UV" son LA MISMA animacion con capas
-// distintas (VertexFrame tiene los tres punteros y el que no viene no se toca): por eso el menu
-// deja elegir la capa en vez de inventar tres TIPOS de animacion.
-static void VertexAnimInsertKeyframeLayer(int layer){
-    const bool layerUV = (layer == 1);
-    Mesh* m = AnimActiveObjectOrCreate(T("Insert Keyframe"));
-    if (!m) return;
-    VertexAnimationActive* va = FindTargetAnim(m);
-    int ai = va ? va->currentAnim : -1;
-    if (ai < 0 || ai >= (int)m->animations.size() || !m->animations[ai]) return;
-    VertexAnimation* an = m->animations[ai];
-    if (!m->vertex || m->vertexSize <= 0) return;
-    if (layerUV && !m->uv) { Notify(T("Insert UV keyframe: the mesh has no UV"), true); return; }
-    an->target = m;
-    // Ctrl+Z: snapshot ANTES de tocar los frames (KeyframesUndo captura el blob de la anim
-    // activa). Cierra al final -> un paso de undo por keyframe insertado/reemplazado.
-    extern void UndoKeyframesStart(); extern void UndoKeyframesConfirm();
+static void StoreMeshKeyframe(Mesh* m, VertexAnimation& anim, MeshKeyLayer layer, bool includeNormals) {
+    if (layer == MeshKeyUV && !m->uv) { Notify(T("Insert UV keyframe: the mesh has no UV"), true); return; }
+    if (layer == MeshKeyNormals && !m->normals) { Notify(T("Insert Keyframe: the mesh has no normals"), true); return; }
+    const bool all = layer == MeshKeyAll;
+    int interp = KfBezier;
+    for (size_t i = 0; i < anim.frames.size(); ++i) {
+        if (anim.frames[i]->frame == CurrentFrame) { interp = anim.frames[i]->interp; break; }
+    }
+    anim.target = m;
     UndoKeyframesStart();
-    // captura la capa COMO ESTA como KEYFRAME en el cuadro del playhead. VertexAnimSetKey
-    // inserta ORDENADO por frame o actualiza si ya hay uno ahi: se puede keyframear en 3,
-    // luego 10, luego 5 (queda 3,5,10) sin problemas.
-    int interp = KfBezier; // nuevo keyframe: bezier ease in/out (HPlane, ver VertexAnimSetKey)
-    // si ya hay un keyframe en ese cuadro, conservar SU interpolacion al reemplazar
-    bool newValue = true;
-    for (size_t k = 0; k < an->frames.size(); ++k)
-        if (an->frames[k]->frame == CurrentFrame) { interp = an->frames[k]->interp; newValue = false; break; }
-    if (layer == 1)      VertexAnimSetKey(*an, CurrentFrame, NULL, NULL, m->uv, interp);
-    else if (layer == 2){ if (!m->normals){ Notify(T("Insert Keyframe: the mesh has no normals"), true); UndoKeyframesConfirm(); return; }
-                        an->UseNormals = true;   // pedirla explicitamente la vuelve a habilitar
-                        VertexAnimSetKey(*an, CurrentFrame, NULL, m->normals, NULL, interp); }
-    else                VertexAnimSetKey(*an, CurrentFrame, m->vertex, an->UseNormals ? m->normals : NULL, NULL, interp);
-    if (newValue)   // el keyframe NUEVO del usuario: ease in/out (handles planos, como los de transform)
-        for (size_t k = 0; k < an->frames.size(); ++k)
-            if (an->frames[k]->frame == CurrentFrame) { an->frames[k]->handleType = HPlane; break; }
-    // NO pisar el End con el numero de frames: el End es el rango que configuro el usuario.
-    // Solo se EXTIENDE si el keyframe cae mas alla del final.
-    if (CurrentFrame > EndFrame) { EndFrame = CurrentFrame; an->endFrame = EndFrame; }
+    VertexAnimSetKey(anim, CurrentFrame,
+        (all || layer == MeshKeyPositions) ? m->vertex : NULL,
+        (all || layer == MeshKeyNormals || includeNormals) ? m->normals : NULL,
+        (all || layer == MeshKeyUV) ? m->uv : NULL, interp);
+    if (CurrentFrame > EndFrame) { EndFrame = CurrentFrame; anim.endFrame = EndFrame; }
     UndoKeyframesConfirm();
-    m->skinGeomVersion++;
-    // SIN notificacion: con Auto Key, mover un vertice inserta un keyframe por cada
-    // confirmacion -> llenaba la pantalla de avisos "Keyframe de vertices" (molesto).
+    ++m->skinGeomVersion;
     g_redraw = true;
 }
-// captura mesh->vertex (posiciones + normales) en la curva VERTICES: el camino del 3D
-// (menu Object/Mesh en Edit Mode, auto-key del transform de vertices, la 'i')
-void VertexAnimInsertKeyframe(){ VertexAnimInsertKeyframeLayer(0); }
-// captura mesh->uv en la curva UV: el camino del UV EDITOR (menu Animation, auto-key
-// del mapeo y de la pose 2D). "Son cosas distintas": cada editor keyframea SU curva.
-void VertexAnimInsertKeyframeUV(){ VertexAnimInsertKeyframeLayer(1); }
-// captura SOLO mesh->normals en la curva NORMALES ("normal animation"): la tercera capa, elegible
-// desde el submenu "Insert Mesh Keyframe" del menu Animation.
-void VertexAnimInsertKeyframeNormals(){ VertexAnimInsertKeyframeLayer(2); }
+
+static void VertexAnimInsertKeyframeLayer(MeshKeyLayer layer) {
+    Mesh* m = AnimActiveObjectOrCreate(T("Insert Keyframe"));
+    if (!m || !m->vertex || m->vertexSize <= 0) return;
+    VertexAnimationActive* va = FindTargetAnim(m);
+    if (!va || va->currentAnim < 0 || va->currentAnim >= (int)m->animations.size()) return;
+    VertexAnimation* anim = m->animations[va->currentAnim];
+    if (anim) StoreMeshKeyframe(m, *anim, layer, layer == MeshKeyPositions && anim->UseNormals);
+}
+
+void VertexAnimInsertKeyframe(){ VertexAnimInsertKeyframeLayer(MeshKeyPositions); }
+void VertexAnimInsertKeyframeUV(){ VertexAnimInsertKeyframeLayer(MeshKeyUV); }
+void VertexAnimInsertKeyframeNormals(){ VertexAnimInsertKeyframeLayer(MeshKeyNormals); }
+
+void EditMeshKeyframes(MeshKeyOperation op, MeshKeyLayer layer) {
+    if (InteractionMode != EditMode || !g_editMesh || g_editMesh->getType() != ObjectType::mesh) return;
+    Mesh* m = (Mesh*)g_editMesh;
+    if (!m->vertex || m->vertexSize <= 0) return;
+    const int frame = CurrentFrame;
+    if (m->animations.empty()) {
+        if (op != MeshKeyInsert) return;
+        NewVertexAnimation(m);
+    }
+    VertexAnimationActive* va = FindTargetAnim(m);
+    const int index = va && va->currentAnim >= 0 && va->currentAnim < (int)m->animations.size()
+        ? va->currentAnim : 0;
+    VertexAnimation* anim = m->animations[index];
+    if (!anim) return;
+    if (ActiveAnimKind != 3 || ActiveAnimMesh != m || !va || va->currentAnim != index) AnimSelVertex(m, index);
+    CurrentFrame = frame; // Seleccionar otro clip puede llevar el cabezal al comienzo.
+    anim->target = m;
+    if (op == MeshKeyInsert) {
+        StoreMeshKeyframe(m, *anim, layer, false);
+        return;
+    }
+    UndoKeyframesStart();
+    if (layer == MeshKeyAll && op == MeshKeyClear) {
+        anim->FreeFrames();
+        anim->frameCount = 0;
+        anim->UseNormals = anim->UseUV = false;
+    } else if (layer == MeshKeyAll) {
+        if (VertexAnimDeleteFrame(*anim, frame)) {
+            anim->UseNormals = anim->UseUV = false;
+            for (size_t i = 0; i < anim->frames.size(); ++i) {
+                if (anim->frames[i]->normals) anim->UseNormals = true;
+                if (anim->frames[i]->uvs) anim->UseUV = true;
+            }
+        }
+    } else if (op == MeshKeyDelete) {
+        VertexAnimDeleteLayer(*anim, frame, layer);
+    } else if (layer == MeshKeyNormals) {
+        VertexAnimDeleteLayerNormals(*anim);
+    } else {
+        for (size_t i = anim->frames.size(); i-- > 0; )
+            VertexAnimDeleteLayer(*anim, anim->frames[i]->frame, layer);
+    }
+    UndoKeyframesConfirm();
+    ++m->skinGeomVersion;
+    g_redraw = true;
+}
 // ---- BORRAR LA CAPA DE NORMALES de la vertex anim activa (menu Animation) ----
 // Un modelo SIN ILUMINACION (estilo plataformas de PS1) no necesita normales animadas: son 3 bytes por vertice por
 // keyframe de memoria y una interpolacion entera por cuadro reproducido. Al borrarlas, EvalVertexAnim ya no
@@ -7448,29 +7524,27 @@ static void ActionProjOpen() {
 }
 // el mismo explorador de "Abrir proyecto", para la pantalla de inicio ("Abrir...")
 void ProjectOpenDialog() { ActionProjOpen(); }
-// NUEVO PROYECTO: diferido al proximo frame, como abrir (import_w3d.cpp, NewProjectNow). Con layouts guardados
-// (config/W3dLayouts.h) primero una LISTA abajo del boton para arrancar con el que se quiera: "Por defecto" (el de
-// fabrica) y los guardados, como en el menu Layout de la esquina de cada viewport. Sin ninguno guardado, directo
+// Proyecto nuevo: las plantillas de fábrica y los layouts guardados del usuario.
 static PopupMenu* gMenuNewProj = NULL;
-static std::vector<std::string> gProjNewLayouts;   // los nombres, en el orden de la lista (id 1 + i; 0 = Por defecto)
+static std::vector<std::string> gProjNewLayouts;   // los layouts guardados empiezan en el id 2
 static void ActionMenuNewProj(int id) {
+    if (id == 1) { NewVideoEditingProject(); return; }
     std::string name;
-    if (id >= 1 && id <= (int)gProjNewLayouts.size()) name = gProjNewLayouts[(size_t)(id - 1)];
+    if (id >= 2 && id < 2 + (int)gProjNewLayouts.size()) name = gProjNewLayouts[(size_t)(id - 2)];
     else if (id != 0) return;
-    extern void NewProjectWithLayout(const std::string&);
     NewProjectWithLayout(name);
 }
 static void ActionNewProj() {
-    extern std::vector<std::string> W3dLayoutsNames();
     gProjNewLayouts = W3dLayoutsNames();
     PropButton* b = PropsActive ? PropsActive->propNewProj : NULL;
-    if (gProjNewLayouts.empty() || !b) { extern void NewProjectFrom(); NewProjectFrom(); return; }
+    if (!b) return;
     if (!gMenuNewProj) { gMenuNewProj = new PopupMenu(); gMenuNewProj->action = ActionMenuNewProj; }
     gMenuNewProj->Clear();
     gMenuNewProj->title = T("New project");
-    gMenuNewProj->Add(T("Default"), 0, (int)IconType::grid);
+    gMenuNewProj->Add(T("Default"), 0, IconType::object);
+    gMenuNewProj->Add(T("Video Editing"), 1, IconType::camera);
     for (size_t i = 0; i < gProjNewLayouts.size(); i++)
-        gMenuNewProj->Add(gProjNewLayouts[i], 1 + (int)i, (int)IconType::grid);
+        gMenuNewProj->Add(gProjNewLayouts[i], 2 + (int)i, W3dSavedLayoutIcon(gProjNewLayouts[i]));
     if (OpenMenu && OpenMenu != gMenuNewProj) OpenMenu->Close();
     gMenuNewProj->Open(b->button->sx, b->button->sy + b->button->height, MenuScreenW, MenuScreenH);
     OpenMenu = gMenuNewProj;
@@ -7604,7 +7678,7 @@ static void PropKeyToggleHook(int prop, int comp){
         return;
     }
     if (ActiveObj) {
-        const bool element = UI2D_IsElement2D(ActiveObj);
+        const bool element = UI2D_IsElement2D(ActiveObj) || prop == AnimScript;
         if (element) UndoKeyframesStart();
         AnimChannelToggle(ActiveObj, prop, comp, PropertyFrame());
         if (element) UndoKeyframesConfirm();
@@ -8454,8 +8528,10 @@ void Properties::BuildGroups(){
     propRowScriptMove->Add(T("Move Up"),   ActionScriptUp);
     propRowScriptMove->Add(T("Move Down"), ActionScriptDown);
     propControl->properties.push_back(propRowScriptMove);
-    for (int i = 0; i < kMaxScriptCards; i++)
+    for (int i = 0; i < kMaxScriptCards; i++) {
         propScriptCards[i] = new GroupPropertie(T("Script"));
+        propScriptCards[i]->reserveKeyBtn = true;
+    }
 
     // ===== Tarjeta "Paletas" (del PROYECTO, pestania 0): la gestion completa
     // de las paletas (elegir cual editar / crear / borrar / renombrar) y sus
@@ -9607,7 +9683,7 @@ void Properties::BuildGroups(){
     // New | Delete en UNA fila
     propRowAnimNewDel = new PropButtonRow();
     propRowAnimNewDel->Add(T("New"), ActionAnimNewCard, IconType::armature);
-    propRowAnimNewDel->Add(T("Duplicate"), ActionAnimDupCard); // duplica el clip activo (se oculta sin clips)
+    propRowAnimNewDel->Add(T("Duplicate"), ActionAnimDupCard, IconType::copy); // duplica el clip activo (se oculta sin clips)
     propRowAnimNewDel->Add(T("Delete"), ActionCardAnim, IconType::trash);
     propAnimation->properties.push_back(propRowAnimNewDel);
     // Rename de la animacion activa (escena o clip): el boton se vuelve input in-place
@@ -9997,6 +10073,7 @@ void Properties::BuildGroups(){
     { PropFloat* px = new PropFloat("X"); px->value = &editPosX; px->onChange = ActionEditPos; propEditItem->properties.push_back(px);
       PropFloat* py = new PropFloat("Y"); py->value = &editPosY; py->onChange = ActionEditPos; propEditItem->properties.push_back(py);
       PropFloat* pz = new PropFloat("Z"); pz->value = &editPosZ; pz->onChange = ActionEditPos; propEditItem->properties.push_back(pz); }
+    propEditItem->properties.push_back(new PropLabel(T("No average direction"), true));
     GroupProperties.push_back(propEditItem);
     propUVTransform = new GroupPropertie(T("Transform UV"));
     { PropFloat* pu = new PropFloat("X"); pu->value = &uvPosU; pu->onChange = ActionEditUV; propUVTransform->properties.push_back(pu);
@@ -10098,7 +10175,7 @@ void Properties::BuildGroups(){
     PropButton* pbAddAnim = new PropButton(T("New Animation"), IconType::armature); // crea un clip vacio en pose reset
     pbAddAnim->action = ActionAnimAdd;
     propArmAnim->properties.push_back(pbAddAnim);
-    propBtnDupAnim = new PropButton(T("Duplicate"), IconType::armature); // duplica el clip activo (se oculta sin clips)
+    propBtnDupAnim = new PropButton(T("Duplicate"), IconType::copy); // duplica el clip activo (se oculta sin clips)
     propBtnDupAnim->action = ActionAnimDup;
     propArmAnim->properties.push_back(propBtnDupAnim);
     propBtnRenameAnim = new PropButton(T("Rename"), -1); // renombra el clip activo (nombre unico por armature)
@@ -10552,18 +10629,35 @@ void PropsSelectPickedMeshPart(Mesh* mesh, int part) {
 // renombran / mueven con su paso de undo (W3dViewRecRename / W3dViewRecMove). Mismo patron
 // que el Name del objeto: el destino se captura al ENFOCAR (si el activo cambia mientras se tipea,
 // el commit va al que se estaba editando).
-struct RecFieldEdit { bool editing; int view; std::string id; RecFieldEdit() : editing(false), view(-1) {} };
+struct RecFieldEdit {
+    bool editing;
+    int view;
+    std::string id, initialFolder;
+    LibraryMoveSelection selection;
+    RecFieldEdit() : editing(false), view(-1) {}
+};
 static RecFieldEdit gRecNameEd, gRecFolderEd;
 static void SyncFieldResource(PropText* pt, bool folder, RecFieldEdit& ed) {
     if (!pt) return;
     const bool focus = (g_activeTextField == &pt->field);
     int v = -1; std::string id;
     const bool has = W3dResourceActive(&v, &id);
-    if (focus && !ed.editing && has) { ed.editing = true; ed.view = v; ed.id = id; }
+    if (focus && !ed.editing && has) {
+        ed.editing = true; ed.view = v; ed.id = id;
+        if (folder) {
+            W3dResourceItem item;
+            W3dViewRecInfo(v, id, &item);
+            ed.initialFolder = item.folder;
+            ed.selection.CaptureForResource(v, id);
+        }
+    }
     if (!focus && ed.editing) {
         ed.editing = false;
-        if (folder) W3dViewRecMove(ed.view, ed.id, pt->field.text);
-        else W3dViewRecRename(ed.view, ed.id, pt->field.text, NULL);
+        if (folder) {
+            if (W3dFolderNormalize(pt->field.text) != ed.initialFolder)
+                ed.selection.MoveTo(pt->field.text);
+            ed.selection.resources.clear(); ed.selection.folders.clear();
+        } else W3dViewRecRename(ed.view, ed.id, pt->field.text, NULL);
         PropertiesLayoutDirty = true;
         g_redraw = true;
     }
@@ -11865,7 +11959,11 @@ void Properties::RefreshTargetProperties(){
           }
           if (run) { target = NULL; scriptSignature = -1; }
       } }
-    if (ActiveObj == target) return;
+    Object* scriptHost = W3dScriptPanelHost(ActiveObj);
+    const unsigned hostSerial = scriptHost ? scriptHost->serial : 0;
+    if (ActiveObj == target && scriptHostSerial == hostSerial) return;
+    scriptHostSerial = hostSerial;
+    scriptSignature = -1;
     target = ActiveObj;
 
     //posicion
@@ -12049,13 +12147,14 @@ void Properties::RefreshTargetProperties(){
     }
     // SCRIPT: reconstruir LAS TARJETAS (una por script) si cambio algo
     if (propControl){
-        W3dScriptData* d = (ActiveObj && ActiveObj->scriptData) ? ActiveObj->scriptData : NULL;
+        Object* host = W3dScriptPanelHost(ActiveObj);
+        W3dScriptData* d = host ? host->scriptData : NULL;
         int signature = (int)(((size_t)ActiveObj) & 0xffff) * 31;
         if (d) for (size_t i = 0; i < d->scripts.size(); i++)
             signature += (int)d->scripts[i].path.size() + (int)d->scripts[i].refs.size() * 1000 + (int)i * 7;
         if (signature != scriptSignature){
-            gScriptPropsMulti.clear();
-            ScriptValsClear();   // las filas de valor viven lo que las tarjetas
+            ScriptValsClear(this);
+            ScriptSchema& gScriptPropsMulti = gScriptSchemas[this];   // las filas de valor viven lo que las tarjetas
             for (int c = 0; c < kMaxScriptCards; c++){
                 GroupPropertie* g = propScriptCards[c];
                 for (size_t i = 0; i < g->properties.size(); i++){
@@ -12090,13 +12189,13 @@ void Properties::RefreshTargetProperties(){
                         // propiedad de VALOR: editor nativo segun el subtipo. El valor
                         // mostrado es el configurado de ESTA instancia (o el default del
                         // .lua); editar lo escribe como string en refs (ScriptValSave).
-                        const char* v = ScriptValueOf(ActiveObj, c, props[pi].name);
-                        std::string val = *v ? std::string(v) : props[pi].defaultValue;
+                        std::string val = ScriptDisplayValue(host, c, props[pi]);
                         ScriptValRow* r = new ScriptValRow();
-                        r->card = c; r->prop = props[pi].name; r->last = val;
+                        r->card = c; r->index = (int)pi; r->last = val;
                         if (props[pi].subtype == 0){
                             PropFloat* pf = new PropFloat(props[pi].name);
                             r->f = (float)atof(val.c_str());
+                            r->last = ScriptValFmtFloat(r->f);
                             pf->value = &r->f;
                             // default declarado SIN punto -> se edita como entero (id, frame)
                             pf->integer = (props[pi].defaultValue.find('.') == std::string::npos &&
@@ -12117,7 +12216,9 @@ void Properties::RefreshTargetProperties(){
                             r->pt = pt;
                             g->properties.push_back(pt);
                         }
-                        gScriptValRows.push_back(r);
+                        gScriptRows[this].push_back(r);
+                        g->properties.back()->animProp = AnimScript;
+                        g->properties.back()->animComp = W3dScriptBindChannel(ActiveObj, host, c, props[pi]);
                         continue;
                     }
                     if (props[pi].type == 3) {
@@ -12130,10 +12231,12 @@ void Properties::RefreshTargetProperties(){
                     PropButton* pb = new PropButton(props[pi].name);
                     pb->withLabel = true;
                     pb->button->dropdown = true;
-                    const char* v = ScriptValueOf(ActiveObj, c, props[pi].name);
-                    pb->button->text = *v ? std::string(v)
-                        : (props[pi].type == 1 && !props[pi].options.empty()
-                           ? props[pi].options[0] : std::string("-"));
+                    ScriptValRow* r = new ScriptValRow();
+                    r->card = c; r->index = (int)pi; r->button = pb;
+                    gScriptRows[this].push_back(r);
+                    pb->animProp = AnimScript;
+                    pb->animComp = W3dScriptBindChannel(ActiveObj, host, c, props[pi]);
+                    pb->button->text = ScriptDisplayValue(host, c, props[pi]);
                     pb->action = ActionScriptCardRow;
                     g->properties.push_back(pb);
                 }
@@ -12145,7 +12248,6 @@ void Properties::RefreshTargetProperties(){
         }
         // commit de las filas de VALOR editadas (texto tipeado, checkbox, arrastre):
         // corre por frame, ademas del onChange, para no perder el tipeo del PropText
-        ScriptValsSync();
         // la tarjeta Control ya no bindea nombre ni visibilidad: es la LISTA de scripts
         // (ver UpdateTabs, que la sigue al objeto activo)
     }
@@ -12601,6 +12703,7 @@ Properties::Properties() : ViewportBase(), displayedObject(0), displayedTab(-1),
     selectIndex = 0;
     editing = false;
     paletteRows = -1;
+    scriptHostSerial = 0;
     scriptSignature = -1;
     scriptTextSeen = 0;
     partFlipCols = 1; partFlipRows = 1; partTrailPts = 4;
@@ -13161,22 +13264,21 @@ void Properties::UpdateTabs(){
         bool showScripts = (activeTab == 2 && isScript) ||
                           (activeTab == 8 && ActiveObj != NULL && !isScript);
         if (propControl) propControl->visible = showScripts;
-        int nScripts = (ActiveObj && ActiveObj->scriptData) ? (int)ActiveObj->scriptData->scripts.size() : 0;
-        int act = -1;
-        if (nScripts > 0 && ActiveObj && ActiveObj->scriptData) {
-            act = ActiveObj->scriptData->active;
-            if (act < 0) act = 0; if (act >= nScripts) act = nScripts - 1;
-            ActiveObj->scriptData->active = act;
-        }
-        if (propListScripts) propListScripts->obj = ActiveObj;   // la lista sigue al objeto activo
+        Object* host = W3dScriptPanelHost(ActiveObj);
+        W3dScriptData* scripts = host ? host->scriptData : NULL;
+        int nScripts = scripts ? (int)scripts->scripts.size() : 0;
+        int act = nScripts ? (std::min)((std::max)(0, scripts->active), nScripts - 1) : -1;
+        if (nScripts) scripts->active = act;
+        if (propListScripts) propListScripts->obj = host;
+        if (showScripts && act >= 0) ScriptSyncRows(this, act);
         if (propListScripts && act >= 0 && propListScripts->selectIndex != act) {
             propListScripts->selectIndex = act; propListScripts->FitWindow();
         }
         // Remove solo con algo que quitar; la fila de Move entera solo con 2 o mas
         if (propRowScript && propRowScript->buttons.size() >= 2)
-            propRowScript->buttons[1]->visible = (nScripts > 0);
+            propRowScript->buttons[1]->visible = (host == ActiveObj && nScripts > 0);
         if (propRowScriptMove && propRowScriptMove->buttons.size() >= 2) {
-            const bool has2 = (nScripts >= 2);   // el orden solo importa con 2 o mas
+            const bool has2 = (host == ActiveObj && nScripts >= 2);   // el orden solo importa con 2 o mas
             propRowScriptMove->buttons[0]->visible = has2;
             propRowScriptMove->buttons[1]->visible = has2;
         }
@@ -13380,18 +13482,34 @@ void Properties::UpdateTabs(){
     // de la MISMA seleccion). Recalculan el centro cada frame; el mesh mapea con la convencion
     // Z-up del panel (campo Y = local z, campo Z = local y).
     bool transTab = (activeTab == 5 && transTabOk);
+    const bool normalTab = transTabOk && NormalEditActive();
     if (propEditItem) {
-        bool hasSel = false; float cx=0,cy=0,cz=0;
-        if (transTab && InteractionMode == EditMode && g_editMesh) {
+        const bool showNormals = normalTab && (transTab || activeTab == 1);
+        bool hasSel = false, cancelled = false;
+        Vector3 values;
+        if (showNormals) {
+            hasSel = NormalEditAngles(values, &cancelled);
+        } else if (transTab) {
             Mesh* em = (Mesh*)g_editMesh; em->EnsureEdit();
-            if (em->edit) hasSel = em->edit->SelectionCenter(cx, cy, cz);
+            if (em->edit) hasSel = em->edit->SelectionCenter(values.x, values.z, values.y);
         }
-        propEditItem->visible = hasSel;
-        if (hasSel) { editPosX = cx; editPosY = cz; editPosZ = cy; }
+        propEditItem->visible = hasSel || cancelled;
+        if (propEditItem->visible) {
+            ((PropLabel*)propEditItem->properties[3])->hidden = !cancelled;
+            float* fields[] = { &editPosX, &editPosY, &editPosZ };
+            propEditItem->name = T(showNormals ? "Normal Rotation" : "Transform Mesh");
+            for (int i = 0; i < 3; ++i) {
+                PropFloat* row = (PropFloat*)propEditItem->properties[i];
+                row->value = cancelled ? NULL : fields[i];
+                row->unit = showNormals ? "\xC2\xB0" : "";
+                row->dragStep = showNormals ? 0.5f : 0.1f;
+            }
+            if (hasSel) { editPosX = values.x; editPosY = values.y; editPosZ = values.z; }
+        }
     }
     if (propUVTransform) {
         bool hasUV = false; float cu=0, cv=0;
-        if (transTab && InteractionMode == EditMode && g_editMesh)
+        if (transTab && !normalTab)
             hasUV = CenterUVSelectionEdit((Mesh*)g_editMesh, cu, cv);
         propUVTransform->visible = hasUV;
         if (hasUV) { uvPosU = cu; uvPosV = cv; }
@@ -14148,7 +14266,7 @@ void Properties::event_mouse_wheel(float dy, int mx, int my){
     wheelList = NULL;
     wheelRemainder = 0.0f;
     MouseWheel = true;
-    ScrollY(dy*12*GlobalScale);
+    ScrollY((int)(dy * 2 * RowHeightGS));
     MouseWheel = false;
 }
 
@@ -15179,6 +15297,10 @@ void Properties::ClickIn(int mx, int my) {
                     }
                     else if (prop->GetType() == PropertyType::Text) {
                         PropText* pt = static_cast<PropText*>(prop);
+                        const int right = x + PosX + borderGS * 2 + g->width - bordersGS;
+                        if (pt->AnimProp() >= 0 && W3dKeyframeToggle && mx >= right - g->keyBtnCol && mx < right) {
+                            W3dKeyframeToggle(pt->AnimProp(), pt->AnimComp()); return;
+                        }
                         if (pt->onClick) { pt->onClick(); return; } // campo "Path": al clickear abre el explorador (no se edita)
                         // el campo "Name" se sincroniza con ActiveObj->name solo cuando NO esta enfocado (ver
                         // SyncObjectName). Si se clickea el mismo frame en que se reconstruyo el panel, el
@@ -15808,6 +15930,8 @@ bool Properties::MenuContext(int mx, int my, int menuX, int menuY){
     it = gMenuPropCtx->Add(T("Reset"), PCTX_RESET, (int)IconType::undo); it->gray = &sReset;
     it = gMenuPropCtx->Add(T("Copy"), PCTX_COPY, (int)IconType::copy);  it->gray = &sYes;
     it = gMenuPropCtx->Add(T("Paste"), PCTX_PASTE, (int)IconType::paste);   it->gray = &sPaste;
+    if (NormalEditActive() && type == PropertyType::Float && static_cast<PropFloat*>(p)->onChange == ActionEditPos)
+        LayoutAddNormalClipboard(gMenuPropCtx);
     // COPIAR A LOS SELECCIONADOS: solo si el valor es del objeto y hay otros seleccionados que lo tienen
     if (gCtxMap < 0) {
         size_t off = 0, size = 0;
@@ -15947,6 +16071,7 @@ static void PropsForgetRow(PropertieBase* p) {
 }
 
 Properties::~Properties() {
+    ScriptValsClear(this);
     W3dForgetStripProperties(*this);
     ForgetVideoModifiersPanel(*this);
     if (gNumberKeys.panel == this) LayoutPropertyArrowRelease();

@@ -1,3 +1,4 @@
+#include "edit/NormalEdit.h"
 // ============================================================================
 //  GIZMO DE TRANSFORMACION. Ver Gizmo.h para el contrato. C++03 (compila en Symbian).
 // ============================================================================
@@ -37,9 +38,9 @@ static bool g_gizmoDrag   = false;
 static int  g_gizmoHandle = GizmoNone;
 // MODO del gizmo: un click / toque sobre el (sin arrastrar) pasa al siguiente: mover -> rotar -> escalar
 static int  g_gizmoMode = GizmoModeMove;
-int  GizmoMode() { return g_gizmoMode; }
+int  GizmoMode() { return NormalEditActive() ? GizmoModeRotate : g_gizmoMode; }
 void GizmoSetMode(int m) { g_gizmoMode = (m < 0 || m > 2) ? 0 : m; g_redraw = true; }
-static void NextGizmoMode() { g_gizmoMode = (g_gizmoMode + 1) % 3; g_redraw = true; }
+static void NextGizmoMode() { if (NormalEditActive()) return; g_gizmoMode = (g_gizmoMode + 1) % 3; g_redraw = true; }
 // el agarre: donde fue (para distinguir el click del arrastre)
 static int    g_gizmoDownX = 0, g_gizmoDownY = 0;
 static int    g_gizmoPrevX = 0, g_gizmoPrevY = 0;   // el giro LIBRE (centro del de rotar): su propio delta del puntero
@@ -85,13 +86,13 @@ static const int kInternalCol[3] = { 0, 2, 1 };   // columna de la matriz de cad
 // estan, solo el plano de la pantalla; rotar es solo girar sobre la vista. La ESCALA de un objeto es siempre local (no
 // existe escalar desde la vista): ahi el gizmo sigue con los ejes del objeto
 static bool GizmoInView() {
-    if (transformOrientation != ViewOrient) return false;
-    return !(InteractionMode == ObjectMode && g_gizmoMode == GizmoModeScale);
+    if (NormalEditActive() || transformOrientation != ViewOrient) return false;
+    return !(InteractionMode == ObjectMode && GizmoMode() == GizmoModeScale);
 }
 // la manija existe con la orientacion de ahora (en View: ver GizmoInView)
 static bool HandleVisible(int handle) {
     if (!GizmoInView()) return true;
-    if (g_gizmoMode == GizmoModeRotate) return handle == GizmoRingView;
+    if (GizmoMode() == GizmoModeRotate) return handle == GizmoRingView;
     return handle != GizmoAxisY && handle != GizmoPlaneX && handle != GizmoPlaneZ;
 }
 static bool GizmoBase(Vector3& c, Vector3 axes[3], Viewport3D* vp) {
@@ -104,12 +105,17 @@ static bool GizmoBase(Vector3& c, Vector3 axes[3], Viewport3D* vp) {
         // la ESCALA de un objeto es SIEMPRE local (AxisOriented, ObjectMode.cpp: no existe escalar en global): el
         // gizmo de escalar va con los ejes del objeto aunque el menu diga Global, si no la flecha roja de un objeto
         // girado apuntaba para un lado y el objeto se estiraba para otro
-        if (transformOrientation == LocalOrient || g_gizmoMode == GizmoModeScale) { ActiveObj->GetWorldMatrix(W); local = true; }
+        if (transformOrientation == LocalOrient || GizmoMode() == GizmoModeScale) { ActiveObj->GetWorldMatrix(W); local = true; }
     } else if (InteractionMode == EditMode && g_editMesh && g_editMesh->getType() == ObjectType::mesh) {
         Mesh* m = (Mesh*)g_editMesh; m->EnsureEdit(); if (!m->edit) return false;
         float cx = 0, cy = 0, cz = 0;
-        if (!m->edit->SelectionCenter(cx, cy, cz)) return false;
-        m->GetWorldMatrix(W); c = W * Vector3(cx, cy, cz);
+        m->GetWorldMatrix(W);
+        if (NormalEditActive()) {
+            if (!NormalEditCenter(c)) return false;
+        } else {
+            if (!m->edit->SelectionCenter(cx, cy, cz)) return false;
+            c = W * Vector3(cx, cy, cz);
+        }
         if (transformOrientation == LocalOrient) local = true;
     } else return false;
     if (local) {
@@ -262,7 +268,7 @@ bool GizmoHandleInScreen(Viewport3D* vp, int handle, float& sx, float& sy) {
     if (!vp || !g_gizmoOn || !GizmoBase(c, axes, vp) || !HandleVisible(handle)) return false;
     const float upp = UnitsPerPixel(vp, c); if (upp <= 0.0f) return false;
     const GizmoMeasures md = Measures();
-    if (g_gizmoMode == GizmoModeRotate) {
+    if (GizmoMode() == GizmoModeRotate) {
         if (handle >= GizmoAxisX && handle <= GizmoAxisZ)   // el medio del semicirculo (lo mas de frente)
             return vp->ProjectPoint(c + FrontCircle(axes, handle - GizmoAxisX, TowardsCamera(vp, c)) * (md.rotR * upp), sx, sy);
         CameraBase cam = vp->ViewCam();
@@ -320,7 +326,7 @@ static int GizmoHit(Viewport3D* vp, const Vector3& c, const Vector3 axes[3], flo
 }
 
 static int GizmoHitMode(Viewport3D* vp, const Vector3& c, const Vector3 axes[3], float lx, float ly) {
-    return (g_gizmoMode == GizmoModeRotate) ? GizmoHitRot(vp, c, axes, lx, ly) : GizmoHit(vp, c, axes, lx, ly);
+    return (GizmoMode() == GizmoModeRotate) ? GizmoHitRot(vp, c, axes, lx, ly) : GizmoHit(vp, c, axes, lx, ly);
 }
 // angulo de pantalla (antihorario, Y arriba) del punto respecto del centro proyectado
 static float AngleScreen(float lx, float ly, float cx, float cy) { return atan2f(-(ly - cy), lx - cx); }
@@ -368,11 +374,11 @@ bool GizmoDown(ViewportBase* vb, int mx, int my) {
     if (handle == GizmoNone) return false;
     if (EditXRayVertexOverGizmo(vp, mx, my)) return false;
     // la manija -> la restriccion de siempre (la misma que con el teclado)
-    int axis = (g_gizmoMode == GizmoModeScale) ? XYZ : ViewAxis;
+    int axis = (GizmoMode() == GizmoModeScale) ? XYZ : ViewAxis;
     if (handle >= GizmoAxisX && handle <= GizmoAxisZ) axis = (handle == GizmoAxisX) ? X : (handle == GizmoAxisY) ? Y : Z;
     else if (handle >= GizmoPlaneX && handle <= GizmoPlaneZ) axis = (handle == GizmoPlaneX) ? PlaneX : (handle == GizmoPlaneY) ? PlaneY : PlaneZ;
     else if (handle == GizmoFree) axis = OrbitalAxis;   // el interior del de rotar: giro libre
-    const int est = (g_gizmoMode == GizmoModeRotate) ? rotation : (g_gizmoMode == GizmoModeScale) ? EditScale : translation;
+    const int est = (GizmoMode() == GizmoModeRotate) ? rotation : (GizmoMode() == GizmoModeScale) ? EditScale : translation;
     viewPortActive = vp; Viewport3DActive = vp;
     lastMouseX = mx; lastMouseY = my;           // el primer motion mide desde ACA (y ademas arranca en cero)
     if (InteractionMode == ObjectMode) {
@@ -599,14 +605,14 @@ void GizmoRender(Viewport3D* vp) {
     gfx::Enable(gfx::Blend); gfx::BlendAlpha();
     gfx::Disable(gfx::CullFace);
 
-    if (g_gizmoMode == GizmoModeRotate) {
+    if (GizmoMode() == GizmoModeRotate) {
         RenderRotate(vp, c, axes, upp, md, camRight, camArr);
         gfx::Color4f(1, 1, 1, 1); gfx::LineWidth(1.0f);
         gfx::Disable(gfx::Blend); gfx::Enable(gfx::CullFace); gfx::Enable(gfx::DepthTest);
         gfx::Invalidate();
         return;
     }
-    const bool scale = (g_gizmoMode == GizmoModeScale);
+    const bool scale = (GizmoMode() == GizmoModeScale);
     static std::vector<GLfloat> tri; static std::vector<GLubyte> col;
     const Vector3 hcAxis = TowardsCamera(vp, c);
     const bool active = g_gizmoDrag;

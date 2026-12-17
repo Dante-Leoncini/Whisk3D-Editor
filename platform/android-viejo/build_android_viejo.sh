@@ -42,7 +42,7 @@ rm -rf "$B/clases" "$B/dex" && mkdir -p "$B/clases" "$B/dex"
 # bytecode para la API 10)
 javac -nowarn -source 8 -target 8 -bootclasspath "$JAR" -classpath "$JAR" -d "$B/clases" \
     "$SDL"/android-project/src/org/libsdl/app/*.java "$AQUI"/java/com/whisk3d/viejo/*.java \
-    "$RAIZ"/platform/android/shared/src/com/whisk3d/camera/*.java 2> "$B.javac.log" || { cat "$B.javac.log"; exit 1; }
+    "$RAIZ"/platform/android/shared/src/com/whisk3d/{camera,storage}/*.java 2> "$B.javac.log" || { cat "$B.javac.log"; exit 1; }
 "$BT/d8" --min-api 10 --lib "$JAR" --output "$B/dex" $(find "$B/clases" -name '*.class')
 
 echo "== apk"

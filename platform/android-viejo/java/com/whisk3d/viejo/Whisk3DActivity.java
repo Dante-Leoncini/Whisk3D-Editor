@@ -6,6 +6,19 @@ import org.libsdl.app.SDLActivity;
 // libmain.so (el editor) y llama a su main. Sin el pedido de permisos ni el "Acceso a todos los archivos" del Android
 // de siempre: en la 2.3 los permisos se otorgan al instalar.
 public class Whisk3DActivity extends SDLActivity {
+    public boolean openBrowserLink(String url) {
+        try {
+            startActivity(new android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)));
+            return true;
+        } catch (android.content.ActivityNotFoundException e) {
+            return false;
+        }
+    }
+
+    public String[] w3dStorageBookmarks() {
+        return com.whisk3d.storage.StorageCards.bookmarks(this);
+    }
+
     public void w3dTextureCamera(int session, String[] labels) {
         com.whisk3d.camera.TextureCameraActivity.launch(this, session, labels);
     }

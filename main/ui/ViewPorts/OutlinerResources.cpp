@@ -51,6 +51,7 @@
 #include "io/StripMedia.h"
 #include "io/ResourceData.h"    // W3dBytesText (el tamano de cada recurso, la fila de memoria)
 #include "w3dTexture.h"         // TexturesMemory (la memoria de video)
+#include "TransformUI.h"
 #include "LayoutInput.h"                     // LayoutKey, LayoutMenuOpen
 #include "LayoutTree.h"                      // gancho de destruccion (el menu recuerda su outliner)
 #include "ViewPort3D.h"                      // el arrastre de un recurso al 3D
@@ -324,7 +325,7 @@ void Outliner::ColumnsList(int& xType, int& xSize, int& xEst, int& xEnd) const {
 int Outliner::DivisorInPoint(int mx, int my) const {
     if (!InLibrary() || grid || !Contains(mx, my)) return -1;
     const int ly = my - y;
-    if (ly < BarTopOffset() || ly >= height - RowHeightMemory()) return -1;
+    if (ly < BarTopOffset() || ly >= height - scrollBottomOffset - RowHeightMemory()) return -1;
     int xT, xTm, xE, xF; ColumnsList(xT, xTm, xE, xF);
     const int lx = mx - x, tol = 3 * GlobalScale;
     if (!ViewReadOnly() && showUses && xE < xF && lx >= xE - tol && lx <= xE + tol) return 2;
@@ -357,7 +358,7 @@ void Outliner::RectRow(const std::vector<OutRowRec>& rows, int i, int& rx, int& 
 }
 int Outliner::RowInPoint(const std::vector<OutRowRec>& rows, int mx, int my) const {
     // la fila de la MEMORIA (fija, abajo) tapa lo que pasa por debajo: ahi no hay fila que elegir
-    if (RowHeightMemory() > 0 && my >= y + height - borderGS - RowHeightMemory()) return -1;
+    if (my >= y + height - scrollBottomOffset - borderGS - RowHeightMemory()) return -1;
     const int ly = my - y - PosY;
     if (!grid) {
         const int rel = ly - borderGS - TopContent();
@@ -524,10 +525,60 @@ static std::string TitleView(int v, bool inLibrary) {
     return W3dLibsRow(v - OUT_VIEW_LIBEXT).name;
 }
 
+enum LibraryTool { LibUndo, LibRedo, LibMove, LibCtrl, LibShift, LibRename, LibDuplicate, LibDelete };
+
 Library::Library() {
     view = OUT_VIEW_LIBRARY;
-    grid = true;   // (la biblioteca arranca en cuadricula: las miniaturas)
+    grid = true;
+    static const struct { LibraryTool role; int icon; const char* label; } tools[] = {
+        {LibUndo, IconType::undo, "Undo"}, {LibRedo, IconType::redo, "Redo"},
+        {LibMove, IconType::move, "Move to Folder"}, {LibCtrl, -1, "Ctrl"}, {LibShift, -1, "Shift"},
+        {LibRename, IconType::list, "Rename"}, {LibDuplicate, IconType::copy, "Duplicate Resource"},
+        {LibDelete, IconType::trash, "Delete"}
+    };
+    for (size_t i = 0; i < sizeof(tools) / sizeof(tools[0]); ++i) {
+        const bool label = tools[i].icon < 0;
+        Button* button = new Button(label ? tools[i].label : "", tools[i].icon);
+        button->role = tools[i].role;
+        button->centered = true;
+        button->square = !label;
+        button->help = T(tools[i].label);
+        ToolButtons.push_back(button);
+    }
     SyncBarView();
+}
+
+void Library::ToolbarSync() {
+    const bool touch = ToolbarUsesTouch();
+    for (size_t i = 0; i < ToolButtons.size(); ++i) {
+        Button* button = ToolButtons[i];
+        if (button->role == LibCtrl || button->role == LibShift) {
+            button->visible = touch;
+            const bool on = button->role == LibCtrl ? LCtrlPressed : LShiftPressed;
+            button->tint = on ? TbGreenBg() : NULL;
+        } else if (button->role != LibUndo && button->role != LibRedo) {
+            button->visible = !ViewReadOnly() && (SelectionCount() || !cursorKey.empty());
+            if (button->role == LibDuplicate && cursorIsFolder) button->visible = false;
+        }
+    }
+}
+
+void Library::ToolbarActionRole(int role) {
+    switch (role) {
+        case LibUndo: UndoUndo(); break;
+        case LibRedo: UndoRedo(); break;
+        case LibCtrl: LCtrlPressed = !LCtrlPressed; break;
+        case LibShift: LShiftPressed = !LShiftPressed; break;
+        case LibMove: {
+            Button* button = BarRoleBtn(ToolButtons, role);
+            if (button) OpenMenuMove(button->sx, button->sy);
+            break;
+        }
+        case LibRename: ActionRename(); break;
+        case LibDuplicate: ActionDuplicateResource(); break;
+        case LibDelete: ActionDelete(true); break;
+    }
+    g_redraw = true;
 }
 
 void Outliner::SyncBarView() {
@@ -584,7 +635,8 @@ void Outliner::ChangeView(int v) {
     view = v;
     PosY = 0; PosX = 0;
     hoverRow = -1;
-    recDrag    = recDragging = recDragFolder = recOnlyOnRelease = false;
+    recDrag = recDragging = recDragFolder = false;
+    pendingResourceClick = NoResourceClick;
     recDropRow = -1; recInsRow = -1; g_outDrag.ghost = false;
     grabRow    = -1;
     dragObject = NULL; dragging = false; dropZone = -2;
@@ -636,11 +688,13 @@ static PopupMenu* gMenuRoot = NULL;                 // el selector de escena/jue
 static PopupMenu* gNewMenu = NULL;                  // el "+": nueva escena / juego / prefab / carpeta / material
 static PopupMenu* gMenuFilter = NULL;
 static PopupMenu* gMenuUnlink = NULL;              // submenu de la vista: las librerias a desvincular
+static Outliner* gSelectionLibrary = NULL;
 static Outliner*  gMenuOf = NULL;                  // el outliner que abrio el menu
 static std::vector<std::string> gMoveFolders;      // id del menu Mover - 101 -> carpeta
 
 // el outliner que abrio un menu se borro (cambio de tipo, abrir un proyecto): se olvida
 static void ForgetOutliner(ViewportBase* dead) {
+    if (dead == gSelectionLibrary) gSelectionLibrary = NULL;
     if ((ViewportBase*)gMenuOf == dead) {
         gMenuOf = NULL;
         if (OpenMenu && (OpenMenu == gMenuView || OpenMenu == gMenuObject || OpenMenu == gMenuMove ||
@@ -784,7 +838,7 @@ static void BuildMenuView(Outliner* o) {
 // ---- OBJETO (Escena: el objeto activo / la seleccion; Biblioteca: el cursor / la seleccion) ----
 enum { OBJ_DELETE = 1, OBJ_RENAME, OBJ_MOVE, OBJ_HIDE, OBJ_DUPLICATE, OBJ_DUPLICATE_VINC,
        REC_DELETE, REC_RENAME, REC_DUPLICATE, REC_USERS, REC_PURGE, REC_NEW_FOLDER,
-       OBJ_CREATE_PREFAB, OBJ_UNPACK, REC_INSIDE, REC_OUTSIDE, REC_UPDATE_TEX, REC_REFRESH_MATERIAL };
+       OBJ_CREATE_PREFAB, OBJ_UNPACK, REC_INSIDE, REC_OUTSIDE, REC_UPDATE_TEX, REC_REFRESH_MATERIAL, REC_CONVERT_GAME, REC_CONVERT_SCENE, REC_IMPORT };
 // "New Folder" del CLICK DERECHO: en la carpeta de lo que estaba abajo del mouse (una carpeta: adentro; un recurso: al
 // lado; el hueco: la raiz)
 static bool gNewFolderCtx = false;
@@ -876,6 +930,24 @@ void Outliner::DuplicateScene(bool linked) {
     AcceptDuplicateModal();
     g_redraw = true;
 }
+static std::string gImportFolder;
+static void LibraryFilePicked(const std::string& path) {
+    extern bool W3dImportLibraryFile(const std::string&, const std::string&, std::string*);
+    std::string message;
+    const bool ok = W3dImportLibraryFile(path, gImportFolder, &message);
+    if (!message.empty()) Notify(message, !ok);
+}
+static std::string LibraryTargetFolder(Outliner* o) {
+    std::vector<OutRowRec> rows;
+    o->RowsResources(rows);
+    const int index = o->CursorRow(rows);
+    if (index < 0 || rows[index].back) return o->grid ? o->folderGrid : std::string();
+    return rows[index].folder ? rows[index].key : rows[index].folderOf;
+}
+static void OpenLibraryImport(const std::string& folder) {
+    gImportFolder = folder;
+    OpenFileBrowser(T("Import"), T("Import"), "", LibraryFilePicked);
+}
 static void ActionPickedObject(int id) {
     Outliner* o = gMenuOf;
     if (!o) return;
@@ -895,6 +967,19 @@ static void ActionPickedObject(int id) {
             if (!ip) Notify(std::string(T("Select a prefab instance")), true);
             else if (!W3dPrefabUnpack(ip, &reason)) Notify(std::string(T(reason.c_str())), true);
             break; }
+        case REC_CONVERT_GAME:
+        case REC_CONVERT_SCENE: {
+            int type = -1;
+            std::string name, reason;
+            if (!o->ViewReadOnly() && W3dBibByKey(o->cursorKey, &type, &name) && type == W3D_VIEW_SCENES) {
+                const int root = W3dRootFind(W3D_ROOT_SCENE, name);
+                if (root >= 0 && W3dActivateRoot(root, &reason))
+                    W3dRootsMenuAction(id == REC_CONVERT_GAME ? W3D_ROOT_MENU_TO_GAME : W3D_ROOT_MENU_TO_SCENE);
+                else if (!reason.empty()) Notify(T(reason.c_str()), true);
+            }
+            break;
+        }
+        case REC_IMPORT: OpenLibraryImport(gNewFolderParent); break;
         case REC_DELETE:   o->ActionDelete(true); break;
         case REC_RENAME: o->ActionRename(); break;
         case REC_DUPLICATE: o->ActionDuplicateResource(); break;
@@ -972,7 +1057,7 @@ static MenuItem* WithShortcut(MenuItem* it, const char* shortcut) { if (it) it->
 static void Gray(MenuItem* it, bool disabled) { static bool kEnabled = false; if (it && disabled) it->gray = &kEnabled; }
 
 // el menu OBJETO segun la vista, el cursor y la seleccion (lo que esta resaltado)
-static void BuildMenuObject(Outliner* o) {
+static void BuildMenuObject(Outliner* o, bool onResource = true) {
     if (!gMenuObject) { gMenuObject = new PopupMenu(); gMenuObject->action = ActionPickedObject; }
     if (!gMenuMove) { gMenuMove = new PopupMenu(); gMenuMove->action = ActionMovePicked; }
     gMenuObject->Clear();
@@ -980,6 +1065,7 @@ static void BuildMenuObject(Outliner* o) {
     if (o->view == OUT_VIEW_SCENE) {
         const bool has = (ActiveObj != NULL) || !ObjSelects.empty();
         MenuItem* it;
+        W3dPrefabMenuEdit(gMenuObject);
         it = WithShortcut(gMenuObject->Add(T("Delete"), OBJ_DELETE, IconType::trash), "@out.delete");
         Gray(it, !has);
         it = WithShortcut(gMenuObject->Add(T("Rename"), OBJ_RENAME, IconType::list), "@out.rename");
@@ -988,9 +1074,9 @@ static void BuildMenuObject(Outliner* o) {
         Gray(it, (ActiveObj == NULL));
         it = WithShortcut(gMenuObject->Add(T("Hide/Show"), OBJ_HIDE, IconType::visible), "@out.hide");
         Gray(it, !has);
-        it = WithShortcut(gMenuObject->Add(T("Duplicate"), OBJ_DUPLICATE, IconType::object), "@out.duplicate");
+        it = WithShortcut(gMenuObject->Add(T("Duplicate"), OBJ_DUPLICATE, IconType::copy), "@out.duplicate");
         Gray(it, !has);
-        it = WithShortcut(gMenuObject->Add(T("Duplicate Linked"), OBJ_DUPLICATE_VINC, IconType::instance), "@out.instance");
+        it = WithShortcut(gMenuObject->Add(T("Duplicate Linked"), OBJ_DUPLICATE_VINC, IconType::copy), "@out.instance");
         Gray(it, !has);
         // PREFABS: lo elegido pasa a un prefab nuevo / la instancia activa se desempaqueta
         it = gMenuObject->Add(T("Create Prefab"), OBJ_CREATE_PREFAB, IconType::prefab);
@@ -1019,8 +1105,15 @@ static void BuildMenuObject(Outliner* o) {
         it = WithShortcut(gMenuObject->Add(T("Move to Folder"), 0, IconType::folder), "@out.move");
         Gray(it, true);
     }
-    it = WithShortcut(gMenuObject->Add(T("Duplicate Resource"), REC_DUPLICATE, IconType::object), "@out.duplicateResource");
+    it = WithShortcut(gMenuObject->Add(T("Duplicate Resource"), REC_DUPLICATE, IconType::copy), "@out.duplicateResource");
     Gray(it, ro || !f || f->folder || f->part);
+    if (!ro && onResource && f && !f->folder && f->type == W3D_VIEW_SCENES) {
+        const int root = W3dRootFind(W3D_ROOT_SCENE, f->id);
+        if (root >= 0 && W3dRootTypeOf(root) == W3D_ROOT_GAME)
+            gMenuObject->Add(T("Convert to Scene"), REC_CONVERT_SCENE, W3dRootIcon(W3D_ROOT_SCENE));
+        else if (root >= 0)
+            gMenuObject->Add(T("Convert to Game"), REC_CONVERT_GAME, W3dRootIcon(W3D_ROOT_GAME));
+    }
     if (!ro && f && !f->folder && f->type == W3D_VIEW_MATERIALS)
         gMenuObject->Add(T("Refresh Preview"), REC_REFRESH_MATERIAL, IconType::reload);
     // (solo si alguno de sus usuarios es un OBJETO: una malla huerfana, un script o un flipbook
@@ -1063,6 +1156,7 @@ void Outliner::SelectionScene(int action) {
         for (size_t i = 0; i < all.size(); i++) if (all[i]->select) was.insert(all[i]);
         DeselectAll(true);
         ActiveObj = NULL;
+        selSceneSerial = W3dSelectionSerial;
         for (size_t i = 0; i < all.size(); i++) if (!was.count(all[i])) all[i]->Select();
     }
     g_redraw = true;
@@ -1101,6 +1195,10 @@ static void BuildMenuSelection(Outliner* o) {
 enum { NEW_FOLDER = 4100, NEW_MATERIAL };
 static void NewPickedAction(int id) {
     Outliner* o = gMenuOf;
+    if (id == REC_IMPORT && o && !o->ViewReadOnly()) {
+        OpenLibraryImport(LibraryTargetFolder(o));
+        return;
+    }
     if (id == NEW_FOLDER) {
         if (!o) return;
         if (o->view == OUT_VIEW_SCENE || o->ViewReadOnly()) o->ChangeView(OUT_VIEW_LIBRARY);
@@ -1164,6 +1262,7 @@ bool Outliner::OpenMenuButton(int idx) {
     if (b == newBtn) {
         if (!gNewMenu) { gNewMenu = new PopupMenu(); gNewMenu->action = NewPickedAction; }
         W3dRootsMenuBuildNew(gNewMenu);
+        if (InLibrary() && !ViewReadOnly()) gNewMenu->Add(T("Import"), REC_IMPORT, IconType::folder);
         gNewMenu->Add(T("New Folder"), NEW_FOLDER, IconType::folder);
         gNewMenu->Add(T("New Material"), NEW_MATERIAL, IconType::material);
         gNewMenu->title = T("Add");   // el boton es un icono sin texto -> el menu lleva titulo (en el idioma de ahora)
@@ -1230,6 +1329,8 @@ void Outliner::OpenMenuMove(int mx, int my) {
 
 // el MENU CONTEXTUAL (click derecho / pulsacion larga): las mismas acciones que el menu Objeto, en el mouse
 bool Outliner::MenuContext(int mx, int my) {
+    if (OnToolbar(mx, my)) return false;
+    bool onResource = false;
     if (view == OUT_VIEW_SCENE) {
         // la fila bajo el mouse pasa a ser la seleccion (si no estaba en ella), como un click
         const int rel = my - y - borderGS - PosY - BarTopOffset();
@@ -1246,7 +1347,8 @@ bool Outliner::MenuContext(int mx, int my) {
         std::vector<OutRowRec> rows;
         RowsResources(rows);
         const int row = RowInPoint(rows, mx, my);
-        gNewFolderParent.clear();
+        gNewFolderParent = grid ? folderGrid : std::string();
+        onResource = row >= 0 && !rows[(size_t)row].back;
         if (row >= 0) {
             // sobre una fila de la SELECCION: el menu es de toda la seleccion; si no, queda sola
             if (!RowInSelection(rows[(size_t)row])) SelectionOnly(rows[(size_t)row]);
@@ -1256,12 +1358,13 @@ bool Outliner::MenuContext(int mx, int my) {
         }
     }
     gMenuOf = this;
-    BuildMenuObject(this);
+    BuildMenuObject(this, onResource);
     gNewFolderCtx = false;
     // la BIBLIOTECA: crear una carpeta ahi mismo (lo natural del click derecho, como en un explorador)
     if (view != OUT_VIEW_SCENE && !ViewReadOnly()) {
         MenuItem* it = gMenuObject->Add(T("Create Folder"), REC_NEW_FOLDER, IconType::folder);
         if (it) it->lineUp = true;
+        gMenuObject->Add(T("Import"), REC_IMPORT, IconType::folder);
         gNewFolderCtx = true;
     }
     gMenuObject->title = T("Object");
@@ -1295,6 +1398,7 @@ bool Outliner::MenuContextKeyboard() {
 //  TAMANO Y DIBUJO
 // ============================================================================
 void Outliner::ResizeResources() {
+    scrollBottomOffset = ToolbarVisible() ? ToolbarHeight() : 0;
     std::vector<OutRowRec> rows;
     RowsResources(rows);
     int maxX = 0, maxY = 0;
@@ -1469,6 +1573,7 @@ int Outliner::RowHeightMemory() const {
 }
 
 void Outliner::RenderResources(int glY, const std::vector<OutRowRec>& rows) {
+    const int contentBottom = height - scrollBottomOffset;
     // (el rename que perdio el foco y las filas del cuadro ya los hizo Render)
     SyncBarView();
     const int reserveBar = scrollY ? (GlobalScale * 9 + gapGS) : 0;
@@ -1492,9 +1597,9 @@ void Outliner::RenderResources(int glY, const std::vector<OutRowRec>& rows) {
     if (!grid) {
         // ---- LISTA: nombres (recortados antes de la columna Tipo), debajo de la fila de los titulos ----
         const int yCab = borderGS + BarTopOffset();   // la fila de los TITULOS (fija: no scrollea)
-        const int hVis = height - (yCab + rowsHeight) - RowHeightMemory();   // lo que queda para las filas
-        if (scrollX) w3dEngine::Scissor(x, glY + marginGS + RowHeightMemory(), xType, hVis - marginGS);
-        else         w3dEngine::Scissor(x, glY + RowHeightMemory(), xType, hVis);
+        const int hVis = (std::max)(0, contentBottom - (yCab + rowsHeight) - RowHeightMemory());   // lo que queda para las filas
+        if (scrollX) w3dEngine::Scissor(x, glY + marginGS + scrollBottomOffset + RowHeightMemory(), xType, (std::max)(0, hVis - (int)marginGS));
+        else         w3dEngine::Scissor(x, glY + scrollBottomOffset + RowHeightMemory(), xType, hVis);
         const int y0 = PosY + borderGS + TopContent();
         const int hovL = (hoverMx >= 0 && Contains(hoverMx, hoverMy)) ? RowInPoint(rows, hoverMx, hoverMy) : -1;
         for (size_t i = 0; i < rows.size(); i++) {
@@ -1548,7 +1653,7 @@ void Outliner::RenderResources(int glY, const std::vector<OutRowRec>& rows) {
         // ---- las otras COLUMNAS: Tipo | Tamanio | Usos ([carpeta de guardado] cuantos lo usan + tilde verde (en uso) /
         //      cruz roja (huerfano)) ----
         {
-            w3dEngine::Scissor(x, glY + RowHeightMemory(), width - borderGS, hVis);
+            w3dEngine::Scissor(x, glY + scrollBottomOffset + RowHeightMemory(), width - borderGS, hVis);
             const int xIcon = xEnd - IconSizeGS;
             for (size_t i = 0; i < rows.size(); i++) {
                 const OutRowRec& f = rows[i];
@@ -1591,7 +1696,7 @@ void Outliner::RenderResources(int glY, const std::vector<OutRowRec>& rows) {
         }
         // ---- el ARRASTRE: el lugar que deja lo que se arrastra queda OSCURO con su borde; la linea verde dice donde
         //      cae (antes / despues de una fila) ----
-        w3dEngine::Scissor(x, glY + RowHeightMemory(), width - borderGS, hVis);
+        w3dEngine::Scissor(x, glY + scrollBottomOffset + RowHeightMemory(), width - borderGS, hVis);
         for (size_t i = 0; i < rows.size() && recDragging; i++) {
             const OutRowRec& f = rows[i];
             if (!(f.key == recDragId && f.folder == recDragFolder) && !(!f.folder && RowInSelection(f) && !recDragFolder)) continue;
@@ -1625,7 +1730,7 @@ void Outliner::RenderResources(int glY, const std::vector<OutRowRec>& rows) {
         // ---- los DIVISORES de las columnas: negros; blanco con el mouse encima (se puede arrastrar); verde
         //      arrastrandolo ----
         {
-            const int yTop = yCab, hCol = height - yTop - borderGS - RowHeightMemory();
+            const int yTop = yCab, hCol = contentBottom - yTop - borderGS - RowHeightMemory();
             const int xs[3] = { xType, xSize, xEst };
             const bool has[3] = { xType < xSize, showSizes, withState && xEst < xEnd };
             for (int k = 0; k < 3; k++) {
@@ -1640,14 +1745,14 @@ void Outliner::RenderResources(int glY, const std::vector<OutRowRec>& rows) {
     } else {
         // ---- CUADRICULA: una carpeta a la vez. Cada celda: el CUADRADO (miniatura, o el icono del tipo / la carpeta
         //      en grande) y debajo, centrados y afuera del cuadrado, el nombre y el tamanio ----
-        w3dEngine::Scissor(x, glY, width - borderGS - reserveBar, height - borderGS);
+        w3dEngine::Scissor(x, glY + scrollBottomOffset, width - borderGS - reserveBar, (std::max)(0, contentBottom - borderGS));
         W3dThumbnailsFrame();   // un cuadro nuevo: las miniaturas que falten se generan de a pocas
         const int hov = (hoverMx >= 0 && Contains(hoverMx, hoverMy)) ? RowInPoint(rows, hoverMx, hoverMy) : -1;
         for (size_t i = 0; i < rows.size(); i++) {
             int rx, ry, rw, rh;
             RectRow(rows, (int)i, rx, ry, rw, rh);
             ry += PosY;
-            if (ry + rh <= 0 || ry >= height) continue;
+            if (ry + rh <= 0 || ry >= contentBottom) continue;
             const OutRowRec& f = rows[i];
             const bool dragged = recDragging && f.key == recDragId && f.folder == recDragFolder;
             const int side = rw;   // el cuadrado
@@ -1662,8 +1767,18 @@ void Outliner::RenderResources(int glY, const std::vector<OutRowRec>& rows) {
             // lo de ADENTRO: la miniatura, o el icono en grande (la carpeta, "Ir atras", un sonido, un script...)
             int tw = 0, th = 0;
             const unsigned int tex = f.folder ? 0u : RowThumbnail(f, &tw, &th);
-            if (tex) DrawTexture(tex, rx, ry, side, tw, th);
-            else {
+            if (tex) {
+                DrawTexture(tex, rx, ry, side, tw, th);
+                if (f.type == W3D_VIEW_PREFABS) {
+                    const int pad = GlobalScale;
+                    const int badge = IconSizeGS + 2 * pad;
+                    const int bx = rx + side - badge - pad, by = ry + side - badge - pad;
+                    SetColorID(ColorID::headerColor);
+                    SmoothRect(bx, by, badge, badge);
+                    SetColorID(ColorID::white);
+                    IconIn(IconType::prefab, bx + pad, by + pad, IconSizeGS, false);
+                }
+            } else {
                 // "Ir atras" = una FLECHA hacia atras; una carpeta, la carpeta; un recurso sin miniatura, su tipo
                 const int icon = f.back ? (int)IconType::arrowRight : f.folder ? (int)IconType::folder : f.icon;
                 const int esc = side / (IconSizeGS > 0 ? IconSizeGS : 1);
@@ -1742,7 +1857,7 @@ void Outliner::RenderResources(int glY, const std::vector<OutRowRec>& rows) {
     // ---- la fila de la MEMORIA, abajo de todo (fija: no scrollea) ----
     if (RowHeightMemory() > 0) {
         const int hf = RowHeightMemory();
-        const int yf = height - borderGS - hf;
+        const int yf = contentBottom - borderGS - hf;
         SetColorID(ColorID::headerColor);
         SmoothRect(borderGS, yf, width - 2 * borderGS, hf);
         SetColorID(ColorID::grayUI);
@@ -1769,7 +1884,7 @@ void Outliner::RenderResources(int glY, const std::vector<OutRowRec>& rows) {
     if (movingRec) {
         SetColorID(ColorID::accent);
         w3dEngine::PushMatrix();
-        w3dEngine::Translatef((GLfloat)marginGS, (GLfloat)(height - rowsHeight - borderGS), 0);
+        w3dEngine::Translatef((GLfloat)marginGS, (GLfloat)(contentBottom - RowHeightMemory() - rowsHeight - borderGS), 0);
         RenderBitmapText(std::string(T("Move to")) + ": " + (moveRecDestination.empty() ? std::string("(") + T("root") + ")" : moveRecDestination),
                          textAlign::left, width - 2 * marginGS);
         w3dEngine::PopMatrix();
@@ -1844,6 +1959,7 @@ void OutlinerDragRender(int screenW, int screenH) {
 // elegir una fila de la biblioteca SUELTA la escena (no queda un objeto seleccionado "de fondo": el panel
 // de propiedades muestra el recurso) y el recurso pasa a ser el activo; una carpeta no tiene propiedades
 void Outliner::PickRow(const OutRowRec& f, bool openProps) {
+    gSelectionLibrary = this;
     cursorIsFolder = f.folder;
     cursorKey = f.key;
     const bool selectTexture = !f.folder && !f.readOnly && f.type == W3D_VIEW_TEXTURES;
@@ -1851,6 +1967,7 @@ void Outliner::PickRow(const OutRowRec& f, bool openProps) {
     if (InteractionMode == ObjectMode && (ActiveObj || !ObjSelects.empty())) {
         DeselectAll(true);
         ActiveObj = NULL;
+        selSceneSerial = W3dSelectionSerial;
     }
     if (!f.folder && !f.readOnly) {
         W3dResourceActivate(f.type, f.id);
@@ -1871,7 +1988,8 @@ void Outliner::PickRow(const OutRowRec& f, bool openProps) {
 }
 
 void Outliner::ClickResources(int mx, int my) {
-    recDrag = recDragging = recDragFolder = recOnlyOnRelease = recPickOnRelease = false;
+    recDrag = recDragging = recDragFolder = false;
+    pendingResourceClick = NoResourceClick;
     recInsRow = -1;
     // el DIVISOR de una columna (la lista): se agarra para cambiar el ancho
     { const int d = DivisorInPoint(mx, my); if (d >= 0) { colDrag = d; colHover = -1; g_redraw = true; return; } }
@@ -1918,6 +2036,8 @@ void Outliner::ClickResources(int mx, int my) {
         }
     }
     // ---- la SELECCION MULTIPLE ----
+    extern bool g_uiTapInProgress;
+    ResourceClick click = PickResource;
     if (LShiftPressed) {
         // RANGO desde el cursor hasta la fila (sumado a lo que ya estaba)
         int from = CursorRow(rows);
@@ -1929,26 +2049,20 @@ void Outliner::ClickResources(int mx, int my) {
             else selResources.insert(rows[(size_t)i].key);
         }
         selMarked = true;
-        PickRow(f, !f.folder);
-        return;   // (un rango no arranca arrastre)
-    }
-    if (LCtrlPressed) {
+        click = PickModified;
+    } else if (LCtrlPressed) {
         // una fila MAS (o una menos): si la seleccion seguia al cursor, el cursor entra primero
         if (SelectionCount() == 0) {
             const int fc = CursorRow(rows);
             if (fc >= 0) SelectionToggle(rows[(size_t)fc]);
         }
-        SelectionToggle(f);
-        PickRow(f, !f.folder && RowInSelection(f));
-        return;
-    }
-    // click comun: sobre una fila de una seleccion de VARIAS, la seleccion se conserva para poder
-    // arrastrarla entera (si se suelta sin arrastrar, queda sola); si no, la fila queda sola
-    if (SelectionCount() > 1 && RowInSelection(f)) recOnlyOnRelease = true;
-    else SelectionOnly(f);
+        if (!g_uiTapInProgress && RowInSelection(f)) click = ToggleResource;
+        else { SelectionToggle(f); click = PickModified; }
+    } else if (SelectionCount() > 1 && RowInSelection(f)) {
+        click = PickOnly;
+    } else SelectionOnly(f);
     // el click puede volverse ARRASTRE (a una carpeta, al 3D, a Properties): se confirma al moverse con el
     // boton. Con el DEDO no: arrastrar es scroll (se agarra con una pulsacion larga, PressLong)
-    extern bool g_uiTapInProgress;
     if (!g_uiTapInProgress) {
         recDrag = true;
         recDragId = f.key;
@@ -1960,9 +2074,9 @@ void Outliner::ClickResources(int mx, int my) {
         // sin arrastrar: arrastrar un recurso al selector de malla de Properties no puede apagar esa tarjeta
         cursorIsFolder = f.folder;
         cursorKey = f.key;
-        recPickOnRelease = true;
+        pendingResourceClick = click;
         g_redraw = true;
-    } else PickRow(f, !f.folder);
+    } else PickRow(f, !f.folder && RowInSelection(f));
 }
 
 // el DESTINO de un arrastre AFUERA del outliner: viewport 3D, Properties o el editor de video bajo el
@@ -1983,9 +2097,12 @@ void Outliner::MotionResources(int mx, int my) {
     int dx = mx - ((grabRow >= 0) ? grabX : recDragX0); if (dx < 0) dx = -dx;
     if (!recDragging && (d > (int)RowHeightGS / 2 || dx > (int)RowHeightGS)) {
         recDragging = true;
+        autoScrollMs = 0.0;
+        autoScrollRest = 0.0f;
         grabMoved = true;
     }
     if (!recDragging) return;
+    dragMx = mx; dragMy = my;
     recDropRow = -1;
     g_redraw = true;
     // AFUERA del outliner: un RECURSO (no una carpeta) se lleva al 3D, a Properties o al timeline
@@ -2059,42 +2176,57 @@ void Outliner::MotionResources(int mx, int my) {
     }
 }
 
+void LibraryMoveSelection::CaptureForResource(int type, const std::string& id) {
+    const std::string key = W3dBibKey(type, id);
+    if (gSelectionLibrary && gSelectionLibrary->view == OUT_VIEW_LIBRARY &&
+        gSelectionLibrary->selSceneSerial == W3dSelectionSerial && gSelectionLibrary->selResources.count(key)) {
+        gSelectionLibrary->GetTarget(resources, folders, true);
+    } else {
+        resources.assign(1, key);
+        folders.clear();
+    }
+}
+
 bool Outliner::MoveTarget(const std::string& destination) {
-    std::vector<std::string> recs, chars;
-    GetTarget(recs, chars, true);
-    if (recs.empty() && chars.empty()) return false;
+    LibraryMoveSelection selection;
+    GetTarget(selection.resources, selection.folders, true);
+    return selection.MoveTo(destination, this);
+}
+
+bool LibraryMoveSelection::MoveTo(const std::string& destination, Outliner* library) const {
+    if (!library) library = gSelectionLibrary;
+    if (resources.empty() && folders.empty()) return false;
     bool moved = false;
     // TODO en UN paso de undo (el grupo toma una foto al abrir y otra al cerrar)
     W3dViewRecGroupStart();
-    for (size_t i = 0; i < chars.size(); i++) {
-        if (W3dFolderInside(destination, chars[i])) continue;       // adentro de si misma: se saltea
+    for (size_t i = 0; i < folders.size(); i++) {
+        if (W3dFolderInside(destination, folders[i])) continue;       // adentro de si misma: se saltea
         std::string newValue;
-        if (!W3dFolderMove(chars[i], destination, &newValue) || newValue == chars[i]) continue;
+        if (!W3dFolderMove(folders[i], destination, &newValue) || newValue == folders[i]) continue;
         moved = true;
         // lo plegado, el cursor y la seleccion siguen a la carpeta (y a sus subcarpetas)
+        if (!library) continue;
         std::set<std::string> pl, sc;
-        for (std::set<std::string>::iterator it = collapsed.begin(); it != collapsed.end(); ++it)
-            pl.insert(W3dFolderInside(*it, chars[i]) ? newValue + it->substr(chars[i].size()) : *it);
-        collapsed.swap(pl);
-        for (std::set<std::string>::iterator it = selFolders.begin(); it != selFolders.end(); ++it)
-            sc.insert(W3dFolderInside(*it, chars[i]) ? newValue + it->substr(chars[i].size()) : *it);
-        selFolders.swap(sc);
-        if (cursorIsFolder && W3dFolderInside(cursorKey, chars[i])) cursorKey = newValue + cursorKey.substr(chars[i].size());
-        for (size_t k = i + 1; k < chars.size(); k++)                // (las que faltan mover, por si colgaban)
-            if (W3dFolderInside(chars[k], chars[i])) chars[k] = newValue + chars[k].substr(chars[i].size());
+        for (std::set<std::string>::iterator it = library->collapsed.begin(); it != library->collapsed.end(); ++it)
+            pl.insert(W3dFolderInside(*it, folders[i]) ? newValue + it->substr(folders[i].size()) : *it);
+        library->collapsed.swap(pl);
+        for (std::set<std::string>::iterator it = library->selFolders.begin(); it != library->selFolders.end(); ++it)
+            sc.insert(W3dFolderInside(*it, folders[i]) ? newValue + it->substr(folders[i].size()) : *it);
+        library->selFolders.swap(sc);
+        if (library->cursorIsFolder && W3dFolderInside(library->cursorKey, folders[i])) library->cursorKey = newValue + library->cursorKey.substr(folders[i].size());
     }
-    for (size_t i = 0; i < recs.size(); i++) {
+    for (size_t i = 0; i < resources.size(); i++) {
         int t = 0; std::string id;
-        if (!W3dBibByKey(recs[i], &t, &id)) continue;
+        if (!W3dBibByKey(resources[i], &t, &id)) continue;
         W3dResourceItem it;
         if (W3dViewRecInfo(t, id, &it) && it.folder == W3dFolderNormalize(destination)) continue;
         if (W3dViewRecMove(t, id, destination)) moved = true;
     }
     W3dViewRecGroupEnd();
-    if (moved) {
+    if (moved && library) {
         // la carpeta destino se despliega para que se vea donde quedo
-        for (std::string c = W3dFolderNormalize(destination); !c.empty(); c = W3dFolderParent(c)) collapsed.erase(c);
-        lastContentRows = -1;
+        for (std::string c = W3dFolderNormalize(destination); !c.empty(); c = W3dFolderParent(c)) library->collapsed.erase(c);
+        library->lastContentRows = -1;
     }
     g_redraw = true;
     return moved;
@@ -2102,13 +2234,12 @@ bool Outliner::MoveTarget(const std::string& destination) {
 
 void Outliner::ReleaseResources(int mx, int my) {
     const bool was = recDragging;
-    const bool onlyOnRelease = recOnlyOnRelease;
-    const std::string key    = recDragId;
+    const ResourceClick click = pendingResourceClick;
+    const std::string key = recDragId;
     const bool wasFolder = recDragFolder;
     const bool grabbed = grabRow >= 0, moved = grabMoved;
-    const bool pick  = recPickOnRelease;
-    recPickOnRelease = false;
-    recDrag    = recDragging = recDragFolder = recOnlyOnRelease = false;
+    pendingResourceClick = NoResourceClick;
+    recDrag = recDragging = recDragFolder = false;
     recDropRow = -1;
     const int insRow = recInsRow; const bool insAfter = recInsAfter;
     recInsRow = -1;
@@ -2122,21 +2253,21 @@ void Outliner::ReleaseResources(int mx, int my) {
     if (grabbed && !moved) { MenuContext(mx, my); return; }
     if (!was) {
         // CUADRICULA: un click (sin arrastrar, sin Ctrl / Shift) en una carpeta la ABRE
-        if (grid && wasFolder && !LCtrlPressed && !LShiftPressed && Contains(mx, my)) {
+        if ((click == PickResource || click == PickOnly) && grid && wasFolder && Contains(mx, my)) {
             std::vector<OutRowRec> fs; RowsResources(fs);
             const int fi = RowInPoint(fs, mx, my);
             if (fi >= 0 && fs[(size_t)fi].folder && !fs[(size_t)fi].back && fs[(size_t)fi].key == key) { EnterFolderGrid(key); return; }
         }
-        // un click sin arrastre sobre una fila de la seleccion: queda sola
-        if (onlyOnRelease) {
-            OutRowRec f; f.folder = wasFolder; f.key = key;
-            SelectionOnly(f);
-        }
-        // ...y recien ahora se ELIGE (el panel de propiedades la muestra; la escena se suelta)
-        if (pick) {
+        if (click != NoResourceClick) {
             std::vector<OutRowRec> rows; RowsResources(rows);
-            for (size_t i = 0; i < rows.size(); i++)
-                if (rows[i].folder == wasFolder && rows[i].key == key) { PickRow(rows[i], !wasFolder); break; }
+            for (size_t i = 0; i < rows.size(); ++i) {
+                const OutRowRec& f = rows[i];
+                if (f.folder != wasFolder || f.key != key) continue;
+                if (click == PickOnly) SelectionOnly(f);
+                if (click == ToggleResource) SelectionToggle(f);
+                PickRow(f, !wasFolder && RowInSelection(f));
+                break;
+            }
         }
         return;
     }
@@ -2151,7 +2282,7 @@ void Outliner::ReleaseResources(int mx, int my) {
         if (!ReleaseOutside(mx, my, t, id, false, &that) && !that.empty()) Notify(that, true);
         return;
     }
-    if (ViewReadOnly()) return;
+    if (ViewReadOnly() || OnToolbar(mx, my)) return;
     std::vector<OutRowRec> rows;
     RowsResources(rows);
     const int row = RowInPoint(rows, mx, my);
@@ -2163,13 +2294,13 @@ void Outliner::ReleaseResources(int mx, int my) {
     // UN paso de undo
     std::string anchor;
     if (insRow >= 0 && insRow < (int)rows.size() && insRow == row) anchor = rows[(size_t)row].key;
-    std::vector<std::string> recs, chars;
-    GetTarget(recs, chars, true);
+    LibraryMoveSelection selection;
+    GetTarget(selection.resources, selection.folders, true);
     W3dViewRecGroupStart();
     // lo que se arrastra: la SELECCION si la fila apretada es parte de ella (si no, ya quedo sola)
-    MoveTarget(destination);
-    if (!anchor.empty() && !recs.empty()) {
-        std::set<std::string> mov(recs.begin(), recs.end());
+    selection.MoveTo(destination, this);
+    if (!anchor.empty() && !selection.resources.empty()) {
+        std::set<std::string> mov(selection.resources.begin(), selection.resources.end());
         if (!mov.count(anchor)) {
             std::vector<OutRowRec> fs; RowsResources(fs);
             std::vector<std::string> siblings;
@@ -2215,7 +2346,7 @@ std::string OutlinerRowKeyAt(Outliner* o, int mx, int my) {
     return row < 0 ? std::string() : "r:" + rows[(size_t)row].key;
 }
 bool Outliner::DoubleClick(int mx, int my) {
-    if (!Contains(mx, my) || OnBar(mx, my)) return false;
+    if (!Contains(mx, my) || OnBar(mx, my) || OnToolbar(mx, my)) return false;
     // (los dos clicks en la MISMA fila: dos filas vecinas rapidas no son un doble click)
     { extern std::string g_outClickPrev, g_outClickLast;
       if (g_outClickLast.empty() || g_outClickPrev != g_outClickLast) return false; }
@@ -2261,7 +2392,7 @@ bool Outliner::DoubleClick(int mx, int my) {
 // arrastra (a una carpeta, al 3D o a Properties; en la escena reordena/emparenta como con el mouse) y soltarla
 // sin moverla abre el menu contextual. Sin esto, arrastrar el dedo es scroll (lo normal).
 bool Outliner::PressLong(int mx, int my) {
-    if (!Contains(mx, my) || OnBar(mx, my)) return false;
+    if (!Contains(mx, my) || OnBar(mx, my) || OnToolbar(mx, my)) return false;
     grabX = mx; grabY = my;
     grabMoved = false;
     if (view == OUT_VIEW_SCENE) {
@@ -2293,7 +2424,7 @@ bool Outliner::PressLong(int mx, int my) {
     recDragId = f.key;
     recDragFolder = f.folder;
     recDragY0 = my; recDragX0 = mx;
-    recOnlyOnRelease = false;
+    pendingResourceClick = NoResourceClick;
     g_redraw = true;
     return true;
 }
@@ -2304,7 +2435,7 @@ bool Outliner::PressLong(int mx, int my) {
 void Outliner::EnsureVisibleRow(int row) {
     if (row < 0) return;
     const int top = borderGS + TopContent();
-    const int bottom = height - borderGS - RowHeightMemory();
+    const int bottom = height - scrollBottomOffset - borderGS - RowHeightMemory();
     int yRow, rowHeightPx;
     if (!grid) { rowHeightPx = (int)RowHeightGS; yRow = PosY + top + row * rowHeightPx; }
     else {
@@ -2579,12 +2710,7 @@ void Outliner::MoveRecCancel() {
 // la carpeta donde se crea una NUEVA: la del cursor (si es carpeta, adentro; si es recurso, al lado)
 bool Outliner::ActionNewFolder() {
     if (ViewReadOnly()) return false;
-    std::vector<OutRowRec> rows; RowsResources(rows);
-    const int fc = CursorRow(rows);
-    std::string parent = grid ? folderGrid : std::string();
-    if (fc >= 0 && !rows[(size_t)fc].back)
-        parent = rows[(size_t)fc].folder ? rows[(size_t)fc].key : rows[(size_t)fc].folderOf;
-    return ActionNewFolderIn(parent);
+    return ActionNewFolderIn(LibraryTargetFolder(this));
 }
 bool Outliner::ActionNewFolderIn(const std::string& parent) {
     if (ViewReadOnly()) return false;

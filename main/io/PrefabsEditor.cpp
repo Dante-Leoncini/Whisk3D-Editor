@@ -78,6 +78,13 @@ struct RegisterArray { RegisterArray() { W3dPrefabFixHook = FixGenerated; } } gR
 // ============================================================================
 //  LO GENERADO NO SE TOCA
 // ============================================================================
+Object* W3dPrefabSelectionOwner(Object* hit) {
+    Object* owner = hit;
+    for (Object* instance = W3dInstanceOf(hit); instance; instance = W3dInstanceOf(instance))
+        if (instance->getType() == ObjectType::prefab) owner = instance;
+    return owner;
+}
+
 bool W3dPrefabIsGeneratedNotice(Object* o, bool notify) {
     if (!o || !W3dIsGenerated(o)) return false;
     if (notify) Notify(std::string(T("It belongs to a prefab instance: edit the prefab or unpack the instance")), true);
@@ -106,7 +113,7 @@ bool W3dPrefabCrossingValid(Object* obj, Object* newParent) {
     if (!obj || !newParent) return true;
     if (g_w3dPrefabUnpacking) return true;
     const bool sale = W3dIsGenerated(obj);
-    const bool enters = W3dIsInstanceType(newParent->getType()) || W3dIsGenerated(newParent);
+    const bool enters = newParent->getType() == ObjectType::proxy || W3dIsGenerated(newParent);
     if (!sale && !enters) return true;
     Notify(std::string(T(sale ? "It belongs to a prefab instance: edit the prefab or unpack the instance"
                                  : "A prefab instance only has what its prefab generates")), true);
@@ -217,10 +224,11 @@ static void LightsInside(Object* o) {
 // animaciones de escena -las de lo generado no se guardan-, las luces de la raiz) se suelta ahora
 static void UnhookGenerated(InstancePrefab* ip, std::vector<Object*>& outside) {
     outside.clear();
-    if (ip->Childrens.empty()) return;
+    Object* generated = ip->RootGenerated();
+    if (!generated) return;
     W3dClipsViewsSync();   // (la vista de un clip sobre lo generado se escribe en su clip antes de irse)
     std::vector<Object*> sub;
-    for (size_t i = 0; i < ip->Childrens.size(); i++) CollectSub(ip->Childrens[i], sub);
+    CollectSub(generated, sub);
     std::set<Object*> all(sub.begin(), sub.end());
     for (size_t i = ObjSelects.size(); i-- > 0; )
         if (all.count(ObjSelects[i])) { ObjSelects[i]->select = false; ObjSelects.erase(ObjSelects.begin() + (long)i); }
@@ -234,8 +242,9 @@ static void UnhookGenerated(InstancePrefab* ip, std::vector<Object*>& outside) {
     }
     RemoveCurvesOf(AnimationObjects, all);
     for (size_t e = 0; e < SceneAnimations.size(); e++) if (SceneAnimations[e]) RemoveCurvesOf(SceneAnimations[e]->objects, all);
-    for (size_t i = 0; i < ip->Childrens.size(); i++) LightsOutside(ip->Childrens[i]);
-    outside.swap(ip->Childrens);
+    LightsOutside(generated);
+    ip->Childrens.erase(std::find(ip->Childrens.begin(), ip->Childrens.end(), generated));
+    outside.push_back(generated);
 }
 // y la vuelve a colgar (el paso deja de tenerla)
 static void HangGenerated(InstancePrefab* ip, std::vector<Object*>& children) {
@@ -614,7 +623,7 @@ bool W3dPrefabUnpack(InstancePrefab* ip, std::string* reason) {
     if (InteractionMode != ObjectMode || state != editNavigation) { if (reason) *reason = "Only in Object Mode"; return false; }
     if (W3dIsGenerated(ip)) { if (reason) *reason = "It belongs to a prefab instance: edit the prefab or unpack the instance"; return false; }
     // una DIFERIDA que la vista previa del streaming descargo: se genera primero (lo que se desempaqueta es lo suyo)
-    if (ip->streamState != W3D_STREAM_LOADED && ip->Childrens.empty()) W3dPrefabGenerate(ip);
+    if (ip->streamState != W3D_STREAM_LOADED && !ip->RootGenerated()) W3dPrefabGenerate(ip);
     Object* g = ip->RootGenerated();
     if (!g) { if (reason) *reason = "The instance has nothing to unpack"; return false; }
     Object* parent = ip->Parent ? ip->Parent : SceneCollection;
@@ -632,7 +641,10 @@ bool W3dPrefabUnpack(InstancePrefab* ip, std::string* reason) {
     g_w3dPrefabUnpacking = false;
     const bool exited = (g->Parent == parent);
     const int foreignRefs = exited ? DragInternalRefs(internal) : 0;
-    if (exited && ip->Childrens.empty()) {
+    if (exited) {
+        const std::vector<Object*> attachments = ip->Childrens;
+        Object* attachmentParent = g->getType() == ObjectType::proxy ? parent : g;
+        for (size_t i = 0; i < attachments.size(); ++i) ReparentKeepTransform(attachments[i], attachmentParent);
         DeselectAll();
         ip->Select();
         UndoCaptureDeleted(false);   // la instancia (ya vacia) se va
@@ -1083,6 +1095,28 @@ bool W3dPrefabCreateFromSelection(std::string* nameOut, std::string* reason) {
 // ============================================================================
 //  Add > Prefab
 // ============================================================================
+void W3dEditActivePrefab() {
+    if (!ActiveObj || ActiveObj->getType() != ObjectType::prefab) return;
+    InstancePrefab* ip = static_cast<InstancePrefab*>(ActiveObj);
+    std::string esc;
+    const bool isScene = W3dPrefabIsScene(ip->prefab, &esc);   // (la de una ESCENA: se edita la escena)
+    const int idx = isScene ? W3dRootFind(W3D_ROOT_SCENE, esc) : W3dRootFind(W3D_ROOT_PREFAB, ip->prefab);
+    std::string reason;
+    if (idx < 0) { Notify(std::string(T(isScene ? "There is no such scene" : "There is no such prefab")), true); return; }
+    if (!W3dActivateRoot(idx, &reason)) Notify(std::string(T(reason.c_str())), true);
+}
+static void NewPrefab() { W3dRootsMenuAction(W3D_ROOT_MENU_NEW_PREFAB); }
+
+void W3dPrefabMenuNew(PopupMenu* menu) {
+    menu->Add(T("Create New Prefab"), 0, IconType::plus)->action = NewPrefab;
+}
+
+void W3dPrefabMenuEdit(PopupMenu* menu) {
+    if (!ActiveObj || ActiveObj->getType() != ObjectType::prefab) return;
+    const bool scene = W3dPrefabIsScene(static_cast<InstancePrefab*>(ActiveObj)->prefab);
+    menu->Add(T(scene ? "Edit Scene" : "Edit Prefab"), 7900, scene ? IconType::camera : IconType::prefab)->action = W3dEditActivePrefab;
+}
+
 static std::vector<std::string> gMenuAdd;   // id - 1 -> el nombre del prefab (se rearma en cada apertura)
 // (solo los prefabs DEL PROYECTO: los de una libreria vinculada -io/ExternalLibrary.h- no se instancian
 //  como una InstancePrefab sino como un proxy de libreria, de solo lectura; cuando exista, sus filas van
@@ -1091,6 +1125,7 @@ void W3dPrefabMenuAddBuild(PopupMenu* m) {
     if (!m) return;
     m->Clear();
     gMenuAdd.clear();
+    W3dPrefabMenuNew(m);
     const std::vector<W3dRootRow>& fs = W3dRoots();
     for (size_t i = 0; i < fs.size(); i++) {
         if (fs[i].type != W3D_ROOT_PREFAB) continue;
@@ -1108,30 +1143,15 @@ void W3dPrefabMenuAddBuild(PopupMenu* m) {
             m->Add(lib + "/" + ps[i], (int)gMenuAdd.size(), (int)IconType::lib);
         }
     }
-    if (gMenuAdd.empty()) m->Add(T("No prefabs yet"), 0, -1);
 }
 // ============================================================================
-//  Add > Scene: una ESCENA del proyecto instanciada en la que se edita (io/Prefabs.h: "escena:<nombre>")
+//  Add > Scene: crear una escena o un juego
 // ============================================================================
-static std::vector<std::string> gMenuAddScene;
 void W3dSceneMenuAddBuild(PopupMenu* m) {
     if (!m) return;
     m->Clear();
-    gMenuAddScene.clear();
-    const std::vector<W3dRootRow>& fs = W3dRoots();
-    for (size_t i = 0; i < fs.size(); i++) {
-        if (!W3dRootEs3D(fs[i].type) || (int)i == W3dActiveRoot()) continue;   // (la que se edita no)
-        const std::string key = W3dPrefabKeyScene(fs[i].name);
-        if (SerialCycle(key)) continue;                                           // (ni las que la contienen)
-        gMenuAddScene.push_back(key);
-        m->Add(fs[i].name, (int)gMenuAddScene.size(), W3dRootIcon(fs[i].type));
-    }
-    if (gMenuAddScene.empty()) m->Add(T("No other scenes"), 0, -1);
-}
-void W3dSceneMenuAddAction(int id) {
-    if (id < 1 || id > (int)gMenuAddScene.size()) return;
-    std::string reason;
-    if (!W3dPrefabAdd(gMenuAddScene[(size_t)(id - 1)], cursor3D.pos, &reason)) Notify(std::string(T(reason.c_str())), true);
+    m->Add(T("Scene"), W3D_ROOT_MENU_NEW_SCENE, W3dRootIcon(W3D_ROOT_SCENE));
+    m->Add(T("Game"), W3D_ROOT_MENU_NEW_GAME, W3dRootIcon(W3D_ROOT_GAME));
 }
 
 std::string W3dPrefabMenuAddName(int id) {

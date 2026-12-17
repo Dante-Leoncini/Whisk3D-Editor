@@ -1,3 +1,4 @@
+#include "edit/NormalEdit.h"
 #include "ViewPorts/NumInput.h"
 // Comandos de harness para las capturas de los tutoriales (ver W3dCaptures.h y tools/capturas/README.md).
 #include "test/W3dCaptures.h"
@@ -79,6 +80,7 @@ Button* PropsHelpIn(Properties* p, int mx, int my);   // el cartelito de ayuda d
 #include "ViewPorts/Timeline.h"      // la linea de tiempo (tl, tlframes)
 #include "ViewPorts/Properties.h"    // las tarjetas y filas (capinfo)
 #include "ViewPorts/PopUp/NumPad.h"  // NumPadKeyCenter (capinfo)
+#include "ViewPorts/IDE.h"
 #include "ViewPorts/LayoutInput.h"   // LayoutKey (tecladotocar: el OK del QWERTY)
 #include "WhiskUI/draw/icons.h"     // IconIndex (dedotoque boton <icono>)
 #include "WhiskUI/widgets/Tab.h"
@@ -91,6 +93,7 @@ extern int OutlinerObjectRow(Object* o);   // Outliner.cpp: la fila visible de u
 extern int OutlinerYOfRow(int row);        // Outliner.cpp: su Y desde arriba del arbol (con los cortes del constructor)
 
 extern ViewportBase* rootViewport;
+extern void ControlsTick();
 extern int MenuScreenW, MenuScreenH;
 extern int W3dScreenHeight;
 // la tecla VERDE del N95 (platform/symbian/src/Whisk3DContainer.cpp): las MISMAS funciones que llama el telefono
@@ -516,6 +519,112 @@ namespace {
     Mesh* MeshCall(const std::string& name) {
         Object* o = SceneCollection ? FindObjectByName(SceneCollection, name) : NULL;
         return (o && o->getType() == ObjectType::mesh) ? (Mesh*)o : NULL;
+    }
+
+    bool TestKeyboardRepeat(std::string& err) {
+        IDE* ide = (IDE*)TypeLeaf(rootViewport, 8);
+        if (!ide || PopUpActive) { err = "keyboardrepeat: hace falta un IDE sin popup"; return false; }
+        // El reloj arranca cerca de la vuelta del contador. Un tick por milisegundo
+        // permite medir la aceleracion sin depender de los FPS de la maquina.
+        static unsigned now;
+        now = ~0u - 200;
+        W3dSetClock([]() { return now; });
+        auto advance = [](int ms) { while (ms-- > 0) { ++now; KeyboardPad::RepeatTick(); } };
+        auto finger = [](bool down, int x, int y) {
+            SendButton(SDL_TOUCH_MOUSEID, SDL_BUTTON_LEFT, down, x, y);
+            SendFinger(down ? SDL_FINGERDOWN : SDL_FINGERUP, 1, x, y, x, y);
+        };
+        auto check = [&](bool ok, const char* detail) {
+            printf("      [keyboardrepeat] %s %s\n", detail, ok ? "OK" : "ERROR");
+            if (!ok && err.empty()) err = detail;
+        };
+        const int last = MenuScreenH - borderGS - gapGS - RowHeightGS;
+        const int above = last - 2 * RowHeightGS - gapGS;
+        const int left = MenuScreenW * 68 / 100, right = MenuScreenW * 77 / 100, del = MenuScreenW * 93 / 100;
+        static TextField field;
+        field.numeric = true;
+        field.SetText("12345");
+        TextFieldFocus(&field);
+        NumPadOpenField("Test");
+        int x = 0, y = 0;
+        check(NumPadKeyCenter("DEL", x, y), "tecla DEL en el teclado numerico");
+        SendButton(0, SDL_BUTTON_LEFT, true, x, y);
+        now += 400;
+        ControlsTick();
+        SendButton(0, SDL_BUTTON_LEFT, false, x, y);
+        advance(800);
+        check(field.text == "123", "borrar con el mouse en el teclado numerico");
+        PopUpActive->Close();
+
+        field.numeric = false;
+        field.SetText(std::string(160, 'a') + "ñ");
+        TextFieldFocus(&field);
+        QwertyOpen();
+        finger(true, del, above);
+        advance(399);
+        check(field.text == std::string(160, 'a') && KeyboardPad::RepeatWait(200) == 1, "un toque borra una letra UTF-8");
+        advance(500);
+        int slow = 160 - field.caret;
+        advance(2000);
+        int start = field.caret;
+        advance(500);
+        int fast = start - field.caret;
+        printf("      [keyboardrepeat] acciones en 500 ms al inicio y al final: %d y %d\n", slow, fast);
+        check(slow > 1 && fast > slow * 2, "el borrado acelera");
+        finger(false, del, above);
+        start = field.caret;
+        advance(700);
+        check(field.caret == start, "soltar detiene el borrado");
+        finger(true, del, above);
+        advance(399);
+        check(field.caret == start - 1, "la segunda pulsacion vuelve a empezar despacio");
+        SendFinger(SDL_FINGERMOTION, 1, left, last, del, above);
+        advance(600);
+        check(field.caret == start - 1, "salir de la tecla cancela");
+        finger(false, left, last);
+        finger(true, left, last);
+        advance(400);
+        finger(false, left, last);
+        check(field.caret == start - 3, "izquierda en campo de texto");
+        finger(true, right, last);
+        advance(400);
+        finger(false, right, last);
+        check(field.caret == start - 1, "derecha en campo de texto");
+        finger(true, del, above);
+        SDL_Event lost = {};
+        lost.type = SDL_WINDOWEVENT;
+        lost.window.event = SDL_WINDOWEVENT_FOCUS_LOST;
+        Dispatch(lost);
+        advance(600);
+        finger(false, del, above);
+        check(field.caret == start - 2, "perder el foco cancela");
+        const int q = MenuScreenW / 20, first = above - 2 * (2 * RowHeightGS + gapGS);
+        finger(true, q, first);
+        advance(1000);
+        finger(false, q, first);
+        check(field.caret == start - 1, "una letra no se repite");
+        PopUpActive->Close();
+
+        ide->SetText("ab\nñ");
+        ide->CursorA(1, 2, false);
+        QwertyOpenIDE(ide);
+        finger(true, left, last);
+        advance(400);
+        finger(false, left, last);
+        check(ide->curLin == 0 && ide->curCol == 2, "izquierda cruza de linea");
+        finger(true, right, last);
+        advance(400);
+        finger(false, right, last);
+        check(ide->curLin == 1 && ide->curCol == 2, "derecha cruza de linea");
+        finger(true, del, above);
+        advance(400);
+        finger(false, del, above);
+        check(ide->GetText() == "ab", "borrar une las lineas del IDE");
+        ide->UndoText();
+        check(ide->GetText() == "ab\nñ", "el borrado seguido se deshace junto");
+        PopUpActive->Close();
+        W3dSetClock([]() -> unsigned { return SDL_GetTicks(); });
+        return err.empty();
     }
 }
 
@@ -3179,6 +3288,41 @@ bool W3dCapturesCmd(const std::string& cmd, std::istringstream& ss, std::string&
         SendButton(0, SDL_BUTTON_LEFT, false, x, y);
         return true;
     }
+    // Comprobar ambas barras al cambiar entre las dos formas de editar una malla.
+    if (cmd == "normalbar") {
+        std::string mode, action; ss >> mode >> action;
+        const bool normals = mode == "normals";
+        Frame();
+        Viewport3D* vp = (Viewport3D*)TypeLeaf(rootViewport, 1);
+        if (!vp || InteractionMode != EditMode || NormalEditActive() != normals) {
+            err = "normalbar: se esperaba el modo " + mode; return false;
+        }
+        const int geometry[] = { BR_Mesh, BR_UV, BR_Pivot, BR_Snap, BR_Proportional };
+        for (size_t i = 0; i < sizeof(geometry)/sizeof(geometry[0]); ++i) {
+            Button* b = BarRoleBtn(vp->BarButtons, geometry[i]);
+            if (!b || b->visible == normals) { err = "normalbar: herramientas de malla en el modo incorrecto"; return false; }
+        }
+        Button* button = BarRoleBtn(vp->BarButtons, BR_Normals);
+        if (!button || button->visible != normals) { err = "normalbar: visibilidad del menu Normales"; return false; }
+        vp->ToolbarSync();
+        if (normals) {
+            Button* snap = BarRoleBtn(vp->ToolButtons, TBR_Snap);
+            Button* prop = BarRoleBtn(vp->ToolButtons, TBR_Proportional);
+            if ((snap && snap->visible) || (prop && prop->visible)) {
+                err = "normalbar: iman o proporcional en la barra inferior"; return false;
+            }
+        } else {
+            button = BarRoleBtn(vp->BarButtons, BR_Mesh);
+        }
+        if (action == "open") {
+            extern bool LayoutOpenBarMenu(ViewportBase*, int, int);
+            vp->UpdateBar();
+            if (!LayoutOpenBarMenu(vp, button->sx + button->width/2, button->sy + button->height/2)) {
+                err = "normalbar: no se pudo abrir el menu"; return false;
+            }
+        }
+        return true;
+    }
     // 'selmodebar <vertex|edge|face>': el boton alargado VERTICE / ARISTA / CARA de la barra del 3D (Edit Mode de una
     // malla): clickea el segmento por el camino REAL del click de la barra y verifica el modo, que el verde este SOLO en
     // ese y que el boton de contexto (Vertex/Edge/Face, repetido adentro de "Mesh") no este en la barra
@@ -3684,6 +3828,7 @@ bool W3dCapturesCmd(const std::string& cmd, std::istringstream& ss, std::string&
         if (q == "none" ? isKeyboard : has != q) { err = "keyboardopen: esta abierto '" + has + "', se esperaba '" + q + "'"; return false; }
         return true;
     }
+    if (cmd == "keyboardrepeat") return TestKeyboardRepeat(err);
     if (cmd == "keyboardtouch") {
         std::string t;
         while (ss >> t) {
@@ -3694,7 +3839,9 @@ bool W3dCapturesCmd(const std::string& cmd, std::istringstream& ss, std::string&
             } else {
                 int cx = 0, cy = 0;
                 if (!NumPadKeyCenter(t.c_str(), cx, cy)) { err = "keyboardtouch: el teclado no tiene la tecla '" + t + "'"; return false; }
-                PopUpActive->Click(cx, cy);
+                PopUpBase* pad = PopUpActive;
+                pad->Click(cx, cy);
+                if (PopUpActive == pad) pad->Release();
             }
             Frame();
         }
@@ -3703,6 +3850,20 @@ bool W3dCapturesCmd(const std::string& cmd, std::istringstream& ss, std::string&
     // 'diamond camactiva|camchk [toggle] [<estado>]': el rombo de la CAMARA ACTIVA como lo ve el panel (W3dKeyframeState):
     // camactiva = el de la tarjeta Camara activa de la animacion; camchk = el de la casilla "Camara activa" de la camara
     // activa en Propiedades. 'toggle' es el click en el rombo. Estado: 0 nada, 1 verde oscuro, 2 verde, 3 cambio sin guardar
+    if (cmd == "propdiamond") {
+        std::string label, operation; ss >> label >> operation;
+        PropertieBase* row = NULL;
+        int x = 0, y = 0;
+        RowProperties(label, x, y, &row);
+        if (!row || row->AnimProp() < 0 || !W3dKeyframeToggle || !W3dKeyframeState) {
+            err = "propdiamond: no hay rombo para " + label; return false;
+        }
+        if (operation == "toggle") { W3dKeyframeToggle(row->AnimProp(), row->AnimComp()); Frame(); }
+        else if (W3dKeyframeState(row->AnimProp(), row->AnimComp()) != atoi(operation.c_str())) {
+            err = "propdiamond: estado inesperado para " + label; return false;
+        }
+        return true;
+    }
     if (cmd == "diamond") {
         std::string that, q2; ss >> that;
         const int comp = (that == "camchk") ? AnimY : AnimX;
@@ -3760,6 +3921,58 @@ bool W3dCapturesCmd(const std::string& cmd, std::istringstream& ss, std::string&
         ClickIn(x, y, 2);
         Write(newValue);
         KeyEv(SDLK_RETURN, true, 0); KeyEv(SDLK_RETURN, false, 0);
+        return true;
+    }
+    if (cmd == "meshtapmodes") {
+        Viewport3D* vp = (Viewport3D*)TypeLeaf(rootViewport, 1);
+        float px, py;
+        Frame();
+        if (!vp || InteractionMode != ObjectMode || !GizmoHandleInScreen(vp, GizmoCenter, px, py)) {
+            err = "meshtapmodes: se necesita un objeto con el gizmo visible"; return false;
+        }
+        int x = vp->x + (int)(px + 0.5f), y = vp->y + (int)(py + 0.5f);
+        auto tap = [&](bool touch) {
+            Uint32 device = touch ? SDL_TOUCH_MOUSEID : 0;
+            Moved(device, 0, x, y, x, y);
+            SendButton(device, SDL_BUTTON_LEFT, true, x, y);
+            if (touch) SendFinger(SDL_FINGERDOWN, 1, x, y, x, y);
+            SendButton(device, SDL_BUTTON_LEFT, false, x, y);
+            if (touch) SendFinger(SDL_FINGERUP, 1, x, y, x, y);
+        };
+        tap(false); tap(false);
+        Object* selected = ActiveObj;
+        const int centerX = x, centerY = y;
+        x = vp->x + vp->width / 8;
+        y = vp->y + vp->height / 3;
+        tap(true);
+        if (!selected || !selected->select) { err = "el primer toque cambió la selección antes de tiempo"; return false; }
+        SDL_Delay(425);
+        ControlsTick();
+        if (selected->select) { err = "el toque simple pendiente no deseleccionó al vencer el plazo"; return false; }
+        selected->Select();
+        tap(true);
+        if (InteractionMode != ObjectMode || GizmoMode() != GizmoModeMove || !ActiveObj || !ActiveObj->select) {
+            err = "meshtapmodes: un clic simple o doble de mouse cambio de modo sobre la malla"; return false;
+        }
+        x += 2;
+        tap(true);
+        if (ActiveObj != selected) { err = "el doble toque cambió el objeto activo"; return false; }
+        x = centerX; y = centerY;
+        if (InteractionMode != EditMode) { err = "el doble toque no entro en edicion"; return false; }
+        extern void LayoutSetSelMode(int);
+        extern void LayoutModePick(int);
+        for (int normals = 0; normals <= 1; ++normals) {
+            if (normals) LayoutModePick(NormalEditModeItem);
+            LayoutSetSelMode(SelVertex);
+            const int modes[] = { SelEdge, SelFace, SelVertex };
+            for (int mode : modes) {
+                const int tool = GizmoMode();
+                tap(true); tap(true);
+                if (EditSelectMode != mode || NormalEditActive() != (normals != 0) || GizmoMode() != tool) {
+                    err = "el doble toque no cambio al modo de seleccion esperado"; return false;
+                }
+            }
+        }
         return true;
     }
     // Click real sobre un punto local de la malla, en coordenadas internas.
@@ -4530,6 +4743,8 @@ bool W3dCapturesCmd(const std::string& cmd, std::istringstream& ss, std::string&
         if (!GizmoHandleInScreen(vp, man, sx, sy)) { err = "fingergizmo: la manija no se ve"; return false; }
         const int x0 = vp->x + (int)(sx + 0.5f), y0 = vp->y + (int)(sy + 0.5f);
         const Vector3 cam0 = vp->viewPos;
+        Vector3 initialAngles;
+        const bool normals = NormalEditAngles(initialAngles);
         const Quaternion r0 = ActiveObj->Rot(); const Vector3 p0 = ActiveObj->pos, e0 = ActiveObj->scale;
         Moved(SDL_TOUCH_MOUSEID, 0, x0, y0, x0, y0); SendButton(SDL_TOUCH_MOUSEID, SDL_BUTTON_LEFT, true, x0, y0); SendFinger(SDL_FINGERDOWN, 1, x0, y0, x0, y0);
         SDL_Delay(250);   // (pasada la espera anti-gesto: un dedo que se queda un momento antes de arrastrar)
@@ -4549,6 +4764,13 @@ bool W3dCapturesCmd(const std::string& cmd, std::istringstream& ss, std::string&
                             (ActiveObj->pos - p0).Length() > 1e-4f || (ActiveObj->scale - e0).Length() > 1e-4f;
         printf("      [dedogizmo] la camara %s, el objeto %s\n", cameraStill ? "still" : "SE MOVIO", change ? "change" : "NO cambio");
         if (!cameraStill) { err = "fingergizmo: la camara orbito mientras el dedo arrastraba el gizmo"; return false; }
+        if (normals) {
+            Vector3 angles;
+            if (change || !NormalEditAngles(angles) || (angles-initialAngles).Length() < 0.1f) {
+                err = "fingergizmo: debian girar las normales y quedar fijo el objeto"; return false;
+            }
+            return true;
+        }
         if (!change) { err = "fingergizmo: el objeto no cambio"; return false; }
         return true;
     }
@@ -5161,7 +5383,7 @@ bool W3dCapturesCmd(const std::string& cmd, std::istringstream& ss, std::string&
                 for (size_t i = 0; LayoutMenuOpen() && i < OpenMenu->items.size(); ++i) {
                     const MenuItem* item = OpenMenu->items[i];
                     if (item->text != T(label)) continue;
-                    found = strcmp(label, "Rotate") != 0 || item->icon == IconType::reload;
+                    found = strcmp(label, "Rotate") != 0 || item->icon == IconType::rotate;
                     if (strcmp(label, "Cursor") == 0)
                         found = item->submenu && item->submenu->items.size() == 3;
                 }
@@ -5193,7 +5415,7 @@ bool W3dCapturesCmd(const std::string& cmd, std::istringstream& ss, std::string&
                 finger(SDL_FINGERMOTION, 1, bx, by, ax, ay);
                 finger(SDL_FINGERUP, 1, bx, by, bx, by);
             };
-            if (!tool(-1, IconType::reload) || uv->uvXform != 2) {
+            if (!tool(-1, IconType::rotate) || uv->uvXform != 2) {
                 err = "el botón Rotar no inició el transform UV"; return false;
             }
             Frame();

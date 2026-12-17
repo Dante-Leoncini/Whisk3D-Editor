@@ -801,7 +801,7 @@ static void OpenSwatchMenu(Button* b, int i) {
     } else {
         gMenuSwatch->Add(T("Copy"), ID_Copy, (int)IconType::copy);
         gMenuSwatch->Add(T("Paste"), ID_Paste, (int)IconType::paste);
-        gMenuSwatch->Add(T("Duplicate"), ID_Dup, (int)IconType::plus);
+        gMenuSwatch->Add(T("Duplicate"), ID_Dup, (int)IconType::copy);
         gMenuSwatch->Add(T("Edit"), ID_Edit, (int)IconType::material);
         gMenuSwatch->Add(T("Use the brush color"), ID_FromBrush);
         MenuItem* it = gMenuSwatch->Add(T("Delete"), ID_Delete, (int)IconType::trash); if (it) it->lineUp = true;

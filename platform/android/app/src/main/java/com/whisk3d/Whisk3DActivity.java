@@ -12,6 +12,10 @@ import org.libsdl.app.SDLActivity;
 // Actividad principal de Whisk3D. Extiende SDLActivity (SDL2). Antes de arrancar,
 // SDL carga las librerias nativas que devuelve getLibraries(): libSDL2.so + libmain.so.
 public class Whisk3DActivity extends SDLActivity {
+    public String[] w3dStorageBookmarks() {
+        return com.whisk3d.storage.StorageCards.bookmarks(this);
+    }
+
     public void w3dTextureCamera(int session, String[] labels) {
         com.whisk3d.camera.TextureCameraActivity.launch(this, session, labels);
     }
@@ -69,10 +73,9 @@ public class Whisk3DActivity extends SDLActivity {
                     android.util.Log.i("Whisk3D", "VIEW uri: " + d);
                     // 1) DocumentsUI: document/primary:Download/x.w3d
                     String p = d.getLastPathSegment(); // ya viene decodificado
-                    if (p != null && p.startsWith("primary:")) {
-                        String path = Environment.getExternalStorageDirectory()
-                                      + "/" + p.substring("primary:".length());
-                        if (new java.io.File(path).canRead()) return new String[]{ path };
+                    if ("com.android.externalstorage.documents".equals(d.getAuthority())) {
+                        java.io.File file = com.whisk3d.storage.StorageCards.document(this, p);
+                        if (file != null) return new String[]{ file.getPath() };
                     }
                     // 2) MediaStore y varios gestores: la columna _data ES la ruta
                     try {

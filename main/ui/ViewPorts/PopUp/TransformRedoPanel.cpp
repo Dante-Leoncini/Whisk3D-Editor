@@ -1,3 +1,4 @@
+#include "edit/NormalEdit.h"
 // ============================================================================
 //  TransformRedoPanel.cpp - "Ajustar la ultima operacion" (ver TransformRedoPanel.h). C++03.
 //  RE-HACER: el paso de undo de la operacion se deshace y la operacion se vuelve a hacer con los valores del panel
@@ -82,7 +83,7 @@ static int OrientPanel(int o) { return (o == LocalOrient) ? LocalOrient : Global
 void TransformRedoCapture(Viewport3D* vp) {
     if (gTRReapplying) return;
     gOp.valid = false;
-    if (!g_transformRedoAuto || !vp) return;
+    if (!g_transformRedoAuto || !vp || NormalEditRotating()) return;
     const bool edit = (InteractionMode == EditMode && EditXformActive());
     if (!edit && InteractionMode != ObjectMode) return;            // pose / huesos: no
     if (state != translation && state != rotation && state != EditScale) return;

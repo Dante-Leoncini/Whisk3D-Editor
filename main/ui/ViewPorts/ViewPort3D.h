@@ -39,6 +39,7 @@
 #include "lectura-escritura.h"
 #endif
 #include "WithBorder.h"
+#include "WhiskUI/render/UIOverlay.h"
 
 extern GLfloat LastRotX;
 extern GLfloat LastRotY;
@@ -55,7 +56,7 @@ extern PopupMenu* MenuCore;     // submenu "Add > Core": las rutinas (pasos del 
 extern PopupMenu* MenuModifiers;   // submenu "Add > Modifier Objects": espejo, array, instancia
 extern PopupMenu* MenuLightsAdd;   // submenu "Add > Lights": luz, sol, foco y la sonda de luz
 extern PopupMenu* MenuPrefabsAdd; // submenu "Add > Prefab": los prefabs del proyecto (se rearma al abrir el Add)
-extern PopupMenu* MenuScenesAdd;  // submenu "Add > Scene": las otras escenas del proyecto (se rearma al abrir el Add)
+extern PopupMenu* MenuScenesAdd;  // submenu "Add > Scene": crear una escena o un juego
 extern PopupMenu* MenuSelect;   // el desplegable del boton "Select"
 extern PopupMenu* MenuObject;
 extern PopupMenu* MenuAnimation; // el desplegable del boton "Animation"   // el desplegable del boton "Object"
@@ -79,7 +80,8 @@ enum BarRole3D {
     BR_Proportional, // PROPORTIONAL EDITING (tecla O): el icono de la curva, verde si esta ON; abre su menu
     BR_Root,         // la ESCENA 3D o el PREFAB que se edita (W3dRoots.h): su menu cambia de raiz / crea otra
     BR_TexSave,      // PINTURA DE TEXTURA: guardar la textura pintada (Guardar / Guardar como / dentro o fuera del w3d)
-    BR_SelEdge, BR_SelFace   // el selector de VERTICE / ARISTA / CARA es un boton alargado de 3 (BR_SelMode = el de vertice)
+    BR_SelEdge, BR_SelFace,  // el selector de VERTICE / ARISTA / CARA es un boton alargado de 3 (BR_SelMode = el de vertice)
+    BR_Normals
 };
 // roles de la barra de HERRAMIENTAS (abajo) del 3D. TBR_Hist+i = boton i del historial de acciones.
 enum ToolbarRole3D {
@@ -146,6 +148,7 @@ class Viewport3D : public ViewportBase, public WithBorder {
         // con UI "igual que el render"): el input lo re-fija antes de mapear, como el
         // Editor2D en vista de juego (coherencia con varios viewports).
         bool hudOverride;
+        std::vector<UI2DPos> hudPositions;
         bool showOverlays;
         // SOLO LA ESCENA: Render dibuja el 3D sin el chrome del area (barra, menus, pincel, caja de seleccion) ni el
         // mapa de oclusion de la pintura. Para mostrar la vista en otra pantalla (la de arriba de la 3DS)
@@ -321,6 +324,7 @@ class Viewport3D : public ViewportBase, public WithBorder {
         void Render3Dcursor();
         void RenderUI();
         void DrawHUDGame();   // la interfaz 2D del juego sobre la pantalla del juego (RenderUI o en su lugar del arbol)
+        void PublishGameUI() const;
         // la PANTALLA DIVIDIDA de un juego (setVistas(2)): la escena una vez por mitad, cada una con su camara, y el
         // HUD una vez encima. false = no corresponde (se dibuja como siempre)
         bool RenderSplit();

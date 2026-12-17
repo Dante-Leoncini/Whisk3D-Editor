@@ -1,0 +1,31 @@
+window 1280 720
+scale 1
+openw3d prueba_tarjeta_script.w3d
+roottype scene
+timeline pause
+selobj Caja
+propstab 8
+tick 2
+frame 1
+propdiamond dificultad toggle
+frame 11
+propclick dificultad
+menupick dificil
+propdiamond dificultad toggle
+frame 8
+tick 1
+propbutton dificultad | facil
+frame 11
+tick 1
+propbutton dificultad | dificil
+savew3d /tmp/w3d_script_keys_roundtrip.w3d
+openw3d /tmp/w3d_script_keys_roundtrip.w3d
+selobj Caja
+propstab 8
+frame 1
+tick 2
+propbutton dificultad | facil
+propdiamond dificultad 2
+frame 11
+tick 2
+propbutton dificultad | dificil

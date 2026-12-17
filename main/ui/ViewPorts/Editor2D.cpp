@@ -170,6 +170,7 @@ Editor2D::Editor2D() {
     moveAfterDuplicate = false;
     gameView = false;   // se entra con numpad 0 (o menu View); ver Editor2D.h
     lastFx = lastFy = 0.0f; lastEsc = 1.0f;
+    lastCanvasW = lastCanvasH = 0.0f;
     BarCreate();   // el boton [0] de la barra (menu de tipo/split), como todos los viewports
     // botones de barra, cada uno con su ROL estable (BarRole2D): el dispatch (LayoutClickBar2D)
     // los busca por rol, NO por indice -> agregar/reordenar botones no rompe nada.
@@ -188,7 +189,7 @@ Editor2D::Editor2D() {
     ToolbarCreateTransform2D(ToolButtons);
     const int toolRoles[] = { TBR_2DUndo, TBR_2DRedo, TBR_2DHist, TBR_2DHist+1, TBR_2DHist+2,
                               TBR_2DSnap, TBR_2DOrientation, TBR_2DDuplicate, TBR_2DDelete };
-    const int toolIcons[] = { IconType::undo, IconType::redo, IconType::move, IconType::reload, IconType::scale,
+    const int toolIcons[] = { IconType::undo, IconType::redo, IconType::move, IconType::rotate, IconType::scale,
                               IconType::snap, IconType::move, IconType::copy, IconType::trash };
     const char* toolLabels[] = { "Undo", "Redo", "Move", "Rotate", "Scale", "Snap", "Transform Orientation",
                                  "Duplicate Objects", "Delete" };
@@ -367,7 +368,11 @@ void Editor2D::ParamsCanvas(float& cx, float& cy, float& s) const {
 void Editor2D::Render() {
     // VISTA DE JUEGO: (re)fijar el override del lienzo ANTES de leer CanvasSize/ParamsCanvas
     // (cada frame: sigue los resize del viewport y los cambios de sameAsRender en caliente)
-    UpdateOverrideCanvas();
+    const ViewportBase* gameViewport = SimActive() ? SimGameViewport() : NULL;
+    const bool publish = !gameViewport || gameViewport == this;
+    if (publish) UpdateOverrideCanvas();
+    UI2D_OverrideWindowScope window;
+    if (!publish) UpdateOverrideCanvas();
     // VISTA DE JUEGO (numpad 0): preview limpio. 'chrome' apaga TODOS los adornos de edicion
     // (marco, guias, bordes de seleccion, origenes, puntos de agarre, cursor 2D).
     const bool chrome = !gameView && showOverlays;
@@ -463,6 +468,7 @@ void Editor2D::Render() {
 
     // ---- la INTERFAZ (mismo dibujador que el viewport 3D), sobre el marco del lienzo ----
     lastFx = fx; lastFy = fy; lastEsc = s;          // para pasar pantalla<->canvas en el input
+    lastCanvasW = CANVAS_W; lastCanvasH = CANVAS_H;
     positions.clear();
     // el overflow recorta con scissor absoluto. En VISTA DE JUEGO el recorte de arranque es el
     // rect UTIL (sin la barra), asi un elemento que se sale del lienzo no invade la barra.
@@ -477,15 +483,7 @@ void Editor2D::Render() {
         positions.erase(std::remove_if(positions.begin(), positions.end(), PositionOfMediaStrip), positions.end());
     W3dStripDrawComposite(fx, fy, CANVAS_W * s, CANVAS_H * s, gameView ? NULL : &positions);
 
-    // ---- rect SEGURO en px de VENTANA (pantalla), como lo espera BindsGameRender (safeWin*).
-    // En el EDITOR el area segura es SIEMPRE el lienzo entero: en el DISPOSITIVO real los insets
-    // los reporta el OS (W3dGameSafeArea) y el runtime los aplica solo en W3dGameRender.
-    float safeX0 = fx, safeY0 = fy;
-    float safeW  = CANVAS_W * s, safeH = CANVAS_H * s;
-    // alimentar a BindsJuego el mapeo ventana<->canvas + el rect SEGURO + las posiciones RESUELTAS,
-    // para que areaSegura()/cajaUI() lean lo mismo que se dibujo, IGUAL que el runtime (w3drun) via
-    // W3dGameRender. Se alimenta SIEMPRE (edicion Y Play). (El input lo alimenta SimJuego.)
-    BindsGameRender(s, fx, fy, safeX0, safeY0, safeW, safeH, &positions);
+    if (publish) PublishGameUI();
 
     // estado de lineas de nuevo (el texto deja mezcla premultiplicada y textura prendida)
     gfx::Disable(gfx::Texture2D);
@@ -1629,6 +1627,13 @@ void Editor2DGameView(Editor2D* ed, bool on) {
 }
 
 // SimJuego alimenta input por este viewport: re-fijar SU override antes del mapeo (ver Editor2D.h)
+void Editor2D::PublishGameUI() {
+    if (lastCanvasW <= 0.0f || lastCanvasH <= 0.0f) return;
+    // En el editor el area segura coincide con el lienzo.
+    BindsGameRender(lastEsc, lastFx, lastFy, lastFx, lastFy,
+                    lastCanvasW * lastEsc, lastCanvasH * lastEsc, &positions);
+}
+
 void Editor2DFeedOverride(ViewportBase* vp) {
     if (vp && vp->ViewportKind() == 6) ((Editor2D*)vp)->UpdateOverrideCanvas();
 }

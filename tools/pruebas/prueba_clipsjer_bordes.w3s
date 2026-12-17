@@ -173,7 +173,7 @@ hierlayer Moto 1 -
 
 # ==== F) "Juego": el rombo y Delete/Clear Keyframe no tocan el clip elegido ====
 scenedefault
-rootmenu 3d New Game
+scenemenupick Game
 add cube
 objname Auto
 add cube

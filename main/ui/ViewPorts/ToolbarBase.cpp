@@ -57,7 +57,7 @@ const char* ToolbarActionLabel(int id){
 int ToolbarActionIcon(int id) {
     switch (id) {
         case TBMove:   return (int)IconType::move;
-        case TBRotate: return (int)IconType::reload;
+        case TBRotate: return (int)IconType::rotate;
         case TBScale:  return (int)IconType::scale;
         case TBDelete: return (int)IconType::trash;
         default: return -1;

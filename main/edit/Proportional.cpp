@@ -5,6 +5,7 @@
 //  transform por el peso precalculado.
 // ============================================================================
 #include "edit/Proportional.h"
+#include "edit/NormalEdit.h"
 #include "ui/ViewPorts/ViewPort3D.h"
 #include "ui/ViewPorts/LayoutInput.h"   // EditXformActive / ProportionalEditXformUpdate
 #include "ui/ViewPorts/ViewPorts.h"     // BrushBarDragActive (la barra de influencia se esta arrastrando)
@@ -64,7 +65,9 @@ void ProportionalRadiusSet(float r) {
 }
 void ProportionalRadiusScale(float factor) { ProportionalRadiusSet(g_prop.radius * factor); }
 
-bool ProportionalApplicable() { return g_prop.on && (InteractionMode == EditMode || InteractionMode == ObjectMode); }
+bool ProportionalApplicable() {
+    return g_prop.on && !NormalEditActive() && (InteractionMode == EditMode || InteractionMode == ObjectMode);
+}
 
 void ProportionalReapply() {
     if (!g_prop.on) return;

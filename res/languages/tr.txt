@@ -469,6 +469,7 @@ Count	Adet
 Cover	Kapla
 Create	Oluştur
 Create Folder	Klasör oluştur
+Create New Prefab	Yeni prefab oluştur
 Create Prefab	Prefab oluştur
 Cross	Haç
 Cube	Küp
@@ -2310,6 +2311,7 @@ Pan the UV view	UV görünümünü kaydır
 Base Texture	Temel doku
 Preview the texture mix	Doku karışımını önizle
 Could not open the texture	Doku açılamadı
+Where to expand?	Nerede genişletilsin?
 Where to split?	Nerede bölünsün?
 Inside the tab	Sekmenin içinde
 Outside the tab group	Sekme grubunun dışında
@@ -2321,3 +2323,22 @@ Remove Bookmark	Yer imini kaldır
 Could not rename the entry	Öğe yeniden adlandırılamadı
 Could not duplicate the entry	Öğe çoğaltılamadı
 Could not delete the entry	Öğe silinemedi
+Edit Normals	Normalleri düzenle
+Normal Rotation	Normal dönüşü
+Recalculate Selected	Seçilenleri yeniden hesapla
+Invert Selected	Seçilenleri ters çevir
+Average Normals	Normallerin ortalamasını al
+No average direction	Normaller birbirini götürüyor. Ortalama yön yok.
+Insert Normal Keyframe	Normal anahtar karesi ekle
+Delete Normal Keyframe	Normal anahtar karesini sil
+Clear Normal Keyframes	Normal anahtar karelerini temizle
+Vertices (Position)	Köşeler (konum)
+Copy Normal	Normali kopyala
+Paste Normal	Normali yapıştır
+Select a normal with a direction	Yönü belirli bir normal seçin
+Donate	Bağış yap
+Our goal is for anyone to be able to create 3D models, animations or games without having to spend thousands of dollars on hardware and licenses. Create whenever you want, however you want, with whatever you want.	Amacımız, herkesin donanım ve lisanslara binlerce dolar harcamadan 3B modeller, animasyonlar veya oyunlar yapabilmesi. Ne zaman istersen, nasıl istersen, neyle istersen üret.
+Donations help improve the editor, maintain the server, create tutorials and videos, and share Whisk3D online and at events.	Bağışlarınızla editörü geliştiriyor, sunucuyu çalıştırıyor, rehberler ve videolar hazırlıyor, Whisk3D'yi sosyal medyada ve etkinliklerde tanıtıyoruz.
+Whisk3D IS and WILL REMAIN free software. We run no ads and never sell your personal data. We don't track your activity. Whisk3D is supported solely by its community and donations.	Whisk3D özgür yazılımdır ve HER ZAMAN öyle KALACAK. Reklam göstermiyoruz, kişisel verilerinizi satmıyoruz. Etkinliğinizi izlemiyoruz. Whisk3D yalnızca topluluğun desteği ve bağışlarıyla ayakta kalıyor.
+Open this address in your browser	Bu adresi tarayıcınızda açın
+Tutorials	Öğreticiler

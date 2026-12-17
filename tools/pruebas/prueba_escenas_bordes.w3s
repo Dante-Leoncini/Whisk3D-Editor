@@ -59,10 +59,10 @@ w3dequal /tmp/w3d_f6_rbordes/b.w3d /tmp/w3d_f6_rbordes/b2.w3d
 
 # ==== C) el guardado no deja cargado lo que no se abrio ====
 scenedefault
-rootmenu 3d New Scene
+scenemenupick Scene
 add cube
 objname CajaB
-rootmenu 3d New Scene
+scenemenupick Scene
 add cube
 objname CajaC
 rootopen Scene
@@ -84,12 +84,12 @@ objat CajaC 0 0 0 0.001
 
 # ==== D) borrar una escena desde la vista Scenes: con Ctrl+Z ====
 scenedefault
-rootmenu 3d New Scene
+scenemenupick Scene
 add cube
 objname CajaB
 add cube
 objname CajaB2
-rootmenu 3d New Prefab
+rootbutton prefab
 rootopen Scene
 outview scenes
 outclick Scene.001

@@ -55,6 +55,10 @@
 "..\..\..\res\home\border.png"   -"!:\private\A00D021D\home\border.png"
 "..\..\..\res\home\center.png"   -"!:\private\A00D021D\home\center.png"
 "..\..\..\res\home\text.png"   -"!:\private\A00D021D\home\text.png"
+"..\..\..\res\home\student.png"   -"!:\private\A00D021D\home\student.png"
+"..\..\..\res\home\heart.png"   -"!:\private\A00D021D\home\heart.png"
+"..\..\..\res\home\cafecito.png"   -"!:\private\A00D021D\home\cafecito.png"
+"..\..\..\res\home\patreon.png"   -"!:\private\A00D021D\home\patreon.png"
 "..\..\..\res\Skins\Whisk3D\skin.ini"   -"!:\private\A00D021D\skin.ini"
 ; atlas de iconos (arte dinamico, igual que PC): sin esto Symbian usa la tabla legacy de font.png
 ; (disquete de guardar = archivador, keyframe recortado). Ver W3dInitUI/SkinAtlasArmar.
@@ -149,6 +153,7 @@
 "..\..\..\res\Skins\Whisk3D\atlas\icons\particles.png"   -"!:\private\A00D021D\atlas\icons\particles.png"
 "..\..\..\res\Skins\Whisk3D\atlas\icons\move.png"   -"!:\private\A00D021D\atlas\icons\move.png"
 "..\..\..\res\Skins\Whisk3D\atlas\icons\scale.png"   -"!:\private\A00D021D\atlas\icons\scale.png"
+"..\..\..\res\Skins\Whisk3D\atlas\icons\rotate.png"   -"!:\private\A00D021D\atlas\icons\rotate.png"
 "..\..\..\res\Skins\Whisk3D\atlas\icons\handle_free.png"   -"!:\private\A00D021D\atlas\icons\handle_free.png"
 "..\..\..\res\Skins\Whisk3D\atlas\icons\handle_aligned.png"   -"!:\private\A00D021D\atlas\icons\handle_aligned.png"
 "..\..\..\res\Skins\Whisk3D\atlas\icons\handle_vector.png"   -"!:\private\A00D021D\atlas\icons\handle_vector.png"

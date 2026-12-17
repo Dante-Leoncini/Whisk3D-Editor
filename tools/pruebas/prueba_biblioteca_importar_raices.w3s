@@ -1,0 +1,58 @@
+window 1280 720
+scale 1
+scenedefault
+foldernew - Texturas
+foldernew - Niveles
+foldernew Niveles Interior
+foldernew Niveles Vacia
+foldernew - Vacia
+rootnew scene Destino
+recmove scenes Destino Niveles/Interior
+rootopen Scene
+fail rootmenu 3d Texturas
+fail rootmenu outliner Vacia
+fail rootmenu 3d Niveles/Vacia
+fail rootmenu 3d New Game
+fail rootmenu outliner New Prefab
+rootmenu 3d Niveles/Interior/Destino
+rootinfo active Destino
+rootopen Scene
+outview scenes
+outgrid 0
+outcontext Destino
+menupick Convert to Game
+rootinfo active Destino.001 games 1
+outrow Destino.001 folder Niveles/Interior
+outcontext Destino.001
+menupick Convert to Scene
+rootinfo active Destino.001 type scene
+scenemenu n 2 has Scene has Game hasnot Destino
+scenemenupick Game
+rootinfo active Game type game
+outview library
+outgrid 0
+outcontext Texturas
+menupick Import
+fbgo .
+fbenter alfa_reja.png
+fbaccept
+outrow alfa_reja.png folder Texturas
+outcontext Texturas
+menupick Import
+fbgo .
+fbenter prueba_sonido.wav
+fbaccept
+outrow prueba_sonido.wav folder Texturas
+fail rootmenu 3d Texturas
+outclick Texturas
+outmenu Import
+fbgo .
+fbenter anim-cubo-f1.obj
+fbaccept
+outrow anim-cubo-f1 folder Texturas icon prefab
+fail rootmenu 3d Vacia
+rootmenu 3d Texturas/anim-cubo-f1
+rootinfo type prefab
+recmove prefabs anim-cubo-f1 -
+fail rootmenu 3d Texturas
+rootmenu 3d anim-cubo-f1

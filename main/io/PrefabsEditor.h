@@ -3,9 +3,9 @@
 // ============================================================================
 //  PrefabsEditor — el EDITOR sobre las instancias de prefab (io/Prefabs.h,
 //  objects/InstancePrefab.h):
-//    - lo GENERADO por una instancia se ve y se elige, pero su estructura no se toca:
+//    - la instancia se elige como una unidad. Su definición se abre desde el menú contextual:
 //      borrar, duplicar, reparentar, unir (Join), agregarle o quitarle scripts, moverlo
-//      (G/R/S) o ponerle keyframes, o meter algo adentro de una instancia esta bloqueado
+//      (G/R/S) o ponerle keyframes está bloqueado
 //      (con aviso): nada de eso se guardaria. Lo que SI se guarda son los OVERRIDES
 //      (valores de propiedades de scripts y el visible de cada hijo);
 //    - Add > Prefab (submenu con los prefabs del proyecto) y soltar un prefab de la
@@ -27,8 +27,7 @@ class PopupMenu;
 // ---- lo generado no se toca ----
 // 'o' es un objeto GENERADO por una instancia (su estructura no se edita). avisar = notificacion en pantalla
 bool W3dPrefabIsGeneratedNotice(Object* o, bool notify);
-// se puede colgar 'obj' de 'newParent'? (no se saca nada de lo generado ni se mete nada adentro de una
-// instancia). false + aviso en pantalla. Lo preguntan todas las puertas de reparent (ObjectMode.cpp)
+// Sólo lo generado está protegido. La instancia local admite hijos propios de la escena. false + aviso en pantalla. Lo preguntan todas las puertas de reparent (ObjectMode.cpp)
 bool W3dPrefabCrossingValid(Object* obj, Object* newParent);
 // true mientras "Unpack" mueve lo generado afuera (la unica puerta que lo puede sacar)
 extern bool g_w3dPrefabUnpacking;
@@ -105,14 +104,17 @@ void W3dInstanceLoadChange(InstancePrefab* ip, int load, float distance, const s
 // sube con cada paso anotado y con cada Ctrl+Z / Ctrl+Y de uno: la tarjeta que edita en el lugar vuelve a mirar
 extern unsigned g_w3dLoadVersion;
 
+Object* W3dPrefabSelectionOwner(Object* hit);
+void W3dPrefabMenuNew(PopupMenu* menu);
+void W3dPrefabMenuEdit(PopupMenu* menu);
+void W3dEditActivePrefab();
+
 // ---- Add > Prefab ----
 // arma el submenu con los prefabs del proyecto (sin el que se esta editando ni los que lo contienen)
 void W3dPrefabMenuAddBuild(PopupMenu* m);
 void W3dPrefabMenuAddAction(int id);   // crea la instancia en el cursor 3D
-// "Add > Scene": las otras escenas del proyecto (menos la que se edita y las que la contienen); la instancia va al
-// cursor 3D (una InstancePrefab de "escena:<nombre>", io/Prefabs.h)
+// Add > Scene: crear una escena o un juego.
 void W3dSceneMenuAddBuild(PopupMenu* m);
-void W3dSceneMenuAddAction(int id);
 // el prefab que el menu arma en la fila 'id' ("" = ninguno): el harness
 std::string W3dPrefabMenuAddName(int id);
 

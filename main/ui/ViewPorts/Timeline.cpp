@@ -1,3 +1,4 @@
+#include "script/ScriptChannels.h"
 #include "WhiskUI/render/UIOverlay.h"
 #include "objects/Particles.h"
 #include "objects/W3dVideoModifiers.h"
@@ -883,7 +884,7 @@ static void DopeJoin(std::vector<int>& dst, const std::vector<int>& src){
 }
 // UNION de los frames de las 3 propiedades (lo que marca la fila PADRE, este o no desplegada)
 static std::vector<int> DopeUnionProps(const std::vector<AnimProperty>& props){
-    const int propId[] = { AnimPosition, AnimRotation, AnimScale, AnimVisible, AnimRender, AnimSound, AnimElement2D };
+    const int propId[] = { AnimPosition, AnimRotation, AnimScale, AnimVisible, AnimRender, AnimSound, AnimElement2D, AnimScript };
     std::vector<int> uni;
     for (size_t g = 0; g < sizeof propId / sizeof propId[0]; ++g){ std::vector<int> ks; DopeKeysOfProp(props, propId[g], ks); DopeJoin(uni, ks); }
     return uni;
@@ -925,6 +926,19 @@ static void DopeChannels(const std::vector<AnimProperty>& props, std::vector<Tim
         char cb[24]; snprintf(cb,sizeof cb,"|p%d|c0", propOne[u]);
         r.keyRow = ownerKey + cb;
         out.push_back(r);
+    }
+    for (size_t i = 0; i < props.size(); ++i) {
+        if (props[i].Property != AnimScript || props[i].keyframes.empty()) continue;
+        const int c = props[i].component;
+        const W3dScriptChannel* channel = W3dScriptChannelOf(obj, c);
+        if (!channel) continue;
+        Timeline::DopeRow r;
+        r.type = 3; r.level = level; r.icon = IconType::script; r.ownerKey = ownerKey;
+        r.name = channel->file.substr(channel->file.find_last_of("/\\") + 1) + " · " + channel->name;
+        DopeCurveKeys(props, AnimScript, c, r.keys);
+        r.propId = AnimScript; r.compId = c;
+        char suffix[32]; snprintf(suffix, sizeof suffix, "|p%d|c%d", AnimScript, c);
+        r.keyRow = ownerKey + suffix; out.push_back(r);
     }
     if (obj && UI2D_IsElement2D(obj)) {
         const char* names2D[] = {"Rotation", "Opacity", "Blend", "Width", "Height"};
@@ -1571,6 +1585,14 @@ Timeline::Timeline(){
     pfFps   = new PropFloat(T("FPS"));   pfFps->value=&fFpsTL;   pfFps->integer=true;   pfFps->onChange=TL_onFps;
 
     BarCreate(); // [0] = icono/menu de tipo
+    // Vista cambia de editor. Debe entrar incluso si el nombre del clip es largo
+    // o si la barra solo tiene espacio para el selector de viewport y un boton.
+    btnView = new Button("", IconType::monitor);
+    btnView->role = TL_ROLE_VIEW;
+    btnView->dropdown = true;
+    btnView->help = "View";
+    BarButtons.push_back(btnView);
+
     // (el cartelito de AYUDA de cada uno: que hace, al dejar el mouse encima)
     static const char* const kHelpT[8] = { "Jump to Start", "Previous Keyframe", "Previous Frame", "Play Reverse",
                                             "Play", "Next Frame", "Next Keyframe", "Jump to End" };
@@ -1614,11 +1636,6 @@ Timeline::Timeline(){
     btnKey = new Button("", IconType::keyframe); btnKey->role = TL_ROLE_KEY; btnKey->dropdown = true; btnKey->help = "Key";
     btnKey->visible = false;
     BarButtons.push_back(btnKey);
-    // menu Modifiers: los modificadores de las curvas (Repetir antes / despues, con o sin offset)
-    // menu View del dope sheet: encuadrar el timeline en los keyframes seleccionados
-    btnView = new Button("", IconType::monitor); btnView->role = TL_ROLE_VIEW; btnView->dropdown = true; btnView->help = "View";
-    btnView->visible = false;
-    BarButtons.push_back(btnView);
     // menu Pivot del dope sheet (desde donde escala 's'): mismo criterio que el Pivot Point del viewport 3D
     // (un ICONO, como el Pivot Point del 3D: punto medio = centro, cursor 3D = frame actual)
     btnPivot = new Button("", (int)IconType::pivotMedian); btnPivot->role = TL_ROLE_PIVOT; btnPivot->dropdown = true; // solo el icono
@@ -1800,7 +1817,6 @@ void Timeline::SyncFields(){
     const bool video = mode == W3D_TIMELINE_VIDEO;
     btnMode->visible   = video;
     btnSelect->visible = hasRows;          // menu Select: solo cuando el dope sheet tiene filas
-    btnView->visible   = true;             // el selector de editor debe estar disponible sin keyframes
     // el menu Key esta SIEMPRE: es un menu, no un boton de accion. Sus opciones actuan sobre lo que
     // haya seleccionado; que aparezca y desaparezca hace que la barra baile y no se sepa donde estan
     // las cosas.
@@ -2899,6 +2915,9 @@ int Timeline::SmartEulerSel(){
 // (el timeline de la PC es bajito y la barra le comeria casi todo: ahi estan Ctrl+Z y Shift). Nunca moviendo keyframes.
 // Los grupos de la interpolacion / los handles / el ease, solo con keyframes elegidos (ver ToolbarSync)
 bool Timeline::ToolbarVisible() const {
+    // Evitar que la barra inferior tape los menus y se quede con sus clics.
+    // Durante una transformacion el encabezado muestra datos y abajo se confirma.
+    if (height < BarHeight() + ToolbarHeight() && !XformInProgress()) return false;
     if (mode == W3D_TIMELINE_VIDEO) return true;
     if (g_dopeTransform == this) return true;
     // (tambien con un SONIDO elegido: ahi esta la tijera)
@@ -3412,7 +3431,7 @@ bool Timeline::MenuContext(int mx, int my, int menuX, int menuY){
     it->lineUp = true;
     it = g_tlMenuCtx->Add(T("Copy"), TL_KEY_COPY, (int)IconType::copy);  it->shortcut = "@tl.copy";   it->gray = &sHasSel;
     it = g_tlMenuCtx->Add(T("Paste"), TL_KEY_PASTE, (int)IconType::paste);   it->shortcut = "@tl.paste";    it->gray = &sHasClip;
-    it = g_tlMenuCtx->Add(T("Duplicate"), TL_KEY_DUP); it->shortcut = "@tl.duplicate"; it->gray = &sHasSel; it->lineUp = true;
+    it = g_tlMenuCtx->Add(T("Duplicate"), TL_KEY_DUP, IconType::copy); it->shortcut = "@tl.duplicate"; it->gray = &sHasSel; it->lineUp = true;
     it = g_tlMenuCtx->Add(T("Delete"), TL_KEY_OF);   it->shortcut = "@tl.delete";   it->gray = &sHasSel;
     if (OpenMenu && OpenMenu != g_tlMenuCtx) OpenMenu->Close();
     g_tlMenuCtx->Open(menuX >= 0 ? menuX : mx, menuY >= 0 ? menuY : my, MenuScreenW, MenuScreenH);
@@ -3916,7 +3935,11 @@ bool TimelineRedoRead(TimelineRedoOp& op){
     return true;
 }
 Timeline* TimelineRedoView(){ return g_tlRedo.valid ? g_tlRedo.tl : NULL; }
-void TimelineRedoForget(){ g_tlRedo.valid = false; g_tlRedo.snap.clear(); }
+void TimelineRedoForget(){
+    g_tlRedo.valid = false;
+    g_tlRedo.tl = NULL;
+    g_tlRedo.snap.clear();
+}
 bool TimelineRedoReapply(const TimelineRedoOp& op){
     if (!g_tlRedo.valid || !g_tlRedo.tl) return false;
     if (UndoLast() != g_tlRedo.undo) { TimelineRedoClosePanel(); return false; }   // el historial cambio por otro lado
@@ -3942,7 +3965,7 @@ bool TimelineRedoReapply(const TimelineRedoOp& op){
 }
 void TimelineRedoCancel(){
     if (g_tlRedo.valid && g_tlRedo.undo && UndoLast() == g_tlRedo.undo){ g_tlRedoReapplying = true; UndoUndo(); g_tlRedoReapplying = false; }
-    g_tlRedo.valid = false; g_tlRedo.snap.clear();
+    TimelineRedoForget();
     g_redraw = true;
 }
 bool TimelineRedoReapplying(){ return g_tlRedoReapplying; }
@@ -4461,6 +4484,10 @@ std::string Timeline::DopeTextTransform() const {
 // timeline se va con algo a medio hacer hay que apagarlo, o queda prendido para el proximo (y ViewPortClickDown
 // trabado dejaria el foco congelado en un viewport que ya no existe).
 void Timeline::DestroyTimelineState(){
+    if (g_tlRedo.tl == this) {
+        TimelineRedoForget();
+        TimelineRedoClosePanel();
+    }
     if (g_tlBox == this) { BoxSelectCancel(); g_tlBox = NULL; }
     if (g_dopeTransform == this) DopeMoveCancel();
     if (g_tlActive != this) return;
@@ -4734,7 +4761,7 @@ void Timeline::OpenMenuKey(int mx, int my){
     g_tlMenuKey->items.back()->lineUp = true;
     g_tlMenuKey->Add(T("Copy"), TL_KEY_COPY, (int)IconType::copy)->shortcut = "@tl.copy";
     g_tlMenuKey->Add(T("Paste"), TL_KEY_PASTE, (int)IconType::paste)->shortcut = "@tl.paste";
-    g_tlMenuKey->Add(T("Duplicate"), TL_KEY_DUP)->shortcut = "@tl.duplicate";
+    g_tlMenuKey->Add(T("Duplicate"), TL_KEY_DUP, IconType::copy)->shortcut = "@tl.duplicate";
     g_tlMenuKey->Add(T("Delete"), TL_KEY_OF)->shortcut = "@tl.delete";
     if (OpenMenu && OpenMenu != g_tlMenuKey) OpenMenu->Close();
     g_tlMenuKey->Open(mx, my, MenuScreenW, MenuScreenH);

@@ -38,6 +38,7 @@
 #include "w3dlog.h"
 #include <vector>
 #include <map>
+#include <set>
 #include <cstdio>
 
 extern bool SimActive();
@@ -148,7 +149,12 @@ bool W3dGameBaseRestore() {
     int n = 0;
     for (size_t i = 0; i < clips.size(); i++) {
         const BaseObj* b = BaseOf(clips[i]);
-        if (b && BaseLive(*b)) { BaseSet(*b); n++; }
+        if (b && BaseLive(*b)) {
+            BaseSet(*b); n++;
+            if (clips[i]->scriptData)
+                for (size_t k = 0; k < clips[i]->scriptData->channels.size(); ++k)
+                    clips[i]->scriptData->channels[k].previewing = false;
+        }
     }
     // los CORTES de camara de un clip cambian la camara activa: vuelve la del juego
     if (gBaseCamera && W3dRootOf((Object*)gBaseCamera) == SceneCollection && ((Object*)gBaseCamera)->serial == gBaseCamSerial)
@@ -559,10 +565,12 @@ int W3dRootConvertInGame(std::string* reason) {
     const unsigned camSerial   = CameraActive ? ((Object*)CameraActive)->serial : 0u;
     const unsigned colSerial   = (CollectionActive && CollectionActive != SceneCollection) ? CollectionActive->serial : 0u;
     const std::string sceneObj = W3dRoots()[(size_t)act].name;
+    const std::string sourceFolder = W3dRoots()[(size_t)act].folder;
     const int frame = CurrentFrame;
     // EL JUEGO NUEVO, con el nombre de una copia de la escena ("Intro" -> "Intro.001": escenas y juegos comparten
     // nombres). Se arma como la carga de una raiz (W3dRootLoad): mientras se lo llena es la activa
     const int newIdx = W3dNewRoot(W3D_ROOT_GAME, sceneObj);
+    if (!sourceFolder.empty()) W3dRootSetFolder(newIdx, sourceFolder);
     Object* game = W3dRoots()[(size_t)newIdx].root;
     const int prev = W3dActiveRoot();   // (la fila nueva pudo correr los indices)
     const unsigned selSerial = W3dSelectionSerial;   // (armar la copia no es ELEGIR: ver W3dSelectionSerial)
@@ -609,19 +617,20 @@ int W3dRootConvertInGame(std::string* reason) {
 // ============================================================================
 //  EL SELECTOR
 // ============================================================================
-// los tres "New ..." (el selector y el "+" del outliner). 'typeIcon': con el icono de lo que crean
-// (el "+", cuyo titulo ya dice que se agrega algo) o con el "+" (el selector: ahi el icono de tipo los
-// confundiria con las escenas/juegos/prefabs de la lista)
-static void AddNew(PopupMenu* m, bool typeIcon) {
-    m->Add(T("New Scene"), W3D_ROOT_MENU_NEW_SCENE, typeIcon ? W3dRootIcon(W3D_ROOT_SCENE) : (int)IconType::plus);
-    m->Add(T("New Game"), W3D_ROOT_MENU_NEW_GAME, typeIcon ? W3dRootIcon(W3D_ROOT_GAME) : (int)IconType::plus);
-    m->Add(T("New Prefab"), W3D_ROOT_MENU_NEW_PREFAB, typeIcon ? W3dRootIcon(W3D_ROOT_PREFAB) : (int)IconType::plus);
-}
-
 void W3dRootsMenuBuildNew(PopupMenu* m) {
     if (!m) return;
     m->Clear();
-    AddNew(m, true);
+    m->Add(T("New Scene"), W3D_ROOT_MENU_NEW_SCENE, W3dRootIcon(W3D_ROOT_SCENE));
+    m->Add(T("New Game"), W3D_ROOT_MENU_NEW_GAME, W3dRootIcon(W3D_ROOT_GAME));
+    m->Add(T("New Prefab"), W3D_ROOT_MENU_NEW_PREFAB, W3dRootIcon(W3D_ROOT_PREFAB));
+}
+
+// Una misma ruta puede contener escenas, juegos y prefabs.
+static PopupMenu* RootFolderMenu(const std::string& path, std::map<std::string, PopupMenu*>& folders) {
+    std::map<std::string, PopupMenu*>::iterator it = folders.find(path);
+    if (it != folders.end()) return it->second;
+    PopupMenu* parent = RootFolderMenu(W3dFolderParent(path), folders);
+    return folders[path] = parent->AddFolder(W3dFolderLeaf(path));
 }
 
 void W3dRootsMenuBuild(PopupMenu* m) {
@@ -632,25 +641,28 @@ void W3dRootsMenuBuild(PopupMenu* m) {
     const int start = W3dInitialRootIdx();
     // escenas y juegos juntos (en el orden del proyecto: comparten nombres y el juego salta entre
     // ellos con cambiarEscena), despues los prefabs; cada uno con el icono de su tipo
+    std::map<std::string, PopupMenu*> folders;
+    folders[""] = m;
+    std::set<std::string> paths;
+    for (size_t i = 0; i < fs.size(); ++i)
+        if (!fs[i].folder.empty()) paths.insert(fs[i].folder);
+    for (std::set<std::string>::const_iterator i = paths.begin(); i != paths.end(); ++i)
+        RootFolderMenu(*i, folders);
     static const int kOrder[2] = { W3D_ROOT_SCENE, W3D_ROOT_PREFAB };
     for (int k = 0; k < 2; k++)
         for (size_t i = 0; i < fs.size(); i++) {
             if (W3dRootClass(fs[i].type) != kOrder[k]) continue;
             const int type = W3dRootTypeOf((int)i);
-            MenuItem* it = m->Add(fs[i].name, 1000 + (int)i, W3dRootIcon(type));
+            MenuItem* it = folders[fs[i].folder]->Add(fs[i].name, 1000 + (int)i, W3dRootIcon(type));
             if (!it) continue;
             it->green = ((int)i == act);
             // la escena/juego con la que ARRANCA el juego compilado
             if (W3dRootEs3D(type) && (int)i == start && fs.size() > 1) it->shortcut = T("start");
         }
-    AddNew(m, false);
     const int tAct = (act >= 0 && act < (int)fs.size()) ? W3dRootTypeOf(act) : -1;
     // la escena/juego que se edita pasa a ser la que arranca el juego
     if (W3dRootEs3D(tAct) && act != start)
         m->Add(T("Set as Start Scene"), W3D_ROOT_MENU_INITIAL, W3dRootIcon(tAct));
-    // una escena se DUPLICA como un juego nuevo (la foto de su cuadro actual, sin sus animaciones de escena: un juego
-    // simula y no tiene keyframes propios); un juego vuelve a ser escena en el lugar
-    if (tAct == W3D_ROOT_SCENE) m->Add(T("Convert to Game"), W3D_ROOT_MENU_TO_GAME, W3dRootIcon(W3D_ROOT_GAME));
     if (tAct == W3D_ROOT_GAME)  m->Add(T("Convert to Scene"), W3D_ROOT_MENU_TO_SCENE, W3dRootIcon(W3D_ROOT_SCENE));
 }
 

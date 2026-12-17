@@ -1,0 +1,65 @@
+# Muestrear el relleno del visor durante el giro, sin gizmo ni overlays.
+# La geometria y las normales del archivo se conservan hasta confirmar.
+window 1050 720
+scale 1
+layoutdefault
+selname Cubo
+vporbit 0 0 0 6 -20 20
+vpview solid
+view3d overlays 0
+drawframe
+normalcheck mode
+selmode face
+select face 0
+normalcheck save
+scenepx 0.4 0.3 1 es 217 217 217 12
+mouseview3d 90 0
+keyreal 3d R
+keyreal 3d X
+textreal 3d 75
+scenepx 0.4 0.3 1 es 38 38 38 12
+normalcheck changed 0
+keyreal 3d Esc
+normalcheck changed 0
+scenepx 0.4 0.3 1 es 217 217 217 12
+
+# La tarjeta de propiedades usa la misma vista previa durante el arrastre.
+propstab 5
+drawframe
+mouse down 935 360
+mouse move 954 360
+mouse move 968 360
+drawframe
+mouse move 1000 360
+scenepx 0.4 0.3 1 es 159 159 159 15
+normalcheck changed 0
+mouse up 1000 360
+normalcheck changed 4
+scenepx 0.4 0.3 1 es 159 159 159 15
+undo
+normalcheck changed 0
+scenepx 0.4 0.3 1 es 217 217 217 12
+
+# Con Shade Smooth la cara 4 comparte vertices de render con caras vecinas.
+# Solo debe cambiar su propio color y quedar igual tras confirmar.
+select all
+normalbar normals open
+menupick Shade Smooth
+select face 4
+vpview normal
+normalcheck save
+scenepx 0.3 1 0.4 es 138 184 184 10
+mouseview3d 90 0
+keyreal 3d R
+keyreal 3d X
+textreal 3d 75
+scenepx 0.3 1 0.4 es 120 91 200 10
+scenepx 0.4 0.3 1 es 130 121 209 10
+scenepx 1 0.3 0.4 es 186 130 185 10
+normalcheck changed 0
+keyreal 3d Enter
+normalcheck changed 4
+scenepx 0.3 1 0.4 es 120 91 200 10
+undo
+normalcheck changed 0
+scenepx 0.3 1 0.4 es 138 184 184 10

@@ -1,0 +1,40 @@
+window 960 540
+scale 1
+start open
+start touch 0
+start touch 1
+projectpending nofile
+layout structure F(C(2D,TL),T(PROP,OUT:0))
+fail selobj Cubo
+rootinfo type scene
+savew3d /tmp/w3d_layout_video_horizontal.w3d
+openw3d /tmp/w3d_layout_video_horizontal.w3d
+layout structure F(C(2D,TL),T(PROP,OUT:0))
+window 540 960
+start open
+start touch 0
+start touch 1
+projectpending nofile
+layout structure C(2D,T(TL,OUT,PROP:0))
+rootinfo type scene
+savew3d /tmp/w3d_layout_video_vertical.w3d
+openw3d /tmp/w3d_layout_video_vertical.w3d
+layout structure C(2D,T(TL,OUT,PROP:0))
+tabs click 5 2
+propstab 0
+propclick New project
+menupick Video Editing
+projectpending nofile
+layout structure C(2D,T(TL,OUT,PROP:0))
+vpmenutype 6
+menupick Layout
+fingertouch subitem Video Editing
+projectpending nofile
+layout structure C(2D,T(TL,OUT,PROP:0))
+layout phone 1
+layout screen 540 960
+layout screen 960 540
+layout structure F(C(2D,TL),T(PROP,OUT:0))
+layout screen 540 960
+layout structure C(2D,T(TL,OUT,PROP:0))
+layout phone 0

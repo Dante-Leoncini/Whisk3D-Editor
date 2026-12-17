@@ -1275,6 +1275,13 @@ static void MapToGame(ViewportBase* v, int mx, int my, float* cx, float* cy) {
     }
 }
 void SimTouchScreen(ViewportBase* v, int mx, int my, bool active) {
+    // El primer toque puede entrar por otro visor antes de que se vuelva a dibujar el layout.
+    if (v && v->ViewportKind() == 1) ((Viewport3D*)v)->PublishGameUI();
+    if (v && v->ViewportKind() == 6) {
+        Editor2D* ed = (Editor2D*)v;
+        ed->UpdateOverrideCanvas();
+        ed->PublishGameUI();
+    }
     float cx, cy; MapToGame(v, mx, my, &cx, &cy);
     W3dScriptTouch(cx, cy, active);   // dedo 0 (compat: mouse / 1 dedo)
     BindsGamePoint(0, cx, cy, active);   // cache en LIENZO para pressed()/etc (igual que el runtime)

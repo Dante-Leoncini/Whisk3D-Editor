@@ -465,7 +465,7 @@ bool CmdStreamState(std::istringstream& ss, std::string& err) {
         err = "streamstate " + n + ": esta " + StateName(ip->streamState) + " y se esperaba " + e; return false;
     }
     // cargada = con lo suyo generado; descargada = sin hijos
-    if (e == "unloaded" && !ip->Childrens.empty()) { err = "streamstate " + n + ": descargada pero con hijos"; return false; }
+    if (e == "unloaded" && ip->RootGenerated()) { err = "streamstate " + n + ": descargada pero con hijos"; return false; }
     return true;
 }
 

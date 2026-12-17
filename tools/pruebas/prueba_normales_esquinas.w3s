@@ -1,0 +1,76 @@
+window 1050 720
+scale 1
+layoutdefault
+add cube
+mode edit
+normalcheck mode
+selmode vertex
+select vert 0
+drawframe
+normalcheck lines 4
+normalcheck save
+normalcheck pick 1
+normalcheck pick 0 origin
+normalcheck pick 1
+normalbar normals open
+menupick Invert Selected
+normalcheck changed 1
+undo
+normalcheck changed 0
+normalcheck pick 1
+normalcheck pick 2 shift
+undo
+mouseview3d 100 0
+keyreal 3d R
+mouseview3d 90 0
+mouseview3d 0 100
+keyreal 3d Enter
+normalcheck changed 1
+undo
+normalcheck pick 2 shift
+normalbar normals open
+menupick Invert Selected
+normalcheck changed 2
+undo
+normalcheck changed 0
+selmode edge
+select edge 0
+normalcheck lines 3
+normalcheck pick 1
+normalbar normals open
+menupick Invert Selected
+normalcheck changed 2
+undo
+normalcheck changed 0
+normalcheck pick 0
+normalbar normals open
+menupick Invert Selected
+normalcheck changed 4
+undo
+normalcheck changed 0
+selmode face
+select all
+normalbar normals open
+menupick Shade Smooth
+normalbar normals open
+menupick Edit Normals
+selmode vertex
+select vert 0
+normalcheck save
+xform move 0.3
+normalcheck move
+undo
+normalcheck changed 0
+redo
+normalcheck move
+undo
+normalcheck mode
+normalbar normals open
+menupick Lock Normals
+keyreal 3d Esc
+normalbar normals open
+menupick Edit Normals
+xform move 0.3
+normalcheck move locked
+undo
+normalcheck changed 0

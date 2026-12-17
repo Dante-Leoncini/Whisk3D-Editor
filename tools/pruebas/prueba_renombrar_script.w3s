@@ -1,0 +1,33 @@
+window 1280 720
+scale 1
+openw3d prueba_ojo_script.w3d
+timeline pause
+savew3d prueba_renombrar_script_rt.w3d
+openw3d prueba_renombrar_script_rt.w3d
+timeline pause
+objscript Testigo 0 path scripts/ojo_b.lua
+vpkind 5 7
+idelibrary open scripts/ojo_b.lua
+idelibrary markDirty
+outview scripts
+outclick ojo_b.lua
+outtool Rename
+outwrite motor
+objscript Testigo 0 path scripts/motor.lua
+outnorow ojo_b.lua
+outrow motor.lua
+idelibrary file scripts/motor.lua
+idelibrary has tipeado sin guardar
+undo
+objscript Testigo 0 path scripts/ojo_b.lua
+idelibrary file scripts/ojo_b.lua
+redo
+idelibrary file scripts/motor.lua
+objscript Testigo 0 path scripts/motor.lua
+savew3d prueba_renombrar_script_rt.w3d
+openw3d prueba_renombrar_script_rt.w3d
+timeline pause
+objscript Testigo 0 path scripts/motor.lua
+outview scripts
+outnorow ojo_b.lua
+outrow motor.lua

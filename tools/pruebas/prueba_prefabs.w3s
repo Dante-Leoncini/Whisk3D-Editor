@@ -24,7 +24,7 @@
 #    H) renombrar el prefab: sus instancias lo siguen (con Ctrl+Z);
 #    I) fisica: la raiz de un prefab instanciado con cuerpo rigido cae (simula en el espacio de
 #       su instancia) y el Stop la devuelve.
-#    J) un .w3d escrito a mano: prefab que falta (instancia vacia con sus overrides) e "hijos" ignorados.
+#    J) un .w3d escrito a mano: prefab que falta (instancia vacia con sus overrides) e hijos propios de la escena.
 # ==========================================================================
 
 window 1280 720
@@ -134,7 +134,10 @@ prefabsel Enemigo.001 Esqueleto
 menuobject 1
 prefabinfo Enemigo.001 generated 4
 prefabreparent Enemigo.001 Esqueleto/Sensor - fails
-prefabreparent - Cubo Enemigo.001 fails
+prefabreparent - Cubo Enemigo.001
+objrel Cubo parent Enemigo.001
+undo
+objrel Cubo parent -
 prefabreparent - Cubo Esqueleto fails
 prefabsel Enemigo.001
 menuobject 1
@@ -226,14 +229,50 @@ simstop
 prefabworld Caja . y greater 4.9
 
 # --- J) un .w3d escrito a mano: la instancia de un prefab que NO existe queda vacia (con su cruz) y
-#     conserva sus overrides (un numero escrito a mano vale como texto); unos "hijos" bajo la instancia
-#     se ignoran (lo de una instancia lo genera su prefab, nunca el archivo) ---
+#     conserva los overrides y los hijos que se le emparentaron en la escena ---
 openw3d prueba_prefabs_hijos.w3d
 prefabinfo Instancia prefab NoExiste generated 0 empty 1 overrides 2
 objrel Afuera parent -
-objrel Instancia children 0
-objrel Colado none
+objrel Instancia children 1
+objrel Colado parent Instancia
 savew3d /tmp/w3d_f7_pf/hijos.w3d
 openw3d /tmp/w3d_f7_pf/hijos.w3d
 prefabinfo Instancia prefab NoExiste generated 0 empty 1 overrides 2
-objrel Colado none
+objrel Colado parent Instancia
+
+# Un prefab se selecciona como unidad. Los hijos emparentados desde la escena persisten.
+prefabenemy /tmp/w3d_prefab_adjuntos physics 1
+layoutdefault
+prefabinstantiate Enemigo 0 0 -6 name Enemigo
+prefabreparent - Cubo Enemigo
+outview scene
+fail outcontext Sensor scene
+outcontext Cubo scene
+fail menuitem Edit Prefab
+outcontext Enemigo scene
+menupick Edit Prefab
+rootinfo active Enemigo type prefab
+rootopen Scene
+objrel Cubo parent Enemigo
+prefabchange Enemigo Caja
+objrel Cubo parent Enemigo
+undo
+prefabinfo Enemigo generated 4
+objrel Cubo parent Enemigo
+foldernew - Personajes
+foldernew Personajes Enemigos
+recmove prefabs Enemigo Personajes/Enemigos
+rootmenu outliner Personajes/Enemigos/Enemigo
+rootinfo active Enemigo type prefab
+rootopen Scene
+rootmenu 3d Personajes/Enemigos/Enemigo
+rootinfo active Enemigo type prefab
+rootopen Scene
+savew3d /tmp/w3d_prefab_adjuntos/adjuntos.w3d
+openw3d /tmp/w3d_prefab_adjuntos/adjuntos.w3d
+prefabinfo Enemigo generated 4
+objrel Cubo parent Enemigo
+prefabunpack Enemigo
+undo
+objrel Cubo parent Enemigo
+prefabinfo Enemigo generated 4

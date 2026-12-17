@@ -20,7 +20,9 @@ def hasUploadKey = project.hasProperty('W3D_UPLOAD_STORE_FILE') && file(project.
 // Una sola fuente de verdad: se usan para abiFilters Y para el nombre del APK, asi
 // el nombre siempre lista las arquitecturas que este APK universal (fat) trae dentro.
 def arm64MediaJni = findProperty('w3dArm64MediaJni')
-def supportedAbis = arm64MediaJni ? ['arm64-v8a'] : ['arm64-v8a', 'armeabi-v7a', 'x86_64']
+// Evita empaquetar bibliotecas viejas de otras ABI al pedir una sola.
+def requestedAbis = findProperty('w3dAbis')?.tokenize(',')
+def supportedAbis = arm64MediaJni ? ['arm64-v8a'] : (requestedAbis ?: ['arm64-v8a', 'armeabi-v7a', 'x86_64'])
 
 android {
     // 36 = Android 16: Google Play lo pide para apps nuevas y actualizaciones desde el 31/08/2026. Desde la 35 la
@@ -64,6 +66,9 @@ android {
     sourceSets.main.java.srcDir '../shared/src'
     if (arm64MediaJni) {
         sourceSets.main.jniLibs.setSrcDirs([file(arm64MediaJni)])
+    }
+    // El editor ejecuta FFmpeg y FFprobe desde el directorio de bibliotecas nativas.
+    if (arm64MediaJni || supportedAbis.any { file("src/main/jniLibs/${it}/libw3d_ffmpeg.so").isFile() }) {
         packagingOptions.jniLibs.useLegacyPackaging = true
     }
 

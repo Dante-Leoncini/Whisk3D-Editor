@@ -60,6 +60,9 @@ void KnifeAccept(bool addCandidate);   // el tilde de la barra: (con el dedo, el
 void KnifeCancel();        // Esc / click derecho
 void KnifeRenderPreview(); // (el viewport 3D, en 3D)
 void KnifeRenderOverlay(class Viewport3D* vp);   // (el viewport 3D, en 2D: el enganche bajo el mouse)
+class Viewport3D;
+void SelectContextObject3D(Viewport3D* view, int mx, int my);
+void ViewportTap3D(Viewport3D* view, int mx, int my, bool doubleTap);
 bool ScenePick3D(int mx, int my, int vx, int vy, int vw, int vh, int screenH);
 
 // INSET FACES (I en Edit Mode / menu Face): el modal + el panel redo (la op de malla: Mesh::InsetEdit)

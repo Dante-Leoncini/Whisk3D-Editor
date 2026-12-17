@@ -469,6 +469,7 @@ Count	Nombre
 Cover	Couvrir
 Create	Créer
 Create Folder	Créer un dossier
+Create New Prefab	Créer un prefab
 Create Prefab	Créer prefab
 Cross	Croix
 Cube	Cube
@@ -2310,6 +2311,7 @@ Pan the UV view	Déplacer la vue UV
 Base Texture	Texture de base
 Preview the texture mix	Prévisualiser le mélange de textures
 Could not open the texture	Impossible d’ouvrir la texture
+Where to expand?	Où agrandir ?
 Where to split?	Où diviser ?
 Inside the tab	Dans l’onglet
 Outside the tab group	Hors du groupe d’onglets
@@ -2321,3 +2323,22 @@ Remove Bookmark	Retirer le signet
 Could not rename the entry	Impossible de renommer l’élément
 Could not duplicate the entry	Impossible de dupliquer l’élément
 Could not delete the entry	Impossible de supprimer l’élément
+Edit Normals	Modifier les normales
+Normal Rotation	Rotation des normales
+Recalculate Selected	Recalculer la sélection
+Invert Selected	Inverser la sélection
+Average Normals	Moyenner les normales
+No average direction	Les normales s’annulent. Aucune direction moyenne.
+Insert Normal Keyframe	Insérer une image clé de normales
+Delete Normal Keyframe	Supprimer l’image clé de normales
+Clear Normal Keyframes	Effacer les images clés de normales
+Vertices (Position)	Sommets (position)
+Copy Normal	Copier la normale
+Paste Normal	Coller la normale
+Select a normal with a direction	Sélectionnez une normale ayant une direction
+Donate	Faire un don
+Our goal is for anyone to be able to create 3D models, animations or games without having to spend thousands of dollars on hardware and licenses. Create whenever you want, however you want, with whatever you want.	Notre objectif est que chacun puisse créer des modèles 3D, des animations ou des jeux sans avoir à dépenser des milliers de dollars en matériel et en licences. Créez quand vous voulez, comme vous voulez, avec ce que vous voulez.
+Donations help improve the editor, maintain the server, create tutorials and videos, and share Whisk3D online and at events.	Vos dons financent le développement, le serveur, la création de tutoriels et de vidéos ainsi que la promotion sur les réseaux sociaux et lors d'événements.
+Whisk3D IS and WILL REMAIN free software. We run no ads and never sell your personal data. We don't track your activity. Whisk3D is supported solely by its community and donations.	Whisk3D EST et RESTERA un logiciel libre. Aucune publicité, aucune vente de vos données personnelles. Nous ne suivons pas votre activité. Seuls la communauté et ses dons font vivre Whisk3D.
+Open this address in your browser	Ouvrez cette adresse dans votre navigateur
+Tutorials	Tutoriels

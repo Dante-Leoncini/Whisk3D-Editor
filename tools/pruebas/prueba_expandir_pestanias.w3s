@@ -1,0 +1,37 @@
+window 1280 720
+scale 1
+layoutdefault
+tabs toggle 5
+tabs add 5 6
+tabs click 7 0
+tabs split 5 columns inside
+# El menú espera la elección. Cancelar conserva la división.
+vpmenutype 5
+menupick Expand
+key escape
+layout structure F(C(3D,T(F(TL,TL),CON:0)),C(OUT,PROP))
+vpmenutype 5
+menupick Expand
+fingertouch subitem Outside the tab group
+layout structure F(T(F(TL,TL),CON:0),C(OUT,PROP))
+vpmenutype 5
+menupick Expand
+fingertouch subitem Inside the tab
+layout structure F(T(TL,CON:0),C(OUT,PROP))
+# La pestaña ya está llena. Elegir dentro no puede quitar espacio al grupo exterior.
+vpmenutype 5
+menupick Expand
+fingertouch subitem Inside the tab
+layout structure F(T(TL,CON:0),C(OUT,PROP))
+key escape
+vpmenutype 5
+menupick Expand
+fingertouch subitem Outside the tab group
+layout structure T(TL,CON:0)
+tabs click 5 1
+tabs count 7 2 1
+# Sin pestañas, Expandir sigue siendo una acción directa.
+layoutdefault
+vpmenutype 1
+menupick Expand
+layout structure F(3D,C(OUT,PROP))

@@ -1,3 +1,4 @@
+#include "edit/NormalEdit.h"
 #include "w3dGraphics.h" // abstraccion de graficos (independencia de OpenGL)
 #include "render.h"
 #include "w3dTexture.h"     // LoadTexture: el icono del parlante
@@ -137,6 +138,47 @@ static void RenderNormals(Mesh* m) {
     if (OverlayCustomNormal) DrawLinesNormals(m->normCustomBuf, RC_normalCustom);
     if (OverlayVertexNormal) DrawLinesNormals(m->normVertBuf,   RC_normalVert);
     gfx::VertexPointer3f(0, m->vertex); // no dejar el puntero en un buffer temporal
+    gfx::Invalidate();
+}
+
+// Dibujar en el pase del gizmo para que otra malla no tape las lineas.
+// El mismo pase funciona en alambre y cuando el gizmo esta oculto.
+void NormalEditDraw() {
+    static std::vector<NormalGuide> guides;
+    NormalEditGuides(guides);
+    if (guides.empty()) return;
+    // Tres lotes para toda la seleccion, incluso al editar miles de esquinas.
+    static std::vector<float> batches[3];
+    for (int i = 0; i < 3; ++i) batches[i].clear();
+    for (size_t i = 0; i < guides.size(); ++i) {
+        const NormalGuide& g = guides[i];
+        std::vector<float>& lines = batches[g.selected ? 2 : g.face < 0 ? 0 : 1];
+        lines.push_back(g.start.x); lines.push_back(g.start.y); lines.push_back(g.start.z);
+        lines.push_back(g.end.x); lines.push_back(g.end.y); lines.push_back(g.end.z);
+    }
+    namespace gfx = w3dEngine;
+    const bool depth = gfx::IsEnabled(gfx::DepthTest);
+    gfx::Disable(gfx::Lighting);
+    gfx::Disable(gfx::Texture2D);
+    gfx::Disable(gfx::DepthTest);
+    gfx::DisableArray(gfx::NormalArray);
+    gfx::DisableArray(gfx::ColorArray);
+    gfx::DisableArray(gfx::TexCoordArray);
+    gfx::EnableArray(gfx::VertexArray);
+    gfx::LineWidth(2.0f * LineScaleUI());
+    const int colors[] = { RC_normalCustom, RC_normalFace, RC_selActive };
+    for (int i = 0; i < 3; ++i) {
+        std::vector<float>& lines = batches[i];
+        if (lines.empty()) continue;
+        DrawLinesNormals(lines, colors[i]);
+        gfx::PointSize((i == 2 ? 6.0f : 4.0f) * LineScaleUI());
+        gfx::VertexPointer3f(6 * sizeof(float), &lines[0]);
+        gfx::DrawPoints((int)(lines.size() / 6));
+    }
+    gfx::LineWidth(1.0f);
+    gfx::PointSize(1.0f);
+    gfx::Color4f(1,1,1,1);
+    if (depth) gfx::Enable(gfx::DepthTest);
     gfx::Invalidate();
 }
 

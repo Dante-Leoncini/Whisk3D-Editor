@@ -2193,7 +2193,7 @@ static void WriteClipsHierarchy(std::string& s, const Object* o, int ind);   // 
 // .w3dui (UI2DFormato::WriteChildren). Escribirlos tambien aca los DUPLICARIA al
 // reabrir (el .w3dui los crea y despues el .w3d los volveria a crear).
 static bool ChildVaInOtherFile(Object* parent, Object* child) {
-    return parent->getType() == ObjectType::ui && UI2D_IsElement2D(child);
+    return child->IsPrefabRoot() || (parent->getType() == ObjectType::ui && UI2D_IsElement2D(child));
 }
 
 // ---------------------------------------------------------------------------
@@ -2238,9 +2238,6 @@ static void CollectGuestsUI(Object* node2d, std::vector<GuestUI>& out) {
 //  su autor tenga que acordarse de nada.
 // ---------------------------------------------------------------------------
 static void WriteChildren(std::string& s, Object* o, int ind, CtxSave* cx) {
-    // una INSTANCIA DE PREFAB no escribe sus hijos: los GENERA de la definicion de su prefab al abrir (y un PROXY
-    // de una libreria tampoco: los genera la libreria)
-    if (W3dIsInstanceType(o->getType())) return;
     // los NO-2D que cuelgan de los elementos 2D de esta UI: van aca, con "padre2d" (fallo B)
     std::vector<GuestUI> guests;
     if (o->getType() == ObjectType::ui)
@@ -2263,13 +2260,37 @@ static void WriteChildren(std::string& s, Object* o, int ind, CtxSave* cx) {
 
 // los scripts lua de un objeto: [{archivo, refs{prop: valor}}]
 static void WriteScripts(std::string& s, Object* o, int ind, CtxSave* cx) {
-    if (!o->scriptData || o->scriptData->scripts.empty()) return;
+    if (!o->scriptData) return;
+    bool first = true;
+    for (size_t i = 0; i < o->scriptData->channels.size(); ++i) {
+        W3dScriptChannel& c = o->scriptData->channels[i];
+        if (!c.keyed) continue;
+        s += first ? ", \"scriptChannels\": [" : ", ";
+        first = false;
+        s += "{\"id\":"; JInt(s, (int)i);
+        s += ",\"file\":"; JEsc(s, Asset(cx, c.file));
+        s += ",\"name\":"; JEsc(s, c.name);
+        s += ",\"type\":"; JInt(s, c.type);
+        if (c.attachment) { s += ",\"attachment\":"; JInt(s, c.attachment); }
+        if (c.inherited) s += ",\"inherited\":true";
+        s += ",\"default\":"; JEsc(s, c.initial);
+        s += ",\"choices\":[";
+        for (size_t j = 0; j < c.choices.size(); ++j) { if (j) s += ","; JEsc(s, c.choices[j]); }
+        s += "]}";
+    }
+    if (!first) s += "]";
+    if (o->scriptData->scripts.empty()) return;
     s += ",\n"; JSang(s, ind); s += "\"scripts\": [\n";
     for (size_t i = 0; i < o->scriptData->scripts.size(); i++) {
         // NO const: guardando a otra carpeta, Asset() copia el .lua adentro del
         // proyecto nuevo y deja la entrada apuntando a la copia
         W3dScriptEntry& e = o->scriptData->scripts[i];
         JSang(s, ind + 1); s += "{ \"file\": "; JEsc(s, Asset(cx, e.path));
+        bool writeId = e.attachment > 0;
+        if (e.attachment == 0)
+            for (size_t j = 0; j < o->scriptData->scripts.size() && !writeId; ++j)
+                writeId = i != j && e.path == o->scriptData->scripts[j].path;
+        if (writeId) { s += ",\"attachment\":"; JInt(s, e.attachment); }
         if (e.off) s += ", \"off\": true";   // (prendido no se escribe: es lo de siempre)
         if (!e.refs.empty()) {
             // ORDEN DETERMINISTICO: los refs se escriben SIEMPRE por nombre. En memoria
@@ -3512,7 +3533,7 @@ class RestAnimObjects {
                 if (!props[p].keyframes.empty()) has = true;
             if (!has) return;   // sin keyframes no hay pose que deshacer (caso normal: gratis)
             Snapshot(o);
-            W3dApplyCurvesInFrame(o, props, frameBase);
+            W3dApplyCurvesInFrame(o, props, frameBase, false);
         }
         // la pose de la pantalla de 'o' (el destructor se la devuelve)
         void Snapshot(Object* o) {

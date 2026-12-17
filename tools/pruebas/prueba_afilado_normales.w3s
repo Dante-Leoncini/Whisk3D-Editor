@@ -1,0 +1,92 @@
+# Una normal personalizada en la cara frontal tiene que sobrevivir al afilado
+# de la cara superior, aunque compartan dos vertices.
+window 1050 720
+scale 1
+layoutdefault
+selname Cubo
+normalcheck mode
+selmode face
+select face 0
+normalbar normals open
+menupick Invert Selected
+normalcheck save
+select face 4
+normalbar normals open
+menupick Mark Sharp
+normalcheck changed 0
+selcount 1
+normalbar normals open
+menupick Clear Sharp
+normalcheck changed 0
+undo
+normalcheck changed 0
+redo
+normalcheck changed 0
+
+# El borde comparte un extremo con la cara frontal pero no pertenece a ella.
+selmode edge
+select none
+seledgepos 1 1 1 1 1 -1
+sharp mark
+normalcheck changed 0
+sharp clear
+normalcheck changed 0
+selmode vertex ui
+selcount 2
+sharp mark
+normalcheck changed 0
+sharp clear
+normalcheck changed 0
+
+# Repetir una marca despues de girar las normales no las recalcula
+# ni intercala otro paso de undo.
+selmode face
+select face 0
+sharp mark
+normalcheck changed 4
+normalbar normals open
+menupick Invert Selected
+normalcheck changed 0
+sharp mark
+normalcheck changed 0
+undo
+normalcheck changed 4
+sharp clear
+
+# Solo se actualizan las dos esquinas de cada lado de la arista.
+select all
+normalbar normals open
+menupick Invert Selected
+normalcheck save
+selmode edge
+select none
+seledgepos 1 1 1 1 1 -1
+sharp mark
+normalcheck changed 4
+undo
+normalcheck changed 0
+redo
+normalcheck changed 4
+normalbar normals open
+menupick Invert Selected
+normalcheck changed 0
+sharp clear
+normalcheck changed 4
+
+# Tambien en Edicion comun y con sombreado suave: marcar una cara no
+# modifica las normales del lado vecino. Limpiar recupera la capa original.
+selmode face
+select all
+shadesel smooth
+select face 0
+normalbar normals open
+menupick Invert Selected
+normalcheck save
+normalbar normals open
+menupick Edit Normals
+normalbar mesh
+select face 4
+sharp mark
+normalcheck changed 4
+sharp clear
+normalcheck changed 0

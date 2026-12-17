@@ -37,6 +37,7 @@ class Scrollable {
         bool mouseOverScrollY, mouseOverScrollX;
         bool mouseOverScrollYpress, mouseOverScrollXpress;
 
+        int scrollBottomOffset; // espacio fijo debajo del área desplazable
         int scrollTopOffset; // alto reservado arriba (barra de botones)
         float scrollPosFactor, scrollDragFactor;
         float scrollPosFactorX, scrollDragFactorX;

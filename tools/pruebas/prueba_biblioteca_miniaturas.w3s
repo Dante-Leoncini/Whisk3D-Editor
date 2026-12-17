@@ -59,6 +59,7 @@ rootcamera Mirilla 0 0 -8
 rootnew prefab Vacio
 rootopen Scene
 outview library
+outrow Caja icon prefab
 outmini Caja si center vividcolor
 outmini Caja si cell center vividcolor
 outmini Vacio no

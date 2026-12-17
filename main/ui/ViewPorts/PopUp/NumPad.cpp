@@ -1,6 +1,7 @@
 #include "w3dGraphics.h" // abstraccion de graficos (independencia de OpenGL)
 #include "render/RenderOptions.h"   // RenderType / g_redraw: son del editor
 #include "NumPad.h"
+#include "animation/Animation.h"   // w3dGetTicks
 #include "ViewPorts/LayoutInput.h"          // LayoutKey + NumInput* (modo transform)
 #include "ViewPorts/Timeline.h"
 #include "ViewPorts/IDE.h"                  // IDE + viewPortActive: destino del simbolo elegido
@@ -16,6 +17,68 @@
 
 extern bool g_redraw;
 extern void NumEditExitFromPanel(); // Properties.cpp: limpia el 'editando' del panel al terminar
+
+// Hay un solo teclado activo. Las etiquetas son de las tablas estaticas de teclas.
+static const unsigned kRepeatDelayMs = 400;
+static struct {
+    KeyboardPad* pad;
+    TextField* field;
+    const char* key;
+    unsigned start, next;
+
+    bool Active() {
+        if (pad && (PopUpActive != pad || g_activeTextField != field)) pad = NULL;
+        return pad != NULL;
+    }
+} held;
+
+bool KeyboardPad::Click(int mx, int my) {
+    held.pad = NULL;
+    if (!Contains(mx, my)) return false;
+    const char* key = KeyAt(mx, my);
+    if (!key) return true;
+    if (!strcmp(key, "DEL") || !strcmp(key, "<") || !strcmp(key, ">")) {
+        held.pad = this;
+        held.field = g_activeTextField;
+        held.key = key;
+        held.start = w3dGetTicks();
+        held.next = kRepeatDelayMs;  // tiempo para soltar un toque corto
+    }
+    ActionKey(key);
+    return true;
+}
+
+bool KeyboardPad::Dragging() { return held.pad == this; }
+
+void KeyboardPad::Release() {
+    if (Dragging()) held.pad = NULL;
+}
+
+bool KeyboardPad::Motion(int mx, int my) {
+    if (Dragging() && (!Contains(mx, my) || KeyAt(mx, my) != held.key)) Release();
+    return true;
+}
+
+// En reposo el editor puede dormir hasta la proxima tecla, sin redibujar mientras espera.
+int KeyboardPad::RepeatWait(int maxWaitMs) {
+    if (!held.Active()) return maxWaitMs;
+    const unsigned elapsed = w3dGetTicks() - held.start;
+    if (elapsed >= held.next) return 0;
+    const unsigned remaining = held.next - elapsed;
+    return remaining < (unsigned)maxWaitMs ? (int)remaining : maxWaitMs;
+}
+
+void KeyboardPad::RepeatTick() {
+    if (!held.Active()) return;
+    const unsigned elapsed = w3dGetTicks() - held.start;
+    if (elapsed < held.next) return;
+    // De 160 a 35 ms entre teclas en 2,5 segundos. Si el dibujo se demora,
+    // nunca borrar de golpe todos los caracteres de los cuadros perdidos.
+    const unsigned slowMs = 160, fastMs = 35;
+    const unsigned reduction = (elapsed - kRepeatDelayMs) / 20;
+    held.next = elapsed + (reduction < slowMs - fastMs ? slowMs - reduction : fastMs);
+    held.pad->ActionKey(held.key);
+}
 
 // ---------------------------------------------------------------------------
 //  Teclado: 4 filas x 6 columnas. La ultima columna es navegacion/borrado
@@ -38,7 +101,7 @@ bool NumPadKeyCenter(const char* text, int& cx, int& cy){
     return gNumPad->KeyCenter(text, cx, cy);
 }
 
-NumPad::NumPad(bool transform) : PopUpBase("NumPad") {
+NumPad::NumPad(bool transform) : KeyboardPad("NumPad") {
     transformMode = transform;
     prevPopup = NULL;
     field = NULL;
@@ -197,8 +260,7 @@ void NumPad::Feed(int c){
     else               TextFieldInputChar(c);
 }
 
-void NumPad::ActionKey(int rowIdx, int col){
-    const char* t = kKeys[rowIdx][col];
+void NumPad::ActionKey(const char* t){
     if (!strcmp(t, "+/-")) { if (transformMode) Feed('_'); return; }
     if (t[0] == '\0')       return;                              // hueco
     if (!strcmp(t, "OK"))   {
@@ -222,23 +284,21 @@ void NumPad::ActionKey(int rowIdx, int col){
     g_redraw = true;
 }
 
-bool NumPad::Click(int mx, int my){
-    if (!Contains(mx, my)) return false; // afuera: LayoutClickUI nos cierra (Cerrar commitea)
+const char* NumPad::KeyAt(int mx, int my) const {
     int lx = mx - x;
     int ly = my - y - borderGS - dispH;  // relativo a la zona de teclas
-    if (ly < 0) return true;             // el display: consumir sin accion
+    if (ly < 0) return NULL;             // el display: consumir sin accion
     int row = ly / (keyH + gapGS); if (row > NP_ROWS - 1) row = NP_ROWS - 1;
     int col = (lx - borderGS) / (keyW + gapGS);
     if (col < 0) col = 0; if (col > NP_COLS - 1) col = NP_COLS - 1;
-    ActionKey(row, col);
-    return true;
+    return kKeys[row][col];
 }
 
 bool NumPad::Key(int key){
     if (transformMode) {
         if (key == LayoutKey::Backspace) { Feed(8); return true; }
         if (key == LayoutKey::Enter && focusedKey >= 0) {
-            ActionKey(focusedKey / NP_COLS, focusedKey % NP_COLS);
+            ActionKey(kKeys[focusedKey / NP_COLS][focusedKey % NP_COLS]);
             return true;
         }
         const int dx = (key == LayoutKey::Right) - (key == LayoutKey::Left);
@@ -369,7 +429,7 @@ static bool gQwertySymbols = false; // modo actual (persiste entre aperturas)
 // geometria de una fila: cuenta teclas + suma de pesos, y el ancho util (con gaps)
 static const QKey* QpRow(bool symbols, int row){ return symbols ? kRowsSymbol[row] : kRowsLetter[row]; }
 
-QwertyPad::QwertyPad() : PopUpBase("Qwerty") {
+QwertyPad::QwertyPad() : KeyboardPad("Qwerty") {
     prevPopup = NULL;
     ide = NULL;
     keyCard = new Card(NULL, 10, 10);
@@ -550,11 +610,8 @@ void QwertyPad::Render(){
     endView();
 }
 
-void QwertyPad::ActionKey(int rowIdx, int col){
-    const QKey* row = QpRow(gQwertySymbols, rowIdx);
-    int n = 0; for (; row[n].t; n++) {}
-    if (col < 0 || col >= n) return;
-    const char* t = row[col].t;
+void QwertyPad::ActionKey(const char* t){
+    if (!strcmp(t, "X")) { Close(); return; }
     if (ide){   // EL IDE: OK es un salto de linea; borrar y las flechas van al cursor del codigo (cerrar: tocar afuera / Atras)
         IDE* i = QpIDE(ide);
         if (i){
@@ -577,22 +634,19 @@ void QwertyPad::ActionKey(int rowIdx, int col){
     FeedStr(t); // digito / simbolo
 }
 
-bool QwertyPad::Click(int mx, int my){
-    if (!Contains(mx, my)) return false; // afuera: LayoutClickUI cierra (Cerrar commitea)
+const char* QwertyPad::KeyAt(int mx, int my) const {
     int ly = my - y - borderGS - dispH;
     if (ly < 0) {                        // caja de input: consumir sin accion... salvo la CRUZ, que cierra
         const int boxH = RowHeightGS + gapGS;
         const int cx = x + popUpWindow->width - borderGS - gapGS - boxH;
-        if (mx >= cx - gapGS && mx <= cx + boxH + gapGS) Close();
-        return true;
+        return mx >= cx - gapGS && mx <= cx + boxH + gapGS ? "X" : NULL;
     }
     int row = ly / (keyH + gapGS); if (row < 0) row = 0; if (row > QP_ROWS - 1) row = QP_ROWS - 1;
     int kx[12], kw[12];
     int n = QpRowGeom(gQwertySymbols, row, popUpWindow->width, kx, kw);
     int lx = mx - x; int col = n - 1;
     for (int i = 0; i < n; i++){ if (lx < kx[i] + kw[i] + gapGS / 2){ col = i; break; } }
-    ActionKey(row, col);
-    return true;
+    return QpRow(gQwertySymbols, row)[col].t;
 }
 
 bool QwertyPad::Key(int key){

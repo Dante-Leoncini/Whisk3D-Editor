@@ -4,7 +4,7 @@
 #    ../../platform/linux/build/whisk3d --script prueba_escenas.w3s
 #
 #  Cada escena 3D es una RAIZ propia; una sola es SceneCollection. Se prueba:
-#    - crear escenas por el SELECTOR de la barra del viewport 3D y el "+" del outliner;
+#    - crear escenas desde Añadir del viewport 3D y el "+" de la biblioteca;
 #    - el CONTEXTO por raiz: seleccion, objeto activo, camara activa, coleccion activa,
 #      animaciones de escena y LUCES (el tope de 8 de GL es por escena);
 #    - Parent normalizado (un objeto de primer nivel tiene a su raiz de padre);
@@ -26,8 +26,8 @@ rootcontext active Cubo sel 1 camera Cámara lights 1 anims 1 collection Colecci
 rootbar 3d Scene
 rootbar outliner Scene
 
-# ---- una escena nueva por el SELECTOR de la barra del 3D ----
-rootmenu 3d New Scene
+# ---- una escena nueva desde Añadir del viewport 3D ----
+scenemenupick Scene
 rootinfo n 2 active Scene.001 scenes 2
 rootcontext active - sel 0 camera - lights 0 collection -
 rootinfo objects 0
@@ -88,7 +88,7 @@ recpurge scenes n 0
 outrows n 3
 outview scene
 
-# ---- un PREFAB por el selector de la escena de la barra del outliner (su raiz aislada, con su objeto raiz) ----
+# ---- un PREFAB desde el "+" de la biblioteca (su raiz aislada, con su objeto raiz) ----
 rootbutton prefab
 rootinfo n 3 active Prefab type prefab prefabs 1 objects 1
 rootcontext collection Prefab

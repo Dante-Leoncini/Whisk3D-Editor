@@ -1,0 +1,22 @@
+window 960 540
+scale 1
+start open
+start support 0
+start scroll 0
+start touch 3
+start support 1
+wheel -80 480 270
+start touch 2
+start support 0
+window 320 180
+scale 2
+drawframe
+start scroll 1
+wheel -80 160 90
+start touch 3
+start support 1
+start scroll 1
+wheel -80 160 90
+start touch 2
+start support 0
+start close

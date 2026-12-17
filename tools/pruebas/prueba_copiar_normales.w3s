@@ -1,0 +1,47 @@
+window 1050 720
+scale 1
+layoutdefault
+add cube
+mode edit
+selmode face
+select face 0
+drawframe
+normalcheck save
+normalbar mesh open
+fingertouch item Normals
+fingertouch subitem Copy Normal
+select face 1
+normalbar mesh open
+fingertouch item Normals
+fingertouch subitem Paste Normal
+normalcheck changed 4
+undo
+normalcheck changed 0
+
+normalcheck mode
+selmode vertex
+select vert 0
+drawframe
+normalcheck pick 1
+propstab 5
+drawframe
+proprightclick X
+menupick Copy Normal
+normalbar normals open
+menupick Invert Selected
+normalcheck changed 1
+mouse down 340 230 right
+mouse up 340 230 right
+menuitem Copy Normal
+menupick Paste Normal
+normalcheck changed 0
+undo
+normalcheck changed 1
+redo
+normalcheck changed 0
+normalcheck pick 2
+normalbar normals open
+menupick Paste Normal
+normalcheck changed 1
+undo
+normalcheck changed 0

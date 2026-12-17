@@ -136,12 +136,11 @@ bool TransformUICanConfirm(){
 // ---------------------------------------------------------------------------------------------
 //  TOOLBAR durante el transform: tilde/cruz/X/Y con los MISMOS roles y colores del 3D.
 // ---------------------------------------------------------------------------------------------
-#ifndef W3D_SYMBIAN
-extern Uint32 g_lastFingerTicks; // controls.cpp: hubo input tactil en la sesion
-bool ToolbarUsesTouch(){ return g_lastFingerTicks != 0; }
-#else
-bool ToolbarUsesTouch(){ return false; } // (cuando el N8 tenga touch, cablear aca)
+#ifdef W3D_SYMBIAN
+#include "app/W3dSdlMin.h"
 #endif
+extern Uint32 g_lastFingerTicks;
+bool ToolbarUsesTouch(){ return g_lastFingerTicks != 0; }
 
 // colores de los ejes (X rojo / Y verde / Z azul) + rojos del cancelar; el fondo "iluminado"
 // es el mismo color atenuado. Eran statics de ViewPort3D_Toolbar.cpp; ahora los usan los 3.

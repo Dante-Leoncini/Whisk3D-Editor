@@ -176,6 +176,7 @@ public:
 void W3dResourcesViewRegister(int view, W3dResourceProvider* p);
 W3dResourceProvider* W3dResourcesProviderView(int view);   // NULL = sin datos todavia
 // los items del tipo (vacio si no tiene proveedor)
+void W3dProjectScriptEntries(std::vector<std::string>& entries);
 void W3dViewRecList(int view, std::vector<W3dResourceItem>& out);
 bool W3dViewRecInfo(int view, const std::string& id, W3dResourceItem* out);
 

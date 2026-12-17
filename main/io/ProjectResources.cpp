@@ -4,6 +4,7 @@
 //  scripts, fuentes, videos), el arbol UNICO de carpetas cosmeticas con su undo,
 //  el recurso activo, los datos por tipo, dentro/fuera del .w3d y el guardado.
 // ============================================================================
+#include "io/PrefabsEditor.h"
 #include "io/ProjectResources.h"
 #include "io/TextureModifiers.h"
 #include "objects/ReflectionProbe.h"     // la sonda de reflejo: usuaria de su imagen 360
@@ -28,6 +29,7 @@
 #include "objects/Textures.h"
 #include "edit/Modifier.h"
 #include "objects/Armature.h"
+#include "objects/InstancePrefab.h"
 #include "objects/Particles.h"
 #include "WhiskUI/objects/Image2D.h"
 #include "WhiskUI/objects/Slice9.h"
@@ -731,6 +733,13 @@ static void CollectPathsScripts(Object* o, std::set<std::string>& out) {
             if (!o->scriptData->scripts[i].path.empty()) out.insert(o->scriptData->scripts[i].path);
     for (size_t i = 0; i < o->Childrens.size(); i++) CollectPathsScripts(o->Childrens[i], out);
 }
+static std::set<std::string> gPurgedArch;                // entradas purgadas / mudadas / pasadas afuera
+static bool W3dProjectScriptDiscarded(const std::string& path) { return gPurgedArch.count(path) != 0; }
+void W3dProjectScriptEntries(std::vector<std::string>& entries) {
+    W3dContainerListFolder("scripts/", entries);
+    entries.erase(std::remove_if(entries.begin(), entries.end(), W3dProjectScriptDiscarded), entries.end());
+}
+
 static void EnsureScripts() {
     if (gScriptsRead) return;
     gScriptsRead = true;
@@ -738,7 +747,7 @@ static void EnsureScripts() {
     gScriptsName.clear();   // (otro texto: lo recordado ya no vale)
     std::set<std::string> paths;
     std::vector<std::string> ents;
-    W3dContainerListFolder("scripts/", ents);
+    W3dProjectScriptEntries(ents);
     for (size_t i = 0; i < ents.size(); i++) paths.insert(ents[i]);
     { std::vector<Object*> roots; W3dLiveRoots(roots);
       for (size_t i = 0; i < roots.size(); i++) CollectPathsScripts(roots[i], paths); }
@@ -1238,7 +1247,6 @@ static bool PurgeTextureLoaded(Texture* t) {
 //  ruta de disco de uno que vive afuera del .w3d), como el de las texturas.
 // ============================================================================
 static std::map<std::string, std::string> gFolderArch;   // clave -> carpeta cosmetica
-static std::set<std::string> gPurgedArch;                // entradas purgadas / mudadas / pasadas afuera
 static std::map<int, std::vector<std::string> > gEntriesArch;   // tipo -> entradas de su carpeta del contenedor
 static bool gEntriesArchRead = false;
 
@@ -1277,14 +1285,15 @@ static int FileTypeFromPath(const std::string& r) {
 struct RefFile { Object* obj; std::string* path; };
 static void CollectRefsFile(Object* o, int type, std::vector<RefFile>& out) {
     if (!o) return;
+    if (type == W3D_VIEW_SCRIPTS && o->scriptData) {
+        for (size_t i = 0; i < o->scriptData->scripts.size(); ++i) {
+            RefFile r = { o, &o->scriptData->scripts[i].path };
+            if (!r.path->empty()) out.push_back(r);
+        }
+    }
     for (size_t i = 0; i < o->Childrens.size(); i++) {
         Object* h = o->Childrens[i];
         if (!h) continue;
-        if (type == W3D_VIEW_SCRIPTS && h->scriptData)
-            for (size_t k = 0; k < h->scriptData->scripts.size(); k++) {
-                RefFile r; r.obj = h; r.path = &h->scriptData->scripts[k].path;
-                if (!r.path->empty()) out.push_back(r);
-            }
         if (type == W3D_VIEW_FONTS && h->getType() == ObjectType::text2d && !((Text2D*)h)->source.empty()) {
             RefFile r; r.obj = h; r.path = &((Text2D*)h)->source; out.push_back(r);
         }
@@ -1322,6 +1331,24 @@ static void ChangeFilePath(int type, const std::string& old, const std::string& 
     std::vector<RefFile> refs;
     RefsFile(type, refs);
     for (size_t i = 0; i < refs.size(); i++) if (KeyTexture(*refs[i].path) == old) *refs[i].path = newValue;
+    if (type == W3D_VIEW_SCRIPTS) {
+        std::vector<Object*> objects;
+        ObjectsScene(objects);
+        for (size_t i = 0; i < objects.size(); ++i) {
+            if (objects[i]->scriptData) {
+                std::vector<W3dScriptChannel>& channels = objects[i]->scriptData->channels;
+                for (size_t j = 0; j < channels.size(); ++j) RenamePath(channels[j].file, old, newValue);
+            }
+            if (objects[i]->getType() != ObjectType::prefab) continue;
+            InstancePrefab* instance = static_cast<InstancePrefab*>(objects[i]);
+            for (size_t j = 0; j < instance->base.size(); ++j) {
+                std::vector<std::string>& paths = instance->base[j].paths;
+                for (size_t k = 0; k < paths.size(); ++k) RenamePath(paths[k], old, newValue);
+            }
+        }
+        extern void IDEFileMoved(const std::string&, const std::string&);
+        IDEFileMoved(old, newValue);
+    }
     std::map<std::string, std::string>::iterator c = gFolderArch.find(old);
     if (c != gFolderArch.end()) { const std::string ch = c->second; gFolderArch.erase(c); gFolderArch[newValue] = ch; }
     else gFolderArch.erase(newValue);
@@ -1608,7 +1635,7 @@ public:
         it.entry  = k;
         it.icon = W3dIconView(type);
         it.users = users;
-        it.renamable    = W3dContainerHasMounted() && W3dIsEntryName(k) && type != W3D_VIEW_SCRIPTS;
+        it.renamable    = W3dContainerHasMounted() && W3dIsEntryName(k);
         const long size = FileSize(k);
         it.info = size >= 0 ? W3dBytesText((double)size) : std::string(T("missing"));
         it.bytes = size;
@@ -1631,7 +1658,7 @@ public:
     std::string IdRequest(const std::string& id, const std::string& newValue) { return EntryTextureRequested(id, newValue); }
     // renombrar = MUDAR la entrada (como una textura) y llevar ahi a los objetos que la nombran
     bool Rename(const std::string& id, const std::string& newValue, std::string* final) {
-        if (!W3dContainerHasMounted() || !W3dIsEntryName(id) || type == W3D_VIEW_SCRIPTS) return false;
+        if (!W3dContainerHasMounted() || !W3dIsEntryName(id)) return false;
         const std::string destination = EntryFreeTexture(id, newValue);
         if (final) *final = destination;
         if (destination == id) return true;
@@ -1654,7 +1681,9 @@ public:
             if (!W3dContainerMoveEdited(old, newValue)) return false;
         } else {
             std::vector<unsigned char> d;
-            if (!BytesFile(old, d) || !W3dContainerWriteEntry(newValue, &d[0], d.size())) return false;
+            if (!w3dFileSystem::ReadFileBytes(old, d)) return false;
+            const void* bytes = d.empty() ? static_cast<const void*>("") : &d[0];
+            if (!W3dContainerWriteEntry(newValue, bytes, d.size())) return false;
         }
         gPurgedArch.insert(old);
         gPurgedArch.erase(newValue);
@@ -3008,8 +3037,12 @@ static void UnionUsers(const std::vector<std::string>& keys, std::vector<Object*
         prov->Users(id, one);
         // solo los de la escena ACTIVA se pueden seleccionar (los de otra escena o prefab cargado
         // cuentan como usuarios, pero no estan en el arbol que se ve)
-        for (size_t i = 0; i < one.size(); i++)
-            if (one[i] && W3dRootOf(one[i]) == SceneCollection && seen.insert(one[i]).second) us.push_back(one[i]);
+        for (size_t i = 0; i < one.size(); i++) {
+            Object* obj = one[i];
+            if (!obj || W3dRootOf(obj) != SceneCollection) continue;
+            obj = W3dPrefabSelectionOwner(obj);
+            if (seen.insert(obj).second) us.push_back(obj);
+        }
     }
 }
 static std::vector<std::string> KeysOf(int view, const std::vector<std::string>& ids) {
@@ -3034,9 +3067,10 @@ int W3dBibSelectUsers(const std::vector<std::string>& keys) {
     UndoCaptureSelection();
     DeselectAll();
     for (size_t i = 0; i < us.size(); i++) {
-        us[i]->Select();
+        Object* obj = us[i];
+        obj->Select();
         // que se vean en el arbol: los padres se despliegan
-        for (Object* p = us[i]->Parent; p && p != SceneCollection; p = p->Parent) p->expanded = true;
+        for (Object* p = obj->Parent; p && p != SceneCollection; p = p->Parent) p->expanded = true;
     }
     return (int)us.size();
 }

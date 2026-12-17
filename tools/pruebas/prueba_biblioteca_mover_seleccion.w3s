@@ -1,0 +1,63 @@
+window 1280 720
+scale 1
+scenedefault
+matloose Piel
+matloose Metal
+matloose Cuero
+foldernew - Destino
+outview materials
+outgrid 1
+outclick Piel
+outclick Metal ctrl
+outsel n 2 has Piel has Metal
+mod ctrl
+outdrag Piel Destino
+mod
+resource materials Piel folder Destino
+resource materials Metal folder Destino
+resource materials Cuero folder -
+outtool Undo
+resource materials Piel folder -
+resource materials Metal folder -
+outtool Redo
+resource materials Metal folder Destino
+outtool Undo
+outclick Piel
+outclick Metal ctrl
+recedit folder Destino
+resource materials Piel folder Destino
+resource materials Metal folder Destino
+outtool Undo
+resource materials Metal folder -
+resource materials Piel folder -
+outgrid 0
+outclick Metal
+touch 1
+outtool Ctrl
+outtap Piel
+outtool Ctrl
+outsel n 2 has Piel has Metal
+outtool Move to Folder
+menupick Destino
+resource materials Piel folder Destino
+resource materials Metal folder Destino
+outtool Undo
+outclick Cuero
+outtool Shift
+outtap Piel
+outtool Shift
+outsel has Cuero has Metal has Piel
+outclick Cuero
+outtool Duplicate Resource
+resource materials Cuero.001 exists 1
+outtool Rename
+outwrite Copia
+resource materials Copia exists 1
+outtool Delete
+outconfirm si
+resource materials Copia exists 0
+outclick Destino
+outtool Delete
+outnorow Destino
+outtool Undo
+outrow Destino

@@ -84,6 +84,7 @@
 //        medida con la escala de MUNDO, tol 1e-3) y el centro de la caja en el mundo
 // ============================================================================
 #include "test/W3dTestsPrefabs.h"
+#include "W3dLang.h"
 #include "test/W3dScript.h"            // W3dRunCommand("juego3dmin ...")
 #include "objects/Objects.h"
 #include "objects/InstancePrefab.h"
@@ -386,8 +387,8 @@ bool CmdPrefabInstantiate(std::istringstream& ss, std::string& err) {
 bool CmdPrefabInfo(std::istringstream& ss, std::string& err) {
     std::string n; ss >> n;
     InstancePrefab* ip = Inst(n, err, "prefabinfo"); if (!ip) return false;
-    const int gen = Count(ip);
     Object* r = ip->RootGenerated();
+    const int gen = r ? 1 + Count(r) : 0;
     W3dPrefabSyncOverrides(ip);
     const int ov = (int)(ip->overProps.size() + ip->overVisible.size());
     printf("      [prefabinfo] '%s': prefab '%s' generados=%d raiz=%s vacia=%d version=%u overrides=%d (props %d, visible %d)\n",
@@ -673,7 +674,7 @@ bool CmdSceneMenu(std::istringstream& ss, std::string& err) {
     std::string k, v;
     while (ss >> k >> v) {
         bool is = false;
-        for (size_t i = 0; i < names.size(); i++) if (names[i] == v) is = true;
+        for (size_t i = 0; i < names.size(); i++) if (names[i] == T(v.c_str())) is = true;
         if (k == "n" && (int)names.size() != atoi(v.c_str())) { err = "scenemenu: tiene " + Ent((long)names.size()) + " filas"; return false; }
         if (k == "has" && !is) { err = "scenemenu: no ofrece '" + v + "'"; return false; }
         if (k == "hasnot" && is) { err = "scenemenu: ofrece '" + v + "'"; return false; }
@@ -686,11 +687,12 @@ bool CmdSceneMenuPick(std::istringstream& ss, std::string& err) {
     if (!MenuScenesAdd) { err = "scenemenupick: no hay menu Add (sin viewport 3D)"; return false; }
     W3dSceneMenuAddBuild(MenuScenesAdd);
     for (size_t i = 0; i < MenuScenesAdd->items.size(); i++)
-        if (MenuScenesAdd->items[i]->text == p && MenuScenesAdd->items[i]->id > 0) {
+        if (MenuScenesAdd->items[i]->text == T(p.c_str()) && MenuScenesAdd->items[i]->id > 0) {
             InteractionMode = ObjectMode; state = editNavigation;
+            size_t before = W3dRoots().size();
             MenuScenesAdd->Run(MenuScenesAdd->items[i]->id);
             printf("      [escenamenuelegir] %s -> activo '%s'\n", p.c_str(), ActiveObj ? ActiveObj->name.c_str() : "-");
-            if (!ActiveObj || !W3dIsInstanceType(ActiveObj->getType())) { err = "scenemenupick: no se creo la instancia"; return false; }
+            if (W3dRoots().size() != before + 1) { err = "scenemenupick: no se creo la raiz"; return false; }
             return true;
         }
     err = "scenemenupick: el menu no ofrece '" + p + "'";

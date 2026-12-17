@@ -177,6 +177,7 @@ bool g_outShowRoutines = true;
 bool g_outShowEyes = true;
 bool g_outShowRender = true;
 static bool OutHidden(Object* o) {
+    if (o && o->IsLocalPrefabContent()) return true;
     if (W3dStripIsAttachedAudio(o)) return true;
     if (!o || o->getType() != ObjectType::routine) return false;
     return IsConstructor(o) ? !g_outShowConstructor : !g_outShowRoutines;
@@ -355,7 +356,8 @@ Outliner::Outliner() : ViewportBase() {
     showUses = true;
     cursorIsFolder = false;
     recDrag = recDragging = false;
-    recDragFolder = recOnlyOnRelease = recPickOnRelease = false;
+    recDragFolder = false;
+    pendingResourceClick = NoResourceClick;
     selMarked = false;
     recDragY0 = recDragX0 = 0; recDropRow = -1;
     recInsRow = -1; recInsAfter = false;
@@ -502,7 +504,7 @@ void Outliner::Render(){
     // un renombrar en linea que perdio el foco (Enter / click afuera) se confirma
     if (view == OUT_VIEW_SCENE) RenameSync();
     // el auto-scroll del arrastre de filas (mouse en el borde de la lista o afuera)
-    if (view == OUT_VIEW_SCENE && dragging) AutoScrollDrag();
+    if (dragging || recDragging) AutoScrollDrag();
     // AUTO-REFRESH del scrollbar: si cambio la cantidad de FILAS VISIBLES (importar/agregar/borrar/desplegar) se
     // recalcula el rango de scroll. Antes solo se recalculaba al REDIMENSIONAR el viewport -> tras importar objetos
     // el scrollbar quedaba viejo y no se podia scrollear hasta cambiar el tamanio de un viewport a mano.
@@ -642,6 +644,7 @@ void Outliner::Render(){
     if (view != OUT_VIEW_SCENE) {
         RenderResources(glY, rows);
         RenderBar();
+        RenderToolbar();
         DrawBorders(this);
         DrawScrollbar(this);
 #ifdef W3D_SYMBIAN
@@ -979,13 +982,14 @@ void Outliner::event_finger_gesture(float zoomDelta, float panDx, float panDy){
     if (InLibrary() && grid && zoomDelta != 0.0f) ZoomCells(this, 1.0f + zoomDelta * 0.05f);
 }
 void Outliner::event_mouse_wheel(float dy, int mx, int my){
+    if (OnToolbar(mx, my)) { ToolbarScrollBy((int)(-dy * 40)); return; }
     {
       if (BarScrollHorizontal(mx, my, (int)(dy * 40))) return; } // sobre la barra -> horizontal
     // la CUADRICULA: la rueda SCROLLEA, como en todos lados; Ctrl + rueda agranda / achica las celdas
     extern bool LCtrlPressed;
     if (InLibrary() && grid && LCtrlPressed) { ZoomCells(this, dy > 0 ? 1.12f : 1.0f / 1.12f); return; }
     MouseWheel = true;
-    ScrollY(dy*6*GlobalScale);
+    ScrollY((int)(dy * (InLibrary() ? 3 * RowHeightGS : 6 * GlobalScale)));
     MouseWheel = false;
 }
 
@@ -1322,10 +1326,20 @@ void Outliner::UpdateDrop(int mx, int my) {
 // sola: despacio al entrar a la franja, mas rapido cuanto mas cerca del borde y a la velocidad MAXIMA con el mouse
 // afuera de la lista (arriba o abajo). Va por TIEMPO: con el mouse quieto en el borde sigue scrolleando.
 void Outliner::AutoScrollDrag() {
-    if (!dragging || !(leftMouseDown || grabRow >= 0)) { autoScrollMs = 0.0; return; }
-    const int up = y + borderGS + BarTopOffset();     // la primera fila visible (pantalla)
-    const int down = y + height - borderGS;
-    const int zone = (int)RowHeightGS * 2;
+    if (!(leftMouseDown || grabRow >= 0)) { autoScrollMs = 0.0; return; }
+    ViewportBase* target = this;
+    if (recDragging && !Contains(dragMx, dragMy)) {
+        target = FindViewportUnderMouse(rootViewport, dragMx, dragMy);
+        if (!target || !target->isLeaf() || target->ViewportKind() != 3 || recDragFolder) {
+            autoScrollMs = 0.0; autoScrollRest = 0.0f;
+            return;
+        }
+    }
+    Scrollable* panel = target->AsScrollable();
+    if (!panel) return;
+    const int up = target->y + borderGS + target->BarTopOffset();     // la primera fila visible (pantalla)
+    const int down = target->y + target->height - panel->scrollBottomOffset - borderGS;
+    const int zone = std::max(1, std::min((int)RowHeightGS * 2, (down - up) / 2));
     const float vMin = 2.0f, vMax = 40.0f;                // filas por segundo
     float f = 0.0f; int dir = 0;
     if (dragMy < up + zone)     { f = (float)(up + zone - dragMy) / (float)zone; dir = +1; }   // sube la lista
@@ -1342,12 +1356,11 @@ void Outliner::AutoScrollDrag() {
     autoScrollRest -= (float)d;
     g_redraw = true;                                       // sigue mientras el mouse este en la franja
     if (d == 0) return;
-    int newValue = PosY + d;
-    if (newValue > 0) newValue = 0;
-    if (newValue < MaxPosY) newValue = MaxPosY;
-    if (newValue == PosY) return;
-    PosY = newValue;
-    UpdateDrop(dragMx, dragMy);                        // la fila bajo el mouse cambio
+    const int next = std::max(panel->MaxPosY, std::min(0, panel->PosY + d));
+    if (next == panel->PosY) return;
+    panel->PosY = next;
+    if (recDragging) MotionResources(dragMx, dragMy);
+    else UpdateDrop(dragMx, dragMy);                        // la fila bajo el mouse cambio
 }
 
 // suelta el arrastre de una fila: reordena (bordes de la fila destino),

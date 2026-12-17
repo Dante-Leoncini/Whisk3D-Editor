@@ -230,7 +230,7 @@ static int YOfRow(Outliner* o, int row) {
         int rx, ry, rw, rh; o->RectRow(rows, row, rx, ry, rw, rh);
         base = ry - borderGS - top; height = rh; yf = ry + o->PosY;
     } else { height = (int)RowHeightGS; base = row * height; yf = borderGS + o->PosY + top + base; }
-    if (yf < top || yf + height > o->height - o->RowHeightMemory()) {   // (la fila de memoria de abajo la tapa)
+    if (yf < top || yf + height > o->height - o->scrollBottomOffset - o->RowHeightMemory()) {   // (la fila de memoria de abajo la tapa)
         o->PosY = -base;
         if (o->PosY < o->MaxPosY) o->PosY = o->MaxPosY;
         if (o->PosY > 0) o->PosY = 0;
@@ -444,27 +444,28 @@ static bool CmdOutDrag(std::istringstream& ss, std::string& err) {
     const int i = RowOf(rows, n);
     if (i < 0) { err = "outdrag: no hay una fila '" + n + "'"; return false; }
     const int x0 = XName(o, rows[(size_t)i]), y0 = YOfRow(o, i);
+    const int j = d == "-" ? -1 : RowOf(rows, d);
+    if (d != "-" && j < 0) { err = "outdrag: no hay una fila destino '" + d + "'"; return false; }
+    if (!border.empty() && border != "before" && border != "after") { err = "outdrag: borde invalido"; return false; }
     int x1 = x0, y1;
     if (d == "-") {
         // el VACIO debajo de la ultima fila (tiene que estar dentro del outliner)
         y1 = o->RowResourceY((int)rows.size()) + (int)RowHeightGS;
         if (y1 >= o->y + o->height) { err = "outdrag: no hay vacio a la vista debajo de la lista"; return false; }
-    } else {
-        const int j = RowOf(rows, d);
-        if (j < 0) { err = "outdrag: no hay una fila destino '" + d + "'"; return false; }
-        y1 = o->RowResourceY(j);
+    }
+    leftMouseDown = true;
+    LayoutClickUI(x0, y0);
+    o->event_mouse_motion(x0 + (int)RowHeightGS + 1, y0);
+    if (j >= 0) {
+        y1 = YOfRow(o, j);
         x1 = XName(o, rows[(size_t)j]);
         if (border == "before" || border == "after") {
             if (o->grid) {
                 int rx, ry, rw, rh; o->RectRow(rows, j, rx, ry, rw, rh);
                 x1 = o->x + rx + (border == "before" ? rw / 4 : 3 * rw / 4);
             } else y1 += (border == "before" ? -1 : 1) * ((int)RowHeightGS / 2 - 2 * GlobalScale);
-        } else if (!border.empty()) { err = "outdrag: no entiendo '" + border + "'"; return false; }
+        }
     }
-    leftMouseDown = true;
-    LayoutClickUI(x0, y0);
-    // el movimiento en DOS pasos (primero pasa el umbral del arrastre, despues llega)
-    o->event_mouse_motion(x0, y0 + (y1 > y0 ? 1 : -1) * (int)RowHeightGS);
     o->event_mouse_motion(x1, y1);
     const bool dragged = o->recDragging;
     const bool ghost = g_outDrag.ghost;
@@ -548,12 +549,11 @@ static bool CmdOutColumn(std::istringstream& ss, std::string& err) {
 }
 
 static bool CmdOutContext(std::istringstream& ss, std::string& err) {
-    Outliner* o = ElOutliner(err, "outcontext"); if (!o) return false;
-    std::string n; ss >> n;
-    std::vector<OutRowRec> rows; o->RowsResources(rows);
-    const int i = RowOf(rows, n);
-    if (i < 0) { err = "outcontext: no hay una fila '" + n + "'"; return false; }
-    const int mx = XName(o, rows[(size_t)i]), my = YOfRow(o, i);
+    std::string n, view; ss >> n >> view;
+    Outliner* o = view == "scene" ? (Outliner*)FindLeaf(rootViewport, 2) : ElOutliner(err, "outcontext");
+    if (!o) { err = "outcontext: no hay outliner en el layout"; return false; }
+    int mx, my;
+    if (!PointByName(o, n, mx, my, err, "outcontext")) return false;
     if (!o->MenuContext(mx, my) || !OpenMenu) { err = "outcontext: no se abrio el menu"; return false; }
     printf("      [outcontexto] '%s':", n.c_str());
     for (size_t k = 0; k < OpenMenu->items.size(); k++) printf(" [%s]", OpenMenu->items[k]->text.c_str());
@@ -2514,6 +2514,23 @@ bool W3dTestsOutlinerCmd(const std::string& cmd, std::istringstream& ss, std::st
     if (cmd == "outrows")        return CmdOutRows(ss, err);
     if (cmd == "outrow")         return CmdOutRow(ss, err, false);
     if (cmd == "outnorow")       return CmdOutRow(ss, err, true);
+    if (cmd == "outtool") {
+        Outliner* o = ElOutliner(err, "outtool");
+        if (!o) return false;
+        std::string label; std::getline(ss >> std::ws, label);
+        o->ToolbarUpdate();
+        for (size_t i = 0; i < o->ToolButtons.size(); ++i) {
+            Button* b = o->ToolButtons[i];
+            if (!b->visible || b->help != T(label.c_str())) continue;
+            if (b->sx < o->x) o->ToolbarScrollBy(b->sx - o->x - gapGS);
+            if (b->sx + b->width > o->x + o->width)
+                o->ToolbarScrollBy(b->sx + b->width - o->x - o->width + gapGS);
+            const int x = b->sx + b->width / 2, y = b->sy + b->height / 2;
+            if (LayoutClickUI(x, y)) { LayoutRelease(x, y); return true; }
+            break;
+        }
+        err = "outtool: no se pudo usar " + label; return false;
+    }
     if (cmd == "outclick")        return CmdOutClick(ss, err);
     if (cmd == "outdrag")         return CmdOutDrag(ss, err);
     if (cmd == "outorder")        return CmdOutOrder(ss, err);

@@ -88,6 +88,13 @@ extern OutDragBib g_outDrag;
 // dibuja el recurso arrastrado junto al puntero (lo llama LayoutRenderMenu, encima de todo)
 void OutlinerDragRender(int screenW, int screenH);
 
+class Outliner;
+struct LibraryMoveSelection {
+    std::vector<std::string> resources, folders;
+    void CaptureForResource(int type, const std::string& id);
+    bool MoveTo(const std::string& destination, Outliner* library = NULL) const;
+};
+
 class Outliner : public ViewportBase, public WithBorder, public Scrollable {
     friend class Library;   // (la biblioteca es un outliner fijo en los recursos: arma su barra)
     public:
@@ -238,10 +245,9 @@ class Outliner : public ViewportBase, public WithBorder, public Scrollable {
         bool recDrag, recDragging;
         std::string recDragId;
         bool recDragFolder;      // lo que se apreto es una carpeta (recDragId = su ruta)
-        bool recOnlyOnRelease;   // click sin modificadores sobre una fila de una seleccion de VARIAS:
-                                   // si no se arrastra, al soltar queda sola (como en un explorador)
-        bool recPickOnRelease;    // el click ELIGE la fila (suelta la escena, activa el recurso) al soltar sin
-                                   // arrastrar: un arrastre a Properties no puede apagar la tarjeta destino
+        // La selección al soltar sólo se aplica a un clic. Un arrastre conserva el conjunto.
+        enum ResourceClick { NoResourceClick, PickResource, PickOnly, PickModified, ToggleResource };
+        ResourceClick pendingResourceClick;
         int recDragY0, recDragX0, recDropRow;
         // REORDENAR: el recurso que se arrastra va ANTES (o despues) de esta fila. -1 = no (a una carpeta, afuera)
         int recInsRow;
@@ -378,6 +384,8 @@ class Outliner : public ViewportBase, public WithBorder, public Scrollable {
 class Library : public Outliner {
     public:
         Library();
+        void ToolbarSync() W3D_OVERRIDE;
+        void ToolbarActionRole(int role) W3D_OVERRIDE;
         int ViewportKind() const W3D_OVERRIDE { return 9; }
 };
 

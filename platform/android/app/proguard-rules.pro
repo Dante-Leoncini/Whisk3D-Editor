@@ -93,6 +93,7 @@
 #     (los nombres tienen que ser los de Whisk3DActivity.java: si se renombran alla, aca tambien; lo verifica
 #      tools/android_jni_check.py despues de cada bundleRelease)
 -keep,includedescriptorclasses class com.whisk3d.Whisk3DActivity {
+    java.lang.String[] w3dStorageBookmarks();
     boolean videoOpen(java.lang.String, int, int, int, int);
     boolean videoFrame(byte[], int, int);
     boolean videoClose(java.lang.String, int);

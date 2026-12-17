@@ -5,7 +5,7 @@
 #  Correr DESDE ESTA CARPETA:
 #    ../../platform/linux/build/whisk3d --script prueba_escena_a_juego.w3s
 #
-#  Se elige por la MISMA puerta que la persona: el selector de escena de la barra del 3D ("Convert to Game").
+#  Se elige por la MISMA puerta que la persona: el menú contextual de la escena en la biblioteca del proyecto.
 #  Se prueba: la raiz nueva (un juego, la activa, "Scene.001": la copia de "Scene"); el Cubo donde estaba en el
 #  cuadro del medio y sin keyframes; la escena original con los suyos; lo que se copia como en cualquier duplicado
 #  (el script con su valor y su ojo, la malla del MISMO recurso, el cuerpo rigido, el hitbox, la camara activa, la
@@ -46,8 +46,13 @@ armaturestrip RigA Caminar 5
 frame 11
 objat Cubo 5 0 0 0.01
 
-# ---- "Convert to Game" por el selector de la barra del 3D ----
-rootmenu 3d Convert to Game
+# ---- La conversión se elige en las opciones de la escena de la biblioteca ----
+fail rootmenu 3d Convert to Game
+fail rootmenu outliner Convert to Game
+outview scenes
+outgrid 0
+outcontext Scene
+menupick Convert to Game
 rootinfo n 2 scenes 1 games 1 active Scene.001 type game tipode Scene scene
 rootmode kind 2 game 1
 scenesopen Scene.001

@@ -7,11 +7,8 @@
 //      precondiciones (sin Play ni un transform en curso), saliendo antes de
 //      Edit/Pose/local view y con el undo limpio (el historial es de la raiz que se deja);
 //    - el SELECTOR (el mismo menu en la barra del viewport 3D y en la del outliner):
-//      escenas (icono camara), juegos (control de juego), prefabs, "New Scene", "New Game",
-//      "New Prefab", "Set as Start Scene" y "Convert to Game" (DUPLICA la escena como un juego
-//      nuevo: la foto del cuadro actual, sin sus animaciones de escena) / "Convert to Scene" (el
-//      juego pasa a ser escena en el lugar); y el "+" desplegable de la barra del outliner (solo
-//      los tres "New ...");
+//      escenas, juegos y prefabs organizados por carpeta, con las acciones de la raiz activa.
+//      Las raices nuevas se crean desde Añadir.
 //    - el ESTADO BASE de un JUEGO: sus animaciones de escena son CLIPS que se editan
 //      eligiendolos en el timeline; al volver a "Juego" todo vuelve a su frame 1 (la foto
 //      que se tomo al salir de "Juego", ver W3dJuegoBase*);

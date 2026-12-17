@@ -16,7 +16,7 @@
 //        tipos son los EFECTIVOS: el de un proyecto viejo sale de sus scripts).
 //    raiztipo escena|juego [falla]   cambia el TIPO de la activa en el lugar, con undo (W3dRootConvertActive: lo
 //                                    que hace "Convert to Scene"; "Convert to Game" DUPLICA la escena como un juego
-//                                    nuevo, se elige con 'rootmenu 3d Convert to Game': prueba_escena_a_juego.w3s)
+//                                    nuevo, se elige en el menú contextual de la escena en la biblioteca: prueba_escena_a_juego.w3s)
 //
 //  LAS ESCENAS ABIERTAS A LA VEZ (W3dRoots.h: la casilla de la lista; el nombre va al final, con espacios):
 //    escenatildar abrir|cerrar|cerrarcartel|cerrarfalla <nombre>
@@ -423,37 +423,38 @@ static bool CmdRootMenu(std::istringstream& ss, std::string& err) {
     ClickButton(v, b);
     if (!OpenMenu || !OpenMenu->open) { err = "rootmenu: el click no abrio el selector"; return false; }
     PopupMenu* m = OpenMenu;
-    MenuItem* it = NULL;
-    std::string has;
-    for (size_t i = 0; i < m->items.size(); i++) {
-        has += " [" + m->items[i]->text + (m->items[i]->green ? "*" : "") + "]";
-        if (!it && (m->items[i]->text == rest || m->items[i]->text == T(rest.c_str()))) it = m->items[i];
+    PopupMenu* level = m;
+    std::istringstream path(rest);
+    std::string part;
+    while (std::getline(path, part, '/')) {
+        size_t i = 0;
+        while (i < level->items.size() && level->items[i]->text != part && level->items[i]->text != T(part.c_str())) ++i;
+        if (i == level->items.size()) { m->Close(); err = "rootmenu: el selector no ofrece '" + rest + "'"; return false; }
+        level->selectIndex = (int)i;
+        if (path.eof()) {
+            const int id = m->Enter();
+            if (id >= 0) m->Run(id);
+            break;
+        }
+        if (!level->OpenSubmenuCurrent()) { m->Close(); err = "rootmenu: no es una carpeta: " + part; return false; }
+        level = level->openSubmenu;
     }
-    printf("      [raizmenu] %s:%s\n", where.c_str(), has.c_str());
-    if (!it) { m->Close(); err = "rootmenu: el selector no ofrece '" + rest + "'"; return false; }
-    m->Close();
-    m->Run(it->id);
     if (rootViewport) rootViewport->Render();   // un cuadro: las barras se sincronizan
     return true;
 }
 
-// raizboton escena|juego|prefab: el SELECTOR de la escena de la barra del outliner (el outliner ya no tiene "+": la
-// biblioteca es otro viewport) ofrece, debajo de las escenas / juegos / prefabs del proyecto, "New Scene" / "New Game" /
-// "New Prefab" con el icono de lo que crean. Un click real lo abre y se elige uno.
+// rootbutton: el boton Añadir de Biblioteca.
 static bool CmdRootButton(std::istringstream& ss, std::string& err) {
     std::string t; ss >> t;
-    Outliner* o = (Outliner*)FirstLeaf(2);
-    if (!o && FirstLeaf(9)) {   // (la prueba lo habia pasado a la biblioteca: vuelve a ser el outliner, como el usuario)
-        extern void LayoutChangeViewportType(ViewportBase* v, int aId);
-        LayoutChangeViewportType(FirstLeaf(9), 1);
-        o = (Outliner*)FirstLeaf(2);
-        if (rootViewport) rootViewport->Render();
-    }
-    if (!o) { err = "rootbutton: no hay outliner"; return false; }
+    extern void LayoutChangeViewportType(ViewportBase*, int);
+    const bool restore = FirstLeaf(9) == NULL;
+    if (restore && FirstLeaf(2)) LayoutChangeViewportType(FirstLeaf(2), 8);
+    Outliner* o = static_cast<Outliner*>(FirstLeaf(9));
+    if (rootViewport) rootViewport->Render();
     if (OpenMenu) OpenMenu->Close();
-    if (o->newBtn && o->newBtn->visible) { err = "rootbutton: el outliner de la escena no lleva \"+\""; return false; }
-    if (!ClickButton(o, o->btnRoot)) { err = "rootbutton: el selector de la escena no esta visible"; return false; }
-    if (!OpenMenu || !OpenMenu->open) { err = "rootbutton: el click en el selector no abrio su menu"; return false; }
+    if (!o || !ClickButton(o, o->newBtn) || !OpenMenu || !OpenMenu->open) {
+        err = "rootbutton: no se abrio Añadir de la Biblioteca"; return false;
+    }
     PopupMenu* m = OpenMenu;
     static const char* kItems[3] = { "New Scene", "New Game", "New Prefab" };
     std::string has;
@@ -471,6 +472,7 @@ static bool CmdRootButton(std::istringstream& ss, std::string& err) {
     m->Run(id);
     if ((int)W3dRoots().size() != prev + 1) { err = "rootbutton: elegir en el selector no creo nada"; return false; }
     printf("      [raizboton] %s -> '%s'\n", t.c_str(), W3dRoots()[(size_t)W3dActiveRoot()].name.c_str());
+    if (restore && FirstLeaf(9)) LayoutChangeViewportType(FirstLeaf(9), 1);
     if (rootViewport) rootViewport->Render();
     return true;
 }

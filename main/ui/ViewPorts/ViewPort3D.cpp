@@ -1,3 +1,4 @@
+#include "edit/NormalEdit.h"
 #include "io/StripMedia.h"
 #include "render/ScreenShaderFrame.h"
 #include <algorithm>   // std::fill (el sello de los texels pintados en cada toque)
@@ -107,6 +108,8 @@ struct ViewportTemporalAA {
 };
 #include "objects/PostProcessObj.h" // ...puesto en el arbol (el objeto Postproceso)
 #include "script/W3dScript.h"   // la pantalla dividida (W3dVistas*: setVistas / setVistaCamara de lua)
+#include "script/BindsGame.h"
+#include "script/SimGame.h"
 #include "ui/ViewPorts/Eyedropper.h"   // con el cuentagotas armado no se dibujan las ayudas del cursor (las tomaba)
 #ifdef W3D_SYMBIAN
 extern int W3dScreenHeight; // los headers GLES + tipos GL los da GeometryUI.h (via ViewPort3D.h)
@@ -121,14 +124,14 @@ extern int W3dScreenHeight; // los headers GLES + tipos GL los da GeometryUI.h (
 // HARNESS (hudanimpx): si esta puesto, el proximo RenderUI junta aca las posiciones
 // RESUELTAS de los elementos del HUD (el MISMO vector de UI2D_DrawOverlay). Asi la
 // prueba lee el pixel del elemento EN EL FRAME REAL (3D + HUD), no en una pantalla
-// sintetica. NULL (siempre, salvo mientras el harness mide) = cero costo.
+// sintetica. Solo el harness pide esta copia.
 std::vector<UI2DPos>* g_hudCapturePos = NULL;
 
 PopupMenu* MenuAdd = NULL;
 PopupMenu* MenuImports = NULL; // submenu "Add > Imports": OBJ / FBX / glTF / GLB
 PopupMenu* MenuMeshes  = NULL; // submenu "Add > Mesh": las primitivas (8 de las 19 filas del menu)
 PopupMenu* MenuPrefabsAdd = NULL; // submenu "Add > Prefab": los prefabs del proyecto (io/PrefabsEditor.h)
-PopupMenu* MenuScenesAdd  = NULL; // submenu "Add > Scene": las otras escenas instanciadas (io/PrefabsEditor.h)
+PopupMenu* MenuScenesAdd  = NULL; // submenu "Add > Scene": crear una escena o un juego
 PopupMenu* MenuCore = NULL;      // submenu "Add > Core": las RUTINAS (objetos avanzados: pasos del render)
 PopupMenu* MenuModifiers = NULL;   // submenu "Add > Modifier Objects": espejo, array, instancia
 PopupMenu* MenuLightsAdd = NULL;   // submenu "Add > Lights": luz, sol, foco y la sonda de luz
@@ -204,14 +207,8 @@ Viewport3D::Viewport3D(Vector3 pos){
     temporalAA = NULL;
     rasterJitter[0] = rasterJitter[1] = 0.0f;
     rasterTemporalBlend = false;
-    // barra: [0] tipo de viewport (BarCreate), [1] Select, [2] Add,
-    //        [3] Object (solo con algo seleccionado), [4] Overlays
-    // barra: [0] tipo de viewport, [1] Mode (selector de modo, con icono),
-    // [2] SelMode (Vertex/Edge/Face, SOLO en edit mode, al lado de Mode),
-    // [3] Select, [4] Add, [5] Object, [6] Overlays, [7] Render, [8] Orient.
-    BarCreate(); // [0] = icono de tipo/split
-    // Cada boton lleva su ROL estable; el dispatch los busca por rol (BarRoleBtn) -> el ORDEN
-    // VISUAL de aca se puede cambiar libremente sin tocar el dispatch. Orient va ANTES de Select.
+    BarCreate();
+    // El rol identifica el boton aunque cambie el orden visible de la barra.
     Button* b;
     b = new Button(T("Object"), (int)IconType::object); b->role = BR_Mode;
         b->dropdown = true; b->visible = false; BarButtons.push_back(b); // solo si el activo es malla
@@ -227,29 +224,30 @@ Viewport3D::Viewport3D(Vector3 pos){
         b->dropdown = true; BarButtons.push_back(b);
     b = new Button(T("Orient")); b->role = BR_Orient;                          // orientacion del transform
         b->dropdown = true; BarButtons.push_back(b);                        // (movido ANTES de Select)
+    // Junto a los tres modos de seleccion, tambien en pantallas angostas.
+    b = new Button("", (int)IconType::normalCustom); b->role = BR_Normals; b->help = "Normals";
+        b->dropdown = true; b->visible = false; BarButtons.push_back(b);
+    b = new Button("", IconType::mesh); b->role = BR_Mesh; b->help = "Mesh";
+        b->dropdown = true; b->visible = false; BarButtons.push_back(b); // SOLO en edit mode
+    b = new Button("", IconType::keyframe); b->role = BR_Animation;
+        b->help = "Animation"; b->dropdown = true; BarButtons.push_back(b);
     b = new Button("", IconType::snap); b->role = BR_Snap;                  // SNAP (imanta al mover): verde si esta ON
         b->help = "Snap";
         b->dropdown = true; BarButtons.push_back(b);
     b = new Button("", (int)IconType::curve); b->role = BR_Proportional;    // PROPORTIONAL EDITING (O): la curva, verde si ON
         b->help = "Proportional Editing";
         b->dropdown = true; BarButtons.push_back(b);
-    // "View" es un ICONO (monitor): el texto ocupaba ancho de barra, que es lo que escasea (sobre todo en el N95).
-    b = new Button("", IconType::monitor); b->role = BR_View; b->dropdown = true; b->help = "View"; BarButtons.push_back(b);
     // "Select" y "Add" son ICONOS sin texto (el titulo va en el menu desplegable): el texto
     // "Seleccionar"/"Anadir" comia ancho de barra (escaso, sobre todo en el N95).
     b = new Button("", IconType::selection); b->role = BR_Select; b->dropdown = true; b->help = "Select"; BarButtons.push_back(b);
+    // "View" es un ICONO (monitor): el texto ocupaba ancho de barra, que es lo que escasea (sobre todo en el N95).
+    b = new Button("", IconType::monitor); b->role = BR_View; b->dropdown = true; b->help = "View"; BarButtons.push_back(b);
     b = new Button("", IconType::plus); b->role = BR_Add; b->dropdown = true; b->help = "Add"; BarButtons.push_back(b);
-    b = new Button("", IconType::mesh); b->role = BR_Mesh; b->help = "Mesh";
-        b->dropdown = true; b->visible = false; BarButtons.push_back(b); // SOLO en edit mode
     b = new Button("", IconType::texture); b->role = BR_UV; b->help = "UV";
         b->dropdown = true; b->visible = false; BarButtons.push_back(b);
     b = new Button("", (int)IconType::save); b->role = BR_TexSave;   // pintura de textura: guardar lo pintado
         b->help = "Save Texture";
         b->dropdown = true; b->visible = false; BarButtons.push_back(b);
-    b = new Button("", IconType::keyframe); b->role = BR_Animation;   // icono rombo (keyframe)
-        b->help = "Animation";
-    b->dropdown = true;
-    BarButtons.push_back(b);
     b = new Button("", IconType::object); b->role = BR_Object;              // cubo
         b->help = "Object";
         b->dropdown = true; b->visible = false; BarButtons.push_back(b); // solo con seleccion (no edit)
@@ -363,7 +361,7 @@ Viewport3D::Viewport3D(Vector3 pos){
         // submenu Transform (Move/Rotate/Scale = G/R/S)
         MenuTransform = new PopupMenu();
         MenuTransform->Add(T("Move"), 100, (int)IconType::move)->shortcut = "@3d.move";
-        MenuTransform->Add(T("Rotate"), 101, (int)IconType::reload)->shortcut = "@3d.rotate";
+        MenuTransform->Add(T("Rotate"), 101, (int)IconType::rotate)->shortcut = "@3d.rotate";
         MenuTransform->Add(T("Scale"), 102, (int)IconType::scale)->shortcut = "@3d.scale";
         // submenu Set Origin (mueve el origen y/o la geometria)
         MenuSetOrigin = new PopupMenu();
@@ -379,27 +377,27 @@ Viewport3D::Viewport3D(Vector3 pos){
         MenuApply = new PopupMenu();
         MenuApply->title = T("Apply"); // titulo visible tambien cuando se abre standalone con Ctrl+A
         MenuApply->Add(T("Location"), 220);
-        MenuApply->Add(T("Rotation"), 221, (int)IconType::reload);
+        MenuApply->Add(T("Rotation"), 221, (int)IconType::rotate);
         MenuApply->Add(T("Scale"), 222, (int)IconType::scale);
         MenuApply->Add(T("All Transforms"), 223);
         // REGLA DE DISENO de los titulos: un menu que se abre desde algo SIN TEXTO (un icono, o un atajo de
         // teclado) lleva titulo -- es lo unico que te dice que estas mirando. Si lo abre un boton/item que YA
         // decia el texto, NO lleva: repetirlo es ruido.
         MenuObject = new PopupMenu(); MenuObject->title = T("Object");
-        MenuObject->Add(T("Transform"), 0, -1, MenuTransform);    // abre submenu
-        MenuObject->Add(T("Set Origin"), 4, -1, MenuSetOrigin);  // abre submenu
-        MenuObject->Add(T("Apply"), 6, -1, MenuApply)->shortcut = "@3d.apply"; // submenu Location/Rotation/Scale/All
+        MenuObject->Add(T("Transform"), 0, IconType::move, MenuTransform);    // abre submenu
+        MenuObject->Add(T("Set Origin"), 4, IconType::pivotCursor, MenuSetOrigin);  // abre submenu
+        MenuObject->Add(T("Apply"), 6, IconType::notifOk, MenuApply)->shortcut = "@3d.apply"; // submenu Location/Rotation/Scale/All
         // IMAN (Shift+S): el cursor 3D a lo seleccionado / al origen, lo seleccionado al cursor... En Modo Objeto solo
         // se abria con el atajo: en pantallas tactiles y en el N95 no habia forma de mover el cursor 3D. Sus opciones
         // se ejecutan en el propio submenu (ActionSnap): los ids 0-7 no chocan con los de este menu.
-        { extern PopupMenu* LayoutSubmenuSnap(); MenuObject->Add(T("Snap"), 8, -1, LayoutSubmenuSnap())->shortcut = "@global.menuSnap"; }
+        { extern PopupMenu* LayoutSubmenuSnap(); MenuObject->Add(T("Snap"), 8, IconType::snap, LayoutSubmenuSnap())->shortcut = "@global.menuSnap"; }
         // CORTAR / COPIAR / PEGAR (tambien entre ventanas de Whisk3D: LayoutObjectsCopy), separados con una linea
         MenuObject->Add(T("Cut"), 720, IconType::scissors)->shortcut = "Ctrl+X";
         MenuObject->Add(T("Copy"), 721, IconType::copy)->shortcut = "Ctrl+C";
         MenuObject->Add(T("Paste"), 722, IconType::paste)->shortcut = "Ctrl+V";
-        MenuObject->Add(T("Duplicate Objects"), 1)->shortcut = "@3d.duplicate";
+        MenuObject->Add(T("Duplicate Objects"), 1, IconType::copy)->shortcut = "@3d.duplicate";
         MenuObject->items[MenuObject->items.size() - 1]->lineUp = true;
-        MenuObject->Add(T("Duplicate Linked"), 2)->shortcut = "@3d.instance";
+        MenuObject->Add(T("Duplicate Linked"), 2, IconType::copy)->shortcut = "@3d.instance";
         MenuObject->Add(T("Join"), 5)->shortcut = "@3d.join"; // une las mallas seleccionadas en el objeto activo
         // Set/Clear Parent (Ctrl P / Alt P): submenus construidos en LayoutInput.cpp (reusan los mismos que
         // los atajos). Solo aparecen aca -> solo en Object Mode (MenuObject no se muestra en Edit).
@@ -425,7 +423,7 @@ Viewport3D::Viewport3D(Vector3 pos){
         { extern void LayoutActionObject(int); MenuInsertKey->action = LayoutActionObject; }
         MenuInsertKey->Add(T("All"), 530, IconType::keyframe);  // localizacion + rotacion + escala
         MenuInsertKey->Add(T("Location Only"), 531);
-        MenuInsertKey->Add(T("Rotation Only"), 532, (int)IconType::reload);
+        MenuInsertKey->Add(T("Rotation Only"), 532, (int)IconType::rotate);
         MenuInsertKey->Add(T("Scale Only"), 533);
         MenuAnimation = new PopupMenu();
         MenuAnimation->title = T("Animation");   // el boton es un icono sin texto -> el menu lleva titulo
@@ -448,21 +446,21 @@ Viewport3D::Viewport3D(Vector3 pos){
         // (regla de los titulos: el boton de contexto es un icono sin texto -> su menu lleva titulo)
         MenuPose = new PopupMenu(); MenuPose->title = T("Pose");
         MenuPose->Add(T("Insert Keyframe"), 500, IconType::armature, MenuInsertKey)->shortcut = "@3d.keyframe"; // submenu de canales
-        MenuPose->Add(T("Transform"), 0, -1, MenuTransform); // Move(G)/Rotate(R)/Scale(S) -> ids 100/101/102
+        MenuPose->Add(T("Transform"), 0, IconType::move, MenuTransform); // Move(G)/Rotate(R)/Scale(S) -> ids 100/101/102
         // Clear Transform: resetea la pose de los huesos SELECCIONADOS a rest. All (T+R+S) / Translation / Rotation / Scale.
         static PopupMenu* MenuClearPose = NULL;
         MenuClearPose = new PopupMenu();
         { extern void LayoutActionObject(int); MenuClearPose->action = LayoutActionObject; }   // (ids 520-523: ver MenuInsertKey)
         MenuClearPose->Add(T("All"), 520, IconType::armature);          // T+R+S -> PoseClearTransform(0)
         MenuClearPose->Add(T("Translation"), 521)->shortcut = "@3d.clearPos";     // PoseClearTransform(1)
-        MenuClearPose->Add(T("Rotation"), 522, (int)IconType::reload)->shortcut = "@3d.clearRot";        // PoseClearTransform(2)
+        MenuClearPose->Add(T("Rotation"), 522, (int)IconType::rotate)->shortcut = "@3d.clearRot";        // PoseClearTransform(2)
         MenuClearPose->Add(T("Scale"), 523, (int)IconType::scale)->shortcut = "@3d.clearScale";           // PoseClearTransform(3)
         MenuPose->Add(T("Clear Transform"), 0, -1, MenuClearPose);
         // menu "Mesh" (Edit Mode): comun a vertice/borde/cara. Transform (arriba), Snap y Delete (abajo). Los
         // submenus Snap/Delete se reusan de LayoutInput.cpp. La accion (LayoutActionMesh) se asigna al abrirlo.
         MenuMesh = new PopupMenu();
         MenuMesh->title = T("Mesh");
-        MenuMesh->Add(T("Transform"), 0, IconType::empty, LayoutSubmenuEditTransform(false));
+        MenuMesh->Add(T("Transform"), 0, IconType::move, LayoutSubmenuEditTransform(false));
         MenuMesh->Add(T("Vertex"), 0, IconType::selVertex, LayoutSubmenuEditVertex());
         MenuMesh->Add(T("Edge"), 0, IconType::selEdge, LayoutSubmenuEditEdge());
         MenuMesh->Add(T("Face"), 0, IconType::selFace, LayoutSubmenuEditFace());
@@ -832,6 +830,13 @@ void Viewport3D::LocalViewEnter(){
     localViewSet.clear(); localViewStep.clear();
     for (size_t i = 0; i < ObjSelects.size(); i++){
         localViewSet.insert(ObjSelects[i]);
+        for (size_t k = 0; k < ObjSelects[i]->Childrens.size(); ++k) {
+            Object* child = ObjSelects[i]->Childrens[k];
+            if (child->IsPrefabRoot()) {
+                localViewSet.insert(child);
+                LV_AddSpawned(child, 0, localViewSet, localViewStep);
+            }
+        }
         LV_AddAncestors(ObjSelects[i], localViewStep); // + su cadena de padres: solo de paso (no se dibujan)
     }
     if (SceneCollection) localViewStep.insert(SceneCollection);
@@ -1265,7 +1270,7 @@ int Viewport3D::PickBone(Armature* arm, float lmx, float lmy){
 // esta el dibujo. La rama de Individual Origins si usa la efectiva, y no contradice nada: con ese
 // modo ApplyPivotToTransform sale antes de tocar a nadie, o sea que ese punto NO escribe.
 static Vector3 GizmoPivot(){
-    if (g_transformPivot == PivotIndividual && ActiveObj) return ActiveObj->GetGlobalPosition();
+    if (!NormalEditActive() && g_transformPivot == PivotIndividual && ActiveObj) return ActiveObj->GetGlobalPosition();
     return TransformPivotPoint;
 }
 
@@ -3408,14 +3413,15 @@ void Viewport3D::Render() {
     // TRAZADO DE RAYOS (vista Rendered con "Ray Tracing" tildado): avanza unos tiles y pega la imagen trazada
     // sobre la escena GL (una textura del tamano del viewport). Los overlays del editor siguen encima con GL.
     if (drawMode == RenderType::Rendered && g_rt.on) {
-        RTViewportStep(this);
+        // La imagen trazada anterior taparia la previsualizacion interactiva.
+        if (!NormalEditPreviewing()) RTViewportStep(this);
         RunDeferredPost(this, glY);
     }
     W3dPostDataForget(); gCpuProfReady = gCpuVecReady = false;
     // la imagen trazada tapa lo que el pase de escena dibujo como overlay (la piramide de las CAMARAS, la linea de las
     // LUCES): se dibujan otra vez encima, contra el z de la escena. (Sin el trazado, el postprocesado los deja como
     // estaban en la imagen: redibujarlos encima duplicaba los semitransparentes)
-    if (drawMode == RenderType::Rendered && g_rt.on && ovl) RTGizmosOnTop(SceneCollection);
+    if (drawMode == RenderType::Rendered && g_rt.on && ovl && !NormalEditPreviewing()) RTGizmosOnTop(SceneCollection);
     // el VELO de "solo lo seleccionado" de la pintura: contra el z de la escena (antes de lo que lo pisa)
     if (!onlyScene) WP3DVeil3D(this);
 
@@ -3772,7 +3778,7 @@ void Viewport3D::RenderArmaturesOnTop(Object* node){
 // SNAP: recuadro verde (solo borde) en el target bajo el cursor mientras se mueve con snap ON. Asi sabes
 // que esta enganchando y donde. g_snapSx/Sy son coords del viewport (las setea SnapFindTarget/SnapAjustar).
 void Viewport3D::RenderSnapIndicator(){
-    if (!g_snap.enabled || !g_snapHit) return;
+    if (!g_snap.enabled || !g_snapHit || NormalEditActive()) return;
     if (!(Viewport3DActive == this && (state==translation||state==rotation||state==EditScale))) return;
     namespace gfx = w3dEngine;
     gfx::MatrixMode(gfx::Projection); gfx::LoadIdentity();
@@ -4757,6 +4763,7 @@ void Viewport3D::RenderOverlay() {
     const bool paintCursor = W3dBrushMode(InteractionMode);
     if (show3DCursor && !paintCursor) Render3Dcursor();
     if (showOverlays && !paintCursor) GizmoRender(this);   // gizmo de mover (Overlays > Gizmo)
+    if (showOverlays && NormalEditActive()) NormalEditDraw();
     if (showOverlays && !paintCursor) ProportionalRender(this);   // circulo de influencia del proportional editing
 
     // (la barra de botones 2D NO se dibuja aca: es chrome del area, no un
@@ -4925,7 +4932,12 @@ bool Viewport3D::RenderSplit() {
 // la INTERFAZ 2D del juego sobre la pantalla del juego (el marco de la camara o el viewport): ver RenderUI. Con el
 // estado 2D del viewport ya puesto (State2D y la ortho local 0..width, 0..height)
 void Viewport3D::DrawHUDGame() {
-        { int arri = barDown ? 0 : BarTopOffset();
+        { const bool playing = GameSimActive();
+          const bool publish = playing && SimGameViewport() == this;
+          const bool ownsCanvas = playing ? publish : Viewport3DActive == this;
+          hudPositions.clear();
+          std::vector<UI2DPos>* positions = playing ? &hudPositions : g_hudCapturePos;
+          int arri = barDown ? 0 : BarTopOffset();
           // la toolbar solo resta area si de verdad se dibuja (en modo juego se oculta)
           int abaj = (ToolbarVisible() ? ToolbarHeight() : 0) + (barDown ? BarTopOffset() : 0);
           // 1) la PANTALLA: mirando por la camara es el MARCO del passepartout (el render
@@ -4950,22 +4962,21 @@ void Viewport3D::DrawHUDGame() {
               //     min(w,h)/480 de ESTA pantalla (en apaisado: la ALTURA / 480).
               //     (P5) ESTADO POR VIEWPORT: el override PERSISTENTE -- el que leen
               //     los binds del juego (screen()/pantallaDe) entre frames -- lo
-              //     publica SOLO el viewport ACTIVO; el dibujo de ESTE viewport usa
+              //     publica solo el viewport del juego; el dibujo de ESTE viewport usa
               //     un override CON ALCANCE que al salir repone lo que habia. Antes
               //     cada viewport lo pisaba al dibujar (el ultimo ganaba) y con dos
               //     viewports 3D de tamanos distintos la UI del juego se re-armaba a
               //     cada rato con una pantalla distinta ("se agranda y achica como
               //     loca, independiente por cada viewport3d").
-              if (Viewport3DActive == this) UI2D_OverrideWindow(this, sw, sh);
+              if (ownsCanvas) UI2D_OverrideWindow(this, sw, sh);
               UI2D_OverrideWindowScope window(this, sw, sh);
               hudX0 = sx0; hudY0 = sy0; hudW = sw; hudH = sh; hudEsc = 1.0f; hudOverride = true;
               { extern float g_hudMarginX, g_hudMarginY, g_hudFrame[4];
-                if (Viewport3DActive == this) {
+                if (ownsCanvas) {
                     g_hudMarginX = g_hudMarginY = 0.0f;
                     g_hudFrame[0] = g_hudFrame[1] = 0.0f; g_hudFrame[2] = sw; g_hudFrame[3] = sh;
                 } }
-              UI2D_DrawOverlay(sx0, sy0, sw, sh, 1.0f, g_hudCapturePos, true);
-              W3dCapturesDoWithHud();   // (capturarPantalla(nombre, true): con el HUD ya dibujado)
+              UI2D_DrawOverlay(sx0, sy0, sw, sh, 1.0f, positions, true);
           } else {
               // 2b) lienzo con tamano propio, o EDICION (el lienzo sigue siendo el del
               //     render, asi el Editor 2D no cambia): ENCAJARLO (letterbox) con escala
@@ -4983,7 +4994,7 @@ void Viewport3D::DrawHUDGame() {
               // vertical con el lienzo 4:3, las franjas de arriba y de abajo donde se pega lo que va en los bordes.
               // (marcoPantalla()) el cuadro de la imagen 3D en unidades del lienzo, desde su centro
               { extern float g_hudMarginX, g_hudMarginY, g_hudFrame[4];
-                if (Viewport3DActive == this) {
+                if (ownsCanvas) {
                     // (en el modo juego puro no hay barras del editor: la pantalla es el viewport entero)
                     const float ux0 = 0.0f, uw = (float)width;
                     const float uy0 = g_pureGame ? 0.0f : (float)arri;
@@ -4996,9 +5007,19 @@ void Viewport3D::DrawHUDGame() {
                     g_hudFrame[0] = (sx0 - (dx0 + dw * 0.5f)) / esc; g_hudFrame[1] = (sy0 - (dy0 + dh * 0.5f)) / esc;
                     g_hudFrame[2] = sw / esc; g_hudFrame[3] = sh / esc;
                 } }
-              UI2D_DrawOverlay(dx0, dy0, dw, dh, esc, g_hudCapturePos, true);
-              W3dCapturesDoWithHud();   // (capturarPantalla(nombre, true): con el HUD ya dibujado)
-          } }
+              UI2D_DrawOverlay(dx0, dy0, dw, dh, esc, positions, true);
+          }
+          if (publish) PublishGameUI();
+          if (playing && g_hudCapturePos)
+              g_hudCapturePos->insert(g_hudCapturePos->end(), hudPositions.begin(), hudPositions.end());
+          W3dCapturesDoWithHud();   // (capturarPantalla(nombre, true): con el HUD ya dibujado)
+        }
+}
+
+void Viewport3D::PublishGameUI() const {
+    if (hudW <= 0.0f || hudH <= 0.0f) return;
+    if (hudOverride) UI2D_OverrideWindow(this, hudW, hudH);
+    BindsGameRender(hudEsc, hudX0, hudY0, hudX0, hudY0, hudW, hudH, &hudPositions);
 }
 
 void Viewport3D::RenderUI() {
@@ -5073,7 +5094,7 @@ void Viewport3D::RenderUI() {
             // pausar/reanudar, y los menus View (cambiar camara) / Overlays /
             // Render. Nada de editar. Con STOP la interfaz vuelve a la normal. =====
             static const int kHide[] = { BR_Mode, BR_SelMode, BR_SelEdge, BR_SelFace, BR_Pivot, BR_Orient, BR_Snap, BR_Proportional,
-                                            BR_Select, BR_Add, BR_Mesh, BR_Animation, BR_Object, BR_UV, BR_Root };
+                                            BR_Select, BR_Add, BR_Mesh, BR_Normals, BR_Animation, BR_Object, BR_UV, BR_Root };
             for (size_t i = 0; i < sizeof(kHide) / sizeof(kHide[0]); i++) {
                 Button* bo = BarRoleBtn(BarButtons, kHide[i]);
                 if (bo) bo->visible = false;
@@ -5114,6 +5135,7 @@ void Viewport3D::RenderUI() {
             { Button* bR = BarRoleBtn(BarButtons, BR_Root);
               if (bR) { extern bool g_gameMode; bR->visible = !g_gameMode; W3dRootsButtonSync(bR); } }
             // se buscan por ROL (no por indice) -> reordenar la barra no rompe esto.
+            const bool normals = NormalEditActive();
             Button* bMode = BarRoleBtn(BarButtons, BR_Mode);
             if (bMode) {
                 bMode->visible = isMesh || isArm || isCurve;
@@ -5124,19 +5146,23 @@ void Viewport3D::RenderUI() {
                 if (isArm && InteractionMode != EditMode && InteractionMode != PoseMode) InteractionMode = ObjectMode;
                 // una malla no tiene Pose: si venia de un armature en Pose, volver a Object
                 if (isMesh && InteractionMode == PoseMode) InteractionMode = ObjectMode;
-                bMode->text = (InteractionMode == EditMode)     ? T("Editing") :
+                bMode->text = normals ? T("Normals") :
+                              (InteractionMode == EditMode)     ? T("Editing") :
                               (InteractionMode == PoseMode)     ? T("Pose") :
                               (InteractionMode == VertexPaint)  ? T("Colors") :
                               (InteractionMode == WeightPaint)  ? T("Weights") :
                               (InteractionMode == TexturePaint) ? T("Texture") :
                               (InteractionMode == SculptMode)   ? T("Sculpt") : T("Object");
-                bMode->icon = (InteractionMode == ObjectMode) ? (int)IconType::object :
+                bMode->icon = normals ? (int)IconType::normalCustom :
+                              (InteractionMode == ObjectMode) ? (int)IconType::object :
                               isArm                            ? (int)IconType::armature :
                               isCurve                          ? (int)IconType::curve :
                               (InteractionMode == WeightPaint)  ? (int)IconType::armature :   // (los pesos: el esqueleto)
                               (InteractionMode == TexturePaint) ? (int)IconType::texture : (int)IconType::mesh;
             }
-            bool inEdit = (isMesh && InteractionMode == EditMode);
+            const bool inEdit = isMesh && InteractionMode == EditMode;
+            // Las normales usan la misma seleccion, pero tienen su propio menu.
+            const bool editGeometry = inEdit && !normals;
             { // VERTICE / ARISTA / CARA (SOLO en edit): el del modo de ahora, en verde (como el iman prendido)
               static float selGreen[3]; const float* acc = ColorList[static_cast<int>(ColorID::accent)];
               for (int i = 0; i < 3; i++) selGreen[i] = acc[i] * 0.4f;
@@ -5149,9 +5175,11 @@ void Viewport3D::RenderUI() {
               }
             }
             Button* bUV = BarRoleBtn(BarButtons, BR_UV);       // UV: SOLO en edit
-            if (bUV) bUV->visible = inEdit;
+            if (bUV) bUV->visible = editGeometry;
             Button* bMesh = BarRoleBtn(BarButtons, BR_Mesh);   // Mesh (Transform/Snap/Delete): SOLO en edit
-            if (bMesh) bMesh->visible = inEdit;
+            if (bMesh) bMesh->visible = editGeometry;
+            Button* bNormals = BarRoleBtn(BarButtons, BR_Normals);
+            if (bNormals) bNormals->visible = normals;
             Button* bAdd = BarRoleBtn(BarButtons, BR_Add);     // Add: SOLO en Object Mode
             if (bAdd) bAdd->visible = (InteractionMode == ObjectMode);
             // PINTURA (pesos / color / textura): no se puede cambiar la seleccion ni transformar nada, asi
@@ -5162,7 +5190,7 @@ void Viewport3D::RenderUI() {
               if ((b = BarRoleBtn(BarButtons, BR_Select))) b->visible = !paint;
               if ((b = BarRoleBtn(BarButtons, BR_Object))) b->visible = !paint; }
             Button* bPiv = BarRoleBtn(BarButtons, BR_Pivot);   // Pivot: solo icono = el modo actual
-            if (bPiv) bPiv->visible = !paint;
+            if (bPiv) bPiv->visible = !paint && !normals;
             if (bPiv) bPiv->icon = (g_transformPivot == PivotCursor3D)   ? (int)IconType::pivotCursor :
                                    (g_transformPivot == PivotIndividual) ? (int)IconType::pivotIndividual :
                                    (g_transformPivot == PivotActive)     ? (int)IconType::pivotActive :
@@ -5171,9 +5199,8 @@ void Viewport3D::RenderUI() {
             // "Animation": keyframes del objeto + Motion Trail. Solo con algo seleccionado, en Object Mode y en
             // Pose Mode (ahi: Insert Keyframe y Reset Pose).
             Button* bAnim = BarRoleBtn(BarButtons, BR_Animation);
-            if (bAnim) bAnim->visible = HasObjectsSelected() &&
-                ((InteractionMode == ObjectMode) || (InteractionMode == PoseMode) ||
-                 (InteractionMode == EditMode && ActiveAnimKind == 3)); // editando una vertex anim: Insert Keyframe a mano
+            if (bAnim) bAnim->visible = inEdit || (HasObjectsSelected() &&
+                (InteractionMode == ObjectMode || InteractionMode == PoseMode));
             Button* bOri = BarRoleBtn(BarButtons, BR_Orient);  // muestra la orientacion actual
             if (bOri) bOri->visible = !paint;
             if (bOri) bOri->text = T((transformOrientation == LocalOrient)  ? "Local" :
@@ -5181,7 +5208,7 @@ void Viewport3D::RenderUI() {
                                      (transformOrientation == NormalOrient) ? "Normal" : "Global");
             // SNAP: el boton se ilumina VERDE cuando esta ON (para saber que el imantado esta activo)
             Button* bSnap = BarRoleBtn(BarButtons, BR_Snap);
-            if (bSnap) bSnap->visible = !paint;
+            if (bSnap) bSnap->visible = !paint && !normals;
             if (bSnap){
                 static float snapGreen[3]; const float* acc = ColorList[static_cast<int>(ColorID::accent)];
                 for (int i=0;i<3;i++) snapGreen[i]=acc[i]*0.4f;
@@ -5203,7 +5230,7 @@ void Viewport3D::RenderUI() {
             // PROPORTIONAL EDITING: el icono de la curva de caida elegida, VERDE cuando esta ON (tecla O)
             Button* bProp = BarRoleBtn(BarButtons, BR_Proportional);
             if (bProp){
-                bProp->visible = !paint && (InteractionMode == EditMode || InteractionMode == ObjectMode);
+                bProp->visible = editGeometry || InteractionMode == ObjectMode;
                 bProp->icon = ProportionalIconType(g_prop.type);
                 static float propGreen[3]; const float* accP = ColorList[static_cast<int>(ColorID::accent)];
                 for (int i=0;i<3;i++) propGreen[i]=accP[i]*0.4f;
@@ -6267,7 +6294,7 @@ void Viewport3D::event_key_down(int keyCode, bool repeat){
             case W3dK_O:
                 // O: PROPORTIONAL EDITING on/off (Edit y Object Mode). En medio de un transform tambien
                 // vale: los vecinos vuelven a su lugar (off) o se arrastran desde el proximo transform (on).
-                if (InteractionMode == EditMode || InteractionMode == ObjectMode) {
+                if (!NormalEditActive() && (InteractionMode == EditMode || InteractionMode == ObjectMode)) {
                     g_prop.on = !g_prop.on;
                     Notify(T(g_prop.on ? "Proportional Editing: on" : "Proportional Editing: off"), false);
                     ProportionalReapply();

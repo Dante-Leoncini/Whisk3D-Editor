@@ -1,8 +1,6 @@
 // ============================================================================
 //  W3dTestsResources.cpp — comandos de harness de RECURSOS, CARGA y FORMATOS.
-//  Ver W3dTestsResources.h: W3dRunCommand (test/W3dScript.cpp) llama aca ANTES
-//  de su cadena de comandos. Este archivo compila en segundos; W3dScript.cpp en
-//  minutos. Todo comando nuevo de recursos/carga/formatos va ACA.
+//  W3dRunCommand llama primero a este modulo para ejecutar las comprobaciones previas.
 //
 //  Comandos:
 //    cargabench <ruta.w3d> [n] [clave valor]...

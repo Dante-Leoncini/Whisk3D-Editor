@@ -2013,7 +2013,7 @@ bool W3dStripEditorMenu(Timeline* t, int x, int y, int menuX, int menuY, bool ad
     if (onClip) {
         stripMenu->Add(T("Move"), GrabStrip, IconType::move)->lineUp = true;
         stripMenu->items.back()->shortcut = "G";
-        stripMenu->Add(T("Duplicate"), DuplicateStrip, IconType::object)->shortcut = "Ctrl+D";
+        stripMenu->Add(T("Duplicate"), DuplicateStrip, IconType::copy)->shortcut = "Ctrl+D";
         stripMenu->Add(T("Cut strips at the playhead"), CutStrip, IconType::scissors);
         bool muted = false, audible = false;
         for (size_t i = 0; i < rows.size(); ++i) {

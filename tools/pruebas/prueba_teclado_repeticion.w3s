@@ -1,0 +1,6 @@
+# Borrar y mover el cursor al mantener pulsado en los teclados de Whisk3D.
+window 640 480
+scenedefault
+vpkind 1 7
+keyboardrepeat
+keyboardopen none

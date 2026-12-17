@@ -1,3 +1,7 @@
+#include "io/PrefabsEditor.h"
+#include "objects/InstancePrefab.h"
+#include "ui/ViewPorts/Gizmo.h"
+#include "edit/NormalEdit.h"
 // ===================================================================================================
 //  PICK / SELECCION 3D: pick por color + pick de malla + Select Linked / Loop Select (guiados) + Loop Cut.
 //  Extraido de LayoutInput.cpp (Fase 2 del reorg). Ver Pick3D.h.
@@ -81,6 +85,8 @@ static bool PickSelectable(Object* obj) {
     if (t == ObjectType::light  && !g_showLights) return false;
     if (t == ObjectType::camera && !g_showCamera) return false;
     if (t == ObjectType::empty  && !g_showEmpty)  return false;
+    if (W3dIsInstanceType(t))
+        return g_showEmpty && !static_cast<InstancePrefab*>(obj)->RootGenerated();
     if (t == ObjectType::particles)
         return Viewport3DActive && Viewport3DActive->showOverlays && Viewport3DActive->showParticles;
     { extern bool g_showSounds; if (t == ObjectType::sound && !g_showSounds) return false; }   // (overlay "Sounds")
@@ -676,13 +682,16 @@ static int EditPickedPart(Mesh* mesh, const EditMesh& edit, int mode, int index,
 }
 
 // click normal de seleccion: pickea en el modo activo y togglea (sin shift = solo ese).
-static bool EditPickVert(int mx, int my, int vx, int vy, int vw, int vh, int screenH) {
+static bool EditPickVert(int mx, int my, int vx, int vy, int vw, int vh, int screenH, bool tap) {
     Mesh* m = (Mesh*)g_editMesh;
     if (!m) return true;
     m->EnsureEdit();
     EditMesh* e = m->edit;
     if (!e) return true;
     int k = EditPickIndex(EditSelectMode, mx, my, vx, vy, vw, vh, screenH);
+    if (k < 0 && tap && !LShiftPressed && !NormalEditActive() && GizmoTouch(Viewport3DActive, mx, my)) return true;
+    UndoCaptureSelectionEdit(m);
+    if (NormalEditActive()) NormalGuideReset();
     if (k >= 0) {
         if (EditSelectMode == SelFace)      e->ToggleFace(k, !LShiftPressed);
         else if (EditSelectMode == SelEdge) e->ToggleEdge(k, !LShiftPressed);
@@ -718,7 +727,7 @@ static void ObjSelCollect(Object* node, std::vector<Object*>& out){
     if (!node) return;
     for (size_t i=0;i<node->Childrens.size();i++){
         Object* h = node->Childrens[i];
-        if (!h) continue;
+        if (!h || h->IsLocalPrefabContent()) continue;
         if (h->getType() != ObjectType::collection) out.push_back(h); // los objetos, no colecciones
         ObjSelCollect(h, out);                                        // recursivo (sub-colecciones)
     }
@@ -983,7 +992,7 @@ static bool PickPathClick(int mx,int my,int vx,int vy,int vw,int vh,int screenH)
 //  caen adentro -- y como el rect es convexo, eso es exactamente "ni un pixel
 //  afuera": si las puntas de cada triangulo estan adentro, el triangulo tambien.
 // ============================================================================
-static bool BoxObjectEnters(Viewport3D* vp, Object* o, int x0, int y0, int x1, int y1, bool touch) {
+static bool BoxGeometryEnters(Viewport3D* vp, Object* o, int x0, int y0, int x1, int y1, bool touch) {
     if (o->getType() != ObjectType::mesh) {
         // sin geometria (camara, luz, empty, hueso): su origen es todo lo que hay
         float sx, sy;
@@ -1059,11 +1068,31 @@ static bool BoxObjectEnters(Viewport3D* vp, Object* o, int x0, int y0, int x1, i
     return false;
 }
 
+static bool BoxObjectEnters(Viewport3D* vp, Object* o, int x0, int y0, int x1, int y1, bool touch) {
+    if (o->getType() == ObjectType::prefab) {
+        Object* generated = static_cast<InstancePrefab*>(o)->RootGenerated();
+        std::vector<Object*> nodes;
+        if (generated) nodes.push_back(generated);
+        bool foundMesh = false;
+        while (!nodes.empty()) {
+            Object* node = nodes.back();
+            nodes.pop_back();
+            if (!node->visible) continue;
+            nodes.insert(nodes.end(), node->Childrens.begin(), node->Childrens.end());
+            if (node->getType() != ObjectType::mesh) continue;
+            foundMesh = true;
+            if (BoxGeometryEnters(vp, node, x0, y0, x1, y1, touch) == touch) return touch;
+        }
+        if (foundMesh) return !touch;
+    }
+    return BoxGeometryEnters(vp, o, x0, y0, x1, y1, touch);
+}
+
 static void BoxCollect(Object* o, std::vector<Object*>& out) {
     if (!o) return;
     for (size_t i = 0; i < o->Childrens.size(); i++) {
         Object* c = o->Childrens[i];
-        if (!c) continue;
+        if (!c || c->IsLocalPrefabContent()) continue;
         // (las RUTINAS -sin transformacion: Constructor, Limpiar pantalla- no estan en la escena 3D: una caja o el pincel
         //  que pasaba por el origen las elegia)
         if (c->getType() != ObjectType::collection && c->visible && !c->noTransform) out.push_back(c);
@@ -1866,7 +1895,7 @@ void LoopCutRenderPreview(){
     w3dEngine::PopMatrix();
 }
 
-bool ScenePick3D(int mx, int my, int vx, int vy, int vw, int vh, int screenH) {
+static bool ScenePick(int mx, int my, int vx, int vy, int vw, int vh, int screenH, bool tap, bool doubleTap, Object** hitOnly = NULL) {
     if (!SceneCollection || mx < vx || mx >= vx + vw || my < vy || my >= vy + vh) return false;
     const bool arView = W3dArActive(Viewport3DActive);
     if (arView && !W3dArCamera(Viewport3DActive)) return true;
@@ -1878,19 +1907,34 @@ bool ScenePick3D(int mx, int my, int vx, int vy, int vw, int vh, int screenH) {
     // drag de su extremo (head/tail/cuerpo). Todo vive en BoneEdit.cpp; shift agrega a la seleccion.
     if (InteractionMode == EditMode && ActiveObj && ActiveObj->getType() == ObjectType::armature && Viewport3DActive)
         return BoneEditClick3D(Viewport3DActive, mx, my, vx, vy, LShiftPressed);
-    // Ctrl+Z: en Object Mode el click va a cambiar la seleccion -> guardar la previa.
-    // (la seleccion de sub-elementos en Edit Mode es 2da tanda)
-    if (InteractionMode != EditMode) UndoCaptureSelection();
     // POSE MODE: el click selecciona un HUESO del armature activo (no un objeto de la escena). Shift = agrega/saca.
     if (InteractionMode == PoseMode && ActiveObj && ActiveObj->getType() == ObjectType::armature && Viewport3DActive) {
         Armature* arm = (Armature*)ActiveObj;
         int b = Viewport3DActive->PickBone(arm, (float)(mx - vx), (float)(my - vy));
+        UndoCaptureSelection();
         PoseSelectBone(arm, b, LShiftPressed);
         return true;
     }
     // en Edit Mode el click selecciona sub-elementos (no objetos)
     if (InteractionMode == EditMode && g_editMesh) {
-        UndoCaptureSelectionEdit((Mesh*)g_editMesh); // Ctrl+Z: el click va a cambiar la seleccion de sub-elementos
+        if (doubleTap && ActiveObj && ActiveObj->getType() == ObjectType::mesh && !GuidedUnClickActive() && !gPathGuided) {
+            Mesh* mesh = (Mesh*)g_editMesh;
+            int next = EditSelectMode == SelVertex ? SelEdge : EditSelectMode == SelEdge ? SelFace : SelVertex;
+            if (next == SelFace && !mesh->facesSize) next = SelVertex;
+            extern void LayoutSetSelMode(int);
+            LayoutSetSelMode(next);
+            g_redraw = true;
+            return true;
+        }
+        if (NormalEditActive()) {
+            NormalGuide hit;
+            if (!LCtrlPressed && !LAltPressed && NormalGuideAt(Viewport3DActive, mx, my, hit)) {
+                UndoCaptureSelectionEdit((Mesh*)g_editMesh);
+                NormalGuideSelect(hit, LShiftPressed);
+                return true;
+            }
+        }
+        if (gPathGuided) UndoCaptureSelectionEdit((Mesh*)g_editMesh);
         // modo guiado "Pick Shortest Path" (desde el menu): el click elige 1ro/2do elemento
         if (PickPathClick(mx, my, vx, vy, vw, vh, screenH)) return true;
         if (GuidedUnClickClick(mx, my, vx, vy, vw, vh, screenH)) return true; // Select Linked / Loop Select guiados (1 click)
@@ -1903,6 +1947,7 @@ bool ScenePick3D(int mx, int my, int vx, int vy, int vw, int vh, int screenH) {
             if (m->edit) {
                 int eg = EditPickIndex(SelEdge, mx, my, vx, vy, vw, vh, screenH); // siempre pickea un BORDE de referencia
                 if (eg >= 0) {
+                    UndoCaptureSelectionEdit(m);
                     bool onlyThis = !LShiftPressed;
                     if (EditSelectMode == SelFace)      m->edit->SelectLoopFace(eg, onlyThis);
                     else if (EditSelectMode == SelEdge) m->edit->SelectLoopEdge(eg, onlyThis);
@@ -1919,11 +1964,14 @@ bool ScenePick3D(int mx, int my, int vx, int vy, int vw, int vh, int screenH) {
             Mesh* m = (Mesh*)g_editMesh; m->EnsureEdit();
             if (m->edit) {
                 int k = EditPickIndex(EditSelectMode, mx, my, vx, vy, vw, vh, screenH);
-                if (k >= 0) m->edit->SelectShortestPath(k, LShiftPressed);
+                if (k >= 0) {
+                    UndoCaptureSelectionEdit(m);
+                    m->edit->SelectShortestPath(k, LShiftPressed);
+                }
             }
             return true;
         }
-        return EditPickVert(mx, my, vx, vy, vw, vh, screenH);
+        return EditPickVert(mx, my, vx, vy, vw, vh, screenH, tap && !LAltPressed && !LCtrlPressed);
     }
 
     // misma proyeccion+camara que el Viewport3D REAL (el pick tiene que
@@ -2006,13 +2054,19 @@ bool ScenePick3D(int mx, int my, int vx, int vy, int vw, int vh, int screenH) {
         for (size_t r = 0; r < roots.size() && !pickFound; r++) PickResolves(roots[r], id, false, options);   // 1ra pasada
         for (size_t r = 0; r < roots.size() && !pickFound; r++) PickResolves(roots[r], id, true, options);    // 2da (sigue la cuenta)
     }
+    pickFound = W3dPrefabSelectionOwner(pickFound);
     Mesh* pickedMesh = pickFound && pickFound->getType() == ObjectType::mesh ? static_cast<Mesh*>(pickFound) : NULL;
-    const int pickedPart = pickedMesh && !(LShiftPressed && pickedMesh->select)
+    const int pickedPart = !hitOnly && pickedMesh && !(LShiftPressed && pickedMesh->select)
         ? PickMeshPart(pickedMesh, mx, my, vx, vy, vw, vh, screenH) : -1;
     w3dEngine::Enable(w3dEngine::Dither);
     if (multisampled) w3dEngine::Enable(w3dEngine::Multisample);
     w3dEngine::Disable(w3dEngine::ScissorTest);
     w3dEngine::EnableArray(w3dEngine::TexCoordArray); // baseline de la UI
+    if (hitOnly) { *hitOnly = pickFound; return true; }
+    if (InteractionMode == ObjectMode) {
+        if (!pickFound && tap && !LShiftPressed && !LCtrlPressed && !LAltPressed && GizmoTouch(Viewport3DActive, mx, my)) return true;
+    }
+    UndoCaptureSelection();
     // un objeto de OTRA escena abierta: su escena pasa a ser la activa y el click elige ahi
     if (pickFound) {
         Object* root = pickFound;
@@ -2025,7 +2079,7 @@ bool ScenePick3D(int mx, int my, int vx, int vy, int vw, int vh, int screenH) {
     {
         if (pickFound) {
             if (LShiftPressed && pickFound->select) {
-                pickFound->select = false; // shift: sacar de la seleccion
+                pickFound->Deselect();
             } else {
                 pickFound->Select();
                 if (pickedMesh) PropsSelectPickedMeshPart(pickedMesh, pickedPart);
@@ -2035,6 +2089,45 @@ bool ScenePick3D(int mx, int my, int vx, int vy, int vw, int vh, int screenH) {
     return true; // el frame siguiente redibuja la escena real
 }
 
+
+bool ScenePick3D(int mx, int my, int vx, int vy, int vw, int vh, int screenH) {
+    return ScenePick(mx, my, vx, vy, vw, vh, screenH, false, false);
+}
+
+void SelectContextObject3D(Viewport3D* view, int mx, int my) {
+    if (!view || InteractionMode != ObjectMode || state != editNavigation) return;
+    Viewport3DActive = view;
+    view->BindView();
+    Object* hit = NULL;
+    ScenePick(mx, my, view->x, view->y, view->width, view->height, W3dScreenHeight, false, false, &hit);
+    g_redraw = true;
+    if (!hit || hit == ActiveObj) return;
+    Object* root = hit;
+    while (root->Parent) root = root->Parent;
+    if (root != SceneCollection && !W3dActivateRootOf(root)) return;
+    UndoCaptureSelection();
+    if (!hit->select) DeselectAll();
+    hit->Select();
+}
+
+void ViewportTap3D(Viewport3D* view, int mx, int my, bool doubleTap) {
+    Viewport3DActive = view;
+    view->BindView();
+    if (doubleTap && InteractionMode == ObjectMode) {
+        if (!ActiveObj || !ActiveObj->select) {
+            ScenePick(mx, my, view->x, view->y, view->width, view->height, W3dScreenHeight, true, false);
+        }
+        if (ActiveObj && ActiveObj->select) {
+            const ObjectType type = ActiveObj->getType();
+            if (type == ObjectType::mesh || type == ObjectType::curve || type == ObjectType::armature)
+                LayoutModePick(EditMode);
+            else view->FocusObject();
+        }
+        g_redraw = true;
+        return;
+    }
+    ScenePick(mx, my, view->x, view->y, view->width, view->height, W3dScreenHeight, true, doubleTap);
+}
 
 // ============================================================================
 //  INSET FACES: el MODAL (I en Edit Mode / menu Face) y el panel redo. La op de malla es Mesh::InsetEdit

@@ -38,7 +38,7 @@ void ApplyAnimationObjects();// PLAYBACK: aplica los keyframes al transform en e
 // camara + color/atenuacion/spot de luz). Es lo mismo que hace el playback, pero sin depender de donde
 // este el playhead: lo usa el GUARDADO para escribir el objeto en su CUADRO BASE y no en la pose del
 // scrub (ver RestAnimObjects en io/SaveW3D.cpp).
-void W3dApplyCurvesInFrame(Object* o, std::vector<AnimProperty>& props, int frame);
+void W3dApplyCurvesInFrame(Object* o, std::vector<AnimProperty>& props, int frame, bool previewScripts = true);
 // estado del keyframe de un CANAL del objeto en 'frame': 0 sin animacion / 1 animado
 // pero sin key en este frame / 2 hay key en este frame. Lo usa el rombo del panel.
 int  AnimChannelState(class Object* o, int prop, int comp, int frame);

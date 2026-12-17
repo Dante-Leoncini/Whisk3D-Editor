@@ -11,7 +11,7 @@
 #  El backend de graficos es graphics/gles2/w3dGraphicsGLES2.cpp (ES2/WebGL), NO el
 #  w3dGraphics.cpp de escritorio. Todo el editor dibuja por w3dEngine.
 # ============================================================================
-set -e
+set -euo pipefail
 cd "$(dirname "$0")/../.." # el script vive en platform/web/ -> raiz del repo 2 niveles arriba
 
 CORE=libs/Whisk3DCore
@@ -19,15 +19,21 @@ OUT=platform/web/build
 mkdir -p "$OUT"
 
 # --- fuentes: mismo set que el CMakeLists, pero con el backend ES2 en vez del de desktop ---
-SRC=$(find main "$CORE/objects" "$CORE/animation" "$CORE/render" "$CORE/config" "$CORE/edit" "$CORE/importers" libs/WhiskUI -name '*.cpp')
+if [[ ${1:-} == --rebuild ]]; then
+    rebuild=(-B)
+    shift
+else
+    rebuild=()
+fi
+if (( $# )); then echo "Uso: $0 [--rebuild]" >&2; exit 2; fi
+main_sources=(main)
+if [[ ${W3D_BUILD_TESTS:-0} != 1 ]]; then
+    main_sources+=(-not -path 'main/test/*')
+fi
+SRC=$(find "${main_sources[@]}" -name '*.cpp' | sort)
+SRC="$SRC $(find "$CORE/objects" "$CORE/animation" "$CORE/render" "$CORE/config" "$CORE/edit" "$CORE/importers" libs/WhiskUI -name '*.cpp' | sort)"
 SRC="$SRC $CORE/io/w3dFilesystem.cpp $CORE/graphics/w3dTexture.cpp $CORE/io/w3dCompress.cpp $CORE/io/W3dZip.cpp"
 SRC="$SRC $CORE/ar/W3dQrTracking.cpp $CORE/ar/W3dPatternMarker.cpp $CORE/ar/W3dCameraTexture.cpp"
-QR_OBJECTS=""
-for qr_src in quirc identify version_db; do
-    qr_obj="$OUT/qr_$qr_src.o"
-    emcc -O2 -c "$CORE/thirdparty/quirc/$qr_src.c" -o "$qr_obj"
-    QR_OBJECTS="$QR_OBJECTS $qr_obj"
-done
 # OJO: los .cpp del Core de io/ NO entran por el find de arriba (que solo barre main/, objects/,
 # animation/ y WhiskUI) -> van A MANO, igual que en el CMakeLists. Estos tres son el formato v4
 # (el .w3d contenedor): W3dTexto = round-trip exacto de floats, W3dMalla = el .w3dm, W3dAlmacen =
@@ -42,8 +48,7 @@ SRC="$SRC $CORE/io/Libraries.cpp $CORE/io/Prefabs.cpp $CORE/io/Streaming.cpp $CO
 SRC="$SRC $CORE/base/w3dlog.cpp $CORE/base/W3dInteractionState.cpp $CORE/base/W3dConfig.cpp $CORE/input/W3dTouch.cpp"
 SRC="$SRC $CORE/math/Vector3.cpp $CORE/math/Quaternion.cpp $CORE/math/Matrix4.cpp"
 SRC="$SRC $CORE/graphics/gles2/w3dGraphicsGLES2.cpp"
-# scripts lua: el modulo del Core + el interprete vendorizado. Los .c de lua NO
-# aceptan -std=c++17 -> se compilan APARTE a una lib estatica y se linkea al final.
+# El motor Lua de los proyectos se compila siempre. Los .c van en el Makefile.
 SRC="$SRC $CORE/script/W3dScript.cpp"
 # fisica minima del Core (velocidad + rebotes AABB): va SIEMPRE junto a W3dScript.cpp (registra sus binds)
 SRC="$SRC $CORE/physics/W3dPhysics.cpp"
@@ -64,16 +69,6 @@ SRC="$SRC $CORE/audio/W3dAudio.cpp $CORE/audio/W3dAudioSDL.cpp $CORE/audio/W3dSy
 SRC="$SRC $CORE/input/W3dClipboardSDL.cpp"
 # la vibracion (navigator.vibrate o el "tic" de iOS): controls.cpp la llama al agarrar algo en la biblioteca
 SRC="$SRC $CORE/input/W3dVibrate.cpp"
-LUA_A="$OUT/libw3dlua.a"
-if [[ ! -f "$LUA_A" || libs/Whisk3DCore/thirdparty/lua/src -nt "$LUA_A" ]]; then
-    echo "compilando lua (C) -> libw3dlua.a"
-    rm -f "$OUT"/lua_*.o
-    for c in $(ls libs/Whisk3DCore/thirdparty/lua/src/*.c | grep -vE '/lua\.c|/luac\.c'); do
-        emcc -O2 -Ilibs/Whisk3DCore/thirdparty/lua/src -c "$c" -o "$OUT/lua_$(basename "$c" .c).o"
-    done
-    emar rcs "$LUA_A" "$OUT"/lua_*.o
-fi
-
 # --- includes: los mismos del CMakeLists + platform/web (shim de <GL/gl.h> -> ES2) ---
 INC="-Iplatform/web -I. -Imain -Imain/app -Imain/config -Imain/io -Imain/undo"
 INC="$INC -Imain/ui -Imain/ui/ViewPorts -Imain/ui/GeometriaUI"
@@ -85,6 +80,8 @@ INC="$INC -Ilibs/WhiskUI/theme -Ilibs/WhiskUI/core -Ithirdparty -Ilibs/Whisk3DCo
 #     implementacion de stb_image ya la instancia constructor.cpp (una sola vez). Con
 #     W3D_STB_IMPL w3dTexture.cpp la instanciaria de nuevo -> "duplicate symbol stbi_*". ---
 DEF="-DW3D_WEBGL -DW3D_ENABLE_AUDIO -I$CORE/thirdparty/quirc"
+
+if [[ ${W3D_BUILD_TESTS:-0} != 1 ]]; then DEF="$DEF -DW3D_NO_TESTS"; fi
 
 # --- flags de Emscripten ---
 #   -sUSE_SDL=2            ventana + eventos (mismo SDL2 que los ejemplos web)
@@ -114,9 +111,26 @@ EMFLAGS="$EMFLAGS -sEXPORTED_RUNTIME_METHODS=ccall,FS,UTF8ToString"
 EMFLAGS="$EMFLAGS -lidbfs.js"
 EMFLAGS="$EMFLAGS --preload-file res@/res --shell-file platform/web/shell.html"
 
-echo "Compilando editor Whisk3D para WebGL ($(echo $SRC | wc -w) fuentes)..."
-emcc -std=c++17 -O2 $DEF $INC $SRC $QR_OBJECTS "$LUA_A" $EMFLAGS -o "$OUT/whisk3d.html"
+# La lista ordenada tambien invalida el enlace si se quita un fuente.
+# Las marcas conservan su fecha si no cambio el contenido.
+update_stamp() {
+    local file="$1"
+    cat > "$file.tmp"
+    if cmp -s "$file.tmp" "$file"; then rm "$file.tmp"; else mv "$file.tmp" "$file"; fi
+}
+CXXFLAGS="-std=c++17 -O2 -sUSE_SDL=2 $DEF $INC"
+{ command -v emcc; emcc --version; echo "$CXXFLAGS"; } | update_stamp "$OUT/compile.flags"
+printf '%s\n' "$SRC" "$EMFLAGS" | update_stamp "$OUT/link.flags"
+date +%y.%m.%d | update_stamp "$OUT/version"
+# Incluye los directorios para detectar recursos eliminados, incluso con espacios en el nombre.
+if [[ ! -f "$OUT/resources" || -n "$(find res -newer "$OUT/resources" -print -quit)" ]]; then
+    touch "$OUT/resources"
+fi
 
-echo ""
+jobs=${W3D_JOBS:-$(( $(nproc 2>/dev/null || echo 2) / 2 ))}
+if (( jobs < 1 )); then jobs=1; fi
+if [[ -z ${W3D_JOBS:-} ]] && (( jobs > 8 )); then jobs=8; fi
+export SRC CORE OUT CXXFLAGS EMFLAGS
+make -f platform/web/Makefile -j"$jobs" "${rebuild[@]}"
 echo "Listo -> $OUT/whisk3d.html"
 echo "Servir por http:  emrun $OUT/whisk3d.html   (o)   python -m http.server --directory $OUT"

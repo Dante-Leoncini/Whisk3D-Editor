@@ -1,0 +1,22 @@
+# El timeline compacto debe permitir cambiar de editor aun sin claves.
+window 480 650
+scale 2
+layoutdefault
+drawframe
+finger down 74 369
+finger up 74 369
+menuitem Dope Sheet
+menuitem Curves
+menuitem Video Editing
+menupick Video Editing
+drawframe
+# Si no entran las dos barras, el toque en Vista debe abrir el menu.
+finger down 74 369
+finger up 74 369
+menuitem Show channels
+menupick Curves
+drawframe
+finger down 74 369
+finger up 74 369
+menuitem Show Handles
+menupick Dope Sheet

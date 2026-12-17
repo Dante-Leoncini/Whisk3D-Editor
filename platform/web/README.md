@@ -4,7 +4,7 @@ Compila el editor a WebGL con Emscripten. El backend de gráficos es `graphics/g
 
 ## Requisitos
 
-**Emscripten (emsdk)** activado, con `emcc` en el PATH:
+GNU Make y **Emscripten (emsdk)** activado, con `emcc` en el PATH:
 
 ```bash
 git clone https://github.com/emscripten-core/emsdk.git
@@ -22,7 +22,9 @@ platform/web/build_web.sh
 
 Genera `platform/web/build/whisk3d.html` + `.js` + `.wasm` + `.data` (con `res/` empaquetado adentro).
 
-> Notas del build: memoria fija de 128 MB (**sin** `-sALLOW_MEMORY_GROWTH`: con growth los navegadores nuevos rechazan `TextDecoder` sobre el buffer resizable → pantalla negra). Es 128 y no 256 porque iOS Safari fallaba al alocar el bloque fijo de 256 MB (pantalla en blanco). El shell HTML propio está en `platform/web/shell.html`.
+El script prepara los parámetros de Emscripten y llama a GNU Make. Conservá `platform/web/build/obj` para reutilizar las compilaciones anteriores. Los cambios en cabeceras recompilan solo los archivos que las incluyen. Los cambios en recursos o en `shell.html` solo requieren volver a enlazar.
+
+Para recompilar desde cero usá `platform/web/build_web.sh --rebuild`. Podés elegir el número de trabajos con `W3D_JOBS=4`. Los comandos de pruebas del editor se incluyen solo si indicás `W3D_BUILD_TESTS=1`. Lua está disponible en ambos modos.
 
 ## Probar
 

@@ -1,3 +1,4 @@
+#include "edit/NormalEdit.h"
 #ifdef W3D_MCP
 #include <typeinfo>  // typeid: el tipo del paso, para la grabadora de pasos (solo PC)
 #endif
@@ -665,6 +666,7 @@ public:
         }
         // move PURO = NO cambia la topologia -> ComputeBorders(false) CONSERVA la edit mesh (no la rebuildea)
         // asi NO se pierde la SELECCION; SyncPos re-lee las posiciones restauradas al display del edit.
+        m->SyncCornerNormal();
         m->ComputeBorders(false);
         if (m->edit) m->edit->SyncPos();
         W3dMeshMarkEdited(m);   // la malla de un RECURSO: el Ctrl+Z lo ven todos sus objetos
@@ -685,15 +687,18 @@ private:
     Mesh* m;
     std::vector<unsigned char> vs, is, fs;
     std::vector<unsigned char> vh, eh, fh;   // lo oculto (vacio = nada oculto todavia: los vectores se arman al ocultar)
+    NormalGuideHistory* normalGuides;
     int active;
     // lo oculto se intercambia solo si los TRES calzan con la jaula de ahora (vacios o del tamano justo)
     static bool Fits(const std::vector<unsigned char>& a, int n) { return a.empty() || (int)a.size() == n; }
 public:
-    SelectEditUndo(Mesh* M) : m(M), active(-1) {
+    SelectEditUndo(Mesh* M) : m(M), normalGuides(NULL), active(-1) {
+        if (NormalEditActive() && M == ActiveObj) normalGuides = new NormalGuideHistory();
         if (m) { m->EnsureEdit();
                  if (m->edit) { vs = m->edit->vertSel; is = m->edit->edgeSel; fs = m->edit->faceSel; active = m->edit->activeIdx;
                                 if (m->edit->numHidden > 0) { vh = m->edit->vertHid; eh = m->edit->edgeHid; fh = m->edit->faceHid; } } }
     }
+    ~SelectEditUndo() { delete normalGuides; }
     void Apply() {
         if (!m) return; m->EnsureEdit(); if (!m->edit) return;
         EditMesh* e = m->edit;
@@ -717,6 +722,7 @@ public:
             e->RebuildVisible();   // (lo que dibuja la malla: sin lo oculto)
             if (!m->modifiers.empty()) m->GenerateMeshModified();   // (y el resultado de los modificadores)
         }
+        if (normalGuides) normalGuides->Exchange(m);
         e->Recolor(); // re-tinta los buffers segun la seleccion restaurada
     }
     // vs/es/fs: (b) snapshot completo de los 3 vectores de seleccion (con guard de tamano).

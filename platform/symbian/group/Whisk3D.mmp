@@ -186,6 +186,7 @@ SOURCE          BrushEngine.cpp // motor de pinceles (MyPaint .myb, pixel art) d
 SOURCE          TexBleed.cpp // el sangrado: lo pintado se expande afuera de las islas UV (sin lineas en las costuras)
 SOURCE          BoneEdit.cpp // Fase 3: Edit Mode de huesos (extrude/duplicar/borrar/grab + rename con vgroup)
 SOURCE          UVUnwrap.cpp // menu U: unwrap (conforme + relajacion), smart project, lightmap, follow quads, reset
+SOURCE          NormalEdit.cpp
 SOURCE          Proportional.cpp // proportional editing (tecla O): pesos por distancia + circulo de influencia
 SOURCE          BoxSelect.cpp // B: caja de seleccion (compartida por 3D/UV/2D)
 SOURCE          CircleSelect.cpp // C: el pincel de seleccion

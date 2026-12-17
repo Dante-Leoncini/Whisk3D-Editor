@@ -5,6 +5,25 @@
 #include <string>
 class TextField;
 
+// Solo las teclas de edicion se repiten. Cada teclado define su geometria
+// y aplica la misma accion al primer toque y a las repeticiones.
+class KeyboardPad : public PopUpBase {
+    public:
+        explicit KeyboardPad(const char* name) : PopUpBase(name) {}
+        ~KeyboardPad() { Release(); }
+        bool IsKeyboard() const W3D_OVERRIDE { return true; }
+        bool Click(int mx, int my) W3D_OVERRIDE;
+        bool Motion(int mx, int my) W3D_OVERRIDE;
+        bool Dragging() W3D_OVERRIDE;
+        void Release() W3D_OVERRIDE;
+        static int RepeatWait(int maxWaitMs);
+        static void RepeatTick();
+
+    private:
+        virtual const char* KeyAt(int mx, int my) const = 0;
+        virtual void ActionKey(const char* key) = 0;
+};
+
 // ============================================================================
 //  TECLADO NUMERICO de Whisk3D (tactil): popup al ANCHO COMPLETO de la ventana,
 //  pegado abajo. Edita el PropFloat activo (g_propFloatEditing): 0-9, ".", los
@@ -13,16 +32,14 @@ class TextField;
 //  Se abre desde Properties cuando el tap fue TACTIL (en PC con mouse y en
 //  Symbian la edicion inline sigue igual).
 // ============================================================================
-class NumPad : public PopUpBase {
+class NumPad : public KeyboardPad {
     public:
         NumPad(bool transform = false); // transform=true: edita el transform de la barra (sin display propio)
 
         void Render() W3D_OVERRIDE;
-        bool Click(int mx, int my) W3D_OVERRIDE;
         bool KeyInText(bool enter) W3D_OVERRIDE { if (enter) Accept(); else Cancel(); return true; }
         bool Key(int key) W3D_OVERRIDE; // Enter fisico = Aceptar, Esc = Cancelar
         void Close() W3D_OVERRIDE;      // click AFUERA = commit (float) / deja el transform (transform)
-        bool IsKeyboard() const W3D_OVERRIDE { return true; }
 
         PopUpBase* prevPopup;        // popup a restaurar al cerrar (ej: el panel redo del loop cut). NULL = ninguno
         bool IsTransform() const { return transformMode; }
@@ -42,7 +59,8 @@ class NumPad : public PopUpBase {
         void CloseRestoring();      // cierra el numpad restaurando prevPopup (en vez de dejar PopUpActive en NULL)
         void Relocate();            // ancho de ventana, pegado al borde inferior
         void Feed(int c);           // rutea un caracter/backspace al destino segun el modo
-        void ActionKey(int rowIdx, int col);
+        const char* KeyAt(int mx, int my) const W3D_OVERRIDE;
+        void ActionKey(const char* key) W3D_OVERRIDE;
         void Accept();             // evalua la expresion -> commit -> cierra
         void Cancel();             // descarta -> cierra
 };
@@ -66,7 +84,7 @@ void NumPadOpenField(const std::string& label);
 //  fisico. Se abre desde Properties al tocar un campo de TEXTO en tactil (Android).
 // ============================================================================
 class IDE;
-class QwertyPad : public PopUpBase {
+class QwertyPad : public KeyboardPad {
     public:
         QwertyPad();
         IDE* ide;                       // != NULL: escribe en el EDITOR DE SCRIPTS (no hay TextField; Enter = salto)
@@ -74,11 +92,9 @@ class QwertyPad : public PopUpBase {
         // abierto (si no, el primer toque afuera solo lo cerraba)
         bool NoModal() W3D_OVERRIDE { return ide != NULL; }
         void Render() W3D_OVERRIDE;
-        bool Click(int mx, int my) W3D_OVERRIDE;
         bool Key(int key) W3D_OVERRIDE; // Enter = Aceptar, Esc = Cancelar
         bool KeyInText(bool enter) W3D_OVERRIDE { if (!enter) return false; Accept(); return true; }
         void Close() W3D_OVERRIDE;      // click AFUERA = commitea el texto
-        bool IsKeyboard() const W3D_OVERRIDE { return true; }
         PopUpBase* prevPopup;           // popup a restaurar al cerrar (NULL = ninguno)
         int Height() { Relocate(); return popUpWindow->height; }   // (el alto del teclado: el IDE va arriba)
     private:
@@ -87,7 +103,8 @@ class QwertyPad : public PopUpBase {
         bool  caps;                     // mayusculas (toggle): letras -> A-Z, ñ -> Ñ
         void Relocate();
         void FeedStr(const char* s);    // inserta una cadena UTF-8 en el campo activo (soporta ñ = 2 bytes)
-        void ActionKey(int rowIdx, int col);
+        const char* KeyAt(int mx, int my) const W3D_OVERRIDE;
+        void ActionKey(const char* key) W3D_OVERRIDE;
         void Accept();
         void Cancel();
 };

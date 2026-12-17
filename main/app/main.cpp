@@ -6,6 +6,7 @@
 #include "app/W3dKeyboard.h"   // teclado en pantalla de Android + pantalla completa automatica
 #include "app/W3dWindowsTitleBar.h"
 #include "ViewPorts/PopUp/PhotoTexturePopup.h"
+#include "ViewPorts/PopUp/NumPad.h"
 #include "ar/W3dArView.h"
 #include "audio/W3dAudio.h"    // pausa del mixer con el juego en pausa
 #include "w3dGraphics.h" // abstraccion de graficos (independencia de OpenGL)
@@ -929,6 +930,7 @@ static void ProcessEvent(SDL_Event& e) {
 #ifndef __ANDROID__
     if (e.type == SDL_APP_WILLENTERBACKGROUND) W3dArStop();
 #endif
+    if (e.type == SDL_APP_WILLENTERBACKGROUND && PopUpActive && PopUpActive->IsKeyboard()) PopUpActive->Release();
     // lo que tapa el teclado del sistema cambio (Android en pantalla completa: ver W3dKeyboardCovered)
     if (W3dKeyboardIsEvent(e)) { WindowRearrange(); g_redraw = true; return; }
     {   extern bool CompileGameInProgress();
@@ -1193,7 +1195,7 @@ static void MainLoopFrame() {
     {
       extern bool W3dInertiaActive();   // un panel que sigue deslizando solo despues de soltarlo (controls.cpp)
       bool _animPre = HasAnimationActive() || !VertexAnimationActives.empty() || PlayAnimation || W3dInertiaActive();
-      if (!_animPre && !_needRender && !g_redraw && !W3dProfLogOn() && SDL_WaitEventTimeout(&e, 200)) ProcessEvent(e); }
+      if (!_animPre && !_needRender && !g_redraw && !W3dProfLogOn() && SDL_WaitEventTimeout(&e, KeyboardPad::RepeatWait(200))) ProcessEvent(e); }
 #endif
 #ifdef W3D_DREAMCAST
     {   // el control de la consola como mouse (fuera del modo juego; con el juego corriendo el control es del juego)
@@ -1441,7 +1443,7 @@ static void MainLoopFrame() {
 #ifdef W3D_PSP
         w3dEngine::GuFrameBegin();                      // (la PSP: la lista del GE de este cuadro)
 #endif
-        { extern void KeyboardsWatch(); KeyboardsWatch(); }   // (el teclado de Whisk3D del IDE se fue: el IDE vuelve)
+        KeyboardsWatch();   // (el teclado de Whisk3D del IDE se fue: el IDE vuelve)
         if (rootViewport){
             // (navegando una vista 3D: los paneles salen de la imagen guardada y se dibujan solo las vistas 3D, ver
             // W3dViewCacheBegin en ViewPorts.h)
@@ -1461,7 +1463,7 @@ static void MainLoopFrame() {
         }
         // popups y desplegables (los dibuja el modulo compartido)
         LayoutRenderMenu(winW, winH);
-        { extern void KeyboardSystemFieldRender(); KeyboardSystemFieldRender(); }   // el campo, arriba del teclado del sistema
+        KeyboardSystemFieldRender();   // el campo, arriba del teclado del sistema
         { extern void LoadFingerRender(int, int); LoadFingerRender(winW, winH); }   // el circulo de carga de la pulsacion larga
         NotificationsRender(winW, winH); // toasts ENCIMA de todo
         // barra del build de "Compilar juego": overlay NO modal (el MISMO widget que la
@@ -1574,6 +1576,15 @@ static void AndroidPackageVersion(JNIEnv* env, jobject activity, jclass type) {
 #endif
 
 int main(int argc, char* argv[]) {
+#ifdef W3D_NO_TESTS
+    for (int ai = 1; ai < argc; ai++) {
+        const std::string arg(argv[ai]);
+        if (arg == "--script" || arg == "--mcp") {
+            fprintf(stderr, "Whisk3D: %s requiere una compilacion con W3D_BUILD_TESTS activo.\n", argv[ai]);
+            return 1;
+        }
+    }
+#endif
 #ifdef _WIN32
     const UINT previousErrorMode = SetErrorMode(SEM_FAILCRITICALERRORS);
     SetErrorMode(previousErrorMode | SEM_FAILCRITICALERRORS);
@@ -2031,6 +2042,7 @@ int main(int argc, char* argv[]) {
     W3dChangesSaveHook = ChangesSave;
     W3dChangesSnapshot();   // el proyecto de arranque esta "guardado" (no hay nada que perder todavia)
 
+#ifndef W3D_NO_TESTS
     // MODO TEST: "whisk3d --script <ruta>" corre un script de comandos (sin GUI) y
     // sale (0 = todo OK, 1 = fallo). Ver main/test/W3dScript.cpp.
     for (int ai = 1; ai < argc; ai++) {
@@ -2051,6 +2063,7 @@ int main(int argc, char* argv[]) {
             return ok ? 0 : 1;
         }
     }
+#endif
 
     // "whisk3d --open <archivo>" IMPORTA un modelo al arrancar (util para probar/depurar render + skinning sin el
     // file browser). Rutea por extension: .fbx -> ImportFBX; el resto -> ImportOBJ.

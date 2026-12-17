@@ -11,6 +11,7 @@
 #include "W3dLayouts.h"
 #include "w3dFilesystem.h"
 #include "W3dLang.h"
+#include "WhiskUI/draw/icons.h"
 #include <stdio.h>
 
 struct LayoutSaved { std::string name, text; };
@@ -82,6 +83,15 @@ std::vector<std::string> W3dLayoutsNames() {
     std::vector<std::string> r;
     for (size_t i = 0; i < gList.size(); i++) r.push_back(gList[i].name);
     return r;
+}
+
+int W3dSavedLayoutIcon(const std::string& name) {
+    if (name == T("Animation")) return IconType::armature;
+    // The factory layout may have been created in a different language.
+    Read();
+    for (size_t i = 0; i < gList.size(); ++i)
+        if (gList[i].name == name && gList[i].text == kAnimation) return IconType::armature;
+    return IconType::grid;
 }
 
 std::string W3dLayoutText(const std::string& name) {

@@ -23,6 +23,10 @@
 #include "io/Thumbnails.h"         // (sus miniaturas: las de la biblioteca)
 #include "io/W3dContainer.h"       // (el nombre del .w3d en la barra)
 #include "ViewPorts/Notifications.h"
+#ifdef __ANDROID__
+#include <SDL2/SDL.h>
+#include <jni.h>
+#endif
 #include <algorithm>
 #include <cstring>
 #include <map>
@@ -36,6 +40,41 @@ extern bool MouseWheel;        // lo usa Scrollable::ScrollY (rama de la rueda)
 namespace {
     enum BrowserAction { FBOpen = 1, FBSelect, FBRename, FBDuplicate, FBDelete, FBBookmark, FBRemoveBookmark, FBBmUp, FBBmDown };
     PopupMenu* gFBContext = NULL;
+}
+
+static void DiskBookmarks(std::vector<w3dFileSystem::Bookmark>& bookmarks) {
+    w3dFileSystem::GetBookmarks(bookmarks);
+#ifdef __ANDROID__
+    JNIEnv* env = static_cast<JNIEnv*>(SDL_AndroidGetJNIEnv());
+    if (!env || env->PushLocalFrame(8) < 0) return;
+    jobject activity = static_cast<jobject>(SDL_AndroidGetActivity());
+    if (activity) {
+        jclass cls = env->GetObjectClass(activity);
+        jmethodID method = env->GetMethodID(cls, "w3dStorageBookmarks", "()[Ljava/lang/String;");
+        jobjectArray pairs = method ? static_cast<jobjectArray>(env->CallObjectMethod(activity, method)) : NULL;
+        if (env->ExceptionCheck()) env->ExceptionClear();
+        else if (pairs) {
+            size_t pos = bookmarks.empty() ? 0 : 1;
+            for (jsize i = 0, n = env->GetArrayLength(pairs); i + 1 < n; i += 2) {
+                jstring label = static_cast<jstring>(env->GetObjectArrayElement(pairs, i));
+                jstring path = static_cast<jstring>(env->GetObjectArrayElement(pairs, i + 1));
+                const char* name = env->GetStringUTFChars(label, NULL);
+                const char* dir = env->GetStringUTFChars(path, NULL);
+                if (name && dir) {
+                    w3dFileSystem::Bookmark card;
+                    card.name = name;
+                    card.path = dir;
+                    bookmarks.insert(bookmarks.begin() + pos++, card);
+                }
+                if (dir) env->ReleaseStringUTFChars(path, dir);
+                if (name) env->ReleaseStringUTFChars(label, name);
+                env->DeleteLocalRef(label);
+                env->DeleteLocalRef(path);
+            }
+        }
+    }
+    env->PopLocalFrame(NULL);
+#endif
 }
 
 static const float kFolder[3] = { 0.86f, 0.68f, 0.30f };
@@ -245,7 +284,6 @@ FileBrowser::FileBrowser(const std::string& title, const std::string& newActionL
     btnOverwrite->textColor = COL(ColorID::black);
     btnNotOverwrite = new Button(T("Cancel"), -1, false); btnNotOverwrite->centered = true;
 
-    w3dFileSystem::GetBookmarks(bookmarks);
 }
 
 FileBrowser::~FileBrowser() {
@@ -353,6 +391,7 @@ static std::string RecentLabel(const std::string& d) {
 }
 
 void FileBrowser::Open(const std::string& startDir) {
+    DiskBookmarks(bookmarks);
     std::string dir = startDir.empty() ? w3dFileSystem::GetHomeDir() : startDir;
     history.clear(); histPos = -1; Navigate(dir, true);
 }
@@ -431,6 +470,12 @@ void FileBrowser::Reload() {
     selected = -1; PosY = 0;
 }
 void FileBrowser::Update() {
+#ifdef __ANDROID__
+    if (!Virtual()) {
+        DiskBookmarks(bookmarks);
+        selBm = hoverBm = contextBookmark = -1;
+    }
+#endif
     const std::string picked = (selected >= 0 && selected < (int)entries.size()) ? entries[selected].name : std::string();
     const int y = PosY;
     FBFreeThumbs();   // (las miniaturas se rehacen: una imagen editada afuera se ve como quedo)

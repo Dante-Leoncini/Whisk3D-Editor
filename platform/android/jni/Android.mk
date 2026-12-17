@@ -10,14 +10,6 @@ PROJECT_ROOT := $(MY_PATH)/../../..
 #  ya trae su propio Android.mk pensado para compilarse asi.
 # ============================================================================
 
-# 1) SDL2 real: importamos el Android.mk que YA viene en thirdparty/SDL2
-include $(PROJECT_ROOT)/thirdparty/SDL2/Android.mk
-
-# 2) Modulo: el editor Whisk3D, linkeado contra esa libSDL2.so
-# OJO: el include de arriba (y el cpufeatures que importa adentro) PISAN LOCAL_PATH
-# con su propio directorio. Hay que restaurarlo a mano antes de seguir, sino
-# LOCAL_SRC_FILES/LOCAL_C_INCLUDES quedan relativos a la carpeta de SDL2/cpufeatures.
-LOCAL_PATH := $(MY_PATH)
 include $(CLEAR_VARS)
 
 LOCAL_MODULE := main
@@ -85,6 +77,12 @@ SRC_FILES += $(PROJECT_ROOT)/libs/$(CORE)/net/W3dNet.cpp                # jugar 
 SRC_FILES += $(PROJECT_ROOT)/libs/$(CORE)/audio/W3dMusic.cpp   # musica (W3dMusicRefrescarVolumenes)
 SRC_FILES += $(filter-out %/lua.c %/luac.c,$(wildcard $(PROJECT_ROOT)/libs/Whisk3DCore/thirdparty/lua/src/*.c))
 
+# El APK normal no necesita el interprete de pruebas de escritorio (--script).
+# El interprete Lua del proyecto, en Whisk3DCore/script, siempre se incluye.
+ifneq ($(W3D_BUILD_TESTS),1)
+SRC_FILES := $(filter-out $(PROJECT_ROOT)/main/test/%,$(SRC_FILES))
+endif
+
 LOCAL_SRC_FILES := $(patsubst $(MY_PATH)/%,%,$(SRC_FILES)) AndroidVideoPreview.cpp
 
 # shim:
@@ -128,12 +126,22 @@ LOCAL_CPP_FEATURES := exceptions rtti
 # function fseeko/ftello'. Forzamos a Lua a su version long-based (fseek/ftell), que solo
 # afecta a los .c de Lua (l_fseek/l_ftell/l_seeknum solo se usan en liolib.c).
 LOCAL_CFLAGS := -DLUA_USE_POSIX -DW3D_ENABLE_AUDIO '-Dl_fseek(f,o,w)=fseek(f,o,w)' '-Dl_ftell(f)=ftell(f)' -Dl_seeknum=long
-# Version = fecha de compilacion YY.MM.DD (igual que el versionName del APK). Se recalcula en CADA build (shell date)
-# -> siempre fresca. Sirve para el titulo de ventana y el header del .obj exportado.
+# El APK toma la version de Gradle. La fecha nativa sirve de respaldo.
 LOCAL_CPPFLAGS := -std=c++17 -DW3D_VERSION=\"$(shell date +%y.%m.%d)\"
+
+ifneq ($(W3D_BUILD_TESTS),1)
+LOCAL_CPPFLAGS += -DW3D_NO_TESTS
+endif
 
 LOCAL_SHARED_LIBRARIES := SDL2
 #LOCAL_LDLIBS := -lGLESv1_CM -llog -landroid # Descomentar si en un futuro se necesitan builds 1.1
 LOCAL_LDLIBS := -lGLESv2 -llog -landroid -lmediandk
 
 include $(BUILD_SHARED_LIBRARY)
+
+# Los directorios cambian al quitar una fuente. En ese caso hay que volver a enlazar.
+$(LOCAL_BUILT_MODULE): $(sort $(dir $(SRC_FILES)))
+
+# El NDK atribuye los objetos al ultimo Android.mk incluido. Cargar SDL2 al
+# final para que los cambios en las opciones de main invaliden sus objetos.
+include $(PROJECT_ROOT)/thirdparty/SDL2/Android.mk
