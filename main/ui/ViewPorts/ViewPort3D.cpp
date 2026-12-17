@@ -3778,7 +3778,7 @@ void Viewport3D::RenderArmaturesOnTop(Object* node){
 // SNAP: recuadro verde (solo borde) en el target bajo el cursor mientras se mueve con snap ON. Asi sabes
 // que esta enganchando y donde. g_snapSx/Sy son coords del viewport (las setea SnapFindTarget/SnapAjustar).
 void Viewport3D::RenderSnapIndicator(){
-    if (!g_snap.enabled || !g_snapHit || NormalEditActive()) return;
+    if (!SnapEnabled() || !g_snapHit || NormalEditActive()) return;
     if (!(Viewport3DActive == this && (state==translation||state==rotation||state==EditScale))) return;
     namespace gfx = w3dEngine;
     gfx::MatrixMode(gfx::Projection); gfx::LoadIdentity();
@@ -5212,8 +5212,9 @@ void Viewport3D::RenderUI() {
             if (bSnap){
                 static float snapGreen[3]; const float* acc = ColorList[static_cast<int>(ColorID::accent)];
                 for (int i=0;i<3;i++) snapGreen[i]=acc[i]*0.4f;
-                bSnap->tint = g_snap.enabled ? snapGreen : NULL;
-                bSnap->textColor = g_snap.enabled ? acc : NULL;
+                const bool snap = SnapEnabled();
+                bSnap->tint = snap ? snapGreen : NULL;
+                bSnap->textColor = snap ? acc : NULL;
             }
             // PINTURA DE TEXTURA: el diskette (la textura pintada vive en RAM hasta guardarla); con "*" pendiente, verde
             { Button* bTG = BarRoleBtn(BarButtons, BR_TexSave);

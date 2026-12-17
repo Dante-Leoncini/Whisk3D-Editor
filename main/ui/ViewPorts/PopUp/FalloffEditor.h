@@ -35,7 +35,9 @@ struct CurveGraph {
     void FromScreen(int sx, int sy, float& x, float& y) const;
     int NearPoint(const W3dFalloff& curve, int sx, int sy) const;
     int NearHandle(const W3dFalloff& curve, int point, int sx, int sy) const;
-    void Draw(const W3dFalloff& curve, Rec2D& shape, int point, int segment, bool focused) const;
+    void Draw(const W3dFalloff& curve, Rec2D& shape, int point, int segment, bool focused,
+              bool showPoints = true, int xDivisions = 4, int yDivisions = 4) const;
+    void DrawLabels(const char* const* xLabels, int xCount, const char* const* yLabels, int yCount) const;
 };
 
 class FalloffEditor : public PopUpBase {
@@ -51,6 +53,7 @@ class FalloffEditor : public PopUpBase {
         double lastCanvasClick;
         int lastCanvasX, lastCanvasY;
         bool changed;
+        bool frequency;
         void* curveOwner;
         void (*curveChanged)(void*);
         void (*curveClosed)(void*);
@@ -94,6 +97,7 @@ extern FalloffEditor* falloffEditor;
 void FalloffEditorOpen(W3dFalloff* target, int px, int py, PopUpBase* previous = 0);
 void FalloffEditorOpenCurve(W3dFalloff* target, int px, int py, void* owner,
                            void (*change)(void*), void (*close)(void*));
+void FalloffEditorOpenFrequency(W3dFalloff* target, int px, int py);
 // true si el popup activo es el editor de falloff (y esta editando 'target', si se pasa)
 bool FalloffEditorActive(const W3dFalloff* target = 0);
 

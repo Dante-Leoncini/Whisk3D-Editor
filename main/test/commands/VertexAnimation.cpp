@@ -547,7 +547,6 @@ bool ScriptVertexAnimationCmd(const std::string& cmd, std::istringstream& ss, st
         extern bool AutoKeyOn;
         extern bool LayoutToggleEditMode();
         extern bool EditXformStart(int, int);
-        extern void EditXformNumValue(float);
         extern void EditXformConfirm();
         extern void EvalVertexAnim(const VertexAnimation&, Mesh*, float);
         extern void VertexAnimInsertKeyframe();

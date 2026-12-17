@@ -1,5 +1,6 @@
 #include "Helpers.h"
 #include "WhiskUI/widgets/PopupMenu.h"
+#include "WhiskUI/core/UI.h"
 #include <cmath>
 #include "objects/Objects.h"
 #include "objects/Mesh.h"
@@ -22,6 +23,7 @@
 #include "variables.h"
 #include <cstdio>
 #include "ConstraintChecks.h"
+#include "test/W3dScript.h"
 
 bool ScriptConstraintsCmd(const std::string& cmd, std::istringstream& ss, std::string& err, bool& handled) {
     handled = true;
@@ -1501,6 +1503,7 @@ bool ScriptConstraintsCmd(const std::string& cmd, std::istringstream& ss, std::s
         extern void RestartScene();
         const int pivotPrev = g_transformPivot;
         const int orientPrev = transformOrientation;
+        const Vector3 cursorPrev = cursor3D.pos;
 
         // dos viewports con camaras DISTINTAS (mismo tamanio: lo unico que cambia es la mirada)
         Viewport3D* vpPrevious = (Viewport3D*)Viewport3DActive;
@@ -1798,10 +1801,79 @@ bool ScriptConstraintsCmd(const std::string& cmd, std::istringstream& ss, std::s
             if (!good) ok = false;
         }
 
+        // Ctrl temporarily inverts the magnet, including when the pointer stays still.
+        for (int mode = ObjectMode; mode <= EditMode; ++mode) {
+            Mesh* target = NULL;
+            Mesh* mesh = CEd::Scene(0, true, &target);
+            if (!mesh || !target) { ok = false; break; }
+            if (mode == ObjectMode) CEd::Exit();
+            else {
+                mesh->edit->ToggleVert(0, true);
+                mesh->edit->ToggleVert(1, false);
+            }
+            Viewport3DActive = vpA;
+            vpA->BindView();
+            Matrix4 world; target->GetWorldMatrix(world);
+            const Vector3 point = world * Vector3(target->vertex[0], target->vertex[1], target->vertex[2]);
+            float sx = 0.0f, sy = 0.0f;
+            if (!vpA->ProjectPoint(point, sx, sy)) { ok = false; break; }
+            const SnapCfg snapBefore = g_snap;
+            const bool ctrlBefore = LCtrlPressed;
+            g_snap.base = SNAP_CLOSEST; g_snap.target = SNAP_VERTEX;
+            g_snap.tsEdited = g_snap.tsActive = false; g_snap.tsNonEdited = true;
+            g_snap.afMove = g_snap.afRot = g_snap.afScale = true;
+            g_snap.faceProject = g_snap.faceNearest = false;
+            g_transformPivot = PivotCursor3D;
+            cursor3D.pos = Vector3();
+            transformOrientation = GlobalOrient;
+            const int operations[] = {translation, rotation, EditScale};
+            for (int i = 0; i < 3; ++i) {
+                const int op = operations[i];
+                g_snap.enabled = LCtrlPressed = false;
+                const int axis = op == EditScale ? XYZ : ViewAxis;
+                if (mode == EditMode) EditXformStart(op, axis);
+                else if (op == translation) BeginTranslate();
+                else if (op == rotation) BeginRotate();
+                else BeginScale();
+                g_snapCurX = vpA->x + (int)sx; g_snapCurY = vpA->y + (int)sy;
+                if (mode == EditMode) EditXformNumValue(op == rotation ? 17.0f : 1.2f, true);
+                else SetNumericTransform(op == rotation ? 17.0f : 1.2f, true);
+                g_xformFirstMov = false;
+                const std::vector<float> rawVertices = mode == EditMode ? mesh->edit->pos : std::vector<float>();
+                const Vector3 rawPos = mesh->pos, rawScale = mesh->scale;
+                const Quaternion rawRot = mesh->Rot();
+                std::string keyError;
+                const bool pressed = W3dRunCommand("key Left_Ctrl down", keyError);
+                const bool temporaryOn = g_snapHit && !g_snap.enabled;
+                const bool released = W3dRunCommand("key Left_Ctrl up", keyError);
+                const bool restored = !g_snapHit && (mode == EditMode ? rawVertices == mesh->edit->pos :
+                    (mesh->pos - rawPos).Length() < 1e-6f && (mesh->scale - rawScale).Length() < 1e-6f &&
+                    (mesh->Rot() * Vector3(1, 2, 3) - rawRot * Vector3(1, 2, 3)).Length() < 1e-6f);
+                g_snap.enabled = true;
+                W3dRefresh3DTransformSnap();
+                const bool persistentOn = g_snapHit;
+                LCtrlPressed = true;
+                W3dRefresh3DTransformSnap();
+                const bool temporaryOff = !g_snapHit && g_snap.enabled;
+                LCtrlPressed = false;
+                W3dRefresh3DTransformSnap();
+                const bool persistentRestored = g_snapHit && g_snap.enabled;
+                const bool pass = pressed && released && temporaryOn && restored && persistentOn &&
+                                  temporaryOff && persistentRestored;
+                printf("      [consedit] Ctrl snap mode=%d op=%d on=%d raw=%d enabled=%d off=%d restored=%d\n",
+                       mode, op, temporaryOn, restored, persistentOn, temporaryOff, persistentRestored);
+                if (!pass) ok = false;
+                if (mode == EditMode) EditXformCancel();
+                else Cancel();
+            }
+            g_snap = snapBefore;
+            LCtrlPressed = ctrlBefore;
+        }
         CEd::Exit();
         Viewport3DActive = vpPrevious;
         delete vpA; delete vpB;
         g_transformPivot = pivotPrev; transformOrientation = orientPrev;
+        cursor3D.pos = cursorPrev;
         state = editNavigation;
         DeselectAll(); ObjSelects.clear(); ActiveObj = NULL; UndoClear();
         if (!ok) { err = "consedit: el transform de Edit Mode no escribe en el espacio en el que dibuja"; return false; }

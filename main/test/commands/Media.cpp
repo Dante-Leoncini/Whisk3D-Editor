@@ -2,6 +2,7 @@
 #include "io/W3dMp4.h"
 #include "io/W3dAac.h"
 #include "io/W3dH264.h"
+#include "io/StripMedia.h"
 #include <cmath>
 #include "audio/W3dAudio.h"
 #include "audio/W3dSynth.h"
@@ -26,9 +27,57 @@ extern "C" {
 #include "Undo.h"
 #include "variables.h"
 #include <cstdio>
+#include <algorithm>
+#include <SDL2/SDL.h>
 
 bool ScriptMediaCmd(const std::string& cmd, std::istringstream& ss, std::string& err, bool& handled) {
     handled = true;
+    if (cmd == "stripcache") {
+        std::string op;
+        ss >> op;
+        if (op == "key") {
+            std::string object;
+            int channel, frame;
+            float value;
+            if (ss >> object >> channel >> frame >> value)
+                for (AnimationObject& track : AnimationObjects) {
+                    if (!track.obj || track.obj != FindObjectByName(SceneCollection, object)) continue;
+                    for (AnimProperty& curve : track.Properties) {
+                        if (curve.Property != AnimElement2D || curve.component != channel) continue;
+                        for (size_t i = 0; i < curve.keyframes.size(); ++i) {
+                            if (curve.keyframes.Frame(i) != frame) continue;
+                            curve.keyframes[i].value = value;
+                            W3dAnimCurvesInvalidate();
+                            ApplyAnimationObjects();
+                            return true;
+                        }
+                    }
+                }
+            err = "stripcache key: keyframe not found";
+            return false;
+        }
+        if (op == "draw") {
+            for (int attempt = 0; attempt < 200; ++attempt) {
+                W3dStripDrawComposite(0, 0, 160, 160, NULL);
+                std::vector<int> cached;
+                W3dStripPreviewCachedFrames(cached);
+                if (std::binary_search(cached.begin(), cached.end(), CurrentFrame)) return true;
+                SDL_Delay(10);
+            }
+            err = "stripcache draw: timed out waiting for frame";
+            return false;
+        }
+        int frame;
+        if ((op == "has" || op == "missing") && (ss >> frame)) {
+            std::vector<int> cached;
+            W3dStripPreviewCachedFrames(cached);
+            if (std::binary_search(cached.begin(), cached.end(), frame) == (op == "has")) return true;
+            err = "stripcache: unexpected cache state at frame " + std::to_string(frame);
+            return false;
+        }
+        err = "stripcache: expected draw, has, missing, or key";
+        return false;
+    }
     // ---- reflectionprobe <x> <y> <z> <res> [archivo.png] : una SONDA DE REFLEJO ahi (Z arriba, como el panel), horneada; con
     //      archivo.png su imagen 360 queda escrita ahi ----
     // ---- mp4build <entrada> <h264|mpeg4> <ancho> <alto> <fps> <salida.mp4> : el CONTENEDOR MP4 (io/W3dMp4.h) con un

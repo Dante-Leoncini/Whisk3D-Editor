@@ -1460,8 +1460,7 @@ Project folder	Projektordner
 Project from View	Aus Ansicht projizieren
 Project from View (Bounds)	Aus Ansicht projizieren (Grenzen)
 Project from View: select faces first	Aus Ansicht projizieren: erst Flächen auswählen
-Project saved: 	Projekt gespeichert: 
-Project saved: %s (%d external file(s), marked with an arrow in the Library)	Projekt gespeichert: %s (%d externe Datei(en), in der Bibliothek mit einem Pfeil markiert)
+Project saved	Projekt gespeichert
 Properties	Eigenschaften
 Properties viewport	Eigenschaften-Viewport
 Proportional Editing	Proportionale Bearbeitung
@@ -2342,3 +2341,21 @@ Donations help improve the editor, maintain the server, create tutorials and vid
 Whisk3D IS and WILL REMAIN free software. We run no ads and never sell your personal data. We don't track your activity. Whisk3D is supported solely by its community and donations.	Whisk3D IST und BLEIBT freie Software. Wir schalten keine Werbung und verkaufen keine persönlichen Daten. Wir verfolgen deine Aktivitäten nicht. Whisk3D lebt allein von der Unterstützung der Community und ihren Spenden.
 Open this address in your browser	Öffne diese Adresse in deinem Browser
 Tutorials	Anleitungen
+Audio Modifiers	Audio-Modifikatoren
+Compressor	Kompressor
+Filter Curve EQ	Filterkurven-Equalizer
+Noise Floor	Rauschschwelle
+Attack Time	Ansprechzeit
+Release Time	Abklingzeit
+Automatic Makeup Gain	Automatische Pegelanhebung
+Peak Detection	Spitzenerkennung
+Presets	Voreinstellungen
+Bass Boost	Bassanhebung
+Bass Cut	Bassabsenkung
+100 Hz Rumble Cut	100-Hz-Rumpelfilter
+Treble Boost	Höhenanhebung
+Treble Cut	Höhenabsenkung
+Telephone	Telefon
+Could not play audio preview	Audiovorschau konnte nicht wiedergegeben werden
+New sound created	Neuer Ton erstellt
+Apply as New Sound	Als neuen Ton anwenden

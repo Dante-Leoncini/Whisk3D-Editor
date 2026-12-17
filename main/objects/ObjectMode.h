@@ -176,7 +176,8 @@ void BeginScale();
 void SetTranslationObjects(int dx, int dy, float factor = 1.0f);
 void SetTranslationObjectsWorld(const Vector3& d); // absoluta (mundo) desde el snapshot: la usa el gizmo
 // entrada numerica: aplica un valor EXACTO al transform de objetos en curso
-void SetNumericTransform(float v);
+void SetNumericTransform(float v, bool fromPointer = false);
+void RefreshObjectSnapPreview();
 
 // EDIT MODE: traslada RIGIDO los verts seleccionados por 'deltaLocal' (coords LOCALES del mesh) + persiste
 // (empuja al render, rebordes, normales, preview de modificadores, undo). Lo usan el snap y los campos X/Y/Z

@@ -1,3 +1,4 @@
+#include "io/AudioModifiers.h"
 #include "ViewPorts/Editor2D.h"
 // ============================================================================
 //  SaveW3D.cpp — ver SaveW3D.h.
@@ -1398,6 +1399,7 @@ static bool InScene(Object* root, Object* o) {
 
 static void WriteSession(std::string& s) {
     s += "  \"session\": {\n";
+    s += g_soundScrub ? "    \"audioScrubbing\": true,\n" : "    \"audioScrubbing\": false,\n";
     // JInt y no JNum((float)f): de 1e6 para arriba el float sale en notacion cientifica
     // ("1.23457e+06") y ese texto ya no es el entero que era (ver JInt)
     s += "    \"frame\": "; JInt(s, CurrentFrame); s += ",\n";
@@ -2562,7 +2564,9 @@ static void WriteObject(std::string& s, Object* o, int ind, CtxSave* cx, bool* f
         JSang(s, ind + 1); s += "\"type\": \"sound\",\n";
         CommonFields(s, ind + 1, o);
         s += ",\n"; JSang(s, ind + 1); s += "\"file\": ";
-        JEsc(s, W3dStripOf(so) ? Asset(cx, so->file) : so->file);
+        const std::string oldSource = so->file;
+        JEsc(s, Asset(cx, so->file));
+        AudioRenameModifiers(oldSource, so->file);
         s += ",\n"; JSang(s, ind + 1); s += "\"active\": "; s += so->active ? "true" : "false";
         s += ",\n"; JSang(s, ind + 1); s += "\"volume\": "; JNum(s, so->volume);
         s += ",\n"; JSang(s, ind + 1); s += "\"pitch\": "; JNum(s, so->tone);
@@ -4317,22 +4321,17 @@ bool SaveW3D(const std::string& path) {
         esc.MissingExternals(g_w3dExternalMissing);   // (la biblioteca: "Archivos que faltan")
         // EL ORIGINAL DE UNA MALLA IMPORTADA (el .glb/.obj de donde vino) es SOLO PROCEDENCIA: la geometria, las
         // texturas y las animaciones ya viajan adentro. Que no este (el .w3d se abrio en otro telefono) no pierde
-        // nada -> no es un error del guardado ni cuenta como "externo" (estaba en la biblioteca, en "Archivos que
-        // faltan", con su "olvidar"). El aviso rojo queda para lo que el proyecto NECESITA y no esta, y NOMBRA el
-        // archivo: "1 archivo externo NO esta (ver EXTERNALS.txt)" no decia cual, y en Android no hay como abrirlo
-        size_t nExt = 0;
+        // nada. El aviso de guardado identifica los archivos que el proyecto necesita y que faltan.
         std::vector<const W3dExternal*> missingExternals;
         {
             const std::vector<W3dExternal>& ex = esc.Externals();
             for (size_t k = 0; k < ex.size(); k++) {
                 if (W3dPathIsMeshOrigin(ex[k].original)) continue;
-                nExt++;
                 if (!ex[k].exists) missingExternals.push_back(&ex[k]);
             }
         }
         // (el texto sale en el idioma del editor: las traducciones en cirilico ocupan el doble de bytes, y el
         //  nombre del archivo no tiene cota -> el buffer se dimensiona con el formato traducido y el nombre)
-        const std::string nameArch = Base(path);
         if (!missingExternals.empty()) {
             const W3dExternal& x = *missingExternals[0];
             std::string missing = Base(x.original.empty() ? x.ref.substr(x.ref.compare(0, 4, "ext:") == 0 ? 4 : 0) : x.original);
@@ -4343,18 +4342,13 @@ bool SaveW3D(const std::string& path) {
             if (missingExternals.size() == 1) snprintf(&b[0], b.size(), fmt, missing.c_str());
             else snprintf(&b[0], b.size(), fmt, missing.c_str(), (int)missingExternals.size() - 1);
             Notify(&b[0], true);
-        } else if (nExt > 0) {
-            const char* fmt = T("Project saved: %s (%d external file(s), marked with an arrow in the Library)");
-            std::vector<char> b(strlen(fmt) + nameArch.size() + 64);
-            snprintf(&b[0], b.size(), fmt, nameArch.c_str(), (int)nExt);
-            Notify(&b[0], false);
         } else if (gNotCovered > 0) {
             const char* fmt = T("Saved (note: %d curve(s) without a source file are not saved)");
             std::vector<char> b(strlen(fmt) + 64);
             snprintf(&b[0], b.size(), fmt, gNotCovered);
             Notify(&b[0], true);
         } else {
-            Notify(T("Project saved: ") + Base(path), false);
+            Notify(T("Project saved"), false);
         }
         W3dDownloadIfWeb(path);   // navegador: el .w3d guardado baja a la PC (es el unico disco que hay)
         w3dLogf("[W3D] guardado %s (contenedor v4 estilo ODF: mimetype + README.txt + "

@@ -81,6 +81,8 @@
 #include "ViewPorts/LayoutInput.h" // Notificar (toasts de exito/error)
 #include "ViewPorts/TextureModifiersPanel.h"
 #include "ViewPorts/VideoModifiersPanel.h"
+#include "ViewPorts/AudioModifiersPanel.h"
+#include "io/AudioModifiers.h"
 #include "objects/Camera.h"   // selector de target de la camara
 #include "objects/WrittenShader.h" // el shader escrito de un material (tarjeta Material: "Custom shader")
 #include "ViewportTabs.h"
@@ -10332,6 +10334,7 @@ void Properties::BuildGroups(){
 
     BuildMeshModifierGroups();
     BuildVideoModifiersPanel(*this);
+    BuildAudioModifiersPanel(*this);
     BuildTextureModifierPanel(*this);
 
     // ===== MODIFICADORES DE CURVA (pestania Modifiers): la pila de la curva activa del timeline + el elegido =====
@@ -10935,33 +10938,15 @@ static void ActionRecSave() {
     PropertiesLayoutDirty = true;
     g_redraw = true;
 }
-// (audio/W3dAudio.h, declarado a mano: evita meter el dir de audio al include path de todas las plataformas)
-namespace w3dEngine {
-    class W3dSound;
-    W3dSound* W3dSoundLoadMemory(const void* bytes, size_t len);
-    void      W3dSoundFree(W3dSound* s);
-    int       W3dSoundPlay(W3dSound* s, float volume, bool loop);
-    void      W3dSoundStop(int voice);
-}
-// lo PROPIO DEL TIPO: escuchar un sonido (y pararlo), abrir una escena / un prefab, abrir un script en el IDE
-static int gRecVoiceSound = -1;
-static void* gRecSound = NULL;   // (el W3dSound cargado para escucharlo: se libera al parar)
 static void ActionRecStop() {
-    if (gRecVoiceSound >= 0) { w3dEngine::W3dSoundStop(gRecVoiceSound); gRecVoiceSound = -1; }
-    if (gRecSound) { w3dEngine::W3dSoundFree((w3dEngine::W3dSound*)gRecSound); gRecSound = NULL; }
+    AudioPreviewStop();
     g_redraw = true;
 }
 static void ActionRecActionType() {
     int v = -1; std::string id;
     if (!W3dResourceActive(&v, &id)) return;
     if (v == W3D_VIEW_SOUNDS) {
-        ActionRecStop();
-        std::vector<unsigned char> b;
-        if (!w3dFileSystem::ReadFileBytes(id, b) || b.empty()) { Notify(T("The sound couldn't be read"), true); return; }
-        w3dEngine::W3dSound* snd = w3dEngine::W3dSoundLoadMemory(&b[0], b.size());
-        if (!snd) { Notify(T("The sound couldn't be decoded"), true); return; }
-        gRecSound = snd;
-        gRecVoiceSound = w3dEngine::W3dSoundPlay(snd, 1.0f, false);
+        if (!AudioPreviewPlay(id)) Notify(T("Could not play audio preview"), true);
         return;
     }
     if (v == W3D_VIEW_SCENES || v == W3D_VIEW_PREFABS) {
@@ -11071,7 +11056,12 @@ static void UpdateCardResource(Properties* p, bool inRec, int view, const std::s
     }
     if (p->propRecPreview) {
         Texture* t = (view == W3D_VIEW_TEXTURES) ? W3dActiveResourceTexture() : NULL;
-        if (p->propRecPreview->tex != t) { p->propRecPreview->tex = t; PropertiesLayoutDirty = true; }
+        const std::string sound = view == W3D_VIEW_SOUNDS ? id : std::string();
+        if (p->propRecPreview->tex != t || p->propRecPreview->sound != sound) {
+            p->propRecPreview->tex = t;
+            p->propRecPreview->sound = sound;
+            PropertiesLayoutDirty = true;
+        }
     }
     // lo propio del tipo
     if (p->propRecActions2 && p->propRecActions2->buttons.size() >= 2) {
@@ -11102,14 +11092,18 @@ static void UpdateCardResourceExt(Properties* p, bool show, int lib, const W3dRe
     if (!p || !p->propResource) return;
     if (p->propResource->visible != show) { p->propResource->visible = show; PropertiesLayoutDirty = true; }
     p->recVersionBind = 0;
-    if (!show) { if (p->propRecPreview) p->propRecPreview->tex = NULL; return; }
+    if (!show) return;
     const int view = it.type;
     p->propResource->icon = it.icon >= 0 ? it.icon : W3dIconView(view);
     W3dResourceItem g;
     const bool known = !idGlobal.empty() && W3dViewRecInfo(view, idGlobal, &g);
     if (p->propRecPreview) {
         Texture* t = (view == W3D_VIEW_TEXTURES && known) ? W3dLoadedTextureOf(idGlobal) : NULL;
-        if (p->propRecPreview->tex != t) { p->propRecPreview->tex = t; PropertiesLayoutDirty = true; }
+        if (p->propRecPreview->tex != t || !p->propRecPreview->sound.empty()) {
+            p->propRecPreview->sound.clear();
+            p->propRecPreview->tex = t;
+            PropertiesLayoutDirty = true;
+        }
     }
     if (p->propRecName) {
         p->propRecName->field.readOnly = true;
@@ -12908,7 +12902,11 @@ void Properties::UpdateTabs(){
     const bool hasCurveMods = (DopeActiveCurve(NULL, false) != NULL);
     const bool hasImageMods = !hasRec && isImg && !static_cast<Image2D*>(ActiveObj)->texture.empty();
     const bool hasTextureMods = (hasRecProj && recView == W3D_VIEW_TEXTURES) || hasImageMods;
-    if (BarTabs.size() >= 5) BarTabs[4]->visible = isMesh || isVid || isImg || hasCurveMods || hasTextureMods;
+    const bool soundResource = hasRecProj && recView == W3D_VIEW_SOUNDS;
+    Sound* sound = isSound && !hasRec ? static_cast<Sound*>(ActiveObj) : NULL;
+    const bool hasAudioMods = soundResource || (sound && !sound->file.empty());
+    const bool hasModifiers = isMesh || isVid || isImg || hasCurveMods || hasTextureMods || hasAudioMods;
+    if (BarTabs.size() >= 5) BarTabs[4]->visible = hasModifiers;
     // pestana 5 "Transformar": SOLO en Edit Mode con malla activa (la seleccion a transformar
     // vive en la edit mesh). Su icono es el del modo de seleccion (selVertex/selEdge/selFace).
     bool transTabOk = isMesh && InteractionMode == EditMode && g_editMesh == (Object*)ActiveObj;
@@ -12941,7 +12939,7 @@ void Properties::UpdateTabs(){
     if (activeTab == 10 && !stencilTabOk) activeTab = ActiveObj ? 1 : 0;
     if (activeTab == 2 && !hasTab3) activeTab = 1;
     if (activeTab == 3 && !isMesh && !hasRec) activeTab = 1;
-    if (activeTab == 4 && !isMesh && !isVid && !isImg && !hasCurveMods && !hasTextureMods) activeTab = es2D ? 2 : 1;
+    if (activeTab == 4 && !hasModifiers) activeTab = es2D ? 2 : 1;
     if (activeTab == 5 && !transTabOk) activeTab = 1; // salir de Edit Mode cae a Objeto
     // salir de la edicion de huesos 2D (o del Edit Mode) parado en la 6 cae a Objeto, como la 5
     if (activeTab == 6 && !arm2dMesh) activeTab = 1;
@@ -13701,6 +13699,8 @@ void Properties::UpdateTabs(){
 
     if (hasExt) UpdateCardResourceExt(this, activeTab == 3, extLib, extIt, extGlobal);
     else UpdateCardResource(this, hasRec && activeTab == 3, recView, recId);
+    UpdateAudioModifiersPanel(*this, activeTab == 4 ? sound : NULL,
+                              activeTab == 4 && soundResource ? recId : std::string());
     // LO ALTERADO EN ESTE PROYECTO (un objeto que genera un proxy o una instancia, con un valor cambiado: un override):
     // sus numeros y sus casillas en amarillo
     {
@@ -13759,7 +13759,8 @@ bool Properties::TabGlobal() const {
     if (activeTab == 0 || activeTab == 9) return true;
     if (activeTab == 4) {
         int view = -1;
-        return DopeActiveCurve(NULL, false) || (W3dResourceActive(&view, NULL) && view == W3D_VIEW_TEXTURES);
+        return DopeActiveCurve(NULL, false) ||
+               (W3dResourceActive(&view, NULL) && (view == W3D_VIEW_TEXTURES || view == W3D_VIEW_SOUNDS));
     }
     return activeTab == 3 && (W3dResourceActive(NULL, NULL) || W3dResourceExtActive(NULL, NULL, NULL));   // (uno de una libreria: tambien)
 }
@@ -16074,6 +16075,7 @@ Properties::~Properties() {
     ScriptValsClear(this);
     W3dForgetStripProperties(*this);
     ForgetVideoModifiersPanel(*this);
+    ForgetAudioModifiersPanel(*this);
     if (gNumberKeys.panel == this) LayoutPropertyArrowRelease();
     gMeshPartPanels.erase(std::remove(gMeshPartPanels.begin(), gMeshPartPanels.end(), this), gMeshPartPanels.end());
     // si este panel era el ACTIVO, limpiar el puntero global: sino queda colgando

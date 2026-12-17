@@ -1857,8 +1857,77 @@ bool W3dStripEditorArrow(Timeline* t, int dx, int dy, W3dStripArrowMode mode, bo
     return true;
 }
 
+namespace {
+template<class Visitor>
+void VisitStripKeys(const std::vector<W3dStripRow>& rows, Visitor& visit) {
+    std::map<const Object*, const W3dStrip*> strips;
+    for (size_t i = 0; i < rows.size(); ++i) strips[rows[i].object] = &rows[i].strip;
+
+    for (size_t i = 0; i < AnimationObjects.size(); ++i) {
+        const AnimationObject& animation = AnimationObjects[i];
+        int start = INT_MIN, end = INT_MAX;
+        bool inStrip = false;
+        for (const Object* owner = animation.obj; owner; owner = owner->Parent) {
+            std::map<const Object*, const W3dStrip*>::const_iterator clip = strips.find(owner);
+            if (clip == strips.end()) continue;
+            inStrip = true;
+            start = (std::max)(start, clip->second->start);
+            end = (std::min)(end, clip->second->end);
+        }
+        if (!inStrip || start >= end) continue;
+
+        // Invertir el desplazamiento que usa la reproducción para evaluar las curvas del strip.
+        const long long offset = -(long long)W3dStripAnimationFrame(animation.obj, 0);
+        for (size_t property = 0; property < animation.Properties.size(); ++property) {
+            const W3dKeys& keys = animation.Properties[property].keyframes;
+            for (size_t k = 0; k < keys.size(); ++k) {
+                const long long key = keys.Frame(k) + offset;
+                if (key >= start && key < end) visit((int)key);
+            }
+        }
+    }
+}
+
+struct AdjacentStripKey {
+    int frame, direction, best;
+    AdjacentStripKey(int origin, int step) : frame(origin), direction(step), best(origin) {}
+    void operator()(int key) {
+        if (direction > 0 ? key > frame && (best == frame || key < best)
+                          : key < frame && (best == frame || key > best))
+            best = key;
+    }
+};
+
+struct AppendStripKey {
+    std::vector<int>& frames;
+    explicit AppendStripKey(std::vector<int>& out) : frames(out) {}
+    void operator()(int frame) { frames.push_back(frame); }
+};
+} // namespace
+
+int W3dStripEditorAdjacentKeyframe(int frame, int direction) {
+    std::vector<W3dStripRow> rows;
+    CollectRows(SceneCollection, rows);
+    AdjacentStripKey visit(frame, direction);
+    VisitStripKeys(rows, visit);
+    return visit.best;
+}
+
+void W3dStripEditorCollectSnapFrames(std::vector<int>& frames) {
+    std::vector<W3dStripRow> rows;
+    CollectRows(SceneCollection, rows);
+    for (size_t i = 0; i < rows.size(); ++i) {
+        frames.push_back(rows[i].strip.start);
+        frames.push_back(rows[i].strip.end);
+    }
+    AppendStripKey visit(frames);
+    VisitStripKeys(rows, visit);
+}
+
 bool W3dStripEditorKey(Timeline* t, int key, bool ctrl, bool repeat) {
-    if (key == W3dK_LEFT || key == W3dK_RIGHT || key == W3dK_UP || key == W3dK_DOWN) {
+    // Fuera de una edición, el timeline recibe las flechas del teclado de PC y Bluetooth.
+    // El keypad integrado de Symbian usa W3dStripEditorArrow directamente.
+    if (drag.timeline == t && (key == W3dK_LEFT || key == W3dK_RIGHT || key == W3dK_UP || key == W3dK_DOWN)) {
         const int dx = (key == W3dK_RIGHT) - (key == W3dK_LEFT);
         const int dy = (key == W3dK_DOWN) - (key == W3dK_UP);
         if (W3dStripEditorMoving(t) && NumInputActive()) {

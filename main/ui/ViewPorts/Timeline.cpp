@@ -1572,6 +1572,7 @@ Timeline::Timeline(){
     pxPerUnit = (float)GlobalScale * 7.0f; // zoom vertical propio (curvas); INDEPENDIENTE del horizontal
     viewCenterV = 0.0f;                    // el CENTRO del strip es el CERO
     scrubbing = frameButtonPressed = playheadHover = scrubRelative = false;
+    scrubSnapReady = false;
     scrubStartX = scrubStartFrame = lastMx = lastMy = 0;
     stripY = numY = barH2 = 0; curBtnX = curBtnW = 0;
     panelW = 0; panelWUser = 0; panelResize = false; rowH = RowHeightGS; hoverRow = -1; dopeVisible = 0;
@@ -4605,6 +4606,11 @@ void W3dStepFrame(int d){
     SetPlayhead(CurrentFrame + d);
 }
 void Timeline::StepKeyframe(int d){
+    if (mode == W3D_TIMELINE_VIDEO && ActiveAnimKind != 2) {
+        const int next = W3dStripEditorAdjacentKeyframe(CurrentFrame, d);
+        if (next != CurrentFrame) SetPlayhead(next);
+        return;
+    }
     std::vector<int> kfs; CollectKeyframes(kfs);
     if (kfs.empty()) return;   // no hay a donde saltar: quieto (mover el frame no es lo que se pidio)
     if (d>0){ for (size_t i=0;i<kfs.size();i++) if (kfs[i]>CurrentFrame){ SetPlayhead(kfs[i]); return; } }
@@ -4654,12 +4660,48 @@ void Timeline::ViewApply(float zoomF, float frameLeft, float zoomV, float center
     viewCenterV = (W3dFinite(centerV) && fabsf(centerV)  <= kBoundV)    ? centerV           : 0.0f;
 }
 void Timeline::SetFrameFromX(int lx){
+    const float cursorFrame = XToFrame((float)lx);
     // FrameToX se trunca al píxel de la línea. En ese píxel empieza el cuadro nuevo.
+    int frame = (int)floorf(cursorFrame + 0.5f);
     if (ShowFrameSpan(*this)) {
-        int frame = (int)floorf(XToFrame((float)lx));
+        frame = (int)floorf(cursorFrame);
         if ((int)FrameToX((float)frame + 1.0f) <= lx) ++frame;
-        SetPlayhead(frame);
-    } else SetPlayhead((int)floorf(XToFrame((float)lx) + 0.5f));
+    }
+    SetScrubFrame(frame, cursorFrame);
+}
+
+void Timeline::SetScrubFrame(int frame, float cursorFrame) {
+    if (scrubbing && LCtrlPressed && ActiveAnimKind != 2) {
+        if (!scrubSnapReady) {
+            scrubSnapFrames.clear();
+            if (mode == W3D_TIMELINE_VIDEO) W3dStripEditorCollectSnapFrames(scrubSnapFrames);
+            else {
+                CollectKeyframes(scrubSnapFrames);
+                for (size_t i = 0; i < dopeRows.size(); ++i) {
+                    Sound* sound = static_cast<Sound*>(dopeRows[i].sound);
+                    if (!sound) continue;
+                    const float start = W3dSoundFrameFromSec(sound->start);
+                    const float end = W3dSoundFrameFromSec(sound->start + sound->DurationInScene());
+                    scrubSnapFrames.push_back((int)floorf(start + 0.5f));
+                    scrubSnapFrames.push_back((int)floorf(end + 0.5f));
+                }
+            }
+            std::sort(scrubSnapFrames.begin(), scrubSnapFrames.end());
+            scrubSnapFrames.erase(std::unique(scrubSnapFrames.begin(), scrubSnapFrames.end()), scrubSnapFrames.end());
+            scrubSnapReady = true;
+        }
+
+        const std::vector<int>& frames = scrubSnapFrames;
+        const int firstFrame = (std::max)(0, StartFrame);
+        const std::vector<int>::const_iterator first = std::lower_bound(frames.begin(), frames.end(), firstFrame);
+        const std::vector<int>::const_iterator end = PlayAnimation && !AnimIsGame
+            ? std::upper_bound(first, frames.end(), EndFrame) : frames.end();
+        std::vector<int>::const_iterator target = std::lower_bound(first, end, cursorFrame);
+        if (target != first && (target == end || cursorFrame - *(target - 1) <= *target - cursorFrame)) --target;
+        if (target != end && fabsf(*target - cursorFrame) * pxPerFrame <= 8.0f * GlobalScale)
+            frame = *target;
+    }
+    SetPlayhead(frame);
 }
 
 void Timeline::ScrubTo(int lx) {
@@ -4667,8 +4709,10 @@ void Timeline::ScrubTo(int lx) {
     const int dx = lx - scrubStartX;
     if (frameButtonPressed && abs(dx) <= 4 * GlobalScale) return;
     frameButtonPressed = false;
-    if (scrubRelative) SetPlayhead(scrubStartFrame + (int)floorf(dx / pxPerFrame + 0.5f));
-    else SetFrameFromX(lx);
+    if (scrubRelative) {
+        const float delta = dx / pxPerFrame;
+        SetScrubFrame(scrubStartFrame + (int)floorf(delta + 0.5f), scrubStartFrame + delta);
+    } else SetFrameFromX(lx);
 }
 void Timeline::ApplyStart(){ int v=(int)(fStart+0.5f); if(v<0)v=0;
     AnimSetStart(v);   // editar Start = editar el Start PROPIO de la animacion activa (escena o clip)
@@ -4866,7 +4910,6 @@ void Timeline::OpenMenuView(int mx, int my){
         g_tlMenuView->AddCheck(T("Show audio waveform"), TL_VIEW_VIDEO_WAVE, &W3dStripEditorWaveOption(this), IconType::sound);
         g_tlMenuView->AddCheck(T("Show thumbnails"), TL_VIEW_VIDEO_THUMBS, &W3dStripEditorThumbnailOption(this), IconType::video);
         g_tlMenuView->AddCheck(T("Hide strip names"), TL_VIEW_VIDEO_HIDE_NAMES, &W3dStripEditorHideNamesOption(this));
-        extern bool g_soundScrub;
         g_tlMenuView->AddCheck(T("Audio scrubbing"), TL_VIEW_SCRUB, &g_soundScrub, IconType::sound);
         g_tlMenuView->Add(T("Refresh files"), TL_VIEW_VIDEO_REFRESH, IconType::reload)->lineUp = true;
         static PopupMenu* quality = new PopupMenu();
@@ -4912,7 +4955,7 @@ void Timeline::OpenMenuView(int mx, int my){
     // tiras, y el AUDIO SCRUBBING (con la animacion quieta, mover el frame hace sonar ese pedacito)
     { MenuItem* it = g_tlMenuView->AddCheck(T("Waveform"), TL_VIEW_WAVE, &g_tlShowWave, IconType::sound); if (it) it->lineUp = true; }
     g_tlMenuView->AddCheck(T("Volume line"), TL_VIEW_VOLUME, &g_tlShowVolume, IconType::sound);
-    { extern bool g_soundScrub; g_tlMenuView->AddCheck(T("Audio scrubbing"), TL_VIEW_SCRUB, &g_soundScrub, IconType::sound); }
+    g_tlMenuView->AddCheck(T("Audio scrubbing"), TL_VIEW_SCRUB, &g_soundScrub, IconType::sound);
     if (OpenMenu && OpenMenu != g_tlMenuView) OpenMenu->Close();
     g_tlMenuView->Open(mx, my, MenuScreenW, MenuScreenH);
     OpenMenu = g_tlMenuView;
@@ -5017,6 +5060,7 @@ void Timeline::button_left(){
     const bool ruler = ly >= numY - GlobalScale*2 && ly < stripY;
     if (ruler || PlayheadIn(lastMx, lastMy)) {
         scrubbing = true;
+        scrubSnapReady = false;
         frameButtonPressed = ruler && lx >= curBtnX && lx < curBtnX + curBtnW;
         scrubRelative = !ruler || frameButtonPressed;
         scrubStartX = lx;
@@ -6071,6 +6115,10 @@ void TimelineStripKey(float dx) {
 bool TimelineStripActive() { return g_tlActive && g_tlActive->StripActive() && g_stripGrab; }
 
 bool W3dTimelineScrubbing() { return g_tlActive && g_tlActive->scrubbing && !AnimIsGame; }
+void W3dTimelineRefreshScrubSnap() {
+    if (g_tlActive && g_tlActive->scrubbing && leftMouseDown)
+        g_tlActive->ScrubTo(g_tlActive->lastMx - g_tlActive->x);
+}
 // el sonido que corta la TIJERA: el elegido con el lapiz, o el unico sonido seleccionado; y que el frame actual caiga
 // adentro de su tira (si no, no hay nada que cortar)
 // el SONIDO elegido: el de la parte elegida con el lapiz, o el objeto activo si es un sonido con su tira a la vista

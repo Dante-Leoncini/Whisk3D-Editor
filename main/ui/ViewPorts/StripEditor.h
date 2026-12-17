@@ -2,6 +2,7 @@
 #define W3D_STRIP_EDITOR_H
 
 #include <string>
+#include <vector>
 
 class GroupPropertie;
 class Object;
@@ -23,6 +24,8 @@ Timeline* W3dStripMovingTimeline();
 bool W3dStripEditorApplyOffset(Timeline* timeline, float frames);
 std::string W3dStripEditorTextBar();
 bool W3dStripEditorArrow(Timeline* timeline, int dx, int dy, W3dStripArrowMode mode, bool extend);
+int W3dStripEditorAdjacentKeyframe(int frame, int direction);
+void W3dStripEditorCollectSnapFrames(std::vector<int>& frames);
 void W3dStripEditorBox(Timeline* timeline, int x0, int y0, int x1, int y1, bool touch, bool add);
 void W3dStripEditorDeselect();
 bool W3dStripEditorChannels(const Timeline* timeline);

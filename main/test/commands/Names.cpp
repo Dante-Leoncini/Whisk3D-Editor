@@ -1558,7 +1558,6 @@ bool ScriptNamesCmd(const std::string& cmd, std::istringstream& ss, std::string&
         extern void RestartScene();
         extern void LayoutExtrudeFaces();
         extern bool EditXformActive();
-        extern void EditXformNumValue(float v);
         extern void EditXformConfirm();
 
         // hace UNA operacion de geometria REAL (extrude de la cara 0) sobre la malla activa:
@@ -1567,7 +1566,6 @@ bool ScriptNamesCmd(const std::string& cmd, std::istringstream& ss, std::string&
             static bool ExtrudeFace0(Mesh* m) {
                 extern void LayoutExtrudeFaces();
                 extern bool EditXformActive();
-                extern void EditXformNumValue(float v);
                 extern void EditXformConfirm();
                 DeselectAll(); m->Select(); ActiveObj = m;
                 if (InteractionMode != EditMode) LayoutToggleEditMode();

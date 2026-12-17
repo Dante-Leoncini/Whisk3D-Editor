@@ -30,8 +30,8 @@ def test(binary, folder):
     run_editor(binary, folder, f"""window 1280 900
 layoutdefault
 divisionof 5 0.65
-mouse down 662 607
-mouse up 662 607
+mouse down 74 607
+mouse up 74 607
 menupick Video Editing
 releasefile {folder}/grid.png 5 -245 -75
 savew3d {folder}/base.w3d
@@ -91,6 +91,21 @@ renderformat png
     with zipfile.ZipFile(folder / "saved.w3d") as archive:
         layer = json.loads(archive.read("scenes/ui.w3dui"))["children"][1]
         assert layer["videoModifiers"][0]["shader"] == shader.read_text(encoding="utf-8")
+
+    script = f"openw3d {folder}/test.w3d\n"
+    cached_frames = (1, 2, 3, 4, 5, 6)
+    for i in cached_frames:
+        script += f"frame {i}\nstripcache draw\n"
+    # Revisit an animated frame without invalidating the rest of the cache.
+    script += "frame 3\nstripcache draw\n"
+    for i in cached_frames:
+        script += f"stripcache has {i}\n"
+    script += f"stripcache key adjust {8192 + 16} 4 50\n"
+    for i in cached_frames:
+        check = "missing" if 3 <= i <= 5 else "has"
+        script += f"stripcache {check} {i}\n"
+    script += "stripcache draw\nstripcache has 3\nstripcache has 2\n"
+    run_editor(binary, folder, script)
 
 
 if __name__ == "__main__":

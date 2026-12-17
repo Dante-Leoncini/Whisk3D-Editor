@@ -73,8 +73,8 @@ renderimage {folder} {prefix}
 scale 1
 openw3d test.w3d
 drawframe
-mouse down 397 449
-mouse up 397 449"""
+mouse down 37 449
+mouse up 37 449"""
     run_editor(binary, folder, f"""{menu}
 menuitem Proxies
 menupick Generate proxies
@@ -84,8 +84,8 @@ key Down
 key Return
 notif clear
 notif has Generating video proxies
-mouse down 397 449
-mouse up 397 449
+mouse down 37 449
+mouse up 37 449
 menuitem Cancel proxy generation
 wait 3000
 drawframe
@@ -96,7 +96,13 @@ menuitem Rebuild proxies
 key Escape
 savew3d one.w3d
 openw3d one.w3d
+frame 3
+stripcache draw
+frame 11
+stripcache draw
 savew3d two.w3d
+stripcache has 3
+stripcache has 11
 """)
     proxy = folder/"proxies/external.mp4.240p.w3proxy"
     original = proxy.read_bytes()

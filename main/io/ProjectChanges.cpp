@@ -14,6 +14,7 @@
 #include "io/EditorRoots.h"
 #include "objects/MeshResource.h"
 #include "objects/Materials.h"
+#include "objects/Sound.h"
 #include "objects/Textures.h"
 #include "animation/W3dAnimSet.h"
 #include "animation/SkeletalAnimation.h"
@@ -146,6 +147,7 @@ static std::string SignatureProject() {
     extern int AnimFPS;
     std::string s;
     Num(s, AnimFPS);
+    s += g_soundScrub ? 'a' : '-';
     s += w3dEngine::MipmapsGlobal() ? 'm' : '-';
     s += w3dEngine::Textures16Always() ? 't' : '-';
     s += w3dEngine::PixelatedGlobal() ? 'p' : '-';

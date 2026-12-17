@@ -279,10 +279,22 @@ bool W3dSaveVideoProxies(W3dContainerWriter& writer) {
 }
 
 void W3dVideoProxiesSaved() {
+    // Only embedded proxies refer to offsets in the archive being replaced.
+    // Decoded frames, thumbnails and external proxy files survive an ordinary save.
+    bool readersMoved = false;
+    for (Proxy::Clips::iterator it = Proxy::clips.begin(); it != Proxy::clips.end();) {
+        if (W3dContainerExists(it->first)) {
+            if (!it->second.first.file.empty()) readersMoved = true;
+            Proxy::clips.erase(it++);
+        } else ++it;
+    }
+#ifdef W3D_STRIP_FFMPEG
+    if (readersMoved) ++mediaGeneration; // discard asynchronous reads at the old offsets
+#else
+    (void)readersMoved;
+#endif
     for (Proxy::Pending::const_iterator i = Proxy::pending.begin(); i != Proxy::pending.end(); ++i)
         remove(i->second.c_str());
     Proxy::pending.clear();
     Proxy::project = W3dContainerMountedPath();
-    // Repacking can change every offset, even if no clip was edited.
-    if (!Proxy::clips.empty()) W3dResetVideoPreview();
 }

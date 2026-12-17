@@ -439,6 +439,7 @@ bool GizmoMotion(Viewport3D* vp, int mx, int my) {
         const int ddx = mx - g_gizmoDownX, ddy = my - g_gizmoDownY;
         if ((ddx < 0 ? -ddx : ddx) + (ddy < 0 ? -ddy : ddy) <= 8 * GlobalScale) return true;
         g_gizmoMoved = true;
+        g_xformFirstMov = false;
         g_gizmoPrevX = mx; g_gizmoPrevY = my;   // (el giro libre arranca desde aca: sin el salto del umbral)
     }
     const float lx = (float)(mx - vp->x), ly = (float)(my - vp->y);
@@ -462,7 +463,7 @@ bool GizmoMotion(Viewport3D* vp, int mx, int my) {
         g_gizmoAngAccum += d; g_gizmoAngPrev = a;
         // en el plano el angulo ya es el de la mano derecha alrededor del eje; en pantalla depende de hacia donde mira
         const float degrees = g_gizmoAngAccum * (g_gizmoRotPlane ? 1.0f : g_gizmoSign) * 57.2957795f;
-        if (edit) EditXformNumValue(degrees); else SetNumericTransform(degrees);
+        if (edit) EditXformNumValue(degrees, true); else SetNumericTransform(degrees, true);
         g_redraw = true;
         return true;
     }
@@ -477,7 +478,7 @@ bool GizmoMotion(Viewport3D* vp, int mx, int my) {
             f = sqrtf((lx - g_gizmoCx) * (lx - g_gizmoCx) + (ly - g_gizmoCy) * (ly - g_gizmoCy)) / g_gizmoEsc0;
         }
         if (fabsf(f) < 1e-4f) f = (f < 0.0f) ? -1e-4f : 1e-4f;
-        if (edit) EditXformNumValue(f); else SetNumericTransform(f);
+        if (edit) EditXformNumValue(f, true); else SetNumericTransform(f, true);
         g_redraw = true;
         return true;
     }

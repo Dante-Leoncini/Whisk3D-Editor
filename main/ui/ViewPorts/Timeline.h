@@ -14,6 +14,7 @@
 #include "WhiskUI/widgets/Button.h"                  // controles de transporte + campos = Buttons de la barra
 #include "ViewPorts/Gizmo.h"                // Gizmo2DClient: el gizmo 2D sobre los keyframes elegidos
 #include <string>
+#include <vector>
 
 class AnimProperty; // animation/Animation.h (una CURVA: propiedad + componente). Lo incluye el .cpp
 class PopupMenu;    // WhiskUI/PopupMenu.h (idem)
@@ -104,6 +105,8 @@ class Timeline : public ViewportBase, public WithBorder, public Scrollable, publ
         bool scrubbing, frameButtonPressed, playheadHover;
         int scrubStartX, scrubStartFrame; // ancla para arrastrar cualquiera de los dos bordes
         bool scrubRelative;
+        bool scrubSnapReady;
+        std::vector<int> scrubSnapFrames;
         int  lastMx, lastMy;
 
         Timeline();
@@ -137,7 +140,7 @@ class Timeline : public ViewportBase, public WithBorder, public Scrollable, publ
         void StepFrame(int d);         // +1 / -1 frame
         void ScrubArrow(int dir);      // flecha MANTENIDA: corre el frame ~3px de pantalla por tick, con cualquier zoom
                                         // (el paso segun el zoom lo calcula adentro; ver el cuerpo en Timeline.cpp)
-        void StepKeyframe(int d);       // proximo (+1) / anterior (-1) keyframe del objeto activo
+        void StepKeyframe(int d);       // próximo (+1) / anterior (-1) en la animación o los strips
         void ZoomBy(float factor, int centerXlocal); // zoom HORIZONTAL manteniendo fijo el frame bajo centerX
         void ZoomVBy(float factor);     // zoom VERTICAL (solo curvas) desde el centro del strip
         void ZoomVIn(float factor, float lyLocal); // zoom VERTICAL manteniendo fijo el valor bajo lyLocal (los dedos)
@@ -175,6 +178,7 @@ class Timeline : public ViewportBase, public WithBorder, public Scrollable, publ
         void PanValue(float dValue);    // curvas: corre la vista N unidades de valor
         float MinView() const;          // tope de paneo hacia el lado negativo (comodo)
         void SetFrameFromX(int localX);
+        void SetScrubFrame(int frame, float cursorFrame);
         void ScrubTo(int localX);
 
         float FrameToX(float f) const;
@@ -511,4 +515,5 @@ void      TimelineRedoForget();
 bool      TimelineRedoReapplying();
 Timeline* TimelineRedoView();
 int       TimelineToolbarHeight(const Timeline* t);
+void W3dTimelineRefreshScrubSnap();
 #endif // TIMELINE_H

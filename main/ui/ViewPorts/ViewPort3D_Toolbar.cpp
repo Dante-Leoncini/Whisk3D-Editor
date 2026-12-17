@@ -338,8 +338,9 @@ void Viewport3D::ToolbarSync(){
             // el IMAN: toggle de un click (Object / Edit Mode, tambien con un transform en curso: prenderlo a mitad de un
             // movimiento lo engancha). Verde = prendido. En el telefono se llega con el softkey derecho (foco de la barra)
             btn->visible = showMeshTools;
-            btn->tint = g_snap.enabled ? TbGreenBg() : NULL;
-            btn->textColor = g_snap.enabled ? accent : white;
+            const bool snap = SnapEnabled();
+            btn->tint = snap ? TbGreenBg() : NULL;
+            btn->textColor = snap ? accent : white;
         } else if (role == TBR_Proportional){
             // PROPORTIONAL EDITING: toggle de un click (Edit/Object Mode, fuera de un transform y del pincel)
             btn->visible = showMeshTools && !transforming;

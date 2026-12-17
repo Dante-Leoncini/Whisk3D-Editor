@@ -2101,7 +2101,7 @@ bool ScriptMeshChangesCmd(const std::string& cmd, std::istringstream& ss, std::s
         {
             extern bool NotificationVisible(const std::string&);
             const bool red = NotificationVisible("piramide.obj");   // (el aviso rojo NOMBRA el archivo que falta)
-            const bool saved = NotificationVisible(T("Project saved: "));
+            const bool saved = NotificationVisible(T("Project saved"));
             printf("      [olvidorigen] 1b) el aviso del guardado: %s\n",
                    red ? "dice que FALTA un archivo <-- MAL (es solo el original)" : saved ? "Project saved OK" : "ninguno <-- MAL");
             if (red || !saved) ok = false;

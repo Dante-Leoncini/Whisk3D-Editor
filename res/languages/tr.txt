@@ -1460,8 +1460,7 @@ Project folder	Proje klasörü
 Project from View	Görünümden Yansıt
 Project from View (Bounds)	Görünümden Yansıt (Sınırlar)
 Project from View: select faces first	Görünümden Yansıt: önce yüzleri seçin
-Project saved: 	Proje kaydedildi: 
-Project saved: %s (%d external file(s), marked with an arrow in the Library)	Proje kaydedildi: %s (%d harici dosya, Kütüphane'de okla işaretli)
+Project saved	Proje kaydedildi
 Properties	Özellikler
 Properties viewport	Özellikler görünümü
 Proportional Editing	Orantılı Düzenleme
@@ -2342,3 +2341,21 @@ Donations help improve the editor, maintain the server, create tutorials and vid
 Whisk3D IS and WILL REMAIN free software. We run no ads and never sell your personal data. We don't track your activity. Whisk3D is supported solely by its community and donations.	Whisk3D özgür yazılımdır ve HER ZAMAN öyle KALACAK. Reklam göstermiyoruz, kişisel verilerinizi satmıyoruz. Etkinliğinizi izlemiyoruz. Whisk3D yalnızca topluluğun desteği ve bağışlarıyla ayakta kalıyor.
 Open this address in your browser	Bu adresi tarayıcınızda açın
 Tutorials	Öğreticiler
+Audio Modifiers	Ses Değiştiricileri
+Compressor	Kompresör
+Filter Curve EQ	Filtre Eğrisi Ekolayzırı
+Noise Floor	Gürültü Eşiği
+Attack Time	Atak Süresi
+Release Time	Bırakma Süresi
+Automatic Makeup Gain	Otomatik Telafi Kazancı
+Peak Detection	Tepe Algılama
+Presets	Ön Ayarlar
+Bass Boost	Bas Güçlendirme
+Bass Cut	Bas Kesme
+100 Hz Rumble Cut	100 Hz Uğultu Kesme
+Treble Boost	Tiz Güçlendirme
+Treble Cut	Tiz Kesme
+Telephone	Telefon
+Could not play audio preview	Ses önizlemesi oynatılamadı
+New sound created	Yeni ses oluşturuldu
+Apply as New Sound	Yeni Ses Olarak Uygula

@@ -38,8 +38,9 @@ struct SnapCfg {
     bool faceProject, faceNearest;
 };
 extern SnapCfg g_snap;
-bool SnapEnabled();  // g_snap.enabled
+bool SnapEnabled();  // estado efectivo del imán durante el transform 3D
 void SnapToggle();   // Shift+Tab
+void W3dRefresh3DTransformSnap();
 // EL IMAN CON LAS FLECHAS (sin puntero): moviendo con el iman prendido, cada flecha salta al siguiente nivel de la
 // geometria (ver LayoutInput.cpp). fx/fy = la flecha en la pantalla (-1, 0, 1; y para abajo). true = se movio
 bool SnapByArrows();
@@ -197,7 +198,7 @@ void EditXformRestart();          // restaura al snapshot (cambio de eje X/Y/Z)
 void EditXformConfirm();          // fija: recalcula bordes + normales de lo movido (salvo Mesh > Normals > Lock Normals)
 void EditXformCancel();           // descarta: restaura el snapshot
 void EditXformStartExtrude(const Vector3& normalLocal); // move de la tapa del extrude
-void EditXformNumValue(float v); // entrada numerica: aplica el valor exacto (malla)
+void EditXformNumValue(float v, bool fromPointer = false);
 void ProportionalEditXformUpdate(); // proportional editing: cambio el radio en medio del transform -> pesos + reescritura
 void LayoutProportionalMenu(int mx, int my); // menu del proportional editing (icono de la curva de la barra)
 class ViewportBase;

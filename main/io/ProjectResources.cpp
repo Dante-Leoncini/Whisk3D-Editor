@@ -7,6 +7,7 @@
 #include "io/PrefabsEditor.h"
 #include "io/ProjectResources.h"
 #include "io/TextureModifiers.h"
+#include "io/AudioModifiers.h"
 #include "objects/ReflectionProbe.h"     // la sonda de reflejo: usuaria de su imagen 360
 #include "objects/Empty.h"               // la REFERENCIA (un Vacio con imagen): usuaria de su imagen
 #include "render/RenderOptions.h"        // g_renderBgTexs: el fondo es usuario de sus texturas
@@ -1327,6 +1328,7 @@ static void RefsFile(int type, std::vector<RefFile>& out) {
 // ============================================================================
 // todos los que nombran 'viejo' (del tipo) pasan a nombrar 'nuevo'; la carpeta cosmetica lo sigue
 static void ChangeFilePath(int type, const std::string& old, const std::string& newValue) {
+    AudioRenameModifiers(old, newValue);
     if (type == W3D_VIEW_TEXTURES) { ChangeTexturePath(LoadedTextureOf(old), old, newValue); return; }
     std::vector<RefFile> refs;
     RefsFile(type, refs);
@@ -3288,7 +3290,27 @@ static void JsonTextList(std::string& s, const std::vector<std::string>& v) {
 static bool TextureDiscardedForSave(const std::string& key) { return gPurgedTex.count(key) != 0; }
 
 void W3dResourcesViewSaveJson(std::string& s, W3dContainerWriter* esc) {
-    if (esc) TexModsWriteJson(s, *esc, TextureDiscardedForSave);
+    if (esc) {
+        TexModsWriteJson(s, *esc, TextureDiscardedForSave);
+        std::vector<std::string> paths;
+        AudioModifierSources(paths);
+        std::string rows;
+        for (size_t i = 0; i < paths.size(); ++i) {
+            const std::string& source = paths[i];
+            if (gPurgedArch.count(source)) continue;
+            std::string path = source;
+            const std::string ref = esc->Has(path) ? path : esc->Ingest(path, W3dCategoryByExtension(path), "Audio Modifiers");
+            if (ref.empty()) continue;
+            if (!rows.empty()) rows += ",\n";
+            rows += "    {\"file\":";
+            JEsc(rows, ref);
+            rows += ",\"stack\":";
+            AudioWriteStack(rows, AudioModifiersFor(source));
+            rows += '}';
+            AudioRenameModifiers(source, path);
+        }
+        if (!rows.empty()) s += "  \"audioModifiers\": [\n" + rows + "\n  ],\n";
+    }
     // LA CARPETA SIGUE A SU TEXTURA: la ingesta del guardado cambio la ruta de disco por el
     // nombre de entrada ("/home/.../piso.png" -> "textures/piso.png")
     for (size_t i = 0; i < gTexPrev.size(); i++) {
@@ -3454,6 +3476,7 @@ void W3dResourcesSavedView() {
         TexModsErase(*it);
     }
     for (std::set<std::string>::iterator it = gPurgedArch.begin(); it != gPurgedArch.end(); ++it) {
+        if (!AudioModifiersFor(*it).empty()) AudioSetModifiers(*it, AudioModifierStack());
         const int type = FileTypeFromPath(*it);
         if (type < 0 || LocationFromPath(*it) != 1) continue;
         std::vector<RefFile> refs; RefsFile(type, refs);
@@ -3481,6 +3504,13 @@ void W3dResourcesViewReadJson(JVal* root) {
     gFolderArch.clear();
     gExternalTexBib.clear();
     if (!root) return;
+    JVal* audio = JChild(root, "audioModifiers", 5);
+    for (size_t i = 0; audio && i < audio->list.size(); ++i) {
+        JVal* row = audio->list[i];
+        const std::string file = JS(row, "file", "");
+        const std::string external = ExternalPathOnOpen(file);
+        AudioReadStack(external.empty() ? file : external, JChild(row, "stack", 5));
+    }
     JVal* jc = JChild(root, "folders", 5);
     if (jc) {
         // el arbol UNICO (una lista de rutas)
@@ -3542,6 +3572,7 @@ void W3dResourcesViewReadJson(JVal* root) {
 }
 
 void W3dResourcesViewCloseProject() {
+    AudioClearModifiers();
     W3dResourceDeactivate();
     W3dThumbnailsForget();   // (las miniaturas de la cuadricula son del proyecto que se cierra)
     // un GRUPO de carpetas abierto (el modo mover de la biblioteca que quedo a medias) es del proyecto que se

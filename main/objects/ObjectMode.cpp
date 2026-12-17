@@ -46,6 +46,36 @@ static void SnapObjCapture();
 static void SnapFitObjMove();
 void SnapFitObjRot(); // publica: la rotacion "desde la vista" (trackball) esta en ViewPort3D.cpp
 static void SnapFitObjScale();
+static std::vector<SaveState> g_objBeforeSnap;
+static float g_objAngleBeforeSnap;
+
+static void CaptureObjectSnapPreview() {
+    g_objAngleBeforeSnap = gAngleTransform;
+    g_objBeforeSnap.resize(objectState.size());
+    for (size_t i = 0; i < objectState.size(); ++i) {
+        const Object& obj = *objectState[i].obj;
+        SaveState& before = g_objBeforeSnap[i];
+        before.pos = obj.pos;
+        before.rot = obj.Rot();
+        before.rotEuler = obj.rotEuler;
+        before.scale = obj.scale;
+    }
+}
+
+static void RestoreObjectSnapPreview() {
+    if (g_objBeforeSnap.empty()) return;
+    if (g_objBeforeSnap.size() == objectState.size()) {
+        for (size_t i = 0; i < objectState.size(); ++i) {
+            Object& obj = *objectState[i].obj;
+            const SaveState& before = g_objBeforeSnap[i];
+            obj.pos = before.pos;
+            obj.SetRotSnapshot(before.rot, before.rotEuler);
+            obj.scale = before.scale;
+        }
+        gAngleTransform = g_objAngleBeforeSnap;
+    }
+    g_objBeforeSnap.clear();
+}
 
 // (LayoutInput) transform de MALLA en curso + su reset: al cambiar de eje (X/Y/Z) en Edit Mode hay que
 // RESETEAR el acumulado (translate/extrude/scale) a cero y re-aplicar con el eje nuevo, como en Object Mode.
@@ -63,6 +93,8 @@ bool TransformingViewedCamera() {
 
 void RestoreState(bool ClearState){
 	if (InteractionMode == ObjectMode){
+		g_objBeforeSnap.clear();
+		g_snapHit = false;
 		for(size_t o=0; o < objectState.size(); o++){
 			SaveState& objState = objectState[o];
 			Object& obj = *objState.obj;
@@ -1315,6 +1347,8 @@ bool saveState(){
     if (!SceneCollection) return false;
 
     SaveMousePos();
+    g_objBeforeSnap.clear();
+    g_snapHit = false;
     objectState.clear();
 
     // Recorrer todo el árbol desde la raíz
@@ -2606,6 +2640,7 @@ void RollViewedCamera(float angle) {
 }
 
 void SetRotation(int dx, int dy){
+	RestoreObjectSnapPreview();
 	float ang = (dx + dy) * 0.1f;   // sensibilidad (ajustable)
 	gAngleTransform += ang;         // total acumulado (para la barra de estado)
 
@@ -2687,6 +2722,7 @@ void BeginRotate(){
 };
 
 void SetScale(int dx, int dy, float factor){
+	RestoreObjectSnapPreview();
 	//std::cout << "objectState size: " << objectState.size() << std::endl;
 	float d0 = (dx + dy) * factor;
 	for (size_t o = 0; o < objectState.size(); o++) {
@@ -2708,11 +2744,11 @@ void SetScale(int dx, int dy, float factor){
 	{ extern bool g_objectsMoved; g_objectsMoved = true; } // Mirror con target depende de la posicion/escala
 }
 
-void SetScaleFactor(float f){
+static void ApplyObjectScaleFactor(float f, bool proportional) {
 	for (size_t o = 0; o < objectState.size(); o++) {
 		Object& obj = *objectState[o].obj;
 		const Vector3 s0 = objectState[o].scale;
-		const float k = 1.0f + (f - 1.0f) * objectState[o].weight; // proportional editing: parte del factor
+		const float k = proportional ? 1.0f + (f - 1.0f) * objectState[o].weight : f;
 		bool ex = true, ey = true, ez = true;   // (los ejes del MODELO: X->scale.x, Y->scale.z, Z->scale.y)
 		switch (axisSelect) {
 			case X:      ey = ez = false; break;
@@ -2728,6 +2764,10 @@ void SetScaleFactor(float f){
 		obj.scale.z = ez ? s0.z * k : s0.z;
 	}
 	ApplyPivotToTransform();
+}
+
+void SetScaleFactor(float f){
+	ApplyObjectScaleFactor(f, true);
 	SnapFitObjScale();
 	{ extern bool g_objectsMoved; g_objectsMoved = true; }
 }
@@ -2762,7 +2802,9 @@ static Vector3 ActiveAxesObj(Object& o){
 
 // ENTRADA NUMERICA: aplica un valor EXACTO al transform de OBJETOS en curso, desde el
 // estado guardado (snapshot). translate=distancia, rotacion=grados, escala=factor.
-void SetNumericTransform(float v){
+void SetNumericTransform(float v, bool fromPointer){
+	g_objBeforeSnap.clear();
+	g_snapHit = false;
 	if (state == rotation && TransformingViewedCamera() &&
 	    (axisSelect == ViewAxis || axisSelect == OrbitalAxis)) {
 		gAngleTransform = v;
@@ -2822,9 +2864,11 @@ void SetNumericTransform(float v){
 	}
 	gAngleTransform = v;
 	ApplyPivotToTransform();
+	if (fromPointer) RefreshObjectSnapPreview();
 }
 
 void SetTranslationObjects(int dx, int dy, float speed){
+	RestoreObjectSnapPreview();
 	const bool cameraPan = TransformingViewedCamera() && axisSelect == ViewAxis;
 	if (cameraPan) speed = -speed; // la imagen se desplaza con el puntero al mover su cámara
 	for (size_t o = 0; o < objectState.size(); o++) {
@@ -2977,10 +3021,11 @@ static bool SnapObjBase(const Vector3& T, Vector3& out){
 
 // MOVE: desplaza toda la seleccion (desde el snapshot) para que la BASE quede en el target (o su componente de eje).
 static void SnapFitObjMove(){
+    g_objBeforeSnap.clear();
     { extern bool g_snapNoCursor; if (g_snapNoCursor) return; }   // (un salto del iman con las flechas)
     g_snapHit=false;
     if (TransformingViewedCamera() && axisSelect == ViewAxis) return;
-    if (!g_snap.enabled || !g_snap.afMove || !Viewport3DActive || InteractionMode!=ObjectMode || objectState.empty()) return;
+    if (!SnapEnabled() || !g_snap.afMove || !Viewport3DActive || InteractionMode!=ObjectMode || objectState.empty()) return;
     Vector3 T; float sx=0,sy=0;
     if (!SnapFindTarget(g_snapCurX,g_snapCurY,Viewport3DActive,T,sx,sy)) return;
     Vector3 B; if (!SnapObjBase(T,B)) return;
@@ -2988,15 +3033,17 @@ static void SnapFitObjMove(){
     Object* ref = ActiveObj ? ActiveObj : objectState[0].obj;
     if (axisSelect==X||axisSelect==Y||axisSelect==Z){ Vector3 a=AxisOriented(*ref,axisSelect); off=a*off.Dot(a); }
     else if (axisSelect==PlaneX||axisSelect==PlaneY||axisSelect==PlaneZ){ int ex=(axisSelect==PlaneX)?X:(axisSelect==PlaneY)?Y:Z; Vector3 a=AxisOriented(*ref,ex); off=off-a*off.Dot(a); }
+    CaptureObjectSnapPreview();
     for (size_t o=0;o<objectState.size();o++){ SaveState& st=objectState[o]; SetInGlobal(st.obj, st.worldPos + off); }
     g_snapHit=true; g_snapSx=sx; g_snapSy=sy;
 }
 
 // ROTATE: gira toda la seleccion alrededor del pivote (TransformPivotPoint) para que el objeto ACTIVO apunte al target.
 void SnapFitObjRot(){
+    g_objBeforeSnap.clear();
     g_snapHit=false;
     if (TransformingViewedCamera()) return;
-    if (!g_snap.enabled || !g_snap.afRot || !Viewport3DActive || InteractionMode!=ObjectMode || objectState.empty()) return;
+    if (!SnapEnabled() || !g_snap.afRot || !Viewport3DActive || InteractionMode!=ObjectMode || objectState.empty()) return;
     if (axisSelect==OrbitalAxis || !g_objSnapHasAct) return; // orbital no tiene plano; sin activo no hay aguja
     Object* ref = ActiveObj ? ActiveObj : objectState[0].obj;
     Vector3 axis = (axisSelect==ViewAxis||axisSelect==XYZ) ? camForward : AxisOriented(*ref, axisSelect);
@@ -3006,12 +3053,26 @@ void SnapFitObjRot(){
     const Vector3 P = TransformPivotPoint;
     Vector3 vN = g_objSnapActive - P; vN = vN - axis*vN.Dot(axis); // aguja = origen del activo (snapshot)
     Vector3 vT = T - P;               vT = vT - axis*vT.Dot(axis);
+    // With a single mesh and its own origin as pivot, use a vertex as the rotation reference.
+    if (vN.Dot(vN) < 1e-10f) {
+        float nearest = 1e30f;
+        for (size_t i = 0; i < g_objSnapPts.size(); ++i) {
+            const Vector3 offset = g_objSnapPts[i] - P;
+            const Vector3 planar = offset - axis * offset.Dot(axis);
+            const Vector3 delta = g_objSnapPts[i] - T;
+            const float distance = delta.Dot(delta);
+            if (planar.Dot(planar) < 1e-10f || distance >= nearest) continue;
+            nearest = distance;
+            vN = planar;
+        }
+    }
     float lN=sqrtf(vN.Dot(vN)), lT=sqrtf(vT.Dot(vT));
     if (lN<1e-5f || lT<1e-5f) return; // activo sobre el eje/pivote -> sin angulo
     vN=vN*(1.0f/lN); vT=vT*(1.0f/lT);
     float cosA=vN.Dot(vT); if(cosA>1)cosA=1; if(cosA<-1)cosA=-1;
     Vector3 cross(vN.y*vT.z-vN.z*vT.y, vN.z*vT.x-vN.x*vT.z, vN.x*vT.y-vN.y*vT.x);
     float angDeg = atan2f(cross.Dot(axis), cosA)*180.0f/3.14159265f; // absoluto -> obj.rot desde el snapshot
+    CaptureObjectSnapPreview();
     for (size_t o=0;o<objectState.size();o++){ SaveState& st=objectState[o]; Object& ob=*st.obj;
         // rotacion DE MUNDO sobre el snapshot: conjugada por el padre (emparentados)
         ob.SetRot(W3dRotateWorldOver(ob, Quaternion::FromAxisAngle(axis, angDeg), st.rot)); }
@@ -3024,18 +3085,38 @@ void SnapFitObjRot(){
 // uniforme de objeto, un punto del mundo se mueve radial al pivote (el reposicionar el origen + escalar los verts
 // se combinan en un puro escalado desde el pivote), asi que un factor k uniforme desde el snapshot lo resuelve.
 static void SnapFitObjScale(){
+    g_objBeforeSnap.clear();
     g_snapHit=false;
-    if (!g_snap.enabled || !g_snap.afScale || !Viewport3DActive || InteractionMode!=ObjectMode || objectState.empty()) return;
-    if (axisSelect!=XYZ && axisSelect!=ViewAxis) return; // solo escala UNIFORME (con eje bloqueado el radial no vale)
+    if (!SnapEnabled() || !g_snap.afScale || !Viewport3DActive || InteractionMode!=ObjectMode || objectState.empty()) return;
     Vector3 T; float sx=0,sy=0;
     if (!SnapFindTarget(g_snapCurX,g_snapCurY,Viewport3DActive,T,sx,sy)) return;
     Vector3 B; if (!SnapObjBase(T,B)) return;
     const Vector3 P = TransformPivotPoint;
-    Vector3 d = B - P; float dd=d.Dot(d); if (dd<1e-12f) return; // base en el pivote -> la escala no la mueve
-    float k = (T-P).Dot(d)/dd; if (k < 1e-4f) k = 1e-4f; // no colapsar/invertir
-    for (size_t o=0;o<objectState.size();o++){ SaveState& st=objectState[o]; st.obj->scale = st.scale * k; }
-    ApplyPivotToTransform();
+    Vector3 d = B - P;
+    Object* ref = ActiveObj ? ActiveObj : objectState[0].obj;
+    if (axisSelect == X || axisSelect == Y || axisSelect == Z) {
+        const Vector3 axis = AxisOriented(*ref, axisSelect);
+        d = axis * d.Dot(axis);
+    } else if (axisSelect == PlaneX || axisSelect == PlaneY || axisSelect == PlaneZ) {
+        const int excluded = axisSelect == PlaneX ? X : axisSelect == PlaneY ? Y : Z;
+        const Vector3 axis = AxisOriented(*ref, excluded);
+        d -= axis * d.Dot(axis);
+    }
+    const float dd = d.Dot(d);
+    if (dd < 1e-12f) return;
+    const float k = (std::max)(1e-4f, 1.0f + (T - B).Dot(d) / dd);
+    CaptureObjectSnapPreview();
+    ApplyObjectScaleFactor(k, false);
     g_snapHit=true; g_snapSx=sx; g_snapSy=sy;
+}
+
+void RefreshObjectSnapPreview() {
+    RestoreObjectSnapPreview();
+    if (objectState.empty()) return;
+    if (state == translation) SnapFitObjMove();
+    else if (state == rotation) SnapFitObjRot();
+    else if (state == EditScale) SnapFitObjScale();
+    { extern bool g_objectsMoved; g_objectsMoved = true; }
 }
 
 // redondea a la unidad de grilla mas cercana (1.0)

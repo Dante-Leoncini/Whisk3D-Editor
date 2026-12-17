@@ -1460,8 +1460,7 @@ Project folder	Папка проекта
 Project from View	Проекция из вида
 Project from View (Bounds)	Проекция из вида (границы)
 Project from View: select faces first	Проекция из вида: сначала выберите грани
-Project saved: 	Проект сохранён: 
-Project saved: %s (%d external file(s), marked with an arrow in the Library)	Проект сохранён: %s (внешних файлов: %d, отмечены стрелкой в Библиотеке)
+Project saved	Проект сохранён
 Properties	Свойства
 Properties viewport	Вьюпорт свойств
 Proportional Editing	Пропорциональное редактирование
@@ -2342,3 +2341,21 @@ Donations help improve the editor, maintain the server, create tutorials and vid
 Whisk3D IS and WILL REMAIN free software. We run no ads and never sell your personal data. We don't track your activity. Whisk3D is supported solely by its community and donations.	Whisk3D — свободное ПО СЕЙЧАС и НАВСЕГДА. Мы не показываем рекламу и не продаём ваши персональные данные. Мы не отслеживаем ваши действия. Проект существует только благодаря поддержке сообщества и его пожертвованиям.
 Open this address in your browser	Откройте этот адрес в браузере
 Tutorials	Уроки
+Audio Modifiers	Модификаторы звука
+Compressor	Компрессор
+Filter Curve EQ	Эквалайзер с кривой фильтра
+Noise Floor	Порог шума
+Attack Time	Время атаки
+Release Time	Время восстановления
+Automatic Makeup Gain	Автоматическая компенсация усиления
+Peak Detection	Определение пиков
+Presets	Предустановки
+Bass Boost	Усиление низких частот
+Bass Cut	Ослабление низких частот
+100 Hz Rumble Cut	Фильтр гула до 100 Гц
+Treble Boost	Усиление высоких частот
+Treble Cut	Ослабление высоких частот
+Telephone	Телефон
+Could not play audio preview	Не удалось воспроизвести предпросмотр звука
+New sound created	Создан новый звук
+Apply as New Sound	Применить как новый звук

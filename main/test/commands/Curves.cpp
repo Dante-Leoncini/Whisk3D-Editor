@@ -639,7 +639,7 @@ bool ScriptCurvesCmd(const std::string& cmd, std::istringstream& ss, std::string
     if (cmd == "shrinkcube") {
         float d = 0.3f; ss >> d;
         Mesh* m = ScriptActiveMesh(); if (!m || m->vertexSize <= 0){ err = "shrinkcube: sin malla"; return false; }
-        extern bool LayoutToggleEditMode(); extern void EditXformNumValue(float); extern void EditXformConfirm();
+        extern bool LayoutToggleEditMode(); extern void EditXformConfirm();
         extern void LayoutShrinkFatten();
         if (InteractionMode != EditMode) LayoutToggleEditMode();
         m->EnsureEdit(); if (!m->edit){ err = "shrinkcube: sin edit"; return false; }

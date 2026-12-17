@@ -34,6 +34,7 @@ FalloffEditor::FalloffEditor() : PopUpBase("Falloff") {
     lastCanvasClick = -1000;
     lastCanvasX = lastCanvasY = 0;
     changed = false;
+    frequency = false;
     curveOwner = NULL;
     curveChanged = curveClosed = NULL;
     rect = new Rec2D();
@@ -66,6 +67,7 @@ void FalloffEditor::Open(W3dFalloff* Target, int px, int py) {
     drag = 0;
     dragHandle = -1;
     changed = false;
+    frequency = false;
     lastCanvasClick = -1000;
     curveOwner = NULL;
     curveChanged = curveClosed = NULL;
@@ -120,6 +122,12 @@ void FalloffEditor::Reflow() {
     canvasH = (target && target->bezier ? 112 : 90) * GlobalScale;
     canvasY = listY + (target && target->bezier ? 0 : FoTotal * rowH) + gapGS;
     btnY = canvasY + canvasH + gapGS;
+    if (frequency) {
+        w = (std::min)(MenuScreenW, 260 * GlobalScale);
+        canvasX = pad + 6 * CharacterWidthGS;
+        canvasW = (std::max)(1, w - canvasX - pad);
+        btnY += LetterHeightGS + gapGS;
+    }
 
     int hTotal = btnY + RowHeightGS + pad;
     popUpWindow->Resize(w, hTotal);
@@ -191,7 +199,8 @@ int CurveGraph::NearHandle(const W3dFalloff& curve, int point, int sx, int sy) c
     return best;
 }
 
-void CurveGraph::Draw(const W3dFalloff& curve, Rec2D& shape, int selPoint, int segment, bool focusCanvas) const {
+void CurveGraph::Draw(const W3dFalloff& curve, Rec2D& shape, int selPoint, int segment, bool focusCanvas,
+                      bool showPoints, int xDivisions, int yDivisions) const {
     const CurveGraph& box = *this;
     const W3dFalloff* target = &curve;
     Rec2D* rect = &shape;
@@ -208,11 +217,13 @@ void CurveGraph::Draw(const W3dFalloff& curve, Rec2D& shape, int selPoint, int s
     rect->RenderObject(false);
     // grilla: los cuartos, para poder leer alturas sin numeros
     gfx::Color4f(1.0f, 1.0f, 1.0f, 0.10f);
-    for (int g = 1; g < 4; g++) {
-        rect->SetSize((GLshort)canvasX, (GLshort)(canvasY + canvasH * g / 4),
+    for (int g = 1; g < yDivisions; g++) {
+        rect->SetSize((GLshort)canvasX, (GLshort)(canvasY + canvasH * g / yDivisions),
                       (GLshort)canvasW, (GLshort)GlobalScale);
         rect->RenderObject(false);
-        rect->SetSize((GLshort)(canvasX + canvasW * g / 4), (GLshort)canvasY,
+    }
+    for (int g = 1; g < xDivisions; g++) {
+        rect->SetSize((GLshort)(canvasX + canvasW * g / xDivisions), (GLshort)canvasY,
                       (GLshort)GlobalScale, (GLshort)canvasH);
         rect->RenderObject(false);
     }
@@ -250,7 +261,7 @@ void CurveGraph::Draw(const W3dFalloff& curve, Rec2D& shape, int selPoint, int s
         gfx::LineWidth(1.0f);
     }
     // los PUNTOS: solo en Custom (con un preset la curva es de solo lectura)
-    if (target->type == FoCustom) {
+    if (target->type == FoCustom && showPoints) {
         const int side = 5 * GlobalScale;
         if (target->bezier && selPoint >= 0 && selPoint < (int)target->points.size()) {
             const W3dFalloffPoint& point = target->points[selPoint];
@@ -300,6 +311,28 @@ void CurveGraph::Draw(const W3dFalloff& curve, Rec2D& shape, int selPoint, int s
     gfx::EnableArray(gfx::TexCoordArray);
 }
 
+void CurveGraph::DrawLabels(const char* const* xLabels, int xCount, const char* const* yLabels, int yCount) const {
+    gfx::BindTexture(Textures[0]->iID);
+    const float* white = ColorList[static_cast<int>(ColorID::white)];
+    gfx::Color4f(white[0], white[1], white[2], 1);
+    for (int i = 0; i < xCount; ++i) {
+        gfx::PushMatrix();
+        const float margin = (float)width / (xCount - 1);
+        const bool interior = i != 0 && i != xCount - 1;
+        const float x = left + margin * i - (interior ? margin * 0.5f : 0);
+        gfx::Translatef(x, (float)(top + height + gapGS), 0);
+        RenderBitmapText(xLabels[i], i == 0 ? textAlign::left : i == xCount - 1 ? textAlign::right : textAlign::center,
+                         (int)margin);
+        gfx::PopMatrix();
+    }
+    for (int i = 0; i < yCount; ++i) {
+        gfx::PushMatrix();
+        gfx::Translatef((float)(left - gapGS), (float)(top + height * i / (yCount - 1) - LetterHeightGS / 2), 0);
+        RenderBitmapText(yLabels[i], textAlign::right, 6 * CharacterWidthGS - gapGS);
+        gfx::PopMatrix();
+    }
+}
+
 void FalloffEditor::Render() {
     if (!target) return;
     initView();
@@ -319,7 +352,8 @@ void FalloffEditor::Render() {
     gfx::PushMatrix();
     gfx::Translatef((GLfloat)(borderGS + gapGS), (GLfloat)borderGS, 0);
     gfx::Color4f(white[0], white[1], white[2], 1.0f);
-    RenderBitmapText(T(target->bezier ? "RGB Curve" : "Falloff"), textAlign::left, popUpWindow->width - bordersGS);
+    RenderBitmapText(T(frequency ? "Filter Curve EQ" : target->bezier ? "RGB Curve" : "Falloff"),
+                     textAlign::left, popUpWindow->width - bordersGS);
     gfx::PopMatrix();
 
     // ---- la LISTA de tipos ----
@@ -354,7 +388,13 @@ void FalloffEditor::Render() {
         gfx::PopMatrix();
     }
 
-    CurveGraph(canvasX, canvasY, canvasW, canvasH).Draw(*target, *rect, selPoint, -1, focus == FoTotal);
+    const CurveGraph graph(canvasX, canvasY, canvasW, canvasH);
+    graph.Draw(*target, *rect, selPoint, -1, focus == FoTotal, true, frequency ? 3 : 4);
+    if (frequency) {
+        const char* const hz[] = {"20 Hz", "200", "2 kHz", "20 kHz"};
+        const char* const db[] = {"+30 dB", "+15", "0", "-15", "-30"};
+        graph.DrawLabels(hz, 4, db, 5);
+    }
 
     // ---- pie: con Custom, el boton de BORRAR el punto elegido; si no, la ayuda ----
     gfx::Enable(gfx::Texture2D);
@@ -538,6 +578,9 @@ bool FalloffEditor::Key(int key) {
                 editingPoint = !editingPoint;
             }
             g_redraw = true; return true;
+        case LayoutKey::Accept:
+            if (frequency) Close();
+            return true;
         case LayoutKey::Cancel:
             if (editingPoint) { editingPoint = false; g_redraw = true; return true; }
             if (target) *target = original;    // C = cancelar: vuelve todo como estaba
@@ -583,4 +626,13 @@ void FalloffEditorOpenCurve(W3dFalloff* target, int px, int py, void* owner,
     falloffEditor->curveOwner = owner;
     falloffEditor->curveChanged = change;
     falloffEditor->curveClosed = close;
+}
+
+void FalloffEditorOpenFrequency(W3dFalloff* target, int px, int py) {
+    FalloffEditorOpen(target, px, py);
+    if (!target) return;
+    falloffEditor->frequency = true;
+    falloffEditor->x = px;
+    falloffEditor->y = py;
+    falloffEditor->Reflow();
 }

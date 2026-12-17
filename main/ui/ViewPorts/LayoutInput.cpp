@@ -3,6 +3,7 @@
 #include "ViewPorts/VideoPicker.h"
 #include "ui/ViewPorts/PaintBar.h"   // la barra de pintura (pincel / texel / colores)
 #include "WhiskUI/text/font.h"   // UTF8_Largo
+#include "WhiskUI/core/UI.h"     // LCtrlPressed
 #include "io/EditorRoots.h"   // el selector de escena/prefab de las barras (3D y outliner)
 #include "w3dGraphics.h" // abstraccion de graficos (independencia de OpenGL)
 #include "W3dLang.h"   // T(): los textos salen en el idioma del sistema
@@ -2624,10 +2625,15 @@ bool EditXformStart(int est, int axis) { // expuesto (lo usa el harness para tes
 //  SNAP (imantado): estado + buscador del punto de snap bajo el cursor.
 // ============================================================================
 SnapCfg g_snap = { false, SNAP_CLOSEST, SNAP_VERTEX, true,true,true, true,true,true, false,false };
-bool SnapEnabled(){ return g_snap.enabled; }
+bool SnapEnabled(){
+    const bool transform = (InteractionMode == ObjectMode || InteractionMode == EditMode) &&
+                           (state == translation || state == rotation || state == EditScale);
+    return g_snap.enabled != (transform && LCtrlPressed);
+}
 void SnapToggle(){
     if (NormalEditActive()) return;
     g_snap.enabled = !g_snap.enabled;
+    W3dRefresh3DTransformSnap();
     Notify(T(g_snap.enabled ? "Snap: ON" : "Snap: OFF"), false);
     g_redraw = true;
 }
@@ -6718,6 +6724,13 @@ static Vector3    gEVpivot;         // pivote en MUNDO
 static Vector3    gEVtrans;         // translacion de mundo acumulada
 static Quaternion gEVrotTotal(1,0,0,0); // rotacion acumulada
 static float      gEVscaleAmt = 0;  // factor de escala acumulado (f = 1 + amt); en SHRINK = distancia por la normal
+static struct EditSnapPreview {
+    Vector3 translation;
+    Quaternion rotation;
+    float scale, angle;
+    bool applied;
+    EditSnapPreview() : scale(0), angle(0), applied(false) {}
+} g_editSnapPreview;
 static bool       gEVshrink = false; // SHRINK/FATTEN (Alt+S): reusa EditScale pero cada vert se mueve por SU normal
 static bool       gEVshrinkRequest = false; // (lo prende LayoutShrinkFatten ANTES del snapshot: calcula las normales por vertice)
 bool EditShrinkActive(){ return gEVshrink; }
@@ -6832,6 +6845,7 @@ void ProportionalEditXformUpdate(){ if (!gEVmesh) return; EVProportionalWeights(
 
 void EditXformSnapshot(){
     g_xformFirstMov = true; // el primer motion arranca en cero (no usa el delta viejo)
+    g_editSnapPreview.applied = g_snapHit = false;
     gEVsnap.clear(); gEVprop.clear(); gEVmesh = NULL;
     gEVshrink = false; // por defecto es un transform comun; el starter de Shrink/Fatten lo prende despues
     ClipMirrorReset(); // nuevo transform: ningun vert esta "pegado" al plano del mirror todavia
@@ -7044,7 +7058,7 @@ static bool SnapFaceProjectPoint(const Vector3& p, int mode, Vector3& out){
 }
 // proyeccion POR VERTICE activa? Solo en target FACE, Edit Mode, move LIBRE (desde la vista, sin eje ni extrude).
 static bool SnapFaceIndividualActive(){
-    return g_snap.enabled && g_snap.afMove && g_snap.target==SNAP_FACE &&
+    return SnapEnabled() && g_snap.afMove && g_snap.target==SNAP_FACE &&
            (g_snap.faceProject || g_snap.faceNearest) &&
            InteractionMode==EditMode && gEVmesh && !gEVuseCustom && axisSelect==ViewAxis;
 }
@@ -7188,6 +7202,7 @@ static void EVWrite(){
 
 void EditXformRestart(){ // cambio de eje (X/Y/Z): restaura al snapshot
     if (!gEVmesh) return;
+    g_editSnapPreview.applied = g_snapHit = false;
     gEVtrans = Vector3(0,0,0); gEVrotTotal = Quaternion(1,0,0,0); gEVscaleAmt = 0;
     EVWrite();
 }
@@ -7222,7 +7237,7 @@ bool g_snapNoCursor = false;   // un salto del iman con las FLECHAS (SnapStepArr
 static void SnapFitEditTrans(){
     if (g_snapNoCursor) return;
     g_snapHit = false;
-    if (!g_snap.enabled || !g_snap.afMove || !Viewport3DActive || InteractionMode!=EditMode || !gEVmesh) return;
+    if (!SnapEnabled() || !g_snap.afMove || !Viewport3DActive || InteractionMode!=EditMode || !gEVmesh) return;
     Vector3 T; float sx=0, sy=0;
     Vector3 eA, eB; // extremos del borde target (si target==SNAP_EDGE): para el snap con eje bloqueado
     if (!SnapFindTarget(g_snapCurX, g_snapCurY, Viewport3DActive, T, sx, sy, &eA, &eB)) return;
@@ -7288,22 +7303,36 @@ static bool SnapNeedleActive(Vector3& out){
 }
 
 // SNAP de ROTACION (comportamiento propio de Whisk3D): gira la seleccion alrededor del pivote
-// (gEVpivot = cursor 3d o centro de la geometria, NUNCA el activo) como una AGUJA de reloj hasta que el ELEMENTO
-// ACTIVO (vert/borde/cara) apunte al target de snap. La aguja es SIEMPRE el activo (no depende del Snap Base).
+// (gEVpivot = cursor 3d o centro de la geometria) hasta que el elemento activo apunte al target.
+// Si el activo no define una dirección, se usa un vértice de la selección.
 // Ajuste MINIMO sobre lo que venia del drag. Solo con un eje definido (ViewAxis o X/Y/Z); el orbital no tiene plano.
 static void SnapFitEditRot(){
     g_snapHit = false;
-    if (NormalEditRotating() || !g_snap.enabled || !g_snap.afRot || !Viewport3DActive || InteractionMode!=EditMode || !gEVmesh) return;
+    if (NormalEditRotating() || !SnapEnabled() || !g_snap.afRot || !Viewport3DActive || InteractionMode!=EditMode || !gEVmesh) return;
     if (gEVsnap.empty() || axisSelect==OrbitalAxis) return;
     Vector3 axis = (axisSelect==ViewAxis||axisSelect==XYZ) ? camForward : AxisOriented(*gEVmesh, axisSelect);
     { float to=sqrtf(axis.Dot(axis)); if (to<1e-6f) return; axis=axis*(1.0f/to); }
-    Vector3 B0; if (!SnapNeedleActive(B0)) return; // sin activo -> no hay aguja (hay que seleccionar una "punta")
     Vector3 T; float sx=0, sy=0;
     if (!SnapFindTarget(g_snapCurX, g_snapCurY, Viewport3DActive, T, sx, sy)) return;
     const Vector3 P = gEVpivot;
     // direcciones (en el plano perpendicular al eje): de la aguja YA rotada, y del target -> angulo firmado entre ellas
-    Vector3 Bc = P + gEVrotTotal*(B0 - P);
-    Vector3 vB = Bc - P; vB = vB - axis*vB.Dot(axis);
+    Vector3 B0, vB;
+    if (SnapNeedleActive(B0)) {
+        vB = gEVrotTotal * (B0 - P);
+        vB -= axis * vB.Dot(axis);
+    }
+    if (vB.Dot(vB) < 1e-10f) {
+        float nearest = 1e30f;
+        for (size_t i = 0; i < gEVsnap.size(); ++i) {
+            const Vector3 offset = gEVrotTotal * (gEVsnap[i].world0 - P);
+            const Vector3 planar = offset - axis * offset.Dot(axis);
+            const Vector3 delta = P + offset - T;
+            const float distance = delta.Dot(delta);
+            if (planar.Dot(planar) < 1e-10f || distance >= nearest) continue;
+            nearest = distance;
+            vB = planar;
+        }
+    }
     Vector3 vT = T  - P; vT = vT - axis*vT.Dot(axis);
     float lB=sqrtf(vB.Dot(vB)), lT=sqrtf(vT.Dot(vT));
     if (lB<1e-5f || lT<1e-5f) return; // aguja o target sobre el eje -> sin angulo
@@ -7323,7 +7352,7 @@ static void SnapFitEditRot(){
 // toca exacto cuando el target esta sobre la recta (ej: rotar primero la aguja al target y luego escalar).
 static void SnapFitEditScale(){
     g_snapHit = false;
-    if (!g_snap.enabled || !g_snap.afScale || !Viewport3DActive || InteractionMode!=EditMode || !gEVmesh) return;
+    if (!SnapEnabled() || !g_snap.afScale || !Viewport3DActive || InteractionMode!=EditMode || !gEVmesh) return;
     if (gEVsnap.empty() || gEVshrink) return; // Shrink/Fatten mueve cada vert por su normal -> no aplica este snap
     Vector3 T; float sx=0, sy=0;
     if (!SnapFindTarget(g_snapCurX, g_snapCurY, Viewport3DActive, T, sx, sy)) return;
@@ -7344,14 +7373,52 @@ static void SnapFitEditScale(){
     g_snapHit = true; g_snapSx = sx; g_snapSy = sy;
 }
 
+static void RestoreEditSnapPreview() {
+    if (!g_editSnapPreview.applied) return;
+    gEVtrans = g_editSnapPreview.translation;
+    gEVrotTotal = g_editSnapPreview.rotation;
+    gEVscaleAmt = g_editSnapPreview.scale;
+    gAngleTransform = g_editSnapPreview.angle;
+    g_editSnapPreview.applied = false;
+}
+
+static void ApplyEditSnapPreview() {
+    if (!g_snapNoCursor) {
+        // Keep the pointer-driven transform so Ctrl or a missed target can restore it.
+        g_editSnapPreview.translation = gEVtrans;
+        g_editSnapPreview.rotation = gEVrotTotal;
+        g_editSnapPreview.scale = gEVscaleAmt;
+        g_editSnapPreview.angle = gAngleTransform;
+        g_snapHit = false;
+        if (state == translation && !SnapFaceIndividualActive()) SnapFitEditTrans();
+        else if (state == rotation) SnapFitEditRot();
+        else if (state == EditScale) SnapFitEditScale();
+        g_editSnapPreview.applied = g_snapHit;
+    }
+    EVWrite();
+}
+
+void W3dRefresh3DTransformSnap() {
+    g_redraw = true;
+    if (!Viewport3DActive || g_xformFirstMov || NumInputActive() || PopUpActive ||
+        (state != translation && state != rotation && state != EditScale)) return;
+    if (InteractionMode == EditMode && gEVmesh && !gEVslide && !gEVshrink && !NormalEditRotating()) {
+        RestoreEditSnapPreview();
+        ApplyEditSnapPreview();
+    } else if (InteractionMode == ObjectMode) {
+        RefreshObjectSnapPreview();
+    }
+}
+
 void EditXformTranslation(int dx,int dy,float speed){
     if (!gEVmesh) return;
+    RestoreEditSnapPreview();
     // EXTRUDE: constreñido a un eje arbitrario (la normal). Proyecta el mouse igual
     // que un eje normal, pero con gTransformNormal.
     if (gEVuseCustom){
         Vector3 a = gTransformNormal;
         float amt = (dx*a.Dot(camRight) - dy*a.Dot(camUp))*speed;
-        gEVtrans += a*amt; SnapFitEditTrans(); EVWrite(); return;
+        gEVtrans += a*amt; ApplyEditSnapPreview(); return;
     }
     Vector3 free = camRight*(dx*speed) + camUp*(-dy*speed); // plano de la camara
     Vector3 T;
@@ -7365,17 +7432,14 @@ void EditXformTranslation(int dx,int dy,float speed){
         T = free - a*free.Dot(a);
     } else T = free;
     gEVtrans += T;
-    // con proyeccion POR VERTICE (Face Project/Nearest) NO se hace el snap de la seleccion entera: cada vert se
-    // proyecta solo (en EVWrite). Sino, el imantado normal de la seleccion al target bajo el cursor.
-    if (!SnapFaceIndividualActive()) SnapFitEditTrans();
-    EVWrite();
+    ApplyEditSnapPreview();
 }
 // traslacion ABSOLUTA de mundo (gizmo): el punto agarrado sigue al puntero, no se acumulan deltas por pixel
 void EditXformTranslationWorld(const Vector3& T){
     if (!gEVmesh) return;
+    g_editSnapPreview.applied = false;
     gEVtrans = T;
-    if (!SnapFaceIndividualActive()) SnapFitEditTrans();
-    EVWrite();
+    ApplyEditSnapPreview();
 }
 
 // ============================================================================
@@ -7388,7 +7452,7 @@ void EditXformTranslationWorld(const Vector3& T){
 //  vertice del grupo alcanzado mas cercano
 // ============================================================================
 bool SnapByArrows() {
-    if (!g_snap.enabled || !g_snap.afMove || state != translation || !Viewport3DActive) return false;
+    if (!SnapEnabled() || !g_snap.afMove || state != translation || !Viewport3DActive) return false;
     if (InteractionMode == EditMode) return gEVmesh && !gEVslide && !gEVshrink;
     return InteractionMode == ObjectMode && !objectState.empty();
 }
@@ -7499,11 +7563,11 @@ bool SnapStepArrow(int fx, int fy) {
 }
 void EditXformRotAxis(int dx,int dy){
     if (!gEVmesh) return;
+    RestoreEditSnapPreview();
     float ang=(dx+dy)*0.1f; gAngleTransform+=ang;
     Vector3 axis = (axisSelect==ViewAxis||axisSelect==XYZ)?camForward:AxisOriented(*gEVmesh,axisSelect);
     gEVrotTotal = Quaternion::FromAxisAngle(axis,ang)*gEVrotTotal; gEVrotTotal.normalize();
-    SnapFitEditRot(); // imanta la aguja al target (si snap ON)
-    EVWrite();
+    ApplyEditSnapPreview();
 }
 void EditXformRotOrbital(int dx,int dy){
     if (!gEVmesh) return;
@@ -7514,22 +7578,22 @@ void EditXformRotOrbital(int dx,int dy){
 }
 void EditXformRotAbs(const Quaternion& qAbs){ // trackball: rotacion absoluta desde el inicio
     if (!gEVmesh) return;
+    g_editSnapPreview.applied = false;
     gEVrotTotal = qAbs;
-    SnapFitEditRot(); // imanta la aguja al target (si snap ON) -> gira desde el pivote hacia el target
-    EVWrite();
+    ApplyEditSnapPreview();
 }
 void EditXformScaleSet(float f){
     if (!gEVmesh) return;
+    g_editSnapPreview.applied = false;
     gEVscaleAmt = f - 1.0f;
-    SnapFitEditScale();
-    EVWrite();
+    ApplyEditSnapPreview();
 }
 Vector3 EditXformPivotWorld(){ return gEVpivot; }
 void EditXformScale(int dx,int dy,float factor){
     if (!gEVmesh) return;
+    RestoreEditSnapPreview();
     gEVscaleAmt += (dx+dy)*factor;
-    SnapFitEditScale(); // imanta el vert base al target radialmente (si snap ON)
-    EVWrite();
+    ApplyEditSnapPreview();
 }
 
 // suma de los ejes ACTIVOS (en MUNDO, segun la orientacion) para el valor numerico
@@ -7543,8 +7607,9 @@ static Vector3 EVActiveAxes(){
 }
 // aplica un valor EXACTO (entrada numerica) al transform de malla en curso, segun
 // 'estado' y el eje/orientacion. translate=distancia, rotacion=grados, escala=factor.
-void EditXformNumValue(float v){
+void EditXformNumValue(float v, bool fromPointer){
     if (!gEVmesh) return;
+    g_editSnapPreview.applied = g_snapHit = false;
     if (state==translation){
         gEVtrans = (gEVuseCustom ? gTransformNormal : EVActiveAxes()) * v;
     } else if (state==rotation){
@@ -7558,7 +7623,8 @@ void EditXformNumValue(float v){
     } else { // EditScale
         gEVscaleAmt = v - 1.0f;
     }
-    EVWrite();
+    if (fromPointer) ApplyEditSnapPreview();
+    else EVWrite();
 }
 
 // SHRINK/FATTEN (Alt+S, menu Mesh > Transform): cada vertice seleccionado se mueve por SU normal (engorda/

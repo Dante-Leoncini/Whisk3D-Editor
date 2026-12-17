@@ -1590,8 +1590,7 @@ Project folder	Carpeta del proyecto
 Project from View	Proyectar desde Vista
 Project from View (Bounds)	Proyectar desde Vista (Límites)
 Project from View: select faces first	Proyectar desde Vista: selecciona caras primero
-Project saved: 	Proyecto guardado: 
-Project saved: %s (%d external file(s), marked with an arrow in the Library)	Proyecto guardado: %s (%d archivo(s) externo(s), con una flecha en la Biblioteca)
+Project saved	Proyecto guardado
 Properties	Propiedades
 Properties viewport	Viewport de propiedades
 Proportional Editing	Edición Proporcional
@@ -2778,3 +2777,21 @@ Donations help improve the editor, maintain the server, create tutorials and vid
 Whisk3D IS and WILL REMAIN free software. We run no ads and never sell your personal data. We don't track your activity. Whisk3D is supported solely by its community and donations.	Whisk3D ES y SERÁ software libre. Sin publicidad, sin vender tus datos personales. No rastreamos tu actividad. Se sostiene solo con el apoyo de la comunidad y sus donaciones.
 Open this address in your browser	Abrí esta dirección en tu navegador
 Tutorials	Tutoriales
+Audio Modifiers	Modificadores de audio
+Compressor	Compresor
+Filter Curve EQ	Ecualizador de curva de filtro
+Noise Floor	Límite inferior de ruido
+Attack Time	Tiempo de ataque
+Release Time	Tiempo de recuperación
+Automatic Makeup Gain	Ganancia de compensación automática
+Peak Detection	Detección de picos
+Presets	Valores predefinidos
+Bass Boost	Realce de graves
+Bass Cut	Recorte de graves
+100 Hz Rumble Cut	Recorte de ruidos por debajo de 100 Hz
+Treble Boost	Realce de agudos
+Treble Cut	Recorte de agudos
+Telephone	Teléfono
+Could not play audio preview	No se pudo reproducir la vista previa del audio
+New sound created	Se creó un sonido nuevo
+Apply as New Sound	Aplicar como sonido nuevo

@@ -1460,8 +1460,7 @@ Project folder	Folder projektu
 Project from View	Rzut z widoku
 Project from View (Bounds)	Rzut z widoku (granice)
 Project from View: select faces first	Rzut z widoku: najpierw zaznacz ściany
-Project saved: 	Zapisano projekt: 
-Project saved: %s (%d external file(s), marked with an arrow in the Library)	Zapisano projekt: %s (%d plik(ów) zewnętrznych, oznaczonych strzałką w Bibliotece)
+Project saved	Zapisano projekt
 Properties	Właściwości
 Properties viewport	Edytor właściwości
 Proportional Editing	Edycja proporcjonalna
@@ -2342,3 +2341,21 @@ Donations help improve the editor, maintain the server, create tutorials and vid
 Whisk3D IS and WILL REMAIN free software. We run no ads and never sell your personal data. We don't track your activity. Whisk3D is supported solely by its community and donations.	Whisk3D JEST i POZOSTANIE wolnym oprogramowaniem. Nie wyświetlamy reklam ani nie sprzedajemy Twoich danych osobowych. Nie śledzimy Twojej aktywności. Whisk3D utrzymuje się wyłącznie dzięki wsparciu społeczności i jej darowiznom.
 Open this address in your browser	Otwórz ten adres w przeglądarce
 Tutorials	Poradniki
+Audio Modifiers	Modyfikatory dźwięku
+Compressor	Kompresor
+Filter Curve EQ	Korektor krzywej filtra
+Noise Floor	Próg szumu
+Attack Time	Czas ataku
+Release Time	Czas powrotu
+Automatic Makeup Gain	Automatyczne wzmocnienie kompensacyjne
+Peak Detection	Wykrywanie szczytów
+Presets	Ustawienia wstępne
+Bass Boost	Podbicie basów
+Bass Cut	Redukcja basów
+100 Hz Rumble Cut	Filtr dudnienia 100 Hz
+Treble Boost	Podbicie wysokich tonów
+Treble Cut	Redukcja wysokich tonów
+Telephone	Telefon
+Could not play audio preview	Nie można odtworzyć podglądu dźwięku
+New sound created	Utworzono nowy dźwięk
+Apply as New Sound	Zastosuj jako nowy dźwięk

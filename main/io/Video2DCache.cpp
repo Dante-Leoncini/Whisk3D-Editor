@@ -1654,40 +1654,71 @@ struct PreviewDisplay {
 
 // Track edits separately from the per-frame pose. Scrubbing animated clips must not
 // evict the rest of their cached frames just because their evaluated values changed.
-struct PreviewCurves {
-    std::vector<AnimProperty> curves;
-    unsigned revision;
-    PreviewCurves() : revision(0) {}
-
-    bool Has(int property, int component) const {
-        for (size_t i = 0; i < curves.size(); ++i)
-            if (curves[i].Property == property && curves[i].component == component) return true;
-        return false;
-    }
-};
-
 bool SamePreviewCurve(const AnimProperty& a, const AnimProperty& b) {
     return a.Property == b.Property && a.component == b.component &&
            a.cyclePrev == b.cyclePrev && a.cycleAfter == b.cycleAfter &&
            a.mods == b.mods && a.keyframes.SameBits(b.keyframes);
 }
 
-typedef std::map<unsigned, PreviewCurves> PreviewCurvesByObject;
+typedef std::vector<AnimProperty> PreviewCurves;
+typedef std::map<unsigned, std::shared_ptr<const PreviewCurves> > PreviewCurvesByObject;
+
+std::shared_ptr<const AnimProperty> PreviewVisibility(const std::shared_ptr<const PreviewCurves>& keys, int property) {
+    if (keys) for (const AnimProperty& curve : *keys)
+        if (curve.Property == property && curve.component == AnimX)
+            return std::shared_ptr<const AnimProperty>(keys, &curve);
+    return std::shared_ptr<const AnimProperty>();
+}
+
+void ApplyPreviewChannel(StripLayer& layer, const AnimProperty& curve, float value) {
+    const int component = curve.component;
+    if (curve.Property == AnimPosition) {
+        if (component == AnimX) layer.placement.x = value;
+        if (component == AnimY) layer.placement.y = value;
+    } else if (curve.Property == AnimScale) {
+        if (component == AnimX) layer.placement.scaleX = value;
+        if (component == AnimY) layer.placement.scaleY = value;
+    } else if (curve.Property == AnimElement2D) {
+        switch (component) {
+            case ElementWidth: layer.placement.width = (std::max)(0.0f, value); break;
+            case ElementHeight: layer.placement.height = (std::max)(0.0f, value); break;
+            case ElementRotation: layer.placement.rotation = value; break;
+            case ElementOpacity: layer.opacity = (std::max)(0.0f, (std::min)(1.0f, value)); break;
+            case ElementBlend:
+                layer.placement.mix = (std::max)(0, (std::min)((int)gfx::MixCount_ - 1, (int)(value + 0.5f)));
+                break;
+            default:
+                if (component >= MediaStride) for (W3dVideoModifier& modifier : layer.modifiers) {
+                    if (modifier.id != component / MediaStride) continue;
+                    modifier.Set(component % MediaStride, value);
+                    break;
+                }
+                break;
+        }
+    }
+}
 
 struct PreviewTrack {
     W3dStrip strip;
     StripLayer layer;
-    int first, end;
-    std::vector<std::pair<unsigned, unsigned> > curveRevisions;
+    int first, end, animationOrigin;
+    std::shared_ptr<const PreviewCurves> clipCurves;
+    std::vector<std::pair<std::shared_ptr<const AnimProperty>, int> > visibility;
 
     PreviewTrack(const W3dStripRow& row, const PreviewCurvesByObject& curves)
         : strip(row.strip), layer(row, static_cast<Element2D*>(row.object)->opacity, false),
-          first(strip.start), end(strip.end) {
+          first(strip.start), end(strip.end), animationOrigin(W3dStripAnimationFrame(row.object, 0)) {
+        // A mask's enabled channel can be animated. The track keeps the resource
+        // generation independent of the playhead; the sampled layer checks the channel.
+        if (layer.video) for (const W3dVideoModifier& modifier : layer.modifiers)
+            if (modifier.type == VideoMask) layer.textureGeneration = g_w3dTexturesGen;
         for (const Object* owner = row.object; owner; owner = owner->Parent) {
             PreviewCurvesByObject::const_iterator found = curves.find(owner->serial);
-            const PreviewCurves* keys = found != curves.end() ? &found->second : NULL;
-            if ((!owner->visible && !(keys && keys->Has(AnimVisible, AnimX))) ||
-                (owner == row.object && !owner->renderable && !(keys && keys->Has(AnimRender, AnimX)))) {
+            const std::shared_ptr<const PreviewCurves> keys = found != curves.end() ? found->second : nullptr;
+            const std::shared_ptr<const AnimProperty> visible = PreviewVisibility(keys, AnimVisible);
+            const bool own = owner == row.object;
+            const std::shared_ptr<const AnimProperty> renderable = own ? PreviewVisibility(keys, AnimRender) : nullptr;
+            if ((!owner->visible && !visible) || (own && !owner->renderable && !renderable)) {
                 end = first;
                 break;
             }
@@ -1696,53 +1727,65 @@ struct PreviewTrack {
                 first = (std::max)(first, bounds->start);
                 end = (std::min)(end, bounds->end);
             }
-            if (!keys) continue;
-            if (owner == row.object || keys->Has(AnimVisible, AnimX)) {
-                curveRevisions.push_back(std::make_pair(owner->serial, keys->revision));
+            if (visible) visibility.emplace_back(visible, W3dStripAnimationFrame(owner, 0));
+            if (renderable) visibility.emplace_back(renderable, animationOrigin);
+            if (own && keys) {
+                clipCurves = keys;
+                // Normalize channels written by animation so a seek keeps the same snapshot.
+                for (const AnimProperty& curve : *keys) ApplyPreviewChannel(layer, curve, 0.0f);
             }
-            if (owner != row.object) continue;
-            // Ignore evaluated values in the track fingerprint. Changes to the
-            // underlying keys are already covered by the revision above.
-            for (size_t j = 0; j < keys->curves.size(); ++j) {
-                const AnimProperty& curve = keys->curves[j];
-                if (curve.Property != AnimElement2D || curve.component < MediaStride) continue;
-                for (size_t k = 0; k < layer.modifiers.size(); ++k)
-                    if (layer.modifiers[k].id == curve.component / MediaStride) layer.modifiers[k].Set(curve.component % MediaStride, 0);
-            }
-            if (keys->Has(AnimPosition, AnimX)) layer.placement.x = 0;
-            if (keys->Has(AnimPosition, AnimY)) layer.placement.y = 0;
-            if (keys->Has(AnimScale, AnimX)) layer.placement.scaleX = 0;
-            if (keys->Has(AnimScale, AnimY)) layer.placement.scaleY = 0;
-            if (keys->Has(AnimElement2D, ElementWidth)) layer.placement.width = 0;
-            if (keys->Has(AnimElement2D, ElementHeight)) layer.placement.height = 0;
-            if (keys->Has(AnimElement2D, ElementRotation)) layer.placement.rotation = 0;
-            if (keys->Has(AnimElement2D, ElementOpacity)) layer.opacity = 1;
-            if (keys->Has(AnimElement2D, ElementBlend)) layer.placement.mix = 0;
         }
     }
 
     bool Contains(int frame) const { return frame >= first && frame < end; }
 
-    bool SameClip(const PreviewTrack& other) const {
+    bool VisibleAt(int frame) const {
+        if (!Contains(frame)) return false;
+        for (const auto& channel : visibility)
+            if (!(channel.first->Eval(frame + channel.second, 0.0f) >= 0.5f)) return false;
+        return true;
+    }
+
+    StripLayer Sample(int frame) const {
+        StripLayer sampled = layer;
+        if (clipCurves) for (const AnimProperty& curve : *clipCurves) {
+            if (curve.Property == AnimVisible || curve.Property == AnimRender) continue;
+            ApplyPreviewChannel(sampled, curve, curve.Eval(frame + animationOrigin, 0.0f));
+        }
+        if (sampled.video && std::none_of(sampled.modifiers.begin(), sampled.modifiers.end(),
+                [](const W3dVideoModifier& m) { return m.type == VideoMask && m.enabled; }))
+            sampled.textureGeneration = 0;
+        return sampled;
+    }
+
+    bool SameStrip(const PreviewTrack& other) const {
         const W3dStrip& b = other.strip;
         return strip.start == b.start && strip.end == b.end && strip.source == b.source &&
-               strip.channel == b.channel && strip.animationOffset == b.animationOffset &&
-               strip.fade == b.fade && strip.fadeIn == b.fadeIn && strip.outlinerOrder == b.outlinerOrder &&
-               layer == other.layer && curveRevisions == other.curveRevisions;
+               strip.channel == b.channel && strip.fade == b.fade && strip.fadeIn == b.fadeIn &&
+               strip.outlinerOrder == b.outlinerOrder;
+    }
+
+    bool SameLayers(const PreviewTrack& other) const {
+        return clipCurves == other.clipCurves && animationOrigin == other.animationOrigin && layer == other.layer;
+    }
+
+    bool SameClipAtFrame(const PreviewTrack& other, int frame) const {
+        return SameStrip(other) && (SameLayers(other) || Sample(frame) == other.Sample(frame));
     }
 
     bool operator==(const PreviewTrack& other) const {
-        return first == other.first && end == other.end && SameClip(other);
+        return first == other.first && end == other.end && SameStrip(other) && SameLayers(other) &&
+               visibility == other.visibility;
     }
 };
 
 bool SamePreviewAtFrame(const std::vector<PreviewTrack>& a, const std::vector<PreviewTrack>& b, int frame) {
     size_t i = 0, j = 0;
     for (;;) {
-        while (i < a.size() && !a[i].Contains(frame)) ++i;
-        while (j < b.size() && !b[j].Contains(frame)) ++j;
+        while (i < a.size() && !a[i].VisibleAt(frame)) ++i;
+        while (j < b.size() && !b[j].VisibleAt(frame)) ++j;
         if (i == a.size() || j == b.size()) return i == a.size() && j == b.size();
-        if (!a[i++].SameClip(b[j++])) return false;
+        if (!a[i++].SameClipAtFrame(b[j++], frame)) return false;
     }
 }
 
@@ -1753,13 +1796,13 @@ struct PreviewCache {
     Displays displays;
     std::vector<PreviewTrack> tracks;
     PreviewCurvesByObject objectCurves;
-    unsigned scene, curvesGen, curveRevision;
+    unsigned scene, curvesGen;
     int fps, animation, kind;
     float width, height;
     unsigned long clock;
     size_t bytes;
 
-    PreviewCache() : scene(0), curvesGen(0), curveRevision(0), fps(0), animation(-1), kind(-1),
+    PreviewCache() : scene(0), curvesGen(0), fps(0), animation(-1), kind(-1),
                      width(0), height(0), clock(0), bytes(0) {}
 
     Frames::iterator Remove(Frames::iterator it) {
@@ -1790,7 +1833,7 @@ struct PreviewCache {
             const AnimationObject& track = AnimationObjects[i];
             if (!track.obj) continue;
             const unsigned id = track.obj->serial;
-            std::vector<AnimProperty> properties;
+            PreviewCurves properties;
             for (size_t p = 0; p < track.Properties.size(); ++p) {
                 const AnimProperty& curve = track.Properties[p];
                 const int channel = curve.Property;
@@ -1800,12 +1843,10 @@ struct PreviewCache {
                     properties.push_back(curve);
             }
             if (properties.empty()) continue;
-            PreviewCurves& keys = updated[id];
             PreviewCurvesByObject::const_iterator previous = objectCurves.find(id);
-            const bool same = previous != objectCurves.end() && previous->second.curves.size() == properties.size() &&
-                              std::equal(properties.begin(), properties.end(), previous->second.curves.begin(), SamePreviewCurve);
-            keys.revision = same ? previous->second.revision : ++curveRevision;
-            keys.curves.swap(properties);
+            const bool same = previous != objectCurves.end() && previous->second->size() == properties.size() &&
+                              std::equal(properties.begin(), properties.end(), previous->second->begin(), SamePreviewCurve);
+            updated[id] = same ? previous->second : std::make_shared<PreviewCurves>(std::move(properties));
         }
         objectCurves.swap(updated);
         curvesGen = g_animCurvesGen;

@@ -1748,6 +1748,8 @@ void InputUserSDL3(SDL_Event &e){
                 if (LCtrlPressed != down) {
                     LCtrlPressed = down;
                     W3dStripEditorRefreshSnap();
+                    W3dTimelineRefreshScrubSnap();
+                    W3dRefresh3DTransformSnap();
                 }
                 break;
             case SDLK_LALT:

@@ -275,7 +275,7 @@ SOURCEPATH      ..\..\..\libs\Whisk3DCore
 SOURCE          W3dRoots.cpp   // las ESCENAS 3D y los PREFABS del proyecto (raices, carga perezosa, cambiarEscena)
 SOURCEPATH      ..\..\..\main
 SOURCEPATH      ..\..\..\main\io
-SOURCE          SaveW3D.cpp SkinAtlas.cpp Video2DCache.cpp GeneratedTexture.cpp UVExport.cpp EditedTexture.cpp TextureModifiers.cpp W3dWeb.cpp W3dMp4.cpp W3dAac.cpp W3dH264.cpp
+SOURCE          SaveW3D.cpp SkinAtlas.cpp Video2DCache.cpp GeneratedTexture.cpp UVExport.cpp EditedTexture.cpp TextureModifiers.cpp W3dWeb.cpp W3dMp4.cpp W3dAac.cpp W3dH264.cpp AudioModifiers.cpp
 SOURCEPATH      ..\..\..\libs\Whisk3DCore\io
 SOURCE          W3dContainer.cpp
 SOURCEPATH      ..\..\..\libs\WhiskUI\io
@@ -546,6 +546,7 @@ SOURCEPATH ..\..\..\main\ui\ViewPorts
 SOURCE Timeline.cpp              // viewport Timeline (los metodos SDL van #ifndef W3D_SYMBIAN; el resto compila)
 SOURCE StripEditor.cpp
 SOURCE VideoModifiersPanel.cpp
+SOURCE AudioModifiersPanel.cpp
 SOURCE VideoPicker.cpp
 SOURCE PropsHitbox.cpp           // tarjeta "Hitbox" del panel de propiedades
 SOURCE PropsLightProbe.cpp         // tarjeta "Light Probe" (la sonda de luz) del panel de propiedades
