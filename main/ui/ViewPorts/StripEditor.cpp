@@ -614,7 +614,13 @@ void StripVisualPreview(const Timeline* timeline, const W3dStripRow& row, const 
     }
     if (aspect <= 0.0) return;
     const int left = bounds.left + 1, right = bounds.right - 1;
-    const int tileWidth = (std::max)(1, (int)floor((bottom - top) * aspect + 0.5));
+#ifdef W3D_SYMBIAN
+    // A very short row otherwise draws one quad per pixel of its strip.
+    const int minTile = 8 * GlobalScale;
+#else
+    const int minTile = 1;
+#endif
+    const int tileWidth = (std::max)(minTile, (int)floor((bottom - top) * aspect + 0.5));
     const int first = bounds.start + ((left - bounds.start) / tileWidth) * tileWidth;
     const double pixelsPerFrame = (std::max)(0.01f, timeline->pxPerFrame);
     const int fps = TimelineFPS();
@@ -845,6 +851,7 @@ void SetStripsHidden(bool hidden, bool all, const Object* target = NULL) {
 }
 
 bool BeginStripMove(Timeline* t, bool duplicate, int x, int y);
+bool BeginStripTrim(Timeline* t, int part);
 
 void MenuAction(int id) {
     if (OpenMenu == stripMenu) { stripMenu->Close(); OpenMenu = NULL; }
@@ -1156,6 +1163,11 @@ void W3dStripEditorSetPanelWidth(Timeline* t, float width) {
 
 Timeline* W3dStripMovingTimeline() { return drag.part == MoveStrip ? drag.timeline : NULL; }
 bool W3dStripEditorMoving(const Timeline* t) { return t && W3dStripMovingTimeline() == t; }
+Timeline* W3dStripEditingTimeline() {
+    return drag.part == MoveStrip || (drag.modal && (drag.part == TrimIn || drag.part == TrimOut))
+           ? drag.timeline : NULL;
+}
+bool W3dStripEditorEditing(const Timeline* t) { return t && W3dStripEditingTimeline() == t; }
 
 W3dStripAxis W3dStripEditorAxis(const Timeline* t) { return W3dStripEditorMoving(t) ? drag.axis : StripFreeAxis; }
 
@@ -1213,15 +1225,16 @@ bool W3dStripEditorShowsSnapGuide(const Timeline* t, int frame) {
     return drag.timeline == t && drag.snapGuide != kNoSnapGuide && drag.snapGuide == frame && !NumInputActive();
 }
 
+static bool StripStartLess(const W3dStripRow& a, const W3dStripRow& b) {
+    return W3dStripPrecedes(a.strip, b.strip);
+}
+
 void W3dStripEditorDraw(Timeline* t) {
     const bool previousAudioMode = W3dSetEditorAudioAsync(true);
     std::vector<W3dStripRow> rows;
     CollectRows(SceneCollection, rows);
     // Paint the later strip over the early strip so the overlap can be edited.
-    struct StartOrder {
-        bool operator()(const W3dStripRow& a, const W3dStripRow& b) const { return W3dStripPrecedes(a.strip, b.strip); }
-    };
-    std::stable_sort(rows.begin(), rows.end(), StartOrder());
+    std::stable_sort(rows.begin(), rows.end(), StripStartLess);
     const int top = OriginChannel(t);
     const int bottom = StripBodyBottom(t);
     const bool compact = t->rowH < LetterHeightGS + 14 * GlobalScale;
@@ -1294,11 +1307,21 @@ void W3dStripEditorDraw(Timeline* t) {
         Box(xl,ya,xr,yb);
         if (s.hidden) gfx::Disable(gfx::Blend);
         const int mediaLeft = xl + 1, mediaRight = xr - 1;
+#ifdef W3D_SYMBIAN
+        const int imageY = (view.hideNames || compact) ? ya + 1 : (std::max)(ya, y + LetterHeightGS + 6 * GlobalScale);
+#else
         const int imageY = view.hideNames ? ya + 1 : (std::max)(ya, y + LetterHeightGS + 6 * GlobalScale);
+#endif
         const int imageBottom = yb - 1;
         if (imageBottom > imageY && mediaRight > mediaLeft && view.thumbnails &&
             (type == ObjectType::video2d || type == ObjectType::image2d)) {
-            StripVisualPreview(t, row, bounds, imageY, imageBottom, opacity);
+            StripVisualPreview(t, row, bounds, imageY, imageBottom,
+#ifdef W3D_SYMBIAN
+                               compact && !view.hideNames ? opacity * 0.65f : opacity
+#else
+                               opacity
+#endif
+                               );
         } else if (type == ObjectType::sound && view.wave && imageBottom > imageY && mediaRight > mediaLeft) {
             Sound* sound = static_cast<Sound*>(row.object);
             const float duration = sound->DurationFile();
@@ -1526,8 +1549,12 @@ static bool ValidStripOffset(float frames) {
            frames == floorf(frames) && (drag.axis != StripAxisY || frames == 0);
 }
 
+static bool TrimStripBy(Timeline* t, int frames, bool exact);
+
 bool W3dStripEditorApplyOffset(Timeline* t, float frames) {
-    return W3dStripEditorMoving(t) && ValidStripOffset(frames) && MoveStripBy(t, (int)frames, drag.channels);
+    if (!W3dStripEditorEditing(t) || !ValidStripOffset(frames)) return false;
+    return drag.part == MoveStrip ? MoveStripBy(t, (int)frames, drag.channels)
+                                 : TrimStripBy(t, (int)frames, true);
 }
 
 std::string W3dStripEditorTextBar() {
@@ -1540,13 +1567,12 @@ std::string W3dStripEditorTextBar() {
         snprintf(offset, sizeof offset, "%+d", drag.frames);
         value = offset + unit;
     }
-    return std::string(T("Move")) + ": " + value + axis;
+    const char* name = drag.part == TrimIn ? "Trim start" : drag.part == TrimOut ? "Trim end" : "Move";
+    return std::string(T(name)) + ": " + value + axis;
 }
 
 static void StripSnapGuides(const std::vector<W3dStripRow>& rows, const Object* ignore, std::vector<int>& guides) {
     guides.push_back(CurrentFrame);
-    const W3dStrip* left = NULL;
-    const W3dStrip* right = NULL;
     for (size_t i = 0; i < rows.size(); ++i) {
         if (rows[i].object == ignore) continue;
         guides.push_back(rows[i].strip.start);
@@ -1559,7 +1585,9 @@ static W3dStrip TrimmedStrip(const StripSnapshot& entry, int part, int delta,
     W3dStrip next = entry.before;
     const bool left = part == TrimIn;
     const int edge = left ? next.start : next.end;
-    delta = LimitTrim(entry.object, next, left, edge + delta, rows) - edge;
+    const int requested = (int)(std::max)((long long)-kMaxStripFrame,
+        (std::min)((long long)kMaxStripFrame + 1, (long long)edge + delta));
+    delta = LimitTrim(entry.object, next, left, requested, rows) - edge;
     if (part == TrimIn) {
         int change = (std::min)(delta, next.end - next.start - 1);
         if (W3dStripIsImagePlane(entry.object) || entry.object->getType() == ObjectType::sound)
@@ -1572,7 +1600,33 @@ static W3dStrip TrimmedStrip(const StripSnapshot& entry, int part, int delta,
     return next;
 }
 
-static void MoveWithSnap(Timeline* t, const std::vector<W3dStripRow>& rows, double floatDelta, int channels) {
+static bool ApplyStripTrim(Timeline* t, const std::vector<W3dStripRow>& rows, int delta, bool exact, int guide) {
+    const StripSnapshot& entry = drag.strips.front();
+    const W3dStrip next = TrimmedStrip(entry, drag.part, delta, rows);
+    const bool left = drag.part == TrimIn;
+    const int edge = left ? next.start : next.end;
+    const int applied = edge - (left ? entry.before.start : entry.before.end);
+    if ((exact && applied != delta) || !Fits(entry.object, next, rows)) return false;
+    W3dSetStrip(entry.object, &next);
+    drag.frames = applied;
+    drag.rawFrames = applied;
+    SetSnapGuide(guide);
+    const float x = t->FrameToX((float)edge);
+    if (x < t->panelW || x >= t->width)
+        t->PanFrames(edge - t->XToFrame((float)t->CenterTimeline()));
+    drag.Anchor(drag.mouseX, drag.mouseY);
+    RedrawStrip();
+    return true;
+}
+
+static bool TrimStripBy(Timeline* t, int frames, bool exact) {
+    if (!StripSelectionLive(t)) return false;
+    std::vector<W3dStripRow> rows;
+    CollectRows(SceneCollection, rows);
+    return ApplyStripTrim(t, rows, frames, exact, kNoSnapGuide);
+}
+
+static bool MoveWithSnap(Timeline* t, const std::vector<W3dStripRow>& rows, double floatDelta, int channels) {
     const int delta = (int)floor(floatDelta + 0.5);
     const float px = (std::max)(0.01f, t->pxPerFrame);
     if (drag.axis != StripAxisY && (LCtrlPressed || W3dStripEditorSnap(t)) && floatDelta != 0.0) {
@@ -1597,11 +1651,13 @@ static void MoveWithSnap(Timeline* t, const std::vector<W3dStripRow>& rows, doub
         if (targetFrame != kNoSnapGuide && ApplyStripMove(rows, snappedOffset, channels)) {
             SetSnapGuide(targetFrame);
             drag.rawFrames = floatDelta;
-            return;
+            return true;
         }
     }
     SetSnapGuide(kNoSnapGuide);
-    if (ApplyStripMove(rows, delta, channels)) drag.rawFrames = floatDelta;
+    if (!ApplyStripMove(rows, delta, channels)) return false;
+    drag.rawFrames = floatDelta;
+    return true;
 }
 
 void W3dStripEditorRefreshSnap() {
@@ -1646,7 +1702,7 @@ bool W3dStripEditorMotion(Timeline* t, int x, int y) {
     }
     if (drag.modal && (g_cursorIsFinger ? !drag.touchDrag || !leftMouseDown : t->OnBar(x, y) || t->OnToolbar(x, y)))
         return true;
-    if (W3dStripEditorMoving(t) && NumInputActive()) return true;
+    if (W3dStripEditorEditing(t) && NumInputActive()) return true;
     drag.mouseX = x; drag.mouseY = y;
     if (!StripSelectionLive(t)) return false;
     const StripSnapshot& entry = drag.strips.front();
@@ -1674,7 +1730,7 @@ bool W3dStripEditorMotion(Timeline* t, int x, int y) {
     int guide = kNoSnapGuide;
     if (drag.part == TrimIn || drag.part == TrimOut) {
         next = TrimmedStrip(entry, drag.part, delta, rows);
-        if ((LCtrlPressed || W3dStripEditorSnap(t)) && x != drag.x0) {
+        if ((LCtrlPressed || W3dStripEditorSnap(t)) && floatDelta != 0.0) {
             const bool trimIn = drag.part == TrimIn;
             const int edge = trimIn ? entry.before.start : entry.before.end;
             std::vector<int> guides;
@@ -1682,7 +1738,7 @@ bool W3dStripEditorMotion(Timeline* t, int x, int y) {
             float closest = 8.0f * GlobalScale + 0.001f;
             for (size_t i = 0; i < guides.size(); ++i) {
                 const int offset = guides[i] - edge;
-                const float distance = fabsf(offset * t->pxPerFrame - (x - drag.x0));
+                const float distance = (float)fabs((offset - floatDelta) * t->pxPerFrame);
                 if (distance >= closest) continue;
                 const W3dStrip candidate = TrimmedStrip(entry, drag.part, offset, rows);
                 if ((trimIn ? candidate.start : candidate.end) != guides[i] || !Fits(entry.object, candidate, rows)) continue;
@@ -1697,13 +1753,20 @@ bool W3dStripEditorMotion(Timeline* t, int x, int y) {
         next.fade = (std::max)(0.05f, (std::min)(0.95f, (x - t->x - start) / span));
     }
     SetSnapGuide(guide);
-    if (Fits(entry.object, next, rows)) { W3dSetStrip(entry.object, &next); RedrawStrip(); }
+    if (Fits(entry.object, next, rows)) {
+        W3dSetStrip(entry.object, &next);
+        if (drag.part == TrimIn || drag.part == TrimOut) {
+            drag.frames = drag.part == TrimIn ? next.start - entry.before.start : next.end - entry.before.end;
+            drag.rawFrames = drag.frames;
+        }
+        RedrawStrip();
+    }
     return true;
 }
 
 bool W3dStripEditorRelease(Timeline* t, bool cancel) {
     if (drag.timeline != t) return false;
-    if (W3dStripEditorMoving(t)) {
+    if (W3dStripEditorEditing(t)) {
         if (!cancel && (!NumInputBuffer().empty() || NumInputNegated())) {
             float frames;
             if (!NumInputValue(frames)) return true;
@@ -1712,7 +1775,7 @@ bool W3dStripEditorRelease(Timeline* t, bool cancel) {
                 return true;
             }
             if (!W3dStripEditorApplyOffset(t, frames)) {
-                if (W3dStripEditorMoving(t)) Notify(T("Cannot move clips to this position"), true);
+                if (W3dStripEditorEditing(t)) Notify(T("Cannot move clips to this position"), true);
                 return true;
             }
         }
@@ -1816,7 +1879,15 @@ static void NavigateStrips(Timeline* t, int dx, int dy, bool extend) {
     g_redraw = true;
 }
 
-static void MoveStripWithArrows(Timeline* t, int dx, int dy) {
+static void DirectionalSnapCandidates(const std::vector<int>& guides, int edge, int direction,
+                                      std::vector<std::pair<int, int> >& candidates) {
+    for (size_t i = 0; i < guides.size(); ++i) {
+        const int distance = (guides[i] - edge) * direction;
+        if (distance > 0) candidates.push_back(std::make_pair(distance, guides[i]));
+    }
+}
+
+static void MoveStripWithArrows(Timeline* t, int dx, int dy, bool jumpToSnap) {
     if (drag.axis == StripAxisX) dy = 0;
     if (drag.axis == StripAxisY) dx = 0;
     if ((!dx && !dy) || !StripSelectionLive(t)) return;
@@ -1824,13 +1895,71 @@ static void MoveStripWithArrows(Timeline* t, int dx, int dy) {
     StripMoveObstacles(rows);
     if (dy) {
         // Saltar canales ocupados sin superponer clips incompatibles.
-        for (int channel = drag.startChannel + drag.channels - dy;
-             channel >= 1 && channel <= kMaxStripChannel; channel -= dy) {
-            if (ApplyStripMove(rows, drag.frames, channel - drag.startChannel)) break;
+        const int direction = dy > 0 ? -1 : 1;
+        int remaining = abs(dy);
+        for (int channel = drag.startChannel + drag.channels + direction;
+             channel >= 1 && channel <= kMaxStripChannel; channel += direction) {
+            if (ApplyStripMove(rows, drag.frames, channel - drag.startChannel) && --remaining == 0) break;
         }
     }
-    if (dx) MoveWithSnap(t, rows, drag.rawFrames + dx, drag.channels);
+    if (dx && jumpToSnap) {
+        // Pencil/Shift jumps directly to the closest valid alignment of any
+        // selected edge in the requested direction, independent of zoom.
+        const int direction = dx > 0 ? 1 : -1;
+        std::vector<int> guides;
+        StripSnapGuides(rows, NULL, guides);
+        std::vector<std::pair<int, int> > candidates;
+        for (size_t i = 0; i < drag.strips.size(); ++i) {
+            const W3dStrip& before = drag.strips[i].before;
+            DirectionalSnapCandidates(guides, before.start + drag.frames, direction, candidates);
+            DirectionalSnapCandidates(guides, before.end + drag.frames, direction, candidates);
+        }
+        std::sort(candidates.begin(), candidates.end());
+        for (size_t i = 0; i < candidates.size(); ++i) {
+            if (ApplyStripMove(rows, drag.frames + direction * candidates[i].first, drag.channels)) {
+                drag.rawFrames = drag.frames;
+                SetSnapGuide(candidates[i].second);
+                break;
+            }
+        }
+    } else if (dx) {
+        const int direction = dx > 0 ? 1 : -1;
+        // When a large repeated step hits an obstacle, keep the valid
+        // remainder of the step available instead of stopping short.
+        for (int step = dx; step; step -= direction) {
+            if (MoveWithSnap(t, rows, drag.rawFrames + step, drag.channels)) break;
+        }
+    }
+    if (dx) {
+        const StripSnapshot* reference = &drag.strips.front();
+        for (size_t i = 0; i < drag.strips.size(); ++i)
+            if (drag.strips[i].object == ActiveObj) { reference = &drag.strips[i]; break; }
+        const W3dStrip* current = W3dStripOf(reference->object);
+        if (current) RevealStrip(t, W3dStripRow(reference->object, *current));
+    }
     drag.Anchor(drag.mouseX, drag.mouseY);
+}
+
+static void TrimStripWithArrows(Timeline* t, int dx, bool jumpToSnap) {
+    if (!dx || !StripSelectionLive(t)) return;
+    std::vector<W3dStripRow> rows;
+    CollectRows(SceneCollection, rows);
+    if (!jumpToSnap) {
+        ApplyStripTrim(t, rows, drag.frames + dx, false, kNoSnapGuide);
+        return;
+    }
+    const StripSnapshot& entry = drag.strips.front();
+    const int direction = dx > 0 ? 1 : -1;
+    const int before = drag.part == TrimIn ? entry.before.start : entry.before.end;
+    std::vector<int> guides;
+    StripSnapGuides(rows, entry.object, guides);
+    std::vector<std::pair<int, int> > candidates;
+    DirectionalSnapCandidates(guides, before + drag.frames, direction, candidates);
+    std::sort(candidates.begin(), candidates.end());
+    for (size_t i = 0; i < candidates.size(); ++i) {
+        if (ApplyStripTrim(t, rows, candidates[i].second - before, true, candidates[i].second))
+            break;
+    }
 }
 
 bool W3dStripEditorArrow(Timeline* t, int dx, int dy, W3dStripArrowMode mode, bool extend) {
@@ -1849,7 +1978,8 @@ bool W3dStripEditorArrow(Timeline* t, int dx, int dy, W3dStripArrowMode mode, bo
             if (dx || dy) t->StepFrame(dx ? dx : -dy);
             break;
         case StripArrowSelect:
-            if (W3dStripEditorMoving(t)) MoveStripWithArrows(t, dx, dy);
+            if (W3dStripEditorMoving(t)) MoveStripWithArrows(t, dx, dy, extend);
+            else if (W3dStripEditorEditing(t)) TrimStripWithArrows(t, dx, extend);
             else if (drag.timeline != t) NavigateStrips(t, dx, dy, extend);
             break;
     }
@@ -1930,7 +2060,7 @@ bool W3dStripEditorKey(Timeline* t, int key, bool ctrl, bool repeat) {
     if (drag.timeline == t && (key == W3dK_LEFT || key == W3dK_RIGHT || key == W3dK_UP || key == W3dK_DOWN)) {
         const int dx = (key == W3dK_RIGHT) - (key == W3dK_LEFT);
         const int dy = (key == W3dK_DOWN) - (key == W3dK_UP);
-        if (W3dStripEditorMoving(t) && NumInputActive()) {
+        if (W3dStripEditorEditing(t) && NumInputActive()) {
             if (dx < 0) NumInputLeft();
             if (dx > 0) NumInputRight();
             return true;
@@ -1938,10 +2068,10 @@ bool W3dStripEditorKey(Timeline* t, int key, bool ctrl, bool repeat) {
         return W3dStripEditorArrow(t, dx, dy, LAltPressed ? StripArrowFrames : StripArrowSelect, LShiftPressed);
     }
     if (drag.timeline == t) {
-        if (key == W3dK_BACKSPACE && W3dStripEditorMoving(t) && NumInputActive()) return NumInputChar(8);
+        if (key == W3dK_BACKSPACE && W3dStripEditorEditing(t) && NumInputActive()) return NumInputChar(8);
         if (key == W3dK_ESCAPE || key == W3dK_BACKSPACE) return W3dStripEditorRelease(t, true);
         if (key == W3dK_RETURN || key == W3dK_KP_ENTER) return W3dStripEditorRelease(t, false);
-        if (key == W3dK_TAB && !repeat && W3dStripEditorMoving(t)) NumInputBegin();
+        if (key == W3dK_TAB && !repeat && W3dStripEditorEditing(t)) NumInputBegin();
         if (!ctrl && !repeat && drag.part == MoveStrip && (key == W3dK_X || key == W3dK_Y))
             W3dStripEditorToggleAxis(t, key == W3dK_X ? StripAxisX : StripAxisY);
         return true;
@@ -1958,6 +2088,10 @@ bool W3dStripEditorKey(Timeline* t, int key, bool ctrl, bool repeat) {
         if (!repeat) W3dStripEditorCut(t);
         return true;
     }
+    if (!ctrl && (key == W3dK_4 || key == W3dK_6)) {
+        if (!repeat) BeginStripTrim(t, key == W3dK_4 ? TrimIn : TrimOut);
+        return true;
+    }
     const bool duplicate = key == W3dK_D && ctrl;
     if (!duplicate && key != W3dK_G && key != W3dK_1) return false;
     if (!repeat) BeginStripMove(t, duplicate, t->lastMx, t->lastMy);
@@ -1965,6 +2099,29 @@ bool W3dStripEditorKey(Timeline* t, int key, bool ctrl, bool repeat) {
 }
 
 namespace {
+bool BeginStripTrim(Timeline* t, int part) {
+    if (drag.timeline || TimelineTransformViewport()) return false;
+    std::vector<W3dStripRow> rows;
+    CollectRows(SceneCollection, rows);
+    const W3dStripRow* selected = NULL;
+    for (size_t i = 0; i < rows.size(); ++i) {
+        if (!rows[i].object->select) continue;
+        selected = &rows[i];
+        if (rows[i].object == ActiveObj) break;
+    }
+    if (!selected) return false;
+    drag.timeline = t;
+    drag.part = part;
+    drag.strips.push_back(StripSnapshot(*selected));
+    drag.startChannel = selected->strip.channel;
+    drag.modal = true;
+    drag.axis = StripAxisX;
+    drag.Anchor(t->lastMx, t->lastMy);
+    RevealStrip(t, *selected);
+    g_redraw = true;
+    return true;
+}
+
 bool BeginStripMove(Timeline* t, bool duplicate, int x, int y) {
     if (drag.timeline || TimelineTransformViewport()) return false;
     std::vector<W3dStripRow> rows;

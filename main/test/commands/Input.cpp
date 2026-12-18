@@ -26,6 +26,7 @@
 #include "Undo.h"
 #include "variables.h"
 #include <cstdio>
+#include "base/W3dNoNearFar.h"
 
 extern int W3dActiveFingers();
 

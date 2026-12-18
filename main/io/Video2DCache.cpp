@@ -58,10 +58,7 @@
 #endif
 
 #ifdef _WIN32
-// MSVC: popen/pclose se llaman _popen/_pclose (misma firma). Asi el cache de previews
-// por ffmpeg/ffprobe compila en Windows; si ffmpeg no esta, popen falla y se usan defaults.
-#define popen  _popen
-#define pclose _pclose
+#include "io/W3dFfmpegWindows.h"
 #endif
 
 #ifndef _WIN32
@@ -179,7 +176,7 @@ std::string MediaSource(const std::string& path, bool refresh = false) {
 std::string QuoteMediaArg(const std::string& path) {
     if (path.empty()) return "";
 #ifdef _WIN32
-    if (path.find_first_of("\"%\r\n") != std::string::npos) return "";
+    if (path.find_first_of("\"\r\n") != std::string::npos) return "";
     return "\"" + path + "\"";
 #else
     std::string result = "'";
@@ -193,25 +190,59 @@ std::string QuoteMediaArg(const std::string& path) {
 
 std::string MediaArgument(const std::string& path) { return QuoteMediaArg(MediaSource(path)); }
 
-FILE* MediaPipe(const std::string& command) {
+class MediaPipe {
+    FILE* file = NULL;
+#ifdef _WIN32
+    void* process = NULL;
+#endif
+
+public:
+    MediaPipe() = default;
+    explicit MediaPipe(const std::string& command) { Open(command); }
+    MediaPipe(const MediaPipe&) = delete;
+    MediaPipe& operator=(const MediaPipe&) = delete;
+    ~MediaPipe() { Close(); }
+    FILE* Get() const { return file; }
+    int Close() {
+        if (!file) return -1;
+#ifdef _WIN32
+        const int result = W3dFfmpegCloseWindows(file, process);
+        process = NULL;
+#else
+        const int result = pclose(file);
+#endif
+        file = NULL;
+        return result;
+    }
+    void Open(const std::string& command);
+};
+
+void MediaPipe::Open(const std::string& command) {
+    Close();
+    if (command.empty()) return;
 #ifdef __ANDROID__
     // Android can execute binaries installed with the APK, under its native library directory.
     static const std::string nativeDir = [] {
         Dl_info info;
-        if (!dladdr(reinterpret_cast<const void*>(&MediaPipe), &info) || !info.dli_fname) return std::string();
+        if (!dladdr(reinterpret_cast<const void*>(&QuoteMediaArg), &info) || !info.dli_fname) return std::string();
         const std::string path(info.dli_fname);
         const size_t slash = path.find_last_of('/');
         return slash == std::string::npos ? std::string() : path.substr(0, slash + 1);
     }();
     const size_t split = command.find(' ');
-    if (nativeDir.empty() || split == std::string::npos) return NULL;
+    if (nativeDir.empty() || split == std::string::npos) return;
     const std::string tool = nativeDir + "libw3d_" + command.substr(0, split) + ".so";
-    if (access(tool.c_str(), X_OK) != 0) return NULL;
-    return popen(("exec " + QuoteMediaArg(tool) + command.substr(split) + " 2>/dev/null").c_str(), "r");
+    if (access(tool.c_str(), X_OK) != 0) return;
+    file = popen(("exec " + QuoteMediaArg(tool) + command.substr(split) + " 2>/dev/null").c_str(), "r");
 #elif defined(_WIN32)
-    return popen((command + " 2>NUL").c_str(), "rb");
+    const size_t split = command.find(' ');
+    if (split == std::string::npos) return;
+    const std::string tool = command.substr(0, split);
+    if (tool == "ffmpeg" || tool == "ffprobe")
+        file = W3dFfmpegOpenWindows(command.substr(split + 1), false, process,
+                                   tool == "ffmpeg" ? L"ffmpeg.exe" : L"ffprobe.exe");
 #else
-    return popen((command + " 2>/dev/null").c_str(), "r");
+    file = popen((command + " 2>/dev/null").c_str(), "r");
 #endif
 }
 
@@ -229,11 +260,10 @@ std::string Probe(const std::string& path, const char* options) {
     const std::string input = QuoteMediaArg(path);
     if (input.empty()) return "";
     std::string text;
-    FILE* pipe = MediaPipe(std::string("ffprobe -v error ") + options + " " + input);
-    if (pipe) {
+    MediaPipe pipe(std::string("ffprobe -v error ") + options + " " + input);
+    if (pipe.Get()) {
         char line[512];
-        while (fgets(line, sizeof line, pipe)) text += line;
-        pclose(pipe);
+        while (fgets(line, sizeof line, pipe.Get())) text += line;
     }
     return text;
 }
@@ -241,8 +271,8 @@ std::string Probe(const std::string& path, const char* options) {
 bool DecodeAudioFile(const std::string& path, std::vector<unsigned char>& bytes) {
     const std::string input = QuoteMediaArg(path);
     if (input.empty()) return false;
-    FILE* pipe = MediaPipe("ffmpeg -nostdin -v error -i " + input + " -map 0:a:0 -vn -ar 48000 -ac 2 -f s16le pipe:1");
-    if (!pipe) return false;
+    MediaPipe pipe("ffmpeg -nostdin -v error -i " + input + " -map 0:a:0 -vn -ar 48000 -ac 2 -f s16le pipe:1");
+    if (!pipe.Get()) return false;
     const unsigned char wav[] = {
         'R','I','F','F',0,0,0,0,'W','A','V','E','f','m','t',' ',16,0,0,0,1,0,2,0,
         128,187,0,0,0,238,2,0,4,0,16,0,'d','a','t','a',0,0,0,0
@@ -251,9 +281,9 @@ bool DecodeAudioFile(const std::string& path, std::vector<unsigned char>& bytes)
     unsigned char block[16384];
     size_t n;
     const size_t limit = 512u * 1024u * 1024u;
-    while ((n = fread(block, 1, sizeof block, pipe)) != 0 && bytes.size() + n <= limit)
+    while ((n = fread(block, 1, sizeof block, pipe.Get())) != 0 && bytes.size() + n <= limit)
         bytes.insert(bytes.end(), block, block + n);
-    const bool ok = pclose(pipe) == 0 && n == 0 && bytes.size() > sizeof wav;
+    const bool ok = pipe.Close() == 0 && n == 0 && bytes.size() > sizeof wav;
     if (!ok) { bytes.clear(); return false; }
     const unsigned size = (unsigned)bytes.size();
     for (int i = 0; i < 4; ++i) {
@@ -303,16 +333,15 @@ std::string FrameCommand(const std::string& path, const W3dStripMediaInfo& info,
 
 struct Decoder {
     Pixels pixels;
-    FILE* pipe;
+    MediaPipe pipe;
     int index;
     unsigned lastUse;
 #ifdef W3D_MEDIACODEC_PREVIEW
     std::unique_ptr<AndroidVideoPreview> android;
     bool fallback = false;
 #endif
-    Decoder() : pipe(NULL), index(-1), lastUse(0) {}
-    ~Decoder() { Close(); }
-    void Close() { if (pipe) pclose(pipe); pipe = NULL; }
+    Decoder() : index(-1), lastUse(0) {}
+    void Close() { pipe.Close(); }
 };
 
 using DecoderMap = std::map<std::string, Decoder>;
@@ -455,7 +484,7 @@ const Pixels* DecodeVideoPixels(const std::string& path, const W3dStripMediaInfo
         return &decoder.pixels;
     }
 #endif
-    if (!decoder.pipe || frame < decoder.index || frame - decoder.index > 8) {
+    if (!decoder.pipe.Get() || frame < decoder.index || frame - decoder.index > 8) {
         decoder.Close();
         int first = frame;
         double seek = (std::max)(0.0, (frame - 0.5) / info.fps);
@@ -466,13 +495,13 @@ const Pixels* DecodeVideoPixels(const std::string& path, const W3dStripMediaInfo
         }
         const std::string command = FrameCommand(path, info, seek, width, height, false);
         if (command.empty()) return NULL;
-        decoder.pipe = MediaPipe(command);
+        decoder.pipe.Open(command);
         decoder.index = first - 1;
         decoder.pixels.rgba.resize((size_t)width * height * 4);
     }
-    if (!decoder.pipe) return NULL;
+    if (!decoder.pipe.Get()) return NULL;
     while (decoder.index < frame) {
-        if (!ReadExact(decoder.pipe, &decoder.pixels.rgba[0], decoder.pixels.rgba.size())) {
+        if (!ReadExact(decoder.pipe.Get(), &decoder.pixels.rgba[0], decoder.pixels.rgba.size())) {
             decoder.Close();
             decoder.pixels.rgba.clear();
             return NULL;
@@ -584,14 +613,13 @@ class MediaPreviewQueue {
                     height = (std::max)(1, (int)floor(job.width * (std::min)(1.0, 1.0 / info.displayAspect) + 0.5));
                 }
                 const std::string command = width > 0 && height > 0 ? FrameCommand(job.path, info, time, width, height, true) : "";
-                FILE* pipe = command.empty() ? NULL : MediaPipe(command);
-                if (pipe) {
+                MediaPipe pipe(command);
+                if (pipe.Get()) {
                     result->pixels.w = width;
                     result->pixels.h = height;
                     std::vector<unsigned char>& rgba = result->pixels.rgba;
                     rgba.resize((size_t)width * height * 4);
-                    if (!ReadExact(pipe, &rgba[0], rgba.size())) rgba.clear();
-                    pclose(pipe);
+                    if (!ReadExact(pipe.Get(), &rgba[0], rgba.size())) rgba.clear();
                 }
             }
             {
@@ -755,11 +783,21 @@ std::shared_ptr<const MediaResult> PreviewVideoPixels(const std::string& path, c
 }
 #else
 const Pixels* VideoPixels(const std::string& source, double time, int limit, unsigned) {
-    if (limit != kPreviewVideoSize) return NULL;
     const Proxy::Clip* proxy = Proxy::Find(source);
     static Pixels pixels;
-    static unsigned revision = 0;
-    if (!proxy || !proxy->At(time).Read(pixels,proxy->info.displayAspect,limit)) return NULL;
+    static Proxy::Frame previous;
+    static int lastLimit = 0;
+    static unsigned revision = 0, scene = 0;
+    const unsigned current = SceneCollection ? SceneCollection->serial : 0;
+    if (!proxy) return NULL;
+    const Proxy::Frame frame = proxy->At(time);
+    if (scene == current && lastLimit == limit && previous.file == frame.file &&
+        previous.offset == frame.offset && previous.crc == frame.crc && !pixels.rgba.empty())
+        return &pixels;
+    if (!frame.Read(pixels, proxy->info.displayAspect, limit)) return NULL;
+    previous = frame;
+    lastLimit = limit;
+    scene = current;
     pixels.revision = ++revision;
     return &pixels;
 }
@@ -808,9 +846,10 @@ unsigned char VideoByte(float value) {
 
 struct VideoMaskSample {
     const Pixels* image;
+    unsigned revision;
     float amount, x, y, ux, uy, vx, vy;
     VideoMaskSample(const Pixels* source, const W3dVideoModifier& mod, float aspect)
-        : image(source), amount(mod.amount), x(0.5f + mod.maskX), y(0.5f + mod.maskY) {
+        : image(source), revision(source->revision), amount(mod.amount), x(0.5f + mod.maskX), y(0.5f + mod.maskY) {
         const float angle = mod.maskRotation * 0.01745329252f;
         const float cosine = cosf(angle), sine = sinf(angle);
         ux = cosine / mod.maskScaleX;
@@ -932,6 +971,33 @@ void UploadClip(AdjustedVideoFrame& cache, const Pixels* pixels) {
         gfx::DeleteTexture(cache.texture);
         cache.texture = 0;
     }
+#ifdef W3D_SYMBIAN
+    if (pixels && (!cache.texture || cache.uploadedRevision != pixels->revision)) {
+        // Preserve normalized UVs for ordinary 2D elements by filling a POT
+        // texture of the same aspect on both allocation and subsequent updates.
+        int pw = 1, ph = 1;
+        while (pw < pixels->w && pw < 1024) pw <<= 1;
+        while (ph < pixels->h && ph < 1024) ph <<= 1;
+        const unsigned char* rgba = &pixels->rgba[0];
+        std::vector<unsigned char> scaled;
+        if (pw != pixels->w || ph != pixels->h) {
+            scaled.resize((size_t)pw * ph * 4);
+            for (int y = 0; y < ph; ++y) {
+                const unsigned char* row = rgba + (size_t)(y * pixels->h / ph) * pixels->w * 4;
+                for (int x = 0; x < pw; ++x)
+                    memcpy(&scaled[((size_t)y * pw + x) * 4], row + (x * pixels->w / pw) * 4, 4);
+            }
+            rgba = &scaled[0];
+        }
+        if (!cache.texture) cache.texture = gfx::UploadRGBA(rgba, pw, ph, true, false);
+        else if (!gfx::UpdateRGBA(cache.texture, 0, 0, pw, ph, rgba, false)) return;
+        if (cache.texture) {
+            cache.uploadedRevision = pixels->revision;
+            cache.uploadedW = pixels->w;
+            cache.uploadedH = pixels->h;
+        }
+    }
+#else
     if (pixels && !cache.texture) {
         cache.texture = gfx::UploadRGBA(&pixels->rgba[0], pixels->w, pixels->h, true, false);
         if (cache.texture) {
@@ -943,6 +1009,7 @@ void UploadClip(AdjustedVideoFrame& cache, const Pixels* pixels) {
                gfx::UpdateRGBA(cache.texture, 0, 0, pixels->w, pixels->h, &pixels->rgba[0], false)) {
         cache.uploadedRevision = pixels->revision;
     }
+#endif
 }
 
 const Pixels* StripImagePixels(const std::string& path);
@@ -986,8 +1053,22 @@ bool EditorVideoFrame(Video2D* video, unsigned& texture, int& width, int& height
     height = cache.uploadedH;
     return true;
 #else
-    (void)texture; (void)width; (void)height;
-    return false;
+    const Proxy::Clip* proxy = Proxy::Find(video->video);
+    if (!proxy) return false;
+    AdjustedVideoFrame& cache = EditorCache(video->serial, video->video);
+    const int fps = AnimFPS > 0 ? AnimFPS : 24;
+    const double sourceTime = strip ? StripSourceTime(*strip, CurrentFrame)
+                                   : video->play ? (std::max)(0, CurrentFrame - 1) / (double)fps : 0.0;
+    const Pixels* source = VideoPixels(video->video, VideoTime(sourceTime, proxy->info.duration, video->loop),
+                                      kPreviewVideoSize, video->serial);
+    const W3dVideoModifierStack& stack = W3dVideoModifiers(video);
+    const Pixels* pixels = AdjustVideoFrame(source, stack, video->useAlpha, cache,
+                                           EffectFrame(stack, CurrentFrame), !g_modRenderMode);
+    UploadClip(cache, pixels);
+    texture = cache.texture;
+    width = cache.uploadedW;
+    height = cache.uploadedH;
+    return true;
 #endif
 }
 
@@ -1003,6 +1084,14 @@ bool ShowMedia(const W3dStripRow& row) {
     return true;
 }
 
+// Preserve the tree order for explicit outliner-order strips.
+bool CompositeRowLess(const W3dStripRow& a, const W3dStripRow& b) {
+    if (a.strip.outlinerOrder != b.strip.outlinerOrder) return a.strip.outlinerOrder;
+    if (a.strip.outlinerOrder) return false;
+    if (a.strip.channel != b.strip.channel) return a.strip.channel < b.strip.channel;
+    return W3dStripPrecedes(a.strip, b.strip);
+}
+
 std::vector<W3dStripRow> CompositeRows(bool currentFrameOnly = true) {
     std::vector<W3dStripRow> strips;
     if (AnimIsGame || !W3dStripAny()) return strips;
@@ -1015,16 +1104,7 @@ std::vector<W3dStripRow> CompositeRows(bool currentFrameOnly = true) {
         ++visible;
     }
     strips.erase(strips.begin() + visible, strips.end());
-    // Stable for explicit outliner-order strips. Channel order applies to the media tracks.
-    struct Order {
-        bool operator()(const W3dStripRow& a, const W3dStripRow& b) const {
-            if (a.strip.outlinerOrder != b.strip.outlinerOrder) return a.strip.outlinerOrder;
-            if (a.strip.outlinerOrder) return false;
-            if (a.strip.channel != b.strip.channel) return a.strip.channel < b.strip.channel;
-            return W3dStripPrecedes(a.strip, b.strip);
-        }
-    };
-    std::stable_sort(strips.begin(), strips.end(), Order());
+    std::stable_sort(strips.begin(), strips.end(), CompositeRowLess);
     return strips;
 }
 
@@ -1105,9 +1185,59 @@ float ImageAspect(const Pixels& src, float uScale, float vScale) {
     return (float)src.w * fabsf(uScale) / (std::max)(0.01f, (float)src.h * fabsf(vScale));
 }
 
+#ifdef W3D_SYMBIAN
+const float* PhoneCanvasMask(const std::vector<VideoMaskSample>* masks, int width, int height) {
+    if (!masks || masks->empty()) return NULL;
+    static std::vector<VideoMaskSample> previous;
+    static std::vector<float> coverage;
+    static int lastW = 0, lastH = 0;
+    static unsigned scene = 0, generation = 0;
+    const unsigned current = SceneCollection ? SceneCollection->serial : 0;
+    bool same = lastW == width && lastH == height && scene == current &&
+                generation == g_w3dTexturesGen && previous.size() == masks->size();
+    for (size_t i = 0; same && i < masks->size(); ++i) {
+        const VideoMaskSample& a = previous[i];
+        const VideoMaskSample& b = (*masks)[i];
+        same = a.image == b.image && a.revision == b.revision && a.amount == b.amount && a.x == b.x && a.y == b.y &&
+               a.ux == b.ux && a.uy == b.uy && a.vx == b.vx && a.vy == b.vy;
+    }
+    if (!same) {
+        coverage.resize((size_t)width * height);
+        for (int y = 0; y < height; ++y) for (int x = 0; x < width; ++x) {
+            float value = 1.0f;
+            for (size_t i = 0; i < masks->size(); ++i)
+                value *= MaskCoverage((*masks)[i], (x + 0.5f) / width, (y + 0.5f) / height);
+            coverage[(size_t)y * width + x] = value;
+        }
+        previous = *masks;
+        lastW = width; lastH = height; scene = current; generation = g_w3dTexturesGen;
+    }
+    return &coverage[0];
+}
+
+void PhoneBlendPixel(unsigned char* dest, const unsigned char* pixel, float opacity,
+                     const float* color, bool useAlpha, bool alpha, int mix) {
+    if (mix == gfx::MixAlpha && !color && (!alpha || dest[3] == 255 || dest[3] == 0)) {
+        const unsigned int a = VideoByte(opacity * (useAlpha ? pixel[3] : 255));
+        if (!a) return;
+        if (a == 255 || (alpha && !dest[3])) {
+            dest[0] = pixel[0]; dest[1] = pixel[1]; dest[2] = pixel[2];
+            dest[3] = (unsigned char)(alpha ? a : 255);
+        } else {
+            for (int c = 0; c < 3; ++c)
+                dest[c] = (unsigned char)((pixel[c] * a + dest[c] * (255 - a) + 127) / 255);
+            dest[3] = 255;
+        }
+        return;
+    }
+    OverPixel(dest, pixel, opacity, color, useAlpha, alpha, mix);
+}
+#endif
+
 void CompositeMedia(unsigned char* rgba, int width, int height, const Pixels& src,
                     const MediaPlacement& elem, int mode, bool useAlpha, bool alpha, float opacity,
-                    const float* color, const float* uv, const std::vector<VideoMaskSample>* canvasMasks = NULL) {
+                    const float* color, const float* uv, const std::vector<VideoMaskSample>* canvasMasks,
+                    bool preview) {
     if (opacity <= 0) return;
     const float u0 = uv ? uv[0] : 0.0f, v0 = uv ? uv[1] : 0.0f;
     const float uScale = uv ? uv[2] - uv[0] : 1.0f, vScale = uv ? uv[3] - uv[1] : 1.0f;
@@ -1127,6 +1257,38 @@ void CompositeMedia(unsigned char* rgba, int width, int height, const Pixels& sr
     const int y1 = (std::min)(height, (int)ceilf((rect.cy + ry) * scaleY));
     const float ux = cs / rect.width, uy = sn / rect.width;
     const float vx = -sn / rect.height, vy = cs / rect.height;
+#ifdef W3D_SYMBIAN
+    // In the common unrotated case, determine source coordinates once per
+    // column and row. Canvas masks are reused until their inputs change.
+    if (preview && elem.rotation == 0 && x0 < x1 && y0 < y1) {
+        const float* mask = PhoneCanvasMask(canvasMasks, width, height);
+        std::vector<int> columns(x1 - x0, -1);
+        for (int x = x0; x < x1; ++x) {
+            float u = ((x + 0.5f) * invX - rect.cx) * ux;
+            if (fabsf(u) >= 0.5f) continue;
+            if (elem.scaleX < 0) u = -u;
+            columns[x - x0] = (std::max)(0, (std::min)(src.w - 1, (int)((u0 + (0.5f + u * rect.uCrop) * uScale) * src.w))) * 4;
+        }
+        for (int y = y0; y < y1; ++y) {
+            float v = ((y + 0.5f) * invY - rect.cy) * vy;
+            if (fabsf(v) >= 0.5f) continue;
+            if (elem.scaleY < 0) v = -v;
+            const int sy = (std::max)(0, (std::min)(src.h - 1, (int)((v0 + (0.5f + v * rect.vCrop) * vScale) * src.h)));
+            const unsigned char* row = &src.rgba[(size_t)sy * src.w * 4];
+            unsigned char* dest = rgba + ((size_t)y * width + x0) * 4;
+            for (int x = x0; x < x1; ++x, dest += 4) {
+                if (columns[x - x0] < 0) continue;
+                const unsigned char* pixel = row + columns[x - x0];
+                if (useAlpha && !pixel[3]) continue;
+                const float coverage = mask ? opacity * mask[(size_t)y * width + x] : opacity;
+                PhoneBlendPixel(dest, pixel, coverage, color, useAlpha, alpha, elem.mix);
+            }
+        }
+        return;
+    }
+#else
+    (void)preview;
+#endif
     for (int y = y0; y < y1; ++y) for (int x = x0; x < x1; ++x) {
         const float dx = (x + 0.5f) * invX - rect.cx, dy = (y + 0.5f) * invY - rect.cy;
         float u = dx * ux + dy * uy, v = dx * vx + dy * vy;
@@ -1218,7 +1380,21 @@ const W3dStripMediaInfo* W3dStripTryMediaProbe(const std::string& requested) {
 
 namespace {
 typedef std::map<std::string, W3dStripThumbnails> StripThumbnails;
-StripThumbnails& ClipThumbnails() { static StripThumbnails cache; return cache; }
+StripThumbnails& ClipThumbnails() {
+    static StripThumbnails cache;
+#ifdef W3D_SYMBIAN
+    static unsigned scene = 0;
+    const unsigned current = SceneCollection ? SceneCollection->serial : 0;
+    if (scene != current) {
+        for (StripThumbnails::iterator it = cache.begin(); it != cache.end(); ++it)
+            for (int i = 0; i < it->second.loaded; ++i)
+                if (it->second.textures[i]) gfx::DeleteTexture(it->second.textures[i]);
+        cache.clear();
+        scene = current;
+    }
+#endif
+    return cache;
+}
 #ifdef W3D_STRIP_FFMPEG
 typedef std::map<std::string, std::string> PosterCache;
 typedef std::map<std::string, VideoPreview> VideoPreviews;
@@ -1246,8 +1422,8 @@ std::string Video2DFramePng(const std::string& requested) {
     const std::string cmd = std::string("ffmpeg -nostdin -y -v error -threads 2 -ss ") + seek + decoder +
                             " -i " + input + " -map 0:v:0 -frames:v 1 -vf scale=160:160:force_original_aspect_ratio=decrease"
                             " -threads 1 " + quotedOutput;
-    FILE* pipe = MediaPipe(cmd);
-    if (pipe && pclose(pipe) == 0 && w3dFileSystem::FileExists(output)) poster = output;
+    MediaPipe pipe(cmd);
+    if (pipe.Get() && pipe.Close() == 0 && w3dFileSystem::FileExists(output)) poster = output;
     return poster;
 #else
     (void)requested;
@@ -1274,8 +1450,15 @@ W3dFirstFrameState W3dVideoFirstFrame(const std::string& path, int side,
     height = result->pixels.h;
     return W3dFirstFrameReady;
 #else
-    (void)path; (void)side; (void)rgba; (void)width; (void)height;
-    return W3dFirstFrameUnavailable;
+    if (side < 1) return W3dFirstFrameUnavailable;
+    const Proxy::Clip* proxy = Proxy::Find(path);
+    Pixels pixels;
+    if (!proxy || !proxy->At(0).Read(pixels, proxy->info.displayAspect, side))
+        return W3dFirstFrameUnavailable;
+    rgba.swap(pixels.rgba);
+    width = pixels.w;
+    height = pixels.h;
+    return W3dFirstFrameReady;
 #endif
 }
 
@@ -1303,16 +1486,15 @@ const VideoPreview* Video2DPreview(const std::string& requested) {
     snprintf(format, sizeof format, " -vf fps=%.6f,scale=%d:%d -frames:v %d -threads 1 -pix_fmt rgba -f rawvideo pipe:1",
              fps, preview.w, preview.h, count);
     const std::string decoder = info.alphaDecoder.empty() ? "" : " -c:v " + info.alphaDecoder;
-    FILE* pipe = MediaPipe("ffmpeg -nostdin -v error -threads 2" + decoder + " -i " + input + " -map 0:v:0 -an" + format);
-    if (!pipe) return &preview;
+    MediaPipe pipe("ffmpeg -nostdin -v error -threads 2" + decoder + " -i " + input + " -map 0:v:0 -an" + format);
+    if (!pipe.Get()) return &preview;
     std::vector<unsigned> frames;
     std::vector<unsigned char> pixels((size_t)preview.w * preview.h * 4);
-    while ((int)frames.size() < count && ReadExact(pipe, &pixels[0], pixels.size())) {
+    while ((int)frames.size() < count && ReadExact(pipe.Get(), &pixels[0], pixels.size())) {
         const unsigned id = gfx::UploadRGBA(&pixels[0], preview.w, preview.h, true);
         if (!id) break;
         frames.push_back(id);
     }
-    pclose(pipe);
     preview.numFrames = (int)frames.size();
     if (!frames.empty()) {
         preview.frames = new unsigned[frames.size()];
@@ -1320,8 +1502,14 @@ const VideoPreview* Video2DPreview(const std::string& requested) {
     }
     return &preview;
 #else
-    (void)requested;
-    return NULL;
+    // Video2D uses the per-frame editor hook. This is only the metadata
+    // fallback needed when creating an element on platforms without FFmpeg.
+    static VideoPreview preview;
+    const Proxy::Clip* proxy = Proxy::Find(requested);
+    if (!proxy) return NULL;
+    preview.widthReal = proxy->info.width;
+    preview.heightReal = proxy->info.height;
+    return &preview;
 #endif
 }
 
@@ -1372,10 +1560,20 @@ const W3dStripThumbnails& W3dStripMediaThumbs(const std::string& requested) {
 #else
     // On a keypad phone, load only a small preview from the cached RGBA.
     if (proxy) {
+#ifdef W3D_SYMBIAN
+        // Avoid reading unrelated clips from the memory card during playback.
+        // While stopped, spread visible thumbnail work across UI frames.
+        static unsigned lastLoad = 0;
+        extern unsigned int w3dGetTicks();
+        const unsigned now = w3dGetTicks();
+        if (PlayAnimation || W3dTimelineScrubbing()) return thumbs;
+        if (lastLoad && now - lastLoad < 45) { g_redraw = true; return thumbs; }
+        lastLoad = now;
+#endif
         Pixels image;
         const double time = (thumbs.loaded + 0.5)*info->duration/W3dStripThumbnails::Count;
         if (proxy->At(time).Read(image,thumbs.aspect,48))
-            thumbs.textures[thumbs.loaded] = gfx::UploadRGBA(&image.rgba[0], image.w, image.h, true);
+            thumbs.textures[thumbs.loaded] = gfx::UploadRGBA(&image.rgba[0], image.w, image.h, true, false, true);
         if (++thumbs.loaded < W3dStripThumbnails::Count) g_redraw = true;
     }
 #endif
@@ -1555,7 +1753,7 @@ bool CompositeLayer(unsigned char* rgba, int width, int height, bool alpha, cons
         CompositeFullPreview(rgba, width, height, *pixels, layer)) return true;
     CompositeMedia(rgba, width, height, *pixels, layer.placement, layer.mode, useAlpha || pixels != source,
                    alpha, layer.opacity * (layer.video ? 1 : layer.tint[3]), layer.video ? NULL : layer.tint,
-                   layer.video ? NULL : layer.uv, masks.empty() ? NULL : &masks);
+                   layer.video ? NULL : layer.uv, masks.empty() ? NULL : &masks, preview);
     return true;
 }
 
@@ -1576,6 +1774,84 @@ bool CompositeStripRows(unsigned char* rgba, int width, int height, bool alpha,
     }
     return ok;
 }
+
+#ifdef W3D_SYMBIAN
+// GLES 1.1 needs power-of-two storage, whereas the video and canvas retain
+// their real dimensions. Update only the occupied rectangle of a reusable
+// texture instead of resizing and allocating a texture on every UI draw.
+struct PhoneComposite {
+    unsigned texture, scene;
+    int width, height, texWidth, texHeight;
+    float renderWidth, renderHeight;
+    std::vector<StripLayer> layers;
+    std::vector<unsigned char> rgba;
+    AdjustedVideoFrame adjusted;
+
+    PhoneComposite() : texture(0), scene(0), width(0), height(0), texWidth(0), texHeight(0),
+                       renderWidth(0), renderHeight(0) {}
+    void Clear() {
+        if (texture) gfx::DeleteTexture(texture);
+        texture = 0;
+        layers.clear();
+        std::vector<unsigned char>().swap(rgba);
+        adjusted = AdjustedVideoFrame();
+    }
+};
+
+PhoneComposite& PhonePreview() {
+    static PhoneComposite cache;
+    return cache;
+}
+
+unsigned PresentPhoneFrame(int width, int height, const std::vector<W3dStripRow>& strips,
+                           float& u0, float& v0, float& u1, float& v1) {
+    PhoneComposite& cache = PhonePreview();
+    const unsigned scene = SceneCollection ? SceneCollection->serial : 0;
+    if (cache.scene != scene) {
+        cache.Clear();
+        cache.scene = scene;
+    }
+    const std::vector<StripLayer> layers = CollectStripLayers(strips);
+    int pw = 1, ph = 1;
+    while (pw < width) pw <<= 1;
+    while (ph < height) ph <<= 1;
+    if (cache.texture && (cache.texWidth != pw || cache.texHeight != ph)) {
+        gfx::DeleteTexture(cache.texture);
+        cache.texture = 0;
+    }
+    const bool changed = !cache.texture || cache.width != width || cache.height != height ||
+                         cache.renderWidth != g_render.w || cache.renderHeight != g_render.h ||
+                         cache.layers != layers;
+    if (changed) {
+        cache.rgba.assign((size_t)width * height * 4, 0);
+        const int limit = (std::max)(width, height);
+        for (size_t i = 0; i < layers.size(); ++i) {
+            const StripLayer& layer = layers[i];
+            const Pixels* video = NULL;
+            if (layer.video) {
+                const W3dStripMediaInfo& info = W3dStripMediaProbe(layer.source);
+                video = VideoPixels(layer.source, VideoTime(layer.time, info.duration, layer.loop),
+                                    limit, layer.object);
+            }
+            CompositeLayer(&cache.rgba[0], width, height, true, layer, video, cache.adjusted, true);
+        }
+        if (!cache.texture) {
+            const std::vector<unsigned char> blank((size_t)pw * ph * 4, 0);
+            cache.texture = gfx::UploadRGBA(&blank[0], pw, ph, true, false);
+            if (!cache.texture) return 0;
+        }
+        if (!gfx::UpdateRGBA(cache.texture, 0, 0, width, height, &cache.rgba[0], false)) return 0;
+        cache.layers = layers;
+        cache.width = width; cache.height = height;
+        cache.texWidth = pw; cache.texHeight = ph;
+        cache.renderWidth = g_render.w; cache.renderHeight = g_render.h;
+    }
+    // Sample valid texel centres to avoid blending with the unused padding.
+    u0 = 0.5f / pw; v0 = 0.5f / ph;
+    u1 = (width - 0.5f) / pw; v1 = (height - 0.5f) / ph;
+    return cache.texture;
+}
+#endif
 
 #ifdef W3D_STRIP_FFMPEG
 
@@ -2055,6 +2331,10 @@ void W3dStripPreviewCachedFrames(std::vector<int>& frames) {
 #include "VideoProxyGeneration.inl"
 
 void W3dResetVideoPreview() {
+#ifdef W3D_SYMBIAN
+    PhonePreview().Clear();
+    Proxy::CloseReaders();
+#endif
     Proxy::clips.clear();
     ClipPreviewCache& clips = ClipPreviews();
     for (ClipPreviewCache::iterator it = clips.begin(); it != clips.end(); ++it)
@@ -2170,24 +2450,28 @@ void W3dStripDrawComposite(float x, float y, float width, float height, std::vec
     const float scale = (std::min)(1.0f, limit / (std::max)(width, height));
     const float rounding = proxyLimit ? 0.5f : 0;
     const int w = (std::max)(1, (int)(width * scale + rounding)), h = (std::max)(1, (int)(height * scale + rounding));
+    float u0 = 0, v0 = 0, u1 = 1, v1 = 1;
 #ifdef W3D_STRIP_FFMPEG
     const unsigned tex = PresentStripFrame(cache, w, h, strips);
+#elif defined(W3D_SYMBIAN)
+    const unsigned tex = PresentPhoneFrame(w, h, strips, u0, v0, u1, v1);
 #else
     std::vector<unsigned char> rgba((size_t)w * h * 4, 0);
     CompositeStripRows(&rgba[0], w, h, true, strips, kPreviewVideoSize);
-    const unsigned tex = gfx::UploadRGBA(&rgba[0], w, h, true);
+    const unsigned tex = gfx::UploadRGBA(&rgba[0], w, h, true, false);
 #endif
     if (!tex) return;
     const float vertices[] = { x,y, x+width,y, x+width,y+height, x,y, x+width,y+height, x,y+height };
-    const float uv[] = { 0,0, 1,0, 1,1, 0,0, 1,1, 0,1 };
+    const float uv[] = { u0,v0, u1,v0, u1,v1, u0,v0, u1,v1, u0,v1 };
     gfx::Disable(gfx::DepthTest);
     gfx::Enable(gfx::Texture2D); gfx::Enable(gfx::Blend); gfx::BlendAlpha();
     gfx::EnableArray(gfx::VertexArray); gfx::EnableArray(gfx::TexCoordArray);
+    gfx::DisableArray(gfx::ColorArray); gfx::DisableArray(gfx::NormalArray);
     gfx::BindTexture(tex); gfx::Color4f(1,1,1,1);
     gfx::VertexPointer2f(0, vertices);
     gfx::TexCoordPointer2f(0, uv);
     gfx::DrawTrianglesArray(6);
-#ifndef W3D_STRIP_FFMPEG
+#if !defined(W3D_STRIP_FFMPEG) && !defined(W3D_SYMBIAN)
     gfx::DeleteTexture(tex);
 #endif
 }

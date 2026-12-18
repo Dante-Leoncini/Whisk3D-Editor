@@ -21,6 +21,8 @@ void W3dStripFileChanged(Object* object);
 void W3dStripEditorLayout(Timeline* timeline);
 void W3dStripEditorDraw(Timeline* timeline);
 Timeline* W3dStripMovingTimeline();
+Timeline* W3dStripEditingTimeline();
+bool W3dStripEditorEditing(const Timeline* timeline);
 bool W3dStripEditorApplyOffset(Timeline* timeline, float frames);
 std::string W3dStripEditorTextBar();
 bool W3dStripEditorArrow(Timeline* timeline, int dx, int dy, W3dStripArrowMode mode, bool extend);

@@ -15,8 +15,8 @@
 #include "WhiskUI/io/Font2D.h"   // vista previa de .ttf (rasteriza con la fuente misma)  // miniaturas: DecodeThumbnail / UploadRGBA / DeleteTexture / FreeImage
 #ifndef W3D_SYMBIAN
 #include "WhiskUI/io/Texture2D.h"     // Texture2DDecodablePath (webp -> png para el thumb)
-#include "io/Video2DCache.h"  // Video2DFramePng (un frame del video para el thumb)
 #endif
+#include "io/Video2DCache.h"
 #include "variables.h"
 #include "io/Libraries.h"         // una libreria por dentro (el proxy W3D: sus escenas, objetos y prefabs)
 #include "io/ProjectResources.h"   // el proyecto por dentro: las carpetas de la biblioteca y los recursos de un tipo
@@ -161,8 +161,13 @@ static const FBThumb* FBGetThumb(const std::string& path) {
     std::string pal = FBThumbPAlbTN(path); // JPEG chico del N95, si esta
 #ifdef W3D_SYMBIAN
     // Symbian (N95): SOLO via _PAlbTN. Decodificar la foto de 5MP con ICL seria una locura; el JPEG chico si (ICL).
-    if (!pal.empty() && w3dEngine::DecodeImage(pal.c_str(), &rgba, &tw, &th) && rgba) {
-        t.tex = w3dEngine::UploadRGBA(rgba, tw, th, true); t.w = tw; t.h = th; w3dEngine::FreeImage(rgba);
+    if (IsVideo(path)) {
+        std::vector<unsigned char> pixels;
+        if (W3dVideoFirstFrame(path, kFBThumbMax, pixels, tw, th) == W3dFirstFrameReady && !pixels.empty()) {
+            t.tex = w3dEngine::UploadRGBA(&pixels[0], tw, th, true, false, true); t.w = tw; t.h = th;
+        }
+    } else if (!pal.empty() && w3dEngine::DecodeImage(pal.c_str(), &rgba, &tw, &th) && rgba) {
+        t.tex = w3dEngine::UploadRGBA(rgba, tw, th, true, false, true); t.w = tw; t.h = th; w3dEngine::FreeImage(rgba);
     }
 #else
     // PC/Android/Web: si hay _PAlbTN (copiado del N95) se decodifica ESE (mas rapido); si no, la imagen entera reducida.

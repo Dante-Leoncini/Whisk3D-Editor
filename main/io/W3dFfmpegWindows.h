@@ -6,6 +6,7 @@
 #include <string>
 
 FILE* W3dFfmpegOpenWindows(const std::string& arguments, bool write, void*& process);
+FILE* W3dFfmpegOpenWindows(const std::string& arguments, bool write, void*& process, const wchar_t* tool);
 int W3dFfmpegCloseWindows(FILE* file, void* process);
 #endif
 

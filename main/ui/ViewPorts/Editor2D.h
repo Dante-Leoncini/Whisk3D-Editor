@@ -78,6 +78,8 @@ class Editor2D : public ViewportBase, public WithBorder, public Gizmo2DClient {
         void CursorToSelection();
         void SelectionToCursor();
         void SelectAt(int sx, int sy, bool onlyWhenUnselected);
+        void CycleVisibleSelection(int direction);
+        void SelectVisible(bool select);
         bool TouchDrag(int sx, int sy, bool begin);
         void TouchTap(int sx, int sy);
 
@@ -146,6 +148,7 @@ class Editor2D : public ViewportBase, public WithBorder, public Gizmo2DClient {
         // transform 2D
         void StartXform2D(int mode);   // 1=mover 2=rotar (captura seleccion + pivote)
         void ApplyXform2D(int mx, int my);
+        void XformArrow(int dx, int dy, float step);
         void ConfirmXform2D();
         void CancelXform2D();
         // ---- hooks del TRANSFORM UI COMPARTIDO (TransformUI.cpp): barra de info, entrada
@@ -186,6 +189,7 @@ class Editor2D : public ViewportBase, public WithBorder, public Gizmo2DClient {
 // acciones compartidas con los menus de la barra (LayoutInput) y los atajos
 void Editor2DDuplicateSelection(Editor2D* ed);  // duplica la seleccion 2D (copias +20,+20)
 void Editor2DSelect(int mode);                  // 0 = todo, 1 = nada, 2 = invertir (solo 2D)
+bool LayoutDismissEditor2DHeader();
 void Editor2DZoom1a1(Editor2D* ed);             // zoom 1:1 (pixel-perfect) + vista centrada
 void Editor2DZoomExact(Editor2D* ed, int n);    // zoom exacto xN, centrado
 void Editor2DFrameSelection(Editor2D* ed);      // encuadrar lo seleccionado (numpad .)

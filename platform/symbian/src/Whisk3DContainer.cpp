@@ -9,6 +9,8 @@
 #include <eiklabel.h>
 #include "ViewPorts/Timeline.h"  // DopeNavKey: el lapiz sobre el timeline navega keyframes
 #include "ViewPorts/StripEditor.h"
+#include "ViewPorts/Editor2D.h"
+#include "objects/W3dStrip.h"
 #include "ViewPorts/UVTextureKeypad.h"
 #include "ViewPorts/PaintBar.h"
 #include "ViewPorts/LayoutInput.h"
@@ -816,8 +818,16 @@ extern void LayoutLoopCutFromActive();      // 8 = Loop Cut sobre el elemento AC
 extern bool LayoutToolbarFocusActive();
 
 static TInt gVideoHeldArrows = 0;
-static TUint gVideoArrowTick = 0;
+static TUint gVideoArrowTick = 0, gVideoArrowStart = 0;
 static bool gVideoArrowRepeating = false;
+static TInt g2DHeldArrows = 0;
+static TUint g2DArrowTick = 0, g2DArrowStart = 0;
+static bool g2DArrowRepeating = false;
+
+static Editor2D* ActiveEditor2D() {
+    if (!viewPortActive || !viewPortActive->isLeaf() || viewPortActive->ViewportKind() != 6) return NULL;
+    return static_cast<Editor2D*>(viewPortActive);
+}
 
 static Timeline* VideoTimeline() {
     if (!viewPortActive || !viewPortActive->isLeaf() || viewPortActive->ViewportKind() != 5) return NULL;
@@ -835,7 +845,90 @@ static TInt VideoArrowBit(TInt sc) {
     }
 }
 
-static bool VideoTimelineArrow(Timeline* tl, TInt arrows) {
+static TInt KeypadArrowStep(TUint elapsed) {
+    const float progress = (std::max)(0.0f, (std::min)(1.0f, (elapsed - 300.0f) / 1700.0f));
+    return 1 + (TInt)(15.0f * progress * progress);
+}
+
+static bool Editor2DArrow(TInt arrows, TInt step = 1) {
+    Editor2D* editor = ActiveEditor2D();
+    if (!editor) return false;
+    const TInt dx = ((arrows & 2) != 0) - ((arrows & 1) != 0);
+    const TInt dy = ((arrows & 8) != 0) - ((arrows & 4) != 0);
+    if (g0Held) {
+        const TInt direction = dy ? -dy : dx;
+        if (direction) editor->ZoomCenter(direction);
+        g0ArrowUsed = ETrue;
+    } else if (gStarHeld) editor->Pan(-dx * 8.0f, -dy * 8.0f);
+    else if (editor->XformInProgress() && !NumInputActive()) editor->XformArrow(dx, dy, (float)step);
+    else return false;
+    return true;
+}
+
+static void BeginEditor2DArrow(TInt arrow) {
+    g2DHeldArrows |= arrow;
+    g2DArrowStart = g2DArrowTick = User::NTickCount();
+    g2DArrowRepeating = false;
+}
+
+static bool Editor2DKey(TInt sc) {
+    Editor2D* editor = ActiveEditor2D();
+    if (!editor || gGreenHeld || editor->barFocusIndex >= 0) return false;
+    const bool cancel = sc == EStdKeyBackspace || sc == EStdKeyEscape;
+    if (LayoutToolbarFocusActive() && !(editor->XformInProgress() && cancel)) return false;
+    const TInt arrow = VideoArrowBit(sc);
+    if (editor->XformInProgress()) {
+        if (sc == EStdKeyDevice3 || sc == EStdKeyEnter || cancel) {
+            if (sc == EStdKeyBackspace && gPencilHeld && NumInputActive()) {
+                gPencilArrowUsed = ETrue;
+                NumInputChar(8);
+                if (gNumKeyboard && !NumInputActive()) NumInputBegin();
+                return true;
+            }
+            if (sc == EStdKeyDevice3 || sc == EStdKeyEnter) editor->XformConfirm();
+            else editor->XformCancel();
+            if (!editor->XformInProgress()) LayoutToolbarReleaseFocus();
+            gCHeld = gOkWaiting = gOkLongDone = EFalse;
+            g2DHeldArrows = 0;
+            if (!editor->XformInProgress()) gNumKeyboard = EFalse;
+            if (gPencilHeld) gPencilArrowUsed = ETrue;
+            return true;
+        }
+        if (arrow) {
+            if (gPencilHeld) gPencilArrowUsed = ETrue;
+            if (NumInputActive()) {
+                if (sc == EStdKeyLeftArrow) NumInputLeft();
+                if (sc == EStdKeyRightArrow) NumInputRight();
+            } else if (Editor2DArrow(arrow)) BeginEditor2DArrow(arrow);
+            return true;
+        }
+        if (gPencilHeld || gNumKeyboard || NumInputActive()) {
+            TInt c = sc >= '0' && sc <= '9' ? sc : sc == '*' ? '.' : sc == EStdKeyHash ? '_' : 0;
+            if (c) {
+                if (gPencilHeld) gPencilArrowUsed = ETrue;
+                NumInputChar(c);
+                return true;
+            }
+        }
+        if (sc == '1' || sc == '2') { editor->XformToggleAxis(sc - '0'); return true; }
+        if (sc == '3') return true;
+        return false;
+    }
+    if (gPencilHeld && arrow) {
+        gPencilArrowUsed = ETrue;
+        if (sc == EStdKeyUpArrow || sc == EStdKeyDownArrow) editor->SelectVisible(sc == EStdKeyUpArrow);
+        else editor->CycleVisibleSelection(sc == EStdKeyRightArrow ? 1 : -1);
+        return true;
+    }
+    if (!gPencilHeld && sc >= '1' && sc <= '3') {
+        gNumKeyboard = EFalse;
+        editor->StartXform2D(sc - '0');
+        return true;
+    }
+    return false;
+}
+
+static bool VideoTimelineArrow(Timeline* tl, TInt arrows, TInt step = 1) {
     if (!tl || tl->barFocusIndex >= 0) return false;
     const TInt dx = ((arrows & 2) != 0) - ((arrows & 1) != 0);
     const TInt dy = ((arrows & 8) != 0) - ((arrows & 4) != 0);
@@ -845,20 +938,44 @@ static bool VideoTimelineArrow(Timeline* tl, TInt arrows) {
     if (g0Held) g0ArrowUsed = ETrue;
     if (gPencilHeld) gPencilArrowUsed = ETrue;
     extern bool LShiftPressed;
-    return W3dStripEditorArrow(tl, dx, dy, mode, gPencilHeld || LShiftPressed);
+    const bool editing = mode == StripArrowSelect && W3dStripEditorEditing(tl);
+    const bool handled = W3dStripEditorArrow(tl, mode == StripArrowFrames || editing ? dx * step : dx,
+                                             editing ? dy * (std::min)(step, 4) : dy, mode, gPencilHeld || LShiftPressed);
+    if (handled && mode == StripArrowFrames && dx) {
+        const float x = tl->FrameToX((float)CurrentFrame);
+        if (x < tl->panelW || x >= tl->width)
+            tl->PanFrames(CurrentFrame - tl->XToFrame((float)tl->CenterTimeline()));
+    }
+    return handled;
 }
 
 static void ApplyArrows3D(){
 	static TInt gMouseAccel = 0; // rampa del mouse virtual (arranca lento, acelera al mantener)
 	static TInt gIDEAccel = 0;   // rampa del cursor del IDE (idem: delay inicial + aceleracion)
 	if (gPropertyArrow && !LayoutPropertyArrowRepeat(gPropertyArrow)) gPropertyArrow = 0;
-	if (gVideoHeldArrows && !gGreenHeld && (gHashHeld || g0Held || gStarHeld) &&
+	Editor2D* editor2D = ActiveEditor2D();
+	if (g2DHeldArrows && !gGreenHeld && !W3dT9Active() &&
+	    !W3dLayoutActivePopup() && !W3dLayoutOpenMenu() && editor2D && !LayoutToolbarFocusActive()) {
+		const TUint now = User::NTickCount();
+		const bool navigation = g0Held || gStarHeld;
+		const TUint interval = navigation ? 55u : g2DArrowRepeating ? 65u : 300u;
+		if (OkTicksToMs(now - g2DArrowTick) >= interval) {
+			g2DArrowTick = now;
+			g2DArrowRepeating = true;
+			if (!Editor2DArrow(g2DHeldArrows, KeypadArrowStep(OkTicksToMs(now - g2DArrowStart))))
+				g2DHeldArrows = 0;
+		}
+	}
+	Timeline* videoTimeline = VideoTimeline();
+	const bool repeatVideoEdit = W3dStripEditorEditing(videoTimeline) && !gPencilHeld && !NumInputActive();
+	if (gVideoHeldArrows && videoTimeline && !gGreenHeld && (gHashHeld || g0Held || gStarHeld || repeatVideoEdit) &&
 	    !W3dT9Active() && !W3dLayoutActivePopup() && !W3dLayoutOpenMenu() && !LayoutToolbarFocusActive()) {
 		const TUint now = User::NTickCount();
 		if (OkTicksToMs(now - gVideoArrowTick) >= (gVideoArrowRepeating ? 65u : 300u)) {
 			gVideoArrowTick = now;
 			gVideoArrowRepeating = true;
-			VideoTimelineArrow(VideoTimeline(), gVideoHeldArrows);
+			const TInt step = KeypadArrowStep(OkTicksToMs(now - gVideoArrowStart));
+			VideoTimelineArrow(videoTimeline, gVideoHeldArrows, step);
 		}
 	}
 	TInt dx = 0, dy = 0;
@@ -1127,7 +1244,8 @@ TKeyResponse CWhisk3DContainer::OfferKeyEventL( const TKeyEvent& aKeyEvent,TEven
 			{ static TInt sLog = 0; if (sLog < 30) { sLog++; w3dLogf("[teclas] telefono: scancode %d", sc); } }
 			// Tab is local to the UV editor when it has focus.
 			if (sc == EStdKeyTab){
-				if (!W3dLayoutActivePopup() && !W3dLayoutOpenMenu() && TimelineTransformViewport()) {
+				if (!W3dLayoutActivePopup() && !W3dLayoutOpenMenu() &&
+				    (TimelineTransformViewport() || (ActiveEditor2D() && ActiveEditor2D()->XformInProgress()))) {
 					gNumKeyboard = ETrue;
 					NumInputBegin();
 					return EKeyWasConsumed;
@@ -1196,6 +1314,24 @@ TKeyResponse CWhisk3DContainer::OfferKeyEventL( const TKeyEvent& aKeyEvent,TEven
 				if (sc == 165 && W3dLayoutPopupCollapseToggle()) return EKeyWasConsumed;   // abrir / plegar
 				if (W3dLayoutCollapsedPopup()) W3dLayoutPopupContinue();   // aceptar y cerrar: la tecla sigue abajo
 			  }
+			}
+			Editor2D* editor2D = ActiveEditor2D();
+			if (sc == 165 && !W3dT9Active() && !W3dLayoutActivePopup() && LayoutDismissEditor2DHeader()) {
+				gSoftRightHeld = gSoftRightLong = EFalse;
+				return EKeyWasConsumed;
+			}
+			// Navigation modifiers also release the header focus. During numeric
+			// input zero and the decimal point belong to the transform.
+			const bool exact2D = editor2D && editor2D->XformInProgress() &&
+			                     (gPencilHeld || gNumKeyboard || NumInputActive());
+			if (!gGreenHeld && !W3dT9Active() && !W3dLayoutActivePopup() &&
+			    editor2D && !exact2D && (sc == '0' || sc == '*')) {
+				LayoutDismissEditor2DHeader();
+				LayoutToolbarReleaseFocus();
+				if (sc == '0') g0Held = g0ArrowUsed = ETrue;
+				else gStarHeld = ETrue;
+				g_redraw = true;
+				return EKeyWasConsumed;
 			}
 			extern bool SymbolsActive();
 			const TBool freePanel = gCollapsedFreePanel; gCollapsedFreePanel = EFalse;
@@ -1314,11 +1450,17 @@ TKeyResponse CWhisk3DContainer::OfferKeyEventL( const TKeyEvent& aKeyEvent,TEven
 					return EKeyWasConsumed;
 				}
 			}
+			const TInt nav2DArrow = VideoArrowBit(sc);
+			if (nav2DArrow && !gGreenHeld && (g0Held || gStarHeld) && Editor2DArrow(nav2DArrow)) {
+				BeginEditor2DArrow(nav2DArrow);
+				return EKeyWasConsumed;
+			}
+			if (Editor2DKey(sc)) return EKeyWasConsumed;
 			{ extern TBool W3dLayoutToolbarKey(TInt aScan);
 			  if (sc != 164 && sc != 165 && W3dLayoutToolbarKey(sc)) return EKeyWasConsumed; }
 			if (!gGreenHeld && !W3dLayoutOpenMenu()) {
 				Timeline* tl = TimelineTransformViewport();
-				const bool videoMove = W3dStripEditorMoving(tl);
+				const bool videoMove = W3dStripEditorEditing(tl);
 				if (tl && tl->barFocusIndex < 0) {
 					if (sc == EStdKeyDevice3 || sc == EStdKeyEnter) {
 						if (gPencilHeld) {
@@ -1344,7 +1486,7 @@ TKeyResponse CWhisk3DContainer::OfferKeyEventL( const TKeyEvent& aKeyEvent,TEven
 					return EKeyWasConsumed;
 				}
 				tl = VideoTimeline();
-				if (tl && tl->barFocusIndex < 0 && (sc == '1' || sc == '3')) {
+				if (tl && tl->barFocusIndex < 0 && (sc == '1' || sc == '3' || sc == '4' || sc == '6')) {
 					W3dStripEditorKey(tl, sc, false, false);
 					return EKeyWasConsumed;
 				}
@@ -1472,11 +1614,13 @@ TKeyResponse CWhisk3DContainer::OfferKeyEventL( const TKeyEvent& aKeyEvent,TEven
 					return EKeyWasConsumed;
 				}
 				const TInt videoArrow = VideoArrowBit(sc);
-				if (!gGreenHeld && (!mouseVisible || gHashHeld || g0Held || gStarHeld) &&
-				    VideoTimelineArrow(VideoTimeline(), videoArrow)) {
-					if (gHashHeld || g0Held || gStarHeld) {
+				Timeline* videoTimeline = VideoTimeline();
+				const bool videoEditing = W3dStripEditorEditing(videoTimeline);
+				if (!gGreenHeld && (!mouseVisible || videoEditing || gHashHeld || g0Held || gStarHeld) &&
+				    VideoTimelineArrow(videoTimeline, videoArrow)) {
+					if (gHashHeld || g0Held || gStarHeld || (videoEditing && !gPencilHeld && !NumInputActive())) {
 						gVideoHeldArrows |= videoArrow;
-						gVideoArrowTick = User::NTickCount();
+						gVideoArrowStart = gVideoArrowTick = User::NTickCount();
 						gVideoArrowRepeating = false;
 					}
 					return EKeyWasConsumed;
@@ -1586,8 +1730,9 @@ TKeyResponse CWhisk3DContainer::OfferKeyEventL( const TKeyEvent& aKeyEvent,TEven
 			// "[|]" en la barra) y los numeros escriben sin mantener nada; otro toque lo apaga y vuelve lo de siempre
 			// (1/2/3 = ejes). Mantener el lapiz y apretar numeros sigue andando igual.
 			const bool timelineMove = TimelineTransformViewport() != NULL;
-			const bool videoMove = W3dStripMovingTimeline() != NULL;
-			const bool xformNum = timelineMove || W3dNewTransformActive() || MeshModalActive();
+			const bool videoMove = W3dStripEditingTimeline() != NULL;
+			const bool xformNum = timelineMove || W3dNewTransformActive() || MeshModalActive() ||
+			                      (ActiveEditor2D() && ActiveEditor2D()->XformInProgress());
 			if (gNumKeyboard && (!xformNum || !NumInputActive())) gNumKeyboard = EFalse;
 			if (xformNum && (gPencilHeld || gNumKeyboard || (timelineMove && NumInputActive()) || videoMove)){
 				TInt c = 0;
@@ -1802,6 +1947,8 @@ TKeyResponse CWhisk3DContainer::OfferKeyEventL( const TKeyEvent& aKeyEvent,TEven
 			{
 			// soltar una flecha: deja de aplicarse en el loop de frame
 			TInt usc = aKeyEvent.iScanCode;
+			gVideoHeldArrows &= ~VideoArrowBit(usc);
+			g2DHeldArrows &= ~VideoArrowBit(usc);
 			if (usc == EStdKeyLeftArrow || usc == EStdKeyRightArrow) {
 				const int dir = usc == EStdKeyLeftArrow ? -1 : +1;
 				LayoutPropertyArrowRelease(dir);
@@ -1866,9 +2013,10 @@ TKeyResponse CWhisk3DContainer::OfferKeyEventL( const TKeyEvent& aKeyEvent,TEven
 			if (usc == '0'){ // 0 soltada: tap SIN flecha = enfocar (como antes); con flecha ya hizo zoom
 				if (g0Held && !g0ArrowUsed) W3dNewFocus();
 				g0Held = EFalse;
+				g2DHeldArrows = 0;
 				return EKeyWasConsumed;
 			}
-			if (usc == '*'){ gStarHeld = EFalse; return EKeyWasConsumed; } // * soltada: fin del paneo
+			if (usc == '*'){ gStarHeld = EFalse; gVideoHeldArrows = g2DHeldArrows = 0; return EKeyWasConsumed; }
 			// soft DER soltado: si fue un TOQUE (no llego al medio segundo del mouse virtual), la barra de herramientas
 			if (usc == 165 && gSoftRightHeld){
 				gSoftRightHeld = EFalse;
@@ -1888,7 +2036,17 @@ TKeyResponse CWhisk3DContainer::OfferKeyEventL( const TKeyEvent& aKeyEvent,TEven
 				{ extern void IDEHeldPencil(bool); IDEHeldPencil(false); }   // se va la barra Copiar | Pegar
 				TiltFinish();   // (si estaba inclinando: queda lo hecho)
 				// (editando un script el lapiz es solo shift: no cicla la seleccion de la escena)
-				if (gPencilHeld && !gPencilArrowUsed && dt < 500 && !TimelineTransformViewport() && !W3dNewTransformActive() && !MeshModalActive() && !mouseVisible && !W3dLayoutIDEEditing()){
+				Editor2D* editor2D = ActiveEditor2D();
+				if (editor2D) {
+					if (gPencilHeld && !gPencilArrowUsed && dt < 500 && !W3dLayoutOpenMenu() &&
+					    !W3dLayoutActivePopup() && !W3dT9Active() && editor2D->barFocusIndex < 0 && !LayoutToolbarFocusActive()) {
+						if (editor2D->XformInProgress()) {
+							if (gNumKeyboard || NumInputActive()) { gNumKeyboard = EFalse; NumInputReset(); }
+							else { gNumKeyboard = ETrue; NumInputBegin(); }
+							g_redraw = true;
+						} else editor2D->CycleVisibleSelection(1);
+					}
+				} else if (gPencilHeld && !gPencilArrowUsed && dt < 500 && !TimelineTransformViewport() && !W3dNewTransformActive() && !MeshModalActive() && !mouseVisible && !W3dLayoutIDEEditing()){
 					// en el TIMELINE: saca el keyframe actual y pasa al siguiente. En el resto: cicla el activo.
 					if (!DopeNavKey(0)) W3dNewCycleSelect();
 				} // con mouse virtual el lapiz es shift (no cicla)
@@ -1899,11 +2057,12 @@ TKeyResponse CWhisk3DContainer::OfferKeyEventL( const TKeyEvent& aKeyEvent,TEven
 					g_redraw = true;
 				}
 				gPencilHeld = EFalse;
+				gVideoArrowStart = gVideoArrowTick = User::NTickCount();
+				gVideoArrowRepeating = false;
 				return EKeyWasConsumed;
 			}
 			// C soltada: tap SIN flecha = borrar (edit mode -> menu Delete en el cursor; object mode ->
 			// popup de confirmar). Si se uso flecha (undo/redo) NO hace nada (el undo/redo ya paso).
-			gVideoHeldArrows &= ~VideoArrowBit(usc);
 			if (usc == EStdKeyBackspace){
 				if (gCHeld && !gCArrowUsed){
 					Timeline* tl = VideoTimeline();
@@ -2268,15 +2427,20 @@ int CWhisk3DContainer::DrawCallBack( TAny* aInstance )
                 g_redraw = true;
             }
         } else {
-            TUint animTicks = (AnimFPS > 0) ? (TUint)(tickHz / AnimFPS) : (tickHz / 30);
+            const TUint fps = AnimFPS > 0 ? (TUint)AnimFPS : 30;
+            const TUint animTicks = (std::max)(1u, tickHz / fps);
             if (nowA - gLastAnimTick >= animTicks) {
-                const float elapsed = (float)(nowA - gLastAnimTick) / (float)tickHz;
-                gLastAnimTick = nowA;
                 extern bool W3dEditorAudioDrivesTimeline();
                 if (PlayAnimation && !W3dEditorAudioDrivesTimeline()) {
-                    AnimTick();
+                    if (ActiveAnimKind == 0 && W3dStripAny() && EndFrame > StartFrame) {
+                        const TUint steps = (nowA - gLastAnimTick) / animTicks;
+                        const TInt range = EndFrame - StartFrame + 1;
+                        TInt frame = (CurrentFrame - StartFrame + AnimPlayDir * (TInt)(steps % range)) % range;
+                        CurrentFrame = StartFrame + (frame < 0 ? frame + range : frame);
+                        gLastAnimTick += steps * animTicks;
+                    } else { AnimTick(); gLastAnimTick = nowA; }
                     g_redraw = true;
-                }
+                } else gLastAnimTick = nowA;
             }
         }
     }
@@ -2439,6 +2603,7 @@ void CWhisk3DContainer::SetFirstPlane( TBool aFirstPlane )
         UVTextureKeypadRelease();
         LayoutPropertyArrowRelease();
         gPropertyArrow = 0;
+        gVideoHeldArrows = g2DHeldArrows = 0;
         if (gUVKeypadOk) {
             gUVKeypadOk = EFalse;
             gHeldLeft = gHeldRight = gHeldUp = gHeldDown = EFalse;

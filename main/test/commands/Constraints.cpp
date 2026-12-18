@@ -24,6 +24,7 @@
 #include <cstdio>
 #include "ConstraintChecks.h"
 #include "test/W3dScript.h"
+#include "base/W3dNoNearFar.h"
 
 bool ScriptConstraintsCmd(const std::string& cmd, std::istringstream& ss, std::string& err, bool& handled) {
     handled = true;

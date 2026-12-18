@@ -27,6 +27,7 @@ extern "C" {
 #include "Undo.h"
 #include "variables.h"
 #include <cstdio>
+#include <cstring>
 #include <algorithm>
 #include <SDL2/SDL.h>
 
@@ -299,17 +300,21 @@ bool ScriptMediaCmd(const std::string& cmd, std::istringstream& ss, std::string&
         if (!output.empty() && output != "-") {
             FILE* f = fopen(output.c_str(), "wb");
             if (!f) { err = "audiorecord: no pude escribir " + output; return false; }
-            const unsigned data = (unsigned)frames * 4;
-            unsigned char h[44] = { 'R','I','F','F', 0,0,0,0, 'W','A','V','E', 'f','m','t',' ', 16,0,0,0, 1,0, 2,0,
-                                    0,0,0,0, 0,0,0,0, 4,0, 16,0, 'd','a','t','a', 0,0,0,0 };
-            const unsigned riff = 36 + data, bps = (unsigned)rate * 4;
-            for (int k = 0; k < 4; k++) {
-                h[4 + k] = (unsigned char)(riff >> (8 * k)); h[24 + k] = (unsigned char)((unsigned)rate >> (8 * k));
-                h[28 + k] = (unsigned char)(bps >> (8 * k)); h[40 + k] = (unsigned char)(data >> (8 * k));
-            }
-            fwrite(h, 1, 44, f);
-            fwrite(&gGrab[0], 2, gGrab.size(), f);   // (PCM 16 LE: el harness corre en PC little-endian)
-            fclose(f);
+            const Uint32 bytes = (Uint32)(gGrab.size() * sizeof(short));
+            const Uint32 riffSize = SDL_SwapLE32(36 + bytes);
+            const Uint32 sampleRate = SDL_SwapLE32((Uint32)rate);
+            const Uint32 bytesPerSecond = SDL_SwapLE32((Uint32)rate * 4);
+            const Uint32 dataSize = SDL_SwapLE32(bytes);
+            unsigned char header[44] = { 'R','I','F','F', 0,0,0,0, 'W','A','V','E', 'f','m','t',' ', 16,0,0,0, 1,0, 2,0,
+                                         0,0,0,0, 0,0,0,0, 4,0, 16,0, 'd','a','t','a', 0,0,0,0 };
+            std::memcpy(header + 4, &riffSize, sizeof(riffSize));
+            std::memcpy(header + 24, &sampleRate, sizeof(sampleRate));
+            std::memcpy(header + 28, &bytesPerSecond, sizeof(bytesPerSecond));
+            std::memcpy(header + 40, &dataSize, sizeof(dataSize));
+            const bool wrote = fwrite(header, 1, sizeof(header), f) == sizeof(header) &&
+                               fwrite(gGrab.data(), sizeof(short), gGrab.size(), f) == gGrab.size();
+            const int closed = fclose(f);
+            if (!wrote || closed != 0) { err = "audiorecord: no pude escribir " + output; return false; }
             printf("      [audiograbar] -> %s\n", output.c_str());
         }
         return true;

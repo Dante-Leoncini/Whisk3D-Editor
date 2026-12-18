@@ -19,6 +19,7 @@
 #include "variables.h"
 #include <chrono>
 #include <cstdio>
+#include "base/W3dNoNearFar.h"
 
 // ---------------------------------------------------------------------------
 //  helper de 'w3dm': el .w3dm referencia el material POR NOMBRE (el material vive

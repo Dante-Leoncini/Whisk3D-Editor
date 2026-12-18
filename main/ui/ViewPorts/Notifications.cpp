@@ -203,17 +203,17 @@ static int NotifToolbarTop(const ViewportBase* vp, int left, int right, int top,
         bottom <= vp->y || top >= vp->y + vp->height) return bottom;
     if (vp->ContainerKind() == 1) {
         const ViewportRow* row = static_cast<const ViewportRow*>(vp);
-        return std::min(NotifToolbarTop(row->childA, left, right, top, bottom),
+        return (std::min)(NotifToolbarTop(row->childA, left, right, top, bottom),
                         NotifToolbarTop(row->childB, left, right, top, bottom));
     }
     if (vp->ContainerKind() == 2) {
         const ViewportColumn* col = static_cast<const ViewportColumn*>(vp);
-        return std::min(NotifToolbarTop(col->childA, left, right, top, bottom),
+        return (std::min)(NotifToolbarTop(col->childA, left, right, top, bottom),
                         NotifToolbarTop(col->childB, left, right, top, bottom));
     }
     if (vp->ToolbarVisible() && !vp->ToolButtons.empty()) {
         const int toolbarTop = vp->y + vp->height - vp->ToolbarHeight();
-        return std::min(toolbarTop, bottom);
+        return (std::min)(toolbarTop, bottom);
     }
     return bottom;
 }

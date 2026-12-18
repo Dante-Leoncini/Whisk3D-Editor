@@ -41,6 +41,7 @@ if [ "${1:-x64}" = x86-xp ]; then
     sed -i '/^check_lib bcrypt/{N;s/.*/disable bcrypt/;}' "$source_dir/configure"
     sed -i 's/DWORD flags = code_page == CP_UTF8 ? WC_ERR_INVALID_CHARS : 0;/DWORD flags = 0;/' \
         "$source_dir/libavutil/wchar_filename.h"
+    sed -i '/^#include <psapi.h>/i #undef PSAPI_VERSION\n#define PSAPI_VERSION 1' "$source_dir/fftools/ffmpeg.c"
     git -C "$source_dir" apply --no-index - <<'XP_RANDOM_PATCH'
 --- a/libavutil/random_seed.c
 +++ b/libavutil/random_seed.c
@@ -80,16 +81,17 @@ cd "native-${1:-x64}"
     --disable-autodetect --disable-everything --disable-doc --disable-debug \
     --disable-ffplay --disable-avdevice --disable-network --disable-x86asm \
     --enable-protocol=file,pipe \
-    --enable-demuxer=rawvideo,wav,mov,matroska \
-    --enable-muxer=mp4,mov,matroska,flac,ipod,opus \
-    --enable-decoder=rawvideo,pcm_s16le,mpeg4,aac,alac \
-    --enable-encoder=mpeg4,prores_ks,aac,alac,flac,opus,pcm_s16le \
-    --enable-filter=pad,scale,format,aformat,aresample,anull,null,trim,atrim,transpose,hflip,vflip \
+    --enable-demuxer=rawvideo,wav,mov,matroska,mp3,ogg,flac \
+    --enable-muxer=mp4,mov,matroska,flac,ipod,opus,rawvideo,pcm_s16le,image2 \
+    --enable-decoder=rawvideo,pcm_s16le,mpeg4,aac,alac,h264,hevc,vp8,vp9,opus,vorbis,mp3,prores,flac \
+    --enable-encoder=mpeg4,prores_ks,aac,alac,flac,opus,pcm_s16le,rawvideo,png \
+    --enable-filter=pad,scale,format,aformat,aresample,anull,null,trim,atrim,transpose,hflip,vflip,fps \
+    --enable-zlib \
     --enable-bsf=aac_adtstoasc \
     --extra-ldflags=-static "${compat[@]}"
 make -j "${JOBS:-8}" ffmpeg.exe ffprobe.exe
 
-cp ffmpeg.exe "$bundle/"
+cp ffmpeg.exe ffprobe.exe "$bundle/"
 cp "../$archive" "$bundle/"
 cp "$source_dir/COPYING.LGPLv2.1" "$bundle/"
 cp "$work/../build_ffmpeg.sh" "$bundle/"

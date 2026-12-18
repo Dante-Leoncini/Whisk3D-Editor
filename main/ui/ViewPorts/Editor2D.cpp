@@ -16,6 +16,7 @@
 #include "PopUp/PopUpBase.h"         // PopUpActive (los popups modales tienen prioridad)
 #include "objects/Objects.h"         // SceneCollection / ActiveObj (los UI viven en la escena)
 #include "objects/W3dStrip.h"
+#include "base/W3dInteractionState.h"
 #include "animation/Animation.h"
 #include "WhiskUI/objects/Text2D.h"          // el elemento de texto
 #include "WhiskUI/objects/Image2D.h"         // el elemento de imagen (resize por puntos de agarre)
@@ -40,6 +41,7 @@
 namespace gfx = w3dEngine;
 
 #include "WhiskUI/objects/UI.h"
+#include "base/W3dNoNearFar.h"
 
 // el tamano de la "ventana" que simula el lienzo: el del UI que se esta editando
 // ("como el render" en vivo, o su tamano propio si esta en modo responsive).
@@ -733,6 +735,7 @@ void Editor2D::StartXform2D(int mode) {
     // historial MRU de la toolbar del 2D: teclado (G/R/S), menu Object y toolbar, mismo historial
     ToolbarMRU(Toolbar2DHist(), (mode == 1) ? TBMove : (mode == 2) ? TBRotate : TBScale);
     xform = mode; xformAxis = 0;
+    barFocusIndex = toolFocus = -1;
     transformAngle = Gizmo2DAngle(GizmoModeMove);
     scaleAngle = Gizmo2DAngle(GizmoModeScale);
     transformPivot = pivotMode;
@@ -832,6 +835,19 @@ void Editor2D::ApplyXform2D(int mx, int my) {
         ApplyScale(fx, fy);
     }
     InvalidateStripTransform();
+}
+
+void Editor2D::XformArrow(int dx, int dy, float step) {
+    if (!xform || NumInputActive() || (!dx && !dy)) return;
+    if (xform == 1) {
+        accumX += dx * step;
+        accumY += dy * step;
+    } else {
+        const float delta = (dx ? dx : -dy) * step;
+        if (xform == 2) accumAng += delta * 0.0174532925f;
+        else accumFactor = (std::max)(0.01f, (std::min)(1e6f, accumFactor * powf(1.01f, delta)));
+    }
+    ApplyXform2D(0, 0);
 }
 
 namespace {
@@ -1104,6 +1120,54 @@ void Editor2D::SelectAt(int mx, int my, bool onlyWhenUnselected) {
     if (!object) return;
     if (!object->select) DeselectAll();
     if (!onlyWhenUnselected || !object->select) object->Select();
+    g_redraw = true;
+}
+
+static void VisibleElements2D(const Editor2D& editor, std::vector<Object*>& elements) {
+    for (size_t i = 0; i < editor.positions.size(); ++i) {
+        const UI2DPos& p = editor.positions[i];
+        Object* object = p.obj;
+        if (!W3dObjectLive(object) || !UI2D_IsElement2D(object)) continue;
+        const W3dStrip* strip = W3dStripOf(object);
+        if (strip && (!strip->Contains((float)CurrentFrame) || !W3dStripVisibleBranch(object))) continue;
+        const float angle = *UI2D_Rot2dOf(object) * 0.0174532925f;
+        const float w = (p.bx1 - p.bx0) * 0.5f, h = (p.by1 - p.by0) * 0.5f;
+        const float rx = fabsf(cosf(angle)) * w + fabsf(sinf(angle)) * h;
+        const float ry = fabsf(sinf(angle)) * w + fabsf(cosf(angle)) * h;
+        float cx = p.bx0 + w, cy = p.by0 + h;
+        RotatePoint(&cx, &cy, p.sx, p.sy, *UI2D_Rot2dOf(object));
+        if (cx + rx <= (std::max)(0.0f, p.cx0) || cx - rx >= (std::min)((float)editor.width, p.cx1) ||
+            cy + ry <= (std::max)((float)editor.BarTopOffset(), p.cy0) ||
+            cy - ry >= (std::min)((float)editor.height, p.cy1)) continue;
+        if (std::find(elements.begin(), elements.end(), object) == elements.end()) elements.push_back(object);
+    }
+}
+
+void Editor2D::CycleVisibleSelection(int direction) {
+    if (xform || drag || gameView || state != editNavigation) return;
+    std::vector<Object*> elements;
+    VisibleElements2D(*this, elements);
+    if (elements.empty()) return;
+    const std::vector<Object*>::iterator active = std::find(elements.begin(), elements.end(), ActiveObj);
+    const int count = (int)elements.size();
+    const int current = active == elements.end() ? (direction > 0 ? -1 : 0) : (int)(active - elements.begin());
+    if (InteractionMode != ObjectMode) LayoutModePick(ObjectMode);
+    DeselectAll();
+    elements[(current + (direction > 0 ? 1 : -1) + count) % count]->Select();
+    g_redraw = true;
+}
+
+void Editor2D::SelectVisible(bool select) {
+    if (xform || drag || gameView || state != editNavigation) return;
+    if (InteractionMode != ObjectMode) LayoutModePick(ObjectMode);
+    DeselectAll();
+    ActiveObj = NULL;
+    ++W3dSelectionSerial;
+    if (select) {
+        std::vector<Object*> elements;
+        VisibleElements2D(*this, elements);
+        for (size_t i = 0; i < elements.size(); ++i) elements[i]->Select();
+    }
     g_redraw = true;
 }
 
@@ -1649,6 +1713,9 @@ void Editor2D::event_key_down(int keyCode, bool repeat) {
         if (keyCode == W3dK_RETURN || keyCode == W3dK_KP_ENTER) { XformConfirm(); return; }
         if (keyCode == W3dK_X) { XformToggleAxis(1); return; }
         if (keyCode == W3dK_Y) { XformToggleAxis(2); return; }
+        if (keyCode == W3dK_LEFT || keyCode == W3dK_RIGHT || keyCode == W3dK_UP || keyCode == W3dK_DOWN)
+            XformArrow((keyCode == W3dK_RIGHT) - (keyCode == W3dK_LEFT),
+                       (keyCode == W3dK_DOWN) - (keyCode == W3dK_UP), 1.0f);
         return;
     }
     // VISTA DE JUEGO: numpad 0, igual que la vista de camara del 3D. Va DESPUES

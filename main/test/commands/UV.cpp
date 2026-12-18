@@ -123,6 +123,68 @@ static bool UVSelEdgePos(EditMesh* e, float ax, float ay, float az, float bx, fl
 
 bool ScriptUVCmd(const std::string& cmd, std::istringstream& ss, std::string& err, bool& handled) {
     handled = true;
+    if (cmd == "editor2dkeypad") {
+        int expected = 0; ss >> expected;
+        if (!viewPortActive || viewPortActive->ViewportKind() != 6 || expected < 2) {
+            err = "editor2dkeypad: expected a 2D viewport and at least two visible elements"; return false;
+        }
+        Editor2D* ed = static_cast<Editor2D*>(viewPortActive);
+        ed->Render();
+        ed->SelectVisible(true);
+        if ((int)ObjSelects.size() != expected) { err = "editor2dkeypad: visible selection count"; return false; }
+        ed->SelectVisible(false);
+        if (!ObjSelects.empty() || ActiveObj) { err = "editor2dkeypad: deselect"; return false; }
+        ed->CycleVisibleSelection(1);
+        Object* first = ActiveObj;
+        ed->CycleVisibleSelection(1);
+        if (!first || !ActiveObj || ActiveObj == first || ObjSelects.size() != 1) {
+            err = "editor2dkeypad: cycle"; return false;
+        }
+        ed->CycleVisibleSelection(-1);
+        if (ActiveObj != first) { err = "editor2dkeypad: reverse cycle"; return false; }
+        LayoutToggleBarActiveViewport();
+        const int focus = ed->barFocusIndex;
+        if (!LayoutMenuOpen() || focus < 0) { err = "editor2dkeypad: open header"; return false; }
+        LayoutKeyUI(LayoutKey::Right, 0, 0);
+        if (ed->barFocusIndex == focus || !LayoutDismissEditor2DHeader() || LayoutMenuOpen() ||
+            viewPortActive != ed || ed->barFocusIndex >= 0 || ed->toolFocus >= 0) {
+            err = "editor2dkeypad: header navigation and dismissal"; return false;
+        }
+        const Vector3 original = first->pos;
+        const float rotation = *UI2D_Rot2dOf(first);
+        float *w, *h;
+        if (!UI2D_ElemSize(first, &w, &h)) { err = "editor2dkeypad: expected a resizable element"; return false; }
+        const float width = *w, height = *h;
+        ed->orientation = Orient2DGlobal;
+        ed->snap = false;
+        ed->StartXform2D(1);
+        ed->XformArrow(1, -1, 8);
+        if (first->pos.x <= original.x || first->pos.y >= original.y) { err = "editor2dkeypad: move"; return false; }
+        ed->XformToggleAxis(1);
+        if (fabsf(first->pos.y - original.y) > 1e-6f) { err = "editor2dkeypad: lock X"; return false; }
+        NumInputBegin(); NumInputChar('2'); NumInputChar('0');
+        const float moved = first->pos.x;
+        const float exact = original.x + 20.0f * ed->lastEsc / ed->resolvedXform.front().refW;
+        ed->XformConfirm();
+        if (ed->XformInProgress() || fabsf(moved - exact) > 1e-6f || NumInputActive()) { err = "editor2dkeypad: exact move"; return false; }
+        UndoUndo();
+        ed->Render();
+        if (fabsf(first->pos.x - original.x) > 1e-6f) { err = "editor2dkeypad: undo"; return false; }
+        ed->StartXform2D(2); ed->XformArrow(1, 0, 10);
+        if (fabsf(*UI2D_Rot2dOf(first) - rotation - 10.0f) > 0.001f) { err = "editor2dkeypad: rotate"; return false; }
+        NumInputBegin(); NumInputChar('9'); NumInputChar('0');
+        if (fabsf(*UI2D_Rot2dOf(first) - rotation - 90.0f) > 0.001f) { err = "editor2dkeypad: exact rotate"; return false; }
+        ed->XformCancel();
+        if (*UI2D_Rot2dOf(first) != rotation) { err = "editor2dkeypad: cancel rotate"; return false; }
+        ed->StartXform2D(3); ed->XformToggleAxis(2); ed->XformArrow(0, -1, 10);
+        if (*w != width || *h <= height) { err = "editor2dkeypad: scale Y"; return false; }
+        NumInputBegin(); NumInputChar('2');
+        if (*w != width || fabsf(*h - height * 2.0f) > 0.001f) { err = "editor2dkeypad: exact scale"; return false; }
+        ed->XformCancel();
+        if (*w != width || *h != height) { err = "editor2dkeypad: cancel scale"; return false; }
+        printf("      [editor2dkeypad] visible selection, header, move, numeric input, undo, rotate and scale OK\n");
+        return true;
+    }
     // ---- vpfocus : el fin de un transform 3D DEBE liberar ViewPortClickDown. El motion del
     //      transform lo pone en true para congelar el foco; si al confirmar/cancelar por
     //      ESC/ENTER/button (sin mouse-up) NO se libera, viewPortActive queda clavado en el

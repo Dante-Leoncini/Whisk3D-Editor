@@ -30,6 +30,7 @@
 #include "Undo.h"
 #include "variables.h"
 #include <cstdio>
+#include "base/W3dNoNearFar.h"
 
 bool ScriptMaterialsCmd(const std::string& cmd, std::istringstream& ss, std::string& err, bool& handled) {
     handled = true;

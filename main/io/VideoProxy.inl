@@ -47,6 +47,49 @@ std::string Name(const std::string& source, bool internal, int side) {
     return source.substr(0, slash + 1) + "proxies/" + source.substr(slash + 1) + suffix;
 }
 
+#ifdef W3D_SYMBIAN
+// Keep a few readers open. Playback normally reads consecutive frames, while
+// overlapping clips and timeline thumbnails need independent file positions.
+struct ProxyReader {
+    std::string path;
+    FILE* file;
+    unsigned age;
+    ProxyReader() : file(NULL), age(0) {}
+    ~ProxyReader() { Close(); }
+    void Close() {
+        if (file) fclose(file);
+        file = NULL;
+        path.clear();
+    }
+};
+ProxyReader readers[3];
+unsigned readerAge = 0;
+
+void CloseReaders() {
+    for (unsigned i = 0; i < 3; ++i) readers[i].Close();
+}
+
+bool ReadFrameBytes(const std::string& path, unsigned offset, unsigned char* bytes, size_t size) {
+    ProxyReader* reader = &readers[0];
+    for (unsigned i = 0; i < 3; ++i) {
+        if (readers[i].file && readers[i].path == path) { reader = &readers[i]; break; }
+        if (!readers[i].file || (reader->file && readers[i].age < reader->age)) reader = &readers[i];
+    }
+    if (!reader->file || reader->path != path) {
+        reader->Close();
+        reader->file = fopen(path.c_str(), "rb");
+        if (!reader->file) return false;
+        reader->path = path;
+    }
+    reader->age = ++readerAge;
+    const bool ok = (ftell(reader->file) == (long)offset ||
+                     !fseek(reader->file, (long)offset, SEEK_SET)) &&
+                    fread(bytes, 1, size, reader->file) == size;
+    if (!ok) reader->Close();
+    return ok;
+}
+#endif
+
 struct Frame {
     std::string file;
     unsigned offset, crc;
@@ -55,30 +98,42 @@ struct Frame {
     Frame() : offset(0), crc(0), width(0), height(0), opaque(false) {}
 
     bool Read(Pixels& out, double aspect, int limit) const {
-        FILE* f = fopen(file.c_str(), "rb");
-        if (!f) return false;
         const size_t bytes = (size_t)width * height * 4;
-        out.rgba.resize(bytes);
-        const bool ok = !fseek(f, (long)offset, SEEK_SET) && fread(&out.rgba[0], 1, bytes, f) == bytes;
-        fclose(f);
-        if (!ok || W3dZipCrc32(&out.rgba[0], bytes) != crc) {
+        const bool resize = limit > 0 && (std::max)(width, height) > limit;
+#ifdef W3D_SYMBIAN
+        static std::vector<unsigned char> fullFrame;
+#else
+        std::vector<unsigned char> fullFrame;
+#endif
+        std::vector<unsigned char>& input = resize ? fullFrame : out.rgba;
+        input.resize(bytes);
+#ifdef W3D_SYMBIAN
+        const bool ok = ReadFrameBytes(file, offset, &input[0], bytes);
+#else
+        FILE* f = fopen(file.c_str(), "rb");
+        const bool ok = f && !fseek(f, (long)offset, SEEK_SET) && fread(&input[0], 1, bytes, f) == bytes;
+        if (f) fclose(f);
+#endif
+        if (!ok || W3dZipCrc32(&input[0], bytes) != crc) {
             out.rgba.clear();
             return false;
         }
         out.w = width; out.h = height; out.aspect = aspect; out.opaque = opaque;
-        if (limit > 0 && (std::max)(width, height) > limit) {
+        if (resize) {
             const double ratio = (double)limit / (std::max)(width, height);
             out.w = (std::max)(1, (int)(width * ratio + 0.5));
             out.h = (std::max)(1, (int)(height * ratio + 0.5));
-            std::vector<unsigned char> small((size_t)out.w * out.h * 4);
+            out.rgba.resize((size_t)out.w * out.h * 4);
+            // Compute the sampling columns once instead of dividing for each pixel.
+            std::vector<int> columns(out.w);
+            for (int x = 0; x < out.w; ++x)
+                columns[x] = (2*x + 1) * width / (2*out.w);
             for (int y = 0; y < out.h; ++y) {
                 const int sy = (2*y + 1) * height / (2*out.h);
-                for (int x = 0; x < out.w; ++x) {
-                    const int sx = (2*x + 1) * width / (2*out.w);
-                    memcpy(&small[(y*out.w+x)*4], &out.rgba[(sy*width+sx)*4], 4);
-                }
+                const unsigned char* row = &input[(size_t)sy * width * 4];
+                for (int x = 0; x < out.w; ++x)
+                    memcpy(&out.rgba[(y*out.w+x)*4], row + columns[x]*4, 4);
             }
-            small.swap(out.rgba);
         }
         return true;
     }
@@ -164,6 +219,9 @@ void SyncProject() {
     const unsigned current = SceneCollection ? SceneCollection->serial : 0;
     if (current == scene) return;
     scene = current;
+#ifdef W3D_SYMBIAN
+    CloseReaders();
+#endif
     clips.clear();
     if (project.empty() || project != W3dContainerMountedPath()) pending.clear();
     project = W3dContainerMountedPath();
@@ -240,7 +298,15 @@ const Clip* Find(const std::string& source) {
     Clips::iterator it = clips.find(source);
     if (it == clips.end()) {
         Clip& clip = clips[source];
-        if (!Locate(source, clip)) clip.first.file.clear();
+        if (!Locate(source, clip)) {
+            clip.first.file.clear();
+#ifdef W3D_SYMBIAN
+            w3dLogfW("[video] proxy no disponible: %s", source.c_str());
+#endif
+        }
+#ifdef W3D_SYMBIAN
+        else w3dLogf("[video] proxy %dx%d: %s", clip.info.width, clip.info.height, clip.first.file.c_str());
+#endif
         it = clips.find(source);
     }
     return it->second.first.file.empty() ? NULL : &it->second;

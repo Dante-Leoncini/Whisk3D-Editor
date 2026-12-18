@@ -422,7 +422,7 @@ bool EditXRayVertexOverGizmo(Viewport3D* vp, int mx, int my) {
     EditMesh* edit = mesh->edit;
     if (!edit) return false;
     std::vector<EditVertexHit> hits;
-    EditVertexHits(vp, mesh, *edit, mx - vp->x, my - vp->y, std::max(2, 2 * GlobalScale), hits);
+    EditVertexHits(vp, mesh, *edit, mx - vp->x, my - vp->y, (std::max)(2, 2 * GlobalScale), hits);
     return !hits.empty() && !edit->vertSel[hits.front().vertex];
 }
 
@@ -447,20 +447,20 @@ static int EditPickIndex(int mode, int mx, int my, int vx, int vy, int vw, int v
 #else
     int rad = 3;
 #endif
-    if (edgeMode) rad = PickIsTouch() ? 16 : std::min(16, std::max(6, 4 * GlobalScale));
+    if (edgeMode) rad = PickIsTouch() ? 16 : (std::min)(16, (std::max)(6, 4 * GlobalScale));
     const bool vertexMode = !faceMode && !edgeMode;
     std::vector<EditVertexHit> hits;
     if (vertexMode) {
-        rad = PickIsTouch() ? 16 : std::min(16, std::max(6, 5 * GlobalScale));
+        rad = PickIsTouch() ? 16 : (std::min)(16, (std::max)(6, 5 * GlobalScale));
         EditVertexHits(Viewport3DActive, m, *e, mx - vx, my - vy, rad, hits);
         if (hits.empty()) return -1;
         if (g_xray) return hits.front().vertex;
     }
     const int glY = screenH - vy - vh;
     const int cyw = screenH - 1 - my;
-    const int x0 = std::max(0, std::max(vx, mx - rad)), y0 = std::max(0, std::max(glY, cyw - rad));
-    const int rw = std::min(vx + vw, mx + rad + 1) - x0;
-    const int rh = std::min(glY + vh, cyw + rad + 1) - y0;
+    const int x0 = (std::max)(0, (std::max)(vx, mx - rad)), y0 = (std::max)(0, (std::max)(glY, cyw - rad));
+    const int rw = (std::min)(vx + vw, mx + rad + 1) - x0;
+    const int rh = (std::min)(glY + vh, cyw + rad + 1) - y0;
     if (rw <= 0 || rh <= 0) return -1;
     // ES2 no puede desactivar el MSAA del framebuffer principal. Usar una captura
     // sin MSAA evita que los ID de las líneas finas se mezclen entre sí.
@@ -560,7 +560,7 @@ static int EditPickIndex(int mode, int mx, int my, int vx, int vy, int vw, int v
             w3dEngine::DrawLines((int)(idcol.size() / 4));
         }
     } else {
-        const size_t count = std::min(hits.size(), (size_t)65535);
+        const size_t count = (std::min)(hits.size(), (size_t)65535);
         std::vector<GLfloat> positions(count * 3);
         std::vector<GLubyte> idcol(count * 4);
         for (size_t k = 0; k < count; ++k) {
@@ -2006,9 +2006,9 @@ static bool ScenePick(int mx, int my, int vx, int vy, int vw, int vh, int screen
     if (throughSceneCamera) options.curveWires = false;
 #endif
     const bool nearPick = options.cameraGuides || !W3dLiveOfType((int)ObjectType::curve).empty();
-    const int radius = nearPick ? std::min(16, (PickIsTouch() ? 6 : 3) * GlobalScale) : 0;
-    const int x0 = std::max(vx, mx - radius), x1 = std::min(vx + vw - 1, mx + radius);
-    const int y0 = std::max(vy, my - radius), y1 = std::min(vy + vh - 1, my + radius);
+    const int radius = nearPick ? (std::min)(16, (PickIsTouch() ? 6 : 3) * GlobalScale) : 0;
+    const int x0 = (std::max)(vx, mx - radius), x1 = (std::min)(vx + vw - 1, mx + radius);
+    const int y0 = (std::max)(vy, my - radius), y1 = (std::min)(vy + vh - 1, my + radius);
     const int pickW = x1 - x0 + 1, pickH = y1 - y0 + 1;
     w3dEngine::ReadPixelsBegin(x0, screenH - 1 - y1, pickW, pickH);
     w3dEngine::ClearColor(0, 0, 0, 1);

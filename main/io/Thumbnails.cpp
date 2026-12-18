@@ -573,7 +573,7 @@ unsigned int W3dThumbnail(int type, const std::string& id, int* w, int* h) {
     if (m.own && m.tex) w3dEngine::DeleteTexture(m.tex);
     m.tex = 0; m.own = false; m.signature = signature; m.w = m.h = 0;
     if (ok && !px.empty()) {
-        m.tex = w3dEngine::UploadRGBA(&px[0], pw, ph, true, false);
+        m.tex = w3dEngine::UploadRGBA(&px[0], pw, ph, true, false, true);
         m.own = (m.tex != 0);
         m.w = pw; m.h = ph;
     }

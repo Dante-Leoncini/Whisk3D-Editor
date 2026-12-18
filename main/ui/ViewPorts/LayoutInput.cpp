@@ -5046,6 +5046,7 @@ static bool LayoutClickBar2D(Editor2D* ed, int mx, int my) {
     for (size_t i = 1; i < B.size(); i++) {
         Button* b = B[i];
         if (!b || !b->visible || !b->Contains(mx, my)) continue;
+        ed->barFocusIndex = (int)i;
         int bx = b->sx, by = b->sy + b->height - GlobalScale;
         switch (b->role) {
             case BR2D_Select: LayoutOpenMenu2DSelect(bx, by);    return true;
@@ -6022,7 +6023,19 @@ bool LayoutToolbarKey(int key) {
 static bool LayoutFocusViewportTabs(ViewportBase* vp);
 static void LayoutOpenActiveViewportBar();
 
+bool LayoutDismissEditor2DHeader() {
+    ViewportBase* vp = viewPortActive;
+    if (!vp || !vp->isLeaf() || vp->ViewportKind() != 6) return false;
+    if (!LayoutMenuOpen() && vp->barFocusIndex < 0) return false;
+    if (LayoutMenuOpen()) OpenMenu->Close();
+    vp->barFocusIndex = -1;
+    LayoutToolbarReleaseFocus();
+    g_redraw = true;
+    return true;
+}
+
 void LayoutToggleBarActiveViewport() {
+    if (LayoutDismissEditor2DHeader()) return;
     if (LayoutMenuOpen()) { OpenMenu->Close(); LayoutToolbarReleaseFocus(); g_redraw = true; return; }
     if (LayoutToolbarFocusActive() || LayoutPaintSliderFocusActive()) {
         LayoutToolbarReleaseFocus();
@@ -6054,6 +6067,10 @@ static void LayoutOpenActiveViewportBar() {
         // Timeline: entra/sale del foco de la barra de TRANSPORTE (play/inicio/fin/Start/End/anim). Antes caia en
         // el else -> abria el menu de tipo/split, que no es lo que se quiere navegar.
         LayoutTimelineBarToggle();
+    } else if (vp->ViewportKind() == 6) {
+        vp->barFocusIndex = 0;
+        LayoutBarFocusMove(vp, +1);
+        LayoutBarFocusActivate(vp);
     } else if (VpIsOutliner(vp)) {
         // Outliner: abre el SELECTOR DE VISTA ([1]: escena / mallas / materiales...). Izq/der recorren
         // la barra ([0] tipo de viewport, [2] acciones de la vista de recursos).
@@ -6092,6 +6109,13 @@ static bool LayoutChangeMenuBarOutliner(int dir) {
 // (Select/Add/Object/Overlays) salteando los ocultos, y abre su desplegable
 static void LayoutChangeMenuBar(int dir) {
     if (LayoutChangeMenuBarOutliner(dir)) return;   // la barra del outliner (vista / acciones)
+    if (viewPortActive && viewPortActive->ViewportKind() == 6) {
+        ViewportBase* vp = viewPortActive;
+        if (OpenMenu == gMenuType) vp->barFocusIndex = 0;
+        LayoutBarFocusMove(vp, dir);
+        LayoutBarFocusActivate(vp);
+        return;
+    }
     // el menu de tipo/split de un panel NO-3D (outliner/propiedades) no tiene
     // menus hermanos para ciclar: izq/der no hacen nada ahi. (Solo si ese menu esta REALMENTE abierto: con
     // foco de transporte OpenMenu puede quedar apuntando a un gMenuType ya cerrado -> no cortar la nav.)
@@ -7885,15 +7909,12 @@ static bool FinishNormalRotation(bool accept) {
 
 // Comparar con el comienzo del gesto incluye los vertices que desplazo la
 // edicion proporcional y excluye los que se quedaron en el pivote.
-template<class Sample>
-static void MarkMoved(const EditMesh& mesh, const std::vector<Sample>& samples, std::vector<char>& moved) {
-    for (size_t i = 0; i < samples.size(); ++i) {
-        const int k = samples[i].editK;
-        if (k < 0 || (size_t)k >= moved.size()) continue;
-        const Vector3 p = EVWorldToLocal(samples[i].world0);
-        const float* q = &mesh.pos[k*3];
-        if (q[0] != p.x || q[1] != p.y || q[2] != p.z) moved[k] = 1;
-    }
+static void MarkMoved(const EditMesh& mesh, int index, const Vector3& originalWorld,
+                      std::vector<char>& moved) {
+    if (index < 0 || (size_t)index >= moved.size()) return;
+    const Vector3 original = EVWorldToLocal(originalWorld);
+    const float* position = &mesh.pos[index * 3];
+    if (position[0] != original.x || position[1] != original.y || position[2] != original.z) moved[index] = 1;
 }
 
 void EditXformConfirm(){
@@ -7929,8 +7950,10 @@ void EditXformConfirm(){
         }
         if (!oriented && normalGroup && m->edit && (!g_extrudeInProgress || moved)) {
             std::vector<char> movedVerts(m->edit->NumVerts(), 0);
-            MarkMoved(*m->edit, gEVsnap, movedVerts);
-            MarkMoved(*m->edit, gEVprop, movedVerts);
+            for (size_t i = 0; i < gEVsnap.size(); ++i)
+                MarkMoved(*m->edit, gEVsnap[i].editK, gEVsnap[i].world0, movedVerts);
+            for (size_t i = 0; i < gEVprop.size(); ++i)
+                MarkMoved(*m->edit, gEVprop[i].editK, gEVprop[i].world0, movedVerts);
             // La extrusión ya guardó toda la geometría antes de crear la tapa.
             splitNormals = W3dRecalcMovedNormals(m, movedVerts, !g_extrudeInProgress);
         }
@@ -9025,6 +9048,7 @@ bool LayoutKeyUI(int key, int mx, int my, bool repeat) {
                 return true;
             }
             case LayoutKey::Cancel:
+                if (LayoutDismissEditor2DHeader()) return true;
                 if (OpenMenu == gMenuType || OpenMenu == gMenuOpenBar ||
                     (VpIsOutliner(viewPortActive) && ((Outliner*)viewPortActive)->OpenMenuButtonIndex() >= 0))
                     LayoutFocusViewportTabs(viewPortActive);
@@ -9282,6 +9306,7 @@ bool LayoutKeyPanelActive(int key) {
     // (abre su menu / Save / Refresh / cambia el tipo de viewport), C sale del foco. Consumen SIEMPRE asi el OK NUNCA
     // cae al toggle de Edit Mode del cubo 3D (bug: apretar OK en el IDE metia el cubo seleccionado en Edit Mode).
     if (viewPortActive->ViewportKind() == 6 || viewPortActive->ViewportKind() == 8) {
+        if (viewPortActive->ViewportKind() == 6 && viewPortActive->barFocusIndex < 0) return true;
         switch (key) {
             case LayoutKey::Left:
             case LayoutKey::Up:     LayoutBarFocusMove(viewPortActive, -1); return true;

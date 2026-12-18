@@ -3890,7 +3890,7 @@ void Timeline::DopeCycleAxis(int axis){
 }
 
 void Timeline::XformNumValue(float val){
-    if (W3dStripEditorMoving(this)) { W3dStripEditorApplyOffset(this, val); return; }
+    if (W3dStripEditorEditing(this)) { W3dStripEditorApplyOffset(this, val); return; }
     if (g_dopeTransform != this) return;
     // MOVER limitado al eje Y (curvas): el numero es el VALOR. En cualquier otro caso son frames / factor / grados.
     if (g_dopeMovMode == DOPE_MOV && mode == TL_MODE_CURVES && g_dopeMovAxis == DOPE_AXIS_Y){
@@ -4434,30 +4434,30 @@ void DopeXformCancel(){ if (g_dopeTransform) g_dopeTransform->DopeMoveCancel(); 
 // ...y aceptarlo. Lo llaman el click IZQUIERDO (PC) y el OK/Enter de Symbian, igual que el transform del 3D.
 void DopeXformAccept(){ if (g_dopeTransform) g_dopeTransform->DopeMoveConfirm(); if (g_tlActive && g_tlActive->StripActive()) g_tlActive->StripConfirm(); }
 Timeline* TimelineTransformViewport() {
-    Timeline* strip = W3dStripMovingTimeline();
+    Timeline* strip = W3dStripEditingTimeline();
     return strip ? strip : g_dopeTransform;
 }
 
 bool Timeline::XformInProgress() const { return TimelineTransformViewport() == this; }
-bool Timeline::NoWrapCursor() const { return scrubbing || W3dStripEditorMoving(this); }
+bool Timeline::NoWrapCursor() const { return scrubbing || W3dStripEditorEditing(this); }
 
 void Timeline::XformConfirm() {
-    if (W3dStripEditorMoving(this)) W3dStripEditorRelease(this, false);
+    if (W3dStripEditorEditing(this)) W3dStripEditorRelease(this, false);
     else DopeMoveConfirm();
 }
 
 void Timeline::XformCancel() {
-    if (W3dStripEditorMoving(this)) W3dStripEditorRelease(this, true);
+    if (W3dStripEditorEditing(this)) W3dStripEditorRelease(this, true);
     else DopeMoveCancel();
 }
 
 void Timeline::XformToggleAxis(int axis) {
     if (W3dStripEditorMoving(this)) W3dStripEditorToggleAxis(this, axis == 1 ? StripAxisX : StripAxisY);
-    else DopeCycleAxis(axis == 1 ? DOPE_AXIS_X : DOPE_AXIS_Y);
+    else if (!W3dStripEditorEditing(this)) DopeCycleAxis(axis == 1 ? DOPE_AXIS_X : DOPE_AXIS_Y);
 }
 
 std::string Timeline::XformTextBar() {
-    return W3dStripEditorMoving(this) ? W3dStripEditorTextBar() : DopeTextTransform();
+    return W3dStripEditorEditing(this) ? W3dStripEditorTextBar() : DopeTextTransform();
 }
 
 std::string Timeline::DopeTextTransform() const {

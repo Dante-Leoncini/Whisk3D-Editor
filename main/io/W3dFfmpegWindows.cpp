@@ -6,7 +6,7 @@
 #include <io.h>
 #include <vector>
 
-static std::wstring FfmpegExecutable(bool& bundled) {
+static std::wstring FfmpegExecutable(const wchar_t* tool, bool& bundled) {
     bundled = false;
     std::vector<wchar_t> module(32768);
     // Conservar los códecs de una instalación de FFmpeg que el usuario agregó a PATH.
@@ -14,7 +14,7 @@ static std::wstring FfmpegExecutable(bool& bundled) {
     if (pathLength) {
         std::vector<wchar_t> path(pathLength);
         if (GetEnvironmentVariableW(L"PATH", path.data(), pathLength) < pathLength) {
-            const DWORD found = SearchPathW(path.data(), L"ffmpeg.exe", NULL, (DWORD)module.size(), module.data(), NULL);
+            const DWORD found = SearchPathW(path.data(), tool, NULL, (DWORD)module.size(), module.data(), NULL);
             if (found && found < module.size()) return std::wstring(module.data(), found);
         }
     }
@@ -22,7 +22,8 @@ static std::wstring FfmpegExecutable(bool& bundled) {
     if (len && len < module.size()) {
         std::wstring local(module.data(), len);
         local.resize(local.find_last_of(L"\\/") + 1);
-        local += L"ffmpeg\\ffmpeg.exe";
+        local += L"ffmpeg\\";
+        local += tool;
         const DWORD attributes = GetFileAttributesW(local.c_str());
         if (attributes != INVALID_FILE_ATTRIBUTES && !(attributes & FILE_ATTRIBUTE_DIRECTORY)) {
             bundled = true;
@@ -33,9 +34,13 @@ static std::wstring FfmpegExecutable(bool& bundled) {
 }
 
 FILE* W3dFfmpegOpenWindows(const std::string& arguments, bool write, void*& process) {
+    return W3dFfmpegOpenWindows(arguments, write, process, L"ffmpeg.exe");
+}
+
+FILE* W3dFfmpegOpenWindows(const std::string& arguments, bool write, void*& process, const wchar_t* tool) {
     process = NULL;
     bool bundled;
-    const std::wstring executable = FfmpegExecutable(bundled);
+    const std::wstring executable = FfmpegExecutable(tool, bundled);
     if (executable.empty()) return NULL;
     const int length = MultiByteToWideChar(CP_UTF8, 0, arguments.c_str(), -1, NULL, 0);
     if (!length) return NULL;

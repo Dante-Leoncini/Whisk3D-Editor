@@ -31,13 +31,13 @@ bool Encode(const Task& task, FILE* out, const std::atomic<bool>& cancel) {
     unsigned char header[HeaderSize] = {};
     if (fwrite(header, 1, HeaderSize, out) != HeaderSize) return false;
     std::vector<unsigned char> frame(bytes), index;
-    FILE* pipe = MediaPipe(FrameCommand(task.input, info, -1, w, h, false));
-    if (!pipe) return false;
+    MediaPipe pipe(FrameCommand(task.input, info, -1, w, h, false));
+    if (!pipe.Get()) return false;
     unsigned count = 0;
     bool ok = true;
     while (!cancel.load()) {
-        const size_t n = fread(frame.data(), 1, bytes, pipe);
-        if (!n && feof(pipe)) break;
+        const size_t n = fread(frame.data(), 1, bytes, pipe.Get());
+        if (!n && feof(pipe.Get())) break;
         if (n != bytes || count >= maxFrames || fwrite(frame.data(), 1, bytes, out) != bytes) {
             ok = false; break;
         }
@@ -48,7 +48,7 @@ bool Encode(const Task& task, FILE* out, const std::atomic<bool>& cancel) {
         Put32(&index[count*8+4], W3dZipCrc32(frame.data(), bytes));
         ++count;
     }
-    if (pclose(pipe) || !ok || !count || cancel.load() ||
+    if (pipe.Close() || !ok || !count || cancel.load() ||
         (!timing.pts.empty() && timing.pts.size() != count)) return false;
     memcpy(header, Magic, 8);
     Put32(header+8,w); Put32(header+12,h); Put32(header+16,count); Put32(header+20,task.side);
@@ -272,6 +272,9 @@ void W3dVideoProxyTick() {
 }
 
 bool W3dSaveVideoProxies(W3dContainerWriter& writer) {
+#ifdef W3D_SYMBIAN
+    Proxy::CloseReaders();
+#endif
     Proxy::SyncProject();
     for (Proxy::Pending::const_iterator i = Proxy::pending.begin(); i != Proxy::pending.end(); ++i)
         if (!writer.AddStoredFile(i->first,i->second)) return false;

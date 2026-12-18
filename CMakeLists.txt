@@ -557,6 +557,7 @@ if(WIN32)
     set(_w3d_ffmpeg_dir "${CMAKE_SOURCE_DIR}/platform/windows/build_ffmpeg/bundle-${_w3d_ffmpeg_arch}")
     install(FILES
         "${_w3d_ffmpeg_dir}/ffmpeg.exe"
+        "${_w3d_ffmpeg_dir}/ffprobe.exe"
         "${_w3d_ffmpeg_dir}/ffmpeg-8.1.4.tar.xz"
         "${_w3d_ffmpeg_dir}/COPYING.LGPLv2.1"
         "${_w3d_ffmpeg_dir}/build_ffmpeg.sh"

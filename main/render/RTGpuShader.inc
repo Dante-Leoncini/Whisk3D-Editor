@@ -151,7 +151,9 @@ bool TrazarM(vec3 o, vec3 d, float tMin, float tMax, bool sombra, out Hit mejor,
 #endif
 bool Trazar(vec3 o, vec3 d, float tMin, float tMax, bool sombra, out Hit mejor, int excluido) {
     return TrazarM(o, d, tMin, tMax, sombra, mejor, excluido, 0);
-}
+})GLSL"
+// Limite de longitud por literal de MSVC.
+R"GLSL(
 vec4 Texel(ivec4 I, int x, int y) { return unpackUnorm4x8(texels[I.x + y * I.y + x]); }
 vec4 Muestrear(int ti, vec2 uv) {
     ivec4 I = texInfo[ti];   // desde, ancho, alto, filtrado

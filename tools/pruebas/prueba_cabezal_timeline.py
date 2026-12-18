@@ -46,6 +46,23 @@ key Escape
         assert saved[key] == box[key], (key, saved[key])
 
 
+def keypad2d(binary, folder):
+    asset = Path(__file__).resolve().parents[2] / "res/Whisk3D.png"
+    (folder/"clip.png").write_bytes(asset.read_bytes())
+    box = dict(type="image", name="Box", pos=[-0.2, 0, 0], width=0.3, height=0.3,
+               texture="ext:clip.png", mode=0, visible=True,
+               strip=dict(start=1, end=10, channel=1, outlinerOrder=False))
+    clips = [box, dict(box, name="Other", pos=[0.2, 0, 0], strip=dict(box["strip"], channel=2)),
+             dict(box, name="Hidden", visible=False, strip=dict(box["strip"], channel=3)),
+             dict(box, name="Outside", pos=[10, 10, 0], strip=dict(box["strip"], channel=4)),
+             dict(box, name="Future", strip=dict(box["strip"], start=20, end=30))]
+    ui = dict(version=1, name="Test", children=clips,
+              window=dict(sameAsRender=False, width=640, height=480, globalScale=1))
+    project(folder/"keypad.w3d", " Editor2D {\n  pivot: 0\n }", ui)
+    run_editor(binary, folder, "window 1024 768\nscale 2\nopenw3d keypad.w3d\n"
+               "frame 1\ntrpanel off\ndrawframe\neditor2dkeypad 2\n")
+
+
 def playhead(binary, folder, mode, zoom):
     project(folder/"time.w3d", f""" Timeline {{
   mode: {mode}
@@ -108,6 +125,7 @@ if __name__ == "__main__":
     binary = parser.parse_args().binary.resolve()
     with tempfile.TemporaryDirectory(prefix="w3d-cabezal-") as temp:
         context(binary, Path(temp))
+        keypad2d(binary, Path(temp))
         for mode in ("dope", "curves", "video"):
             for zoom in (14, 60):
                 playhead(binary, Path(temp), mode, zoom)
