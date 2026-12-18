@@ -17,8 +17,8 @@ void OrderFacesGLB(const Mesh* m, std::vector<int>& order);
 // Exporta la escena (o solo lo seleccionado) a glTF 2.0. Es el INVERSO del importador (import_gltf.cpp):
 // malla en BIND pose + skin (JOINTS/WEIGHTS + inverseBindMatrices) + huesos (nodos TRS) + animaciones
 // (samplers TRS por hueso). NO hornea el skinning: exporta el rig y sus clips.
-//   binary=false -> .gltf (JSON con el buffer embebido en base64: un solo archivo, sin .bin al lado)
-//   binary=true  -> .glb (contenedor binario: header + chunk JSON + chunk BIN)
+//   binary=false -> .gltf (JSON con geometría e imágenes embebidas en base64)
+//   binary=true  -> .glb (contenedor binario con geometría e imágenes en el chunk BIN)
 bool ExportGLTF(const std::string& filepath, bool selectedOnly, bool binary);
 
 #endif // EXPORT_GLTF_H
