@@ -44,5 +44,6 @@ open platform/mac/build-arm64/Whisk3D.app
 
 - La config específica de macOS (bundle `.app`, `Info.plist`, OpenGL framework e incluye de compatibilidad `GL/*`) vive bajo `platform/mac/`; el CMake raíz solo la incluye cuando compila en Apple.
 - Intel (`x86_64`) y Apple Silicon (`arm64`) se configuran y compilan por separado porque SDL2 y CMake detectan capacidades de CPU distintas.
+- Por defecto se compila con la mitad de los núcleos para no saturar el equipo. Podés ajustarlo con `JOBS=2 platform/mac/build_mac.sh`; en Macs con poca RAM conviene un valor bajo, y combinarlo con `nice` mantiene el equipo usable: `JOBS=2 nice -n 15 platform/mac/build_mac.sh`.
 - Podés cambiar el tipo de build con `BUILD_TYPE=Debug platform/mac/build_mac.sh`.
 - `BUILD_DIR=/ruta/personalizada` sigue disponible para elegir manualmente el directorio de build.
