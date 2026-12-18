@@ -1,0 +1,41 @@
+name: Whisk3D iOS build
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - ios-build-test
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Check Xcode SDK
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+      - name: Compile for iPhone and iPad
+        env:
+          W3D_IOS_BUILD_NUMBER: ${{ github.run_number }}
+        run: bash platform/ios/build_ios.sh
+      - name: Package app for inspection
+        shell: bash
+        run: |
+          app="$(find platform/ios/build -type d -name Whisk3D.app -print -quit)"
+          test -n "$app"
+          plutil -lint "$app/Info.plist"
+          test -f "$app/res/config.ini"
+          file "$app/Whisk3D"
+          xcrun vtool -show-build "$app/Whisk3D"
+          ditto -c -k --keepParent "$app" Whisk3D-iOS-unsigned.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Whisk3D-iOS-unsigned
+          path: Whisk3D-iOS-unsigned.zip

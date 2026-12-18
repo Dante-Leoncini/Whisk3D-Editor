@@ -45,8 +45,10 @@
 #include <direct.h>   // _rmdir
 #define W3D_RMDIR  _rmdir
 #else
+#ifndef W3D_IOS
 #define W3D_POPEN  popen
 #define W3D_PCLOSE pclose
+#endif
 #define W3D_RMDIR  rmdir
 #include <unistd.h>
 #include <errno.h>
@@ -86,7 +88,11 @@ static int ShellRun(const char* cmd, const std::string& a, const std::string& b 
         w3dLogfW("CompileGame: una ruta con caracteres que el shell interpreta: no se usa (%s)", cmd);
         return -1;
     }
+#ifdef W3D_IOS
+    return -1;
+#else
     return system(cmd);
+#endif
 }
 // la carpeta y las de arriba (mkdir -p sin el shell)
 static void MakeDirs(const std::string& dir) {
@@ -232,6 +238,9 @@ static void BldLine(const std::string& s, FILE* log, int mode, int pctStart, int
 // (emcc/gradle no imprimen %) la barra igual avanza lento (~1 punto/seg, capada).
 // Devuelve el codigo de salida crudo (0 = ok) o -1 si no se pudo lanzar.
 static int BldRun(const std::string& cmd, FILE* log, int mode, int pctStart, int pctEnd) {
+#ifdef W3D_IOS
+    return -1;
+#else
     std::string sh = "(" + cmd + ") 2>&1";
     FILE* p = W3D_POPEN(sh.c_str(), "r");
     if (!p) return -1;
@@ -280,6 +289,7 @@ static int BldRun(const std::string& cmd, FILE* log, int mode, int pctStart, int
 #endif
     if (!line.empty()) BldLine(line, log, mode, pctStart, pctEnd, cap, &nCreep);
     return W3D_PCLOSE(p);
+#endif
 }
 
 // ---- lo que el proyecto referencia: los objetos con script + sus refs -------
@@ -3079,7 +3089,7 @@ static void BldWorker(BldJob t) {
     }
     // [4/4] SOLO filesystem: limpiar build/<plat> y copiar los artefactos finales
     BldPublish(T("Copying results"), 95);
-    if (system(t.cmdCopy.c_str()) != 0) {
+    if (ShellRun(t.cmdCopy.c_str(), std::string()) != 0) {
         { BLD_LOCK(); g_bldFinal = BldFmt(T("Build: could not copy the result to build/%s"), t.plat); }
         g_bldOk.store(false);
         g_bldEnded.store(true);
@@ -3232,6 +3242,9 @@ static void JsonSetTextRoot(const std::string& path, const std::string& key, con
 bool CompileGame(UI* u, int platform, int windowMode, int orientation,
                    bool usePhysics, bool useSound, bool debugMode,
                    bool packAssets) {
+#ifdef W3D_IOS
+    return false;
+#endif
     // ya hay un build corriendo: NO se dispara otro (el resto del editor sigue usable;
     // la barra de abajo muestra el que esta en curso)
     if (g_bldActive.load()) {

@@ -163,7 +163,7 @@ list(APPEND SRC_FILES
 # usan la web y Android (graphics/gles2/w3dGraphicsGLES2.cpp) en vez del fijo. Asi el harness puede dibujar la MISMA escena
 # con los dos y comparar las capturas (uishot) sin pasar por el navegador ni el telefono. En un build dir aparte.
 option(W3D_PC_GLES2 "PC con el backend de shaders de web/Android (para comparar con el fijo)" OFF)
-if(W3D_PC_GLES2)
+if(W3D_PC_GLES2 OR CMAKE_SYSTEM_NAME STREQUAL "iOS")
     list(REMOVE_ITEM SRC_FILES ${CMAKE_SOURCE_DIR}/libs/Whisk3DCore/graphics/opengl/w3dGraphics.cpp)
     list(APPEND SRC_FILES ${CMAKE_SOURCE_DIR}/libs/Whisk3DCore/graphics/gles2/w3dGraphicsGLES2.cpp)
     add_compile_definitions(W3D_WEBGL)
@@ -223,6 +223,9 @@ endif()
 # ---------------------------------------------------
 
 option(W3D_BUILD_TESTS "Include the editor command runner (--script) and desktop MCP server" ON)
+if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+    set(W3D_BUILD_TESTS OFF)
+endif()
 if(NOT W3D_BUILD_TESTS)
     list(FILTER SRC_FILES EXCLUDE REGEX "/main/test/")
 endif()
@@ -304,7 +307,9 @@ if(W3D_VULKAN_ON)
     endif()
 endif()
 
-if(APPLE)
+if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+    include(${CMAKE_SOURCE_DIR}/platform/ios/CMakeLists.txt)
+elseif(APPLE)
     include(${CMAKE_SOURCE_DIR}/platform/mac/CMakeLists.txt)
 endif()
 
@@ -388,6 +393,9 @@ add_subdirectory(thirdparty)
 target_link_libraries(whisk3d PRIVATE
     ${WHISK3D_THIRDPARTY_LIBS}
 )
+if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+    target_link_libraries(whisk3d PRIVATE SDL2::SDL2main)
+endif()
 
 # ---------------------------------------------------
 # Copy resources

@@ -182,7 +182,7 @@ static ViewportBase* LayoutCreateViewport(int aId) {
 // ====================================================================
 // la pantalla es de un TELEFONO o una tablet que se usa con el dedo: Android siempre; en la web, si el puntero principal
 // del navegador es el dedo (main.cpp lo averigua al arrancar). Decide el layout de fabrica de abajo
-#ifdef __ANDROID__
+#if defined(__ANDROID__) || defined(W3D_IOS)
 bool g_w3dPhone = true;
 #else
 bool g_w3dPhone = false;

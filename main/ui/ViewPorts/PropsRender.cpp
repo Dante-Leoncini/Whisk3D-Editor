@@ -282,7 +282,7 @@ void PropsSetRenderOutputText(bool folder, const std::string& value) {
 // web, el del navegador (WebCodecs)
 #if defined(__EMSCRIPTEN__)
 #define W3D_VIDEO_WEB 1       // el codificador H.264 del navegador (io/W3dWebVideo.h) + el contenedor W3dMp4 + el AAC propio
-#elif (defined(__linux__) && !defined(__ANDROID__)) || defined(_WIN32) || defined(__APPLE__)
+#elif (defined(__linux__) && !defined(__ANDROID__)) || defined(_WIN32) || (defined(__APPLE__) && !defined(W3D_IOS))
 #define W3D_VIDEO_FFMPEG 1
 #elif defined(__ANDROID__)
 #define W3D_VIDEO_ANDROID 1

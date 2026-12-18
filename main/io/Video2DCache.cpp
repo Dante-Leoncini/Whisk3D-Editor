@@ -38,7 +38,7 @@
 #include <algorithm>
 #include <cmath>
 
-#if defined(__linux__) || defined(__ANDROID__) || defined(__APPLE__) || defined(_WIN32)
+#if (defined(__linux__) || defined(__ANDROID__) || defined(__APPLE__) || defined(_WIN32)) && !defined(W3D_IOS)
 #define W3D_STRIP_FFMPEG 1
 #include <SDL2/SDL.h>
 #include <atomic>

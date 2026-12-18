@@ -346,7 +346,7 @@ EM_JS(void, WebUnloadFile, (const char* pathPtr, const char* namePtr), {
 #endif
 
 #if SDL_MAJOR_VERSION == 2
-    #ifndef __ANDROID__
+    #if !defined(__ANDROID__) && !defined(W3D_IOS)
         #define SDL_MAIN_HANDLED
     #endif
     #include <SDL2/SDL.h>
@@ -921,7 +921,17 @@ extern bool W3dWebRenderTick();
 #else
 static bool W3dWebRenderInProgress() { return false; }
 #endif
+#ifdef W3D_IOS
+static bool iosInBackground = false;
+#endif
 static void ProcessEvent(SDL_Event& e) {
+#ifdef W3D_IOS
+    if (e.type == SDL_APP_WILLENTERBACKGROUND) iosInBackground = true;
+    if (e.type == SDL_APP_DIDENTERFOREGROUND) {
+        iosInBackground = false;
+        g_redraw = true;
+    }
+#endif
 #ifdef _WIN32
     if (e.type == SDL_WINDOWEVENT && e.window.event == SDL_WINDOWEVENT_FOCUS_GAINED &&
         g_windowsTitleBarTheme == W3dTitleBarSystem)
@@ -1036,6 +1046,13 @@ static void ProcessEvent(SDL_Event& e) {
 // con el proyecto ya dibujado una vez (la vista del render, el contexto y el tamanio de la ventana ya estan)
 static int g_renderAtStart = 0, g_renderAtStartFrames = 0;
 static void MainLoopFrame() {
+#ifdef W3D_IOS
+    if (iosInBackground) {
+        SDL_Event event;
+        if (SDL_WaitEventTimeout(&event, 200)) ProcessEvent(event);
+        return;
+    }
+#endif
 #ifdef W3D_MCP
     W3dHistoryFrame();   // la grabadora de pasos: lo que cambio (sin W3D_HISTORY no hace nada)
     // el MCP (--mcp): los pedidos de la IA se atienden aca, entre cuadros. Si el cliente se va, el editor se cierra
@@ -1222,6 +1239,9 @@ static void MainLoopFrame() {
     }
 #endif
     while (SDL_PollEvent(&e)) ProcessEvent(e); // manejo compartido (mismo que la espera de reposo)
+#ifdef W3D_IOS
+    if (iosInBackground) return;
+#endif
     // la PULSACION LARGA tactil (agarrar una fila del outliner): se mide con el reloj, no con eventos
     { extern void ControlsTick(); ControlsTick(); }
 #ifdef __EMSCRIPTEN__
@@ -1679,6 +1699,9 @@ int main(int argc, char* argv[]) {
     // arma para ninguno y el editor no ve los toques (los gestos de dos dedos si, pero no un toque solo)
     SDL_SetHint(SDL_HINT_VITA_TOUCH_MOUSE_DEVICE, "0");   // (la pantalla; el panel de atras no)
 #endif
+#ifdef W3D_IOS
+    SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "1");
+#endif
     if (SDL_Init(initFlags) != 0) {
         std::cerr << "Error SDL_Init: " << SDL_GetError() << std::endl;
         return -1;
@@ -1763,7 +1786,7 @@ int main(int argc, char* argv[]) {
     #endif
 
     // Configuración OpenGL
-    #ifdef __ANDROID__
+    #if defined(__ANDROID__) || defined(W3D_IOS)
         // Android usa el backend ES2 (GLES2Init mas abajo)
         SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
         SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 2);
@@ -1806,6 +1829,11 @@ int main(int argc, char* argv[]) {
     #endif
     #else
         cfg = loadConfig(hasUser ? cfgUser : w3dFileSystem::GetResDir() + "/config.ini");
+    #endif
+    #ifdef W3D_IOS
+        if (!hasUser) cfg.scale = 2;
+        cfg.fullscreen = true;
+        cfg.enableAntialiasing = false;
     #endif
     #ifdef __EMSCRIPTEN__
         // WEB: el canvas va a la resolucion REAL de la pantalla (CSS x devicePixelRatio, ver MainLoopFrame), asi que
@@ -1873,7 +1901,9 @@ int main(int argc, char* argv[]) {
     #else
         // fullscreen -> maximizada; sino respeta width/height del config (util para
         // probar tamanos chicos, ej. 240x320 estilo N95 con scale=1)
-    #ifdef W3D_DREAMCAST
+    #ifdef W3D_IOS
+        Uint32 windowFlags = SDL_WINDOW_OPENGL | SDL_WINDOW_FULLSCREEN | SDL_WINDOW_RESIZABLE;
+    #elif defined(W3D_DREAMCAST)
         Uint32 windowFlags = SDL_WINDOW_OPENGL | SDL_WINDOW_FULLSCREEN;   // (la consola es una sola pantalla)
     #elif defined(W3D_3DS)
         Uint32 windowFlags = SDL_WINDOW_FULLSCREEN;   // (sin OpenGL: ver CreateWindowGL)

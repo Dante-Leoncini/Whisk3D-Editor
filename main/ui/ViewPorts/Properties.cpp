@@ -3753,7 +3753,7 @@ static void ActionGameResolution(){
 void W3dGameVolRefUI(){ g_gameVolF = (float)g_projCompile.volume; g_gameResF = (float)g_projCompile.resolution; }
 // En los editores web y móviles no está disponible la compilación de juegos.
 static bool GameNoCompiler() {
-#if defined(__EMSCRIPTEN__) || defined(W3D_SYMBIAN) || defined(__ANDROID__)
+#if defined(__EMSCRIPTEN__) || defined(W3D_SYMBIAN) || defined(__ANDROID__) || defined(W3D_IOS)
     return true;
 #else
     return false;
