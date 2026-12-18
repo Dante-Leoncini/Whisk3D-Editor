@@ -39,6 +39,12 @@ for command in git cmake; do
     fi
 done
 
+# Limitar los trabajos de compilacion en paralelo. "--parallel" sin numero
+# lanza trabajos sin limite con Makefiles y puede dejar sin memoria a Macs con
+# poca RAM. Por defecto se usa la mitad de los nucleos; JOBS permite cambiarlo.
+CPU_COUNT="$(sysctl -n hw.ncpu 2>/dev/null || echo 2)"
+JOBS="${JOBS:-$(( CPU_COUNT / 2 > 0 ? CPU_COUNT / 2 : 1 ))}"
+
 git -C "${ROOT_DIR}" submodule update --init --recursive
 
 cmake \
@@ -47,7 +53,7 @@ cmake \
     -DCMAKE_BUILD_TYPE="${BUILD_TYPE}" \
     -DCMAKE_OSX_ARCHITECTURES="${ARCH}"
 
-cmake --build "${BUILD_DIR}" --config "${BUILD_TYPE}" --parallel
+cmake --build "${BUILD_DIR}" --config "${BUILD_TYPE}" --parallel "${JOBS}"
 
 echo
 echo "Whisk3D was built successfully for ${ARCH}:"
