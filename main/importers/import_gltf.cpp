@@ -488,6 +488,16 @@ std::string RutaTextura(const GltfDoc& doc, const JVal* info, const std::string&
     if (!jtex || ti < 0 || ti >= (int)jtex->size()) return std::string();
     return RutaImagen(doc, jtex->arr[ti].getI("source", -1), baseName, cache);
 }
+// Los extras antiguos de Whisk3D tenían una ruta. Los nuevos usan una
+// textureInfo para que sus imágenes puedan estar en el mismo GLB/glTF.
+std::string RutaTexturaExtra(const GltfDoc& doc, const JVal* info, const std::string& baseName,
+                             std::map<int, std::string>& cache) {
+    if (!info) return std::string();
+    if (info->t == JVal::OBJ) return RutaTextura(doc, info, baseName, cache);
+    if (info->t == JVal::STR && !info->str.empty() && info->str.compare(0, 5, "data:") != 0)
+        return doc.dir + UrlDecode(info->str);
+    return std::string();
+}
 // el sampler de una textura: filtro (NEAREST = pixel perfect) y repeticion (CLAMP = sin repetir)
 void SamplerDe(const GltfDoc& doc, const JVal* info, bool& filtrada, bool& repite) {
     const JVal* jtex = doc.arr("textures");
@@ -673,11 +683,14 @@ static bool SameMaterialImported(const Material* old, const Material& newValue, 
     if (old->textureB != newValue.textureB || !MatAlmostEqual(old->mixB, newValue.mixB)) return false;   // mezcla de texturas
     if (old->toon != newValue.toon || !MatAlmostEqual(old->outline, newValue.outline)) return false;   // toon y su borde
     if (MatTexturePath(old) != texPath)        return false;
+    if (old->uvMap[W3D_MAP_BASE] != newValue.uvMap[W3D_MAP_BASE] ||
+        old->uvMap[W3D_MAP_NORMAL] != newValue.uvMap[W3D_MAP_NORMAL]) return false;
     // lo PBR de glTF (emision, metalico/rugosidad, normal map y los mapas con textura): antes no se leia
     for (int k = 0; k < 4; k++) if (!MatAlmostEqual(old->emission[k], newValue.emission[k]) ||
                                     !MatAlmostEqual(old->specular[k], newValue.specular[k])) return false;
     if (!MatAlmostEqual(old->rtRoughness, newValue.rtRoughness) || !MatAlmostEqual(old->rtMetallic, newValue.rtMetallic))
         return false;
+    if (!MatAlmostEqual(old->emissionStrength, newValue.emissionStrength)) return false;
     if (!MatAlmostEqual(old->transmission, newValue.transmission) || !MatAlmostEqual(old->ior, newValue.ior)) return false;
     if (old->normalTexture != newValue.normalTexture) return false;
     for (int k = W3D_MAP_EMISSION; k < W3D_MAPS; k++)
@@ -716,9 +729,12 @@ static void CopyFieldsMaterial(const Material& src, Material* dst) {
     for (int k = 0; k < 4; k++) { dst->emission[k] = src.emission[k]; dst->specular[k] = src.specular[k]; }
     dst->rtRoughness   = src.rtRoughness;
     dst->rtMetallic    = src.rtMetallic;
+    dst->emissionStrength = src.emissionStrength;
     dst->transmission  = src.transmission;
     dst->ior           = src.ior;
     dst->normalTexture = src.normalTexture;
+    dst->uvMap[W3D_MAP_BASE] = src.uvMap[W3D_MAP_BASE];
+    dst->uvMap[W3D_MAP_NORMAL] = src.uvMap[W3D_MAP_NORMAL];
     for (int k = W3D_MAP_EMISSION; k < W3D_MAPS; k++) {
         dst->mapTex[k] = src.mapTex[k]; dst->mapWithTexture[k] = src.mapWithTexture[k]; dst->uvMap[k] = src.uvMap[k];
     }
@@ -1078,12 +1094,17 @@ bool ImportGLTF(const std::string& filepath) {
         // poder DECIDIR si hay que crear uno o alcanza con reusar el homonimo que ya existe.
         Material tmp(nameMat, true);
         std::string texPath;
+        bool inactiveBase = false;
+        const JVal* ex = jm.find("extras");
         // ¿lo escribio Whisk3D? (trae sus extras w3d_*): sus colores ya son de PANTALLA y sus numeros de brillo van
         // en los extras -> se leen tal cual (el ida y vuelta queda exacto). Lo de cualquier otro programa es lineal.
         bool deWhisk = false;
-        { const JVal* ex0 = jm.find("extras");
-          if (ex0 && ex0->t == JVal::OBJ) for (size_t q = 0; q < ex0->members.size() && !deWhisk; q++)
-              if (ex0->members[q].first.compare(0, 4, "w3d_") == 0) deWhisk = true; }
+        if (ex && ex->t == JVal::OBJ) for (size_t q = 0; q < ex->members.size() && !deWhisk; q++)
+            if (ex->members[q].first.compare(0, 4, "w3d_") == 0) deWhisk = true;
+        // Los archivos nuevos de Whisk3D incluyen los mapas originales en
+        // extras. Evitar extraer y cargar también sus copias PBR combinadas.
+        const bool originalMR = ex && ex->has("w3d_roughness") && ex->has("w3d_metallic");
+        const bool originalEmission = ex && ex->has("w3d_emission");
         float metal = 1.0f, rough = 1.0f;   // (los defaults de glTF: sin factor, metalico y rugoso)
         const JVal* pbr = jm.find("pbrMetallicRoughness");
         if (pbr) { const JVal* bc = pbr->find("baseColorFactor");
@@ -1093,13 +1114,16 @@ bool ImportGLTF(const std::string& filepath) {
             }
             const JVal* bct = pbr->find("baseColorTexture");
             texPath = RutaTextura(doc, bct, baseName, imgCache);   // (tambien las EMBEBIDAS de un .glb)
-            if (bct) SamplerDe(doc, bct, tmp.filtered, tmp.repeat);
+            if (bct) {
+                SamplerDe(doc, bct, tmp.filtered, tmp.repeat);
+                tmp.uvMap[W3D_MAP_BASE] = bct->getI("texCoord", 0);
+            }
             metal = (float)pbr->getN("metallicFactor", 1.0);
             rough = (float)pbr->getN("roughnessFactor", 1.0);
             // METALICO / RUGOSIDAD CON TEXTURA: glTF los empaqueta en UNA imagen (G = rugosidad, B = metalico) y los
             // multiplica por su factor; los mapas de Whisk3D leen el R de SU textura -> una copia por canal
             const JVal* mrt = pbr->find("metallicRoughnessTexture");
-            const std::string mr = RutaTextura(doc, mrt, baseName, imgCache);
+            const std::string mr = originalMR ? std::string() : RutaTextura(doc, mrt, baseName, imgCache);
             if (!mr.empty()) {
                 const int uvk = mrt->getI("texCoord", 0);
                 const float fr[3] = { rough, rough, rough }, fm[3] = { metal, metal, metal };
@@ -1115,7 +1139,7 @@ bool ImportGLTF(const std::string& filepath) {
           const std::string np = RutaTextura(doc, nt, baseName, imgCache);
           if (!np.empty()) {
               Texture* t = TextureTake(np);
-              if (t) { tmp.normalTexture = t; tmp.normalMap = true; }
+              if (t) { tmp.normalTexture = t; tmp.normalMap = true; tmp.uvMap[W3D_MAP_NORMAL] = nt->getI("texCoord", 0); }
               if (nt->getN("scale", 1.0) < 0.999 || nt->getN("scale", 1.0) > 1.001)
                   w3dLogfW("ImportGLTF: '%s': normal map con escala %.2f, se usa a 1", nameMat.c_str(), nt->getN("scale", 1.0));
           } }
@@ -1132,7 +1156,7 @@ bool ImportGLTF(const std::string& filepath) {
           for (int k = 0; k < 3; k++) ef[k] *= fuerza;
           for (int k = 0; k < 3; k++) { const float v = ef[k] > 1.0f ? 1.0f : ef[k]; tmp.emission[k] = deWhisk ? v : LinASrgb(v); }
           const JVal* et = jm.find("emissiveTexture");
-          const std::string ep = RutaTextura(doc, et, baseName, imgCache);
+          const std::string ep = originalEmission ? std::string() : RutaTextura(doc, et, baseName, imgCache);
           if (!ep.empty() && (ef[0] > 0.0f || ef[1] > 0.0f || ef[2] > 0.0f)) {
               const bool uno = ef[0] > 0.999f && ef[0] < 1.001f && ef[1] > 0.999f && ef[1] < 1.001f && ef[2] > 0.999f && ef[2] < 1.001f;
               Texture* t = TextureTake(uno ? ep : CopiaCanal(ep, -1, ef, "emision"));
@@ -1153,7 +1177,6 @@ bool ImportGLTF(const std::string& filepath) {
         // alphaMode BLEND: transparencia de verdad (antes se dibujaba opaco)
         else if (std::string(jm.getS("alphaMode", "OPAQUE")) == "BLEND") tmp.transparent = true;
         // extras: los flags de Whisk3D (round-trip exacto). Si no estan (glTF de otro programa), quedan los defaults.
-        const JVal* ex = jm.find("extras");
         if (ex) {
             tmp.lighting    = ex->getB("w3d_lighting",    tmp.lighting);
             tmp.culling     = ex->getB("w3d_culling",     tmp.culling);
@@ -1169,23 +1192,50 @@ bool ImportGLTF(const std::string& filepath) {
             tmp.reflectMode = ex->getI("w3d_reflectMode", tmp.reflectMode);
             tmp.shininess   = (float)ex->getN("w3d_shininess", tmp.shininess);
             tmp.outline     = (float)ex->getN("w3d_outline", tmp.outline);
-            // MEZCLA DE TEXTURAS (w3d_textureB: uri, w3d_mixB: 0..1): la textura B se carga sincronica por ruta
+            tmp.rtRoughness = (float)ex->getN("w3d_roughness", tmp.rtRoughness);
+            tmp.rtMetallic = (float)ex->getN("w3d_metallic", tmp.rtMetallic);
+            tmp.emissionStrength = (float)ex->getN("w3d_emissionStrength", tmp.emissionStrength);
+            const JVal* emission = ex->find("w3d_emission");
+            if (emission && emission->size() == 3)
+                for (int k = 0; k < 3; k++) tmp.emission[k] = (float)emission->arr[k].numOr(0);
+            // Las texturas desactivadas también pueden viajar en los extras.
+            if (const JVal* bt = ex->find("w3d_baseTexture")) {
+                texPath = RutaTexturaExtra(doc, bt, baseName, imgCache);
+                tmp.uvMap[W3D_MAP_BASE] = bt->getI("texCoord", 0);
+                inactiveBase = true;
+            }
+            if (const JVal* nt = ex->find("w3d_normalTexture")) {
+                const std::string path = RutaTexturaExtra(doc, nt, baseName, imgCache);
+                if (!path.empty()) {
+                    Texture* t = TextureTake(path);
+                    if (t) {
+                        TextureRelease(tmp.normalTexture);
+                        tmp.normalTexture = t;
+                        tmp.uvMap[W3D_MAP_NORMAL] = nt->getI("texCoord", 0);
+                    }
+                }
+            }
+            // MEZCLA DE TEXTURAS (w3d_textureB, w3d_mixB: 0..1).
             tmp.mixB     = (float)ex->getN("w3d_mixB", tmp.mixB);
             {
-                std::string tb = ex->getS("w3d_textureB", "");
-                if (!tb.empty() && tb.compare(0, 5, "data:") != 0) {
-                    tmp.textureB = TextureTake(doc.dir + UrlDecode(tb));
+                std::string tb = RutaTexturaExtra(doc, ex->find("w3d_textureB"), baseName, imgCache);
+                if (!tb.empty()) {
+                    tmp.textureB = TextureTake(tb);
                     if (!tmp.textureB) w3dLogfW("ImportGLTF: no pude cargar la textura B '%s'", tb.c_str());
                 }
             }
             // SOMBREADO TOON (w3d_toon: uri de la rampa; w3d_toonMix: "restar" o "multiplicar"): la rampa va en
             // la textureB (Materials.h); se carga sincronica por ruta como la textura B
             {
-                std::string tr = ex->getS("w3d_toon", "");
-                if (!tr.empty() && tr.compare(0, 5, "data:") != 0) {
-                    tmp.textureB = TextureTake(doc.dir + UrlDecode(tr));
-                    if (!tmp.textureB) w3dLogfW("ImportGLTF: no pude cargar la rampa toon '%s'", tr.c_str());
-                    else tmp.toon = (ex->getS("w3d_toonMix", "subtract") == "multiply") ? 2 : 1;
+                std::string tr = RutaTexturaExtra(doc, ex->find("w3d_toon"), baseName, imgCache);
+                if (!tr.empty()) {
+                    Texture* t = TextureTake(tr);
+                    if (!t) w3dLogfW("ImportGLTF: no pude cargar la rampa toon '%s'", tr.c_str());
+                    else {
+                        TextureRelease(tmp.textureB);
+                        tmp.textureB = t;
+                        tmp.toon = (ex->getS("w3d_toonMix", "subtract") == "multiply") ? 2 : 1;
+                    }
                 }
             }
             // CAPAS DE TEXTURA extra (w3d_layers): [{"textura": uri, "mezcla": n, "uv": k, "on": bool}]. Se cargan
@@ -1193,13 +1243,28 @@ bool ImportGLTF(const std::string& filepath) {
             const JVal* jc = ex->find("w3d_layers");
             if (jc && jc->t == JVal::ARR) for (size_t c = 0; c < jc->size(); c++) {
                 const JVal& ce = jc->arr[c];
-                std::string uri = ce.getS("texture", "");
-                if (uri.empty() || uri.compare(0, 5, "data:") == 0) continue;
+                std::string uri = RutaTexturaExtra(doc, ce.find("texture"), baseName, imgCache);
+                if (uri.empty()) continue;
                 TexLayer tl;
-                tl.tex = TextureTake(doc.dir + UrlDecode(uri));
+                tl.tex = TextureTake(uri);
                 if (!tl.tex) { w3dLogfW("ImportGLTF: no pude cargar la capa de textura '%s'", uri.c_str()); continue; }
                 tl.blend = ce.getI("mix", 0); tl.uvMap = ce.getI("uv", 0); tl.on = ce.getB("on", true);
                 tmp.layers.push_back(tl);
+            }
+            const JVal* maps = ex->find("w3d_mapTextures");
+            if (maps && maps->t == JVal::ARR) for (size_t c = 0; c < maps->size(); c++) {
+                const JVal& entry = maps->arr[c];
+                const int map = W3dMatMapByKey(entry.getS("map", ""));
+                if (map < W3D_MAP_EMISSION || map >= W3D_MAPS) continue;
+                const JVal* info = entry.find("texture");
+                const std::string path = RutaTexturaExtra(doc, info, baseName, imgCache);
+                if (path.empty()) continue;
+                Texture* t = TextureTake(path);
+                if (!t) continue;
+                TextureRelease(tmp.mapTex[map]);
+                tmp.mapTex[map] = t;
+                tmp.mapWithTexture[map] = entry.getB("on", true);
+                tmp.uvMap[map] = info->getI("texCoord", 0);
             }
         }
         // REUSO por nombre, pero SOLO si es REALMENTE el mismo material (mismo contenido). Sin esto,
@@ -1209,10 +1274,20 @@ bool ImportGLTF(const std::string& filepath) {
         // materiales (Default.001.002...). (El .obj/.mtl y el .wobj reusan por nombre A PROPOSITO:
         // ahi el 'usemtl' es una REFERENCIA al material del .mtl, no una copia; eso no se toca.)
         Material* old = FindMaterialByName(nameMat);
-        if (old && SameMaterialImported(old, tmp, texPath)) { mats.push_back(old); continue; }
+        if (old && SameMaterialImported(old, tmp, texPath)) {
+            TextureRelease(tmp.normalTexture);
+            TextureRelease(tmp.textureB);
+            for (size_t c = 0; c < tmp.layers.size(); c++) TextureRelease(tmp.layers[c].tex);
+            for (int k = W3D_MAP_EMISSION; k < W3D_MAPS; k++) TextureRelease(tmp.mapTex[k]);
+            mats.push_back(old);
+            continue;
+        }
         Material* mat = new Material(nameMat);   // el ctor uniquifica: homonimo DISTINTO -> "X.001"
         CopyFieldsMaterial(tmp, mat);            // (el nombre no se toca: ya lo puso el ctor)
-        if (!texPath.empty()) EnqueueTexture(mat, texPath);
+        if (!texPath.empty()) {
+            if (inactiveBase) mat->texture = TextureTake(texPath);
+            else EnqueueTexture(mat, texPath);
+        }
         if (old) w3dLogfW("ImportGLTF: ya habia un material '%s' con OTRO contenido -> se creo '%s'",
                             nameMat.c_str(), mat->name.c_str());
         mats.push_back(mat);

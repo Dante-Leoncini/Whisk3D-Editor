@@ -18,7 +18,10 @@
 #include "math/Matrix4.h"
 #include "math/Vector3.h"
 #include "w3dFilesystem.h"
-#include "io/W3dWeb.h"   // W3dDownloadIfWeb: en el navegador el export (y sus texturas) bajan a la PC
+#include "w3dTexture.h"
+#include "io/EditedTexture.h"
+#include "io/TextureModifiers.h"
+#include "io/W3dWeb.h"   // W3dDownloadIfWeb: en el navegador baja el archivo autocontenido
 #include "w3dlog.h"
 #include <vector>
 #include <string>
@@ -28,6 +31,7 @@
 #include <cmath>
 #include <fstream>
 #include <stdint.h>
+#include <algorithm>
 
 
 // ============================================================================
@@ -68,9 +72,6 @@ std::string Jesc(const std::string& s) {
         else o += c; }
     return o;
 }
-// rutas glTF: barras Unix (Windows manda '\'); el importador hace UrlDecode -> emitimos crudo con '/'
-std::string PathUri(const std::string& p) { std::string o; for (size_t i = 0; i < p.size(); i++) o += (p[i] == '\\') ? '/' : p[i]; return o; }
-std::string DirOf(const std::string& p) { size_t s = p.find_last_of("/\\"); return (s == std::string::npos) ? std::string() : p.substr(0, s + 1); }
 std::string BaseName(const std::string& p) { size_t s = p.find_last_of("/\\"); return (s == std::string::npos) ? p : p.substr(s + 1); }
 
 void CollectMeshes(Object* o, bool selectedOnly, std::vector<Mesh*>& out) {
@@ -115,6 +116,14 @@ struct Bufb {
     std::vector<unsigned char> bin;
     std::vector<std::string> BVs, ACCs;
     void align4() { while (bin.size() % 4) bin.push_back(0); }
+    int addImage(const unsigned char* data, size_t length) {
+        align4();
+        const size_t off = bin.size();
+        bin.insert(bin.end(), data, data + length);
+        BVs.push_back("{\"buffer\":0,\"byteOffset\":" + Itos((long)off) +
+                      ",\"byteLength\":" + Itos((long)length) + "}");
+        return (int)BVs.size() - 1;
+    }
     // accessor de floats (POSITION/NORMAL/UV/MAT4/animacion). target=34962 ARRAY, 0 = sin target (MAT4/anim).
     int addFloats(const std::vector<float>& data, int ncomp, const char* type, int target, bool minmax) {
         align4(); size_t off = bin.size();
@@ -151,6 +160,71 @@ struct Bufb {
         return (int)ACCs.size() - 1;
     }
 };
+
+// GLB y glTF comparten el mismo buffer. Conservar la imagen original cuando
+// es PNG/JPEG sin cambios; para las texturas pintadas, generadas o modificadas,
+// exportar los píxeles evaluados que está usando el editor.
+int EmbedImage(Bufb& buf, Texture* texture, std::string& mime) {
+    std::vector<unsigned char> bytes;
+    if (!TexEditFind(texture) && !TexModsActive(texture->path) &&
+        w3dFileSystem::ReadFileBytes(texture->path, bytes)) {
+        static const unsigned char pngSignature[] = {137, 80, 78, 71, 13, 10, 26, 10};
+        if (bytes.size() >= sizeof(pngSignature) && std::equal(pngSignature, pngSignature + sizeof(pngSignature), bytes.begin()))
+            mime = "image/png";
+        else if (bytes.size() >= 3 && bytes[0] == 0xff && bytes[1] == 0xd8 && bytes[2] == 0xff)
+            mime = "image/jpeg";
+        if (!mime.empty()) return buf.addImage(&bytes[0], bytes.size());
+    }
+    std::vector<unsigned char>().swap(bytes);
+    TexPixels pixels;
+    if (!TexEditPixels(texture, pixels)) return -1;
+    int len = 0;
+    unsigned char* png = w3dEngine::EncodePNGRGBA(pixels.px, pixels.w, pixels.h, false, &len);
+    const int view = png && len > 0 ? buf.addImage(png, (size_t)len) : -1;
+    delete[] png;
+    mime = "image/png";
+    return view;
+}
+
+void CollectExportTexture(Texture* texture, std::vector<Texture*>& textures, std::map<Texture*, int>& indices) {
+    if (!texture || indices.count(texture)) return;
+    indices[texture] = (int)textures.size();
+    textures.push_back(texture);
+}
+
+std::string TextureInfo(int index, int uv = 0) {
+    std::string json = "{\"index\":" + Itos(index);
+    if (uv > 0) json += ",\"texCoord\":" + Itos(uv);
+    return json + "}";
+}
+
+float UnitFactor(float value) {
+    return std::max(0.0f, std::min(1.0f, value));
+}
+
+// glTF lee rugosidad de G y metalicidad de B de una sola imagen.
+// Cada mapa de Whisk3D lee R de su propia textura.
+int EmbedMetallicRoughness(Bufb& buf, Texture* roughness, Texture* metallic) {
+    TexPixels rough, metal;
+    if ((roughness && !TexEditPixels(roughness, rough)) ||
+        (metallic && !TexEditPixels(metallic, metal))) return -1;
+    const TexPixels& size = (size_t)rough.w * rough.h >= (size_t)metal.w * metal.h ? rough : metal;
+    const int w = size.w, h = size.h;
+    if (w <= 0 || h <= 0) return -1;
+    std::vector<unsigned char> rgba((size_t)w * h * 4, 255);
+    for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
+        unsigned char* pixel = &rgba[((size_t)y * w + x) * 4];
+        if (rough.px)
+            pixel[1] = rough.px[(((size_t)y * rough.h / h) * rough.w + (size_t)x * rough.w / w) * 4];
+        if (metal.px)
+            pixel[2] = metal.px[(((size_t)y * metal.h / h) * metal.w + (size_t)x * metal.w / w) * 4];
+    }
+    int len = 0;
+    unsigned char* png = w3dEngine::EncodePNGRGBA(&rgba[0], w, h, false, &len);
+    const int view = png && len > 0 ? buf.addImage(png, (size_t)len) : -1;
+    delete[] png;
+    return view;
+}
 
 std::string JoinArr(const std::vector<std::string>& v) {
     std::string o; for (size_t i = 0; i < v.size(); i++) { if (i) o += ","; o += v[i]; } return o;
@@ -211,7 +285,6 @@ bool ExportGLTF(const std::string& filepath, bool selectedOnly, bool binary) {
 
     Bufb buf;
     std::vector<std::string> nodesJson, meshesJson, animsJson, matsJson, texsJson, imgsJson;
-    std::vector<std::string> imgUri;   // uri de cada imagen (paralelo a imgsJson; las capas la citan)
 
     // ---- materiales + texturas (unicos, en el orden que aparecen) ----
     std::vector<Material*> mats; std::map<Material*, int> matIdx;
@@ -221,43 +294,90 @@ bool ExportGLTF(const std::string& filepath, bool selectedOnly, bool binary) {
         for (size_t g = 0; g < m->materialsGroup.size(); g++) {
             Material* mat = m->materialsGroup[g].material; if (!mat || matIdx.count(mat)) continue;
             matIdx[mat] = (int)mats.size(); mats.push_back(mat);
-            if (mat->textureOn && mat->texture && !texIdx.count(mat->texture)) { texIdx[mat->texture] = (int)texs.size(); texs.push_back(mat->texture); }
+            CollectExportTexture(mat->texture, texs, texIdx);
+            CollectExportTexture(mat->normalTexture, texs, texIdx);
             for (size_t c = 0; c < mat->layers.size(); c++) {   // las texturas de las capas extra tambien salen
-                Texture* t = mat->layers[c].tex;
-                if (t && !texIdx.count(t)) { texIdx[t] = (int)texs.size(); texs.push_back(t); }
+                CollectExportTexture(mat->layers[c].tex, texs, texIdx);
             }
-            if (mat->textureB && !texIdx.count(mat->textureB)) { texIdx[mat->textureB] = (int)texs.size(); texs.push_back(mat->textureB); }   // (la textura B)
+            CollectExportTexture(mat->textureB, texs, texIdx);
+            for (int k = W3D_MAP_EMISSION; k < W3D_MAPS; k++)
+                CollectExportTexture(mat->mapTex[k], texs, texIdx);
         }
     }
-    // texturas: se COPIAN al lado del archivo exportado y se referencian por BASENAME. Asi el reimport (y Blender)
-    // las encuentra al lado, self-contained + portable. Antes se emitia la ruta ABSOLUTA -> el importer le antepone su
-    // carpeta -> ruta doble rota (la textura "desaparecia"). El copiado no re-escribe si ya existe / si exportas al mismo dir.
-    std::string outDir = DirOf(filepath);
+    // Cada imagen forma parte del buffer del modelo, incluso en glTF de texto.
+    // No quedan rutas externas ni colisiones de archivos con el mismo nombre.
     for (size_t i = 0; i < texs.size(); i++) {
-        std::string base = BaseName(texs[i]->path);
-        if (!base.empty() && !texs[i]->path.empty()) {
-            std::string dest = outDir + base;
-            if (dest != texs[i]->path && !w3dFileSystem::FileExists(dest)) {
-                std::vector<unsigned char> bytes;
-                if (w3dFileSystem::ReadFileBytes(texs[i]->path, bytes) && !bytes.empty()) {
-                    std::ofstream tf(dest.c_str(), std::ios::binary);
-                    if (tf.is_open()) { tf.write((const char*)&bytes[0], (std::streamsize)bytes.size()); tf.close(); }
-                    else w3dLogfW("ExportGLTF: no pude copiar la textura a %s", dest.c_str());
-                }
-            }
-            W3dDownloadIfWeb(dest);   // navegador: la textura baja AL LADO del .gltf/.glb (el export la nombra por basename)
+        std::string mime;
+        const int view = EmbedImage(buf, texs[i], mime);
+        if (view < 0) {
+            ProgressEnd();
+            w3dLogfE("ExportGLTF: no pude leer la textura %s", texs[i]->path.c_str());
+            Notify(std::string(T("Could not open the texture")) + " " + texs[i]->path, true);
+            return false;
         }
-        imgUri.push_back(base.empty() ? PathUri(texs[i]->path) : base);   // (la uri de cada imagen: la usan las capas)
-        imgsJson.push_back("{\"uri\":\"" + Jesc(imgUri.back()) + "\"}");
+        std::string name = BaseName(texs[i]->path);
+        const size_t dot = name.rfind('.');
+        if (dot != std::string::npos && dot > 0) name.resize(dot);
+        if (name.empty()) name = "Texture";
+        // El importador extrae las imágenes por su nombre. Hacerlo único
+        // conserva también texturas de distintas carpetas con igual basename.
+        name += "_" + Itos((long)i);
+        imgsJson.push_back("{\"name\":\"" + Jesc(name) + "\",\"bufferView\":" +
+                           Itos(view) + ",\"mimeType\":\"" + mime + "\"}");
         texsJson.push_back("{\"sampler\":0,\"source\":" + Itos((long)i) + "}");
     }
+    std::map<std::pair<Texture*, Texture*>, int> packedMaps;
+    bool usesEmissiveStrength = false;
     for (size_t i = 0; i < mats.size(); i++) {
         Material* mat = mats[i];
         std::string j = "{\"name\":\"" + Jesc(mat->name) + "\",\"pbrMetallicRoughness\":{\"baseColorFactor\":["
             + Ftos(mat->diffuse[0]) + "," + Ftos(mat->diffuse[1]) + "," + Ftos(mat->diffuse[2]) + "," + Ftos(mat->diffuse[3]) + "]";
         if (mat->textureOn && mat->texture && texIdx.count(mat->texture))
-            j += ",\"baseColorTexture\":{\"index\":" + Itos((long)texIdx[mat->texture]) + "}";
-        j += ",\"metallicFactor\":0,\"roughnessFactor\":1}";
+            j += ",\"baseColorTexture\":" + TextureInfo(texIdx[mat->texture], mat->uvMap[W3D_MAP_BASE]);
+
+        float roughFactor = UnitFactor(mat->rtRoughness), metalFactor = UnitFactor(mat->rtMetallic);
+        Texture* rough = mat->mapWithTexture[W3D_MAP_ROUGHNESS] ? mat->mapTex[W3D_MAP_ROUGHNESS] : NULL;
+        Texture* metal = mat->mapWithTexture[W3D_MAP_METALLIC] ? mat->mapTex[W3D_MAP_METALLIC] : NULL;
+        // Si usan UV distintas, glTF solo puede representar una de ellas en
+        // metallicRoughnessTexture. Los dos mapas originales viajan en extras.
+        if (rough && metal && mat->uvMap[W3D_MAP_ROUGHNESS] != mat->uvMap[W3D_MAP_METALLIC]) metal = NULL;
+        if (rough || metal) {
+            const std::pair<Texture*, Texture*> key(rough, metal);
+            if (!packedMaps.count(key)) {
+                const int view = EmbedMetallicRoughness(buf, rough, metal);
+                if (view < 0) {
+                    ProgressEnd();
+                    Notify(T("Could not open the texture"), true);
+                    return false;
+                }
+                const int imageIndex = (int)imgsJson.size();
+                const int textureIndex = (int)texsJson.size();
+                imgsJson.push_back("{\"name\":\"MetallicRoughness_" + Itos(imageIndex) +
+                                   "\",\"bufferView\":" + Itos(view) + ",\"mimeType\":\"image/png\"}");
+                texsJson.push_back("{\"sampler\":0,\"source\":" + Itos(imageIndex) + "}");
+                packedMaps[key] = textureIndex;
+            }
+            j += ",\"metallicRoughnessTexture\":" + TextureInfo(packedMaps[key],
+                    mat->uvMap[rough ? W3D_MAP_ROUGHNESS : W3D_MAP_METALLIC]);
+            if (rough) roughFactor = 1.0f;
+            if (metal) metalFactor = 1.0f;
+        }
+        j += ",\"metallicFactor\":" + Ftos(metalFactor) + ",\"roughnessFactor\":" + Ftos(roughFactor) + "}";
+        if (mat->normalMap && mat->normalTexture)
+            j += ",\"normalTexture\":" + TextureInfo(texIdx[mat->normalTexture], mat->uvMap[W3D_MAP_NORMAL]);
+        Texture* emission = mat->mapWithTexture[W3D_MAP_EMISSION] ? mat->mapTex[W3D_MAP_EMISSION] : NULL;
+        const float energy = std::max(0.0f, mat->emissionStrength);
+        const float factor = std::min(1.0f, energy);
+        if (emission || mat->emission[0] > 0 || mat->emission[1] > 0 || mat->emission[2] > 0) {
+            j += ",\"emissiveFactor\":[" + Ftos(factor * (emission ? 1.0f : UnitFactor(mat->emission[0]))) +
+                 "," + Ftos(factor * (emission ? 1.0f : UnitFactor(mat->emission[1]))) +
+                 "," + Ftos(factor * (emission ? 1.0f : UnitFactor(mat->emission[2]))) + "]";
+            if (emission) j += ",\"emissiveTexture\":" + TextureInfo(texIdx[emission], mat->uvMap[W3D_MAP_EMISSION]);
+            if (energy > 1.0f) {
+                usesEmissiveStrength = true;
+                j += ",\"extensions\":{\"KHR_materials_emissive_strength\":{\"emissiveStrength\":" + Ftos(energy) + "}}";
+            }
+        }
         // doubleSided: propiedad ESTANDAR de glTF -> culling off = doubleSided true (lo entienden otros viewers).
         j += std::string(",\"doubleSided\":") + (mat->culling ? "false" : "true");
         if (mat->transparent)            j += ",\"alphaMode\":\"BLEND\"";
@@ -276,22 +396,39 @@ bool ExportGLTF(const std::string& filepath, bool selectedOnly, bool binary) {
            + ",\"w3d_chrome\":"      + (mat->chrome?"true":"false")
            + ",\"w3d_normalMap\":"   + (mat->normalMap?"true":"false")
            + ",\"w3d_reflectMode\":" + Itos((long)mat->reflectMode)
-           + ",\"w3d_shininess\":"   + Ftos(mat->shininess);
-        if (mat->textureB && texIdx.count(mat->textureB))   // mezcla de texturas: la textura B (uri) y cuanto de ella
-            j += ",\"w3d_textureB\":\"" + Jesc(imgUri[(size_t)texIdx[mat->textureB]]) + "\",\"w3d_mixB\":" + Ftos(mat->mixB);
+           + ",\"w3d_shininess\":"   + Ftos(mat->shininess)
+           + ",\"w3d_roughness\":"   + Ftos(mat->rtRoughness)
+           + ",\"w3d_metallic\":"    + Ftos(mat->rtMetallic)
+           + ",\"w3d_emission\":["   + Ftos(mat->emission[0]) + "," + Ftos(mat->emission[1]) + "," + Ftos(mat->emission[2]) + "]"
+           + ",\"w3d_emissionStrength\":" + Ftos(mat->emissionStrength);
+        if (mat->texture && !mat->textureOn)
+            j += ",\"w3d_baseTexture\":" + TextureInfo(texIdx[mat->texture], mat->uvMap[W3D_MAP_BASE]);
+        if (mat->normalTexture && !mat->normalMap)
+            j += ",\"w3d_normalTexture\":" + TextureInfo(texIdx[mat->normalTexture], mat->uvMap[W3D_MAP_NORMAL]);
+        if (mat->textureB && texIdx.count(mat->textureB))
+            j += ",\"w3d_textureB\":" + TextureInfo(texIdx[mat->textureB]) + ",\"w3d_mixB\":" + Ftos(mat->mixB);
         if (mat->toon && mat->textureB && texIdx.count(mat->textureB))   // sombreado toon: la rampa y como se aplica
-            j += ",\"w3d_toon\":\"" + Jesc(imgUri[(size_t)texIdx[mat->textureB]]) + "\",\"w3d_toonMix\":\""
+            j += ",\"w3d_toon\":" + TextureInfo(texIdx[mat->textureB]) + ",\"w3d_toonMix\":\""
                + (mat->toon == 2 ? "multiply" : "subtract") + "\"";
         if (mat->outline > 0.0f) j += ",\"w3d_outline\":" + Ftos(mat->outline);
-        if (!mat->layers.empty()) {   // capas de textura extra: [{textura (uri), mezcla, uv, on}]
+        if (!mat->layers.empty()) {   // capas de textura extra, con índices de texturas embebidas
             std::vector<std::string> cj;
             for (size_t c = 0; c < mat->layers.size(); c++) {
                 Texture* t = mat->layers[c].tex; if (!t || !texIdx.count(t)) continue;
-                cj.push_back("{\"texture\":\"" + Jesc(imgUri[(size_t)texIdx[t]]) + "\",\"mix\":" + Itos((long)mat->layers[c].blend)
+                cj.push_back("{\"texture\":" + TextureInfo(texIdx[t]) + ",\"mix\":" + Itos((long)mat->layers[c].blend)
                              + ",\"uv\":" + Itos((long)mat->layers[c].uvMap) + ",\"on\":" + (mat->layers[c].on ? "true" : "false") + "}");
             }
             j += ",\"w3d_layers\":[" + JoinArr(cj) + "]";
         }
+        std::vector<std::string> mapJson;
+        for (int k = W3D_MAP_EMISSION; k < W3D_MAPS; k++) {
+            Texture* t = mat->mapTex[k];
+            if (!t) continue;
+            mapJson.push_back("{\"map\":\"" + std::string(W3dMatMapKey(k)) +
+                              "\",\"texture\":" + TextureInfo(texIdx[t], mat->uvMap[k]) +
+                              ",\"on\":" + (mat->mapWithTexture[k] ? "true" : "false") + "}");
+        }
+        if (!mapJson.empty()) j += ",\"w3d_mapTextures\":[" + JoinArr(mapJson) + "]";
         j += "}";
         j += "}";
         matsJson.push_back(j);
@@ -660,6 +797,7 @@ bool ExportGLTF(const std::string& filepath, bool selectedOnly, bool binary) {
 
     // ---- ensamblar el JSON ----
     std::string json = "{\"asset\":{\"version\":\"2.0\",\"generator\":\"Whisk3D\"},\"scene\":0,\"scenes\":[{\"nodes\":[" + JoinArr(sceneNodes) + "]}]";
+    if (usesEmissiveStrength) json += ",\"extensionsUsed\":[\"KHR_materials_emissive_strength\"]";
     json += ",\"nodes\":[" + JoinArr(nodesJson) + "]";
     if (!meshesJson.empty()) json += ",\"meshes\":[" + JoinArr(meshesJson) + "]";
     if (arm && nBones > 0 && ibmAcc >= 0) {
@@ -680,23 +818,40 @@ bool ExportGLTF(const std::string& filepath, bool selectedOnly, bool binary) {
     bool ok = false;
     if (binary) {
         json += ",\"buffers\":[{\"byteLength\":" + Itos((long)buf.bin.size()) + "}]}";
-        std::string jsonChunk = json; while (jsonChunk.size() % 4) jsonChunk += ' ';        // pad JSON con espacios
-        std::vector<unsigned char> binChunk = buf.bin; while (binChunk.size() % 4) binChunk.push_back(0);
-        std::vector<unsigned char> out;
-        uint32_t total = 12 + 8 + (uint32_t)jsonChunk.size() + 8 + (uint32_t)binChunk.size();
-        out.push_back('g'); out.push_back('l'); out.push_back('T'); out.push_back('F');
-        putU32(out, 2); putU32(out, total);
-        putU32(out, (uint32_t)jsonChunk.size()); putU32(out, 0x4E4F534A); // "JSON"
-        for (size_t i = 0; i < jsonChunk.size(); i++) out.push_back((unsigned char)jsonChunk[i]);
-        putU32(out, (uint32_t)binChunk.size()); putU32(out, 0x004E4942); // "BIN\0"
-        for (size_t i = 0; i < binChunk.size(); i++) out.push_back(binChunk[i]);
-        std::ofstream f(filepath.c_str(), std::ios::binary);
-        if (f.is_open()) { f.write((const char*)&out[0], (std::streamsize)out.size()); f.close(); ok = true; }
+        while (json.size() % 4) json += ' ';
+        buf.align4();
+        const uint64_t total = 28 + (uint64_t)json.size() + (uint64_t)buf.bin.size();
+        if (total <= 0xffffffffULL) {
+            // Escribir los chunks directamente, sin duplicar en RAM todo el
+            // modelo y las imágenes embebidas para armar un segundo buffer.
+            std::vector<unsigned char> header;
+            header.push_back('g'); header.push_back('l'); header.push_back('T'); header.push_back('F');
+            putU32(header, 2); putU32(header, (uint32_t)total);
+            putU32(header, (uint32_t)json.size()); putU32(header, 0x4E4F534A);
+            std::ofstream f(filepath.c_str(), std::ios::binary);
+            if (f.is_open()) {
+                f.write((const char*)&header[0], (std::streamsize)header.size());
+                f.write(json.data(), (std::streamsize)json.size());
+                header.clear();
+                putU32(header, (uint32_t)buf.bin.size()); putU32(header, 0x004E4942);
+                f.write((const char*)&header[0], (std::streamsize)header.size());
+                if (!buf.bin.empty()) f.write((const char*)&buf.bin[0], (std::streamsize)buf.bin.size());
+                f.close();
+                ok = !f.fail();
+            }
+        }
     } else {
-        std::string b64; b64encode(buf.bin, b64);
-        json += ",\"buffers\":[{\"byteLength\":" + Itos((long)buf.bin.size()) + ",\"uri\":\"data:application/octet-stream;base64," + b64 + "\"}]}";
+        std::string b64;
+        b64encode(buf.bin, b64);
+        json += ",\"buffers\":[{\"byteLength\":" + Itos((long)buf.bin.size()) + ",\"uri\":\"data:application/octet-stream;base64,";
         std::ofstream f(filepath.c_str(), std::ios::binary);
-        if (f.is_open()) { f.write(json.data(), (std::streamsize)json.size()); f.close(); ok = true; }
+        if (f.is_open()) {
+            f.write(json.data(), (std::streamsize)json.size());
+            f.write(b64.data(), (std::streamsize)b64.size());
+            f << "\"}]}";
+            f.close();
+            ok = !f.fail();
+        }
     }
 
     // cerrar la barra de progreso EN LOS DOS caminos (faltaba: quedaba "activa" para siempre,
