@@ -474,11 +474,16 @@ bool RTGpuPass(const RTGpuCamera& c, int step, int samples, bool aov, int layers
     pc.lens[0] = c.panX; pc.lens[1] = c.panY; pc.lens[2] = (float)(c.seed & 0xFFFFFu); pc.lens[3] = c.focus;
     // (las muestras y los REBOTES de la luz en el mismo entero: el bloque de 128 bytes esta lleno)
     // (y el BLOQUE de la vista previa y la PRIMERA FILA de la franja, en los bits de arriba: ver el shader)
-    if (row0 < 0 || row0 > 4095) { row0 = 0; rows = 0; }
-    if (rows <= 0 || row0 + rows > gH) rows = gH - row0;
+    if (row0 < 0 || row0 > 4095 || row0 >= gH) return false;
+    if (rows <= 0 || rows > gH - row0) rows = gH - row0;
+    // El dispatch redondea a grupos de 8 filas. Pasar tambien la altura exacta al shader para que
+    // los hilos de relleno no acumulen otra vez las muestras de la franja siguiente.
+    const uint32_t bandRows = rows == gH - row0 ? 0u : (uint32_t)rows;
+    if (bandRows > 0xFFFFFFu) return false;
+    const int layerCount = gTransp ? (layers < 1 ? 1 : layers > 64 ? 64 : layers) : 0;
     pc.dims[0] = gW; pc.dims[1] = gH; pc.dims[2] = step;
-    pc.dims[3] = (samples & 255) | ((bounces & 255) << 8) | ((block & 15) << 16) | ((row0 & 0xFFF) << 20);
-    pc.info[0] = gNLights; pc.info[1] = gNNodes; pc.info[2] = gTransp ? (layers < 1 ? 1 : layers) : 0;
+    pc.dims[3] = (int)((samples & 255) | ((bounces & 255) << 8) | ((block & 15) << 16) | ((uint32_t)row0 << 20));
+    pc.info[0] = gNLights; pc.info[1] = gNNodes; pc.info[2] = (int)((bandRows << 8) | (uint32_t)layerCount);
     // (el denoiser, el material del fondo 360 + 1 y LA LUZ DEL FONDO en % -arriba del bit 16-, juntos: las constantes ya
     //  ocupan los 128 bytes)
     { int pct = (int)(g_renderLightBackground * 100.0f + 0.5f); if (pct < 0) pct = 0; if (pct > 32767) pct = 32767;

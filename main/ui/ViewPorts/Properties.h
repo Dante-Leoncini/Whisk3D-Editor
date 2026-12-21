@@ -865,6 +865,8 @@ struct PropertiesRows {
     PropBool*   propMatSSR;      // REFLEJOS EN PANTALLA (luz por pixel)
     // SHADER ESCRITO (objects/WrittenShader.h): el tilde, el archivo, Compile (+ el lapiz: editar en el IDE) y el resultado
     PropButton* propBtnShaderModel;
+    PropFloat* propPSXSnap;
+    PropColor* propPSXSpecular;
     PropButton* propBtnShader;
     PropButton* propBtnShaderComp;
     PropLabel*  propMatShaderMsg;
@@ -874,14 +876,13 @@ struct PropertiesRows {
     PropButton* propBtnReflectMode; // dropdown del MODO de Reflection (Matcap/Sphere Map/Equirect; visible si Reflection ON)
     PropButton* propBtnShading;
     PropBool*   propMatLightInd;      // "Indirect light": la sonda de luz por vertice en el pipeline fijo (Material::lightIndirect)   // dropdown del SOMBREADO: por vertice / por pixel (solo con shaders y Lighting ON)
-    // ---- CAPAS DE TEXTURA (TexLayer): hasta 4 filas de [textura | UV | mezcla | on]. La fila que sigue a la
-    //      ultima capa es la de "Add Layer" (elegir una textura ahi crea la capa); "No Texture" la borra. ----
+    // ---- CAPAS DE TEXTURA (TexLayer): hasta 4 capas. El boton + de la lista abre el selector
+    //      de textura; "No Texture" borra la capa elegida. ----
     PropLabel*  propLayersTitle;
     PropListMeshParts* propListLayers;   // las capas de textura, en una lista (como las partes de malla)
     PropListMeshParts* propListLayersMat;   // LAS CAPAS DE MATERIAL del mesh part (arriba de la tarjeta Material)
     PropButton* propLayerMatAdd;            // "New Material" (+): una capa nueva con un material nuevo
     PropButton* propLayerMatChange;         // "Change Material": el material de la capa elegida
-    PropButton* propLayerAdd;            // "Add Layer": elegir una textura crea la capa
     PropButton* propLayerTex[4];
     PropButton* propLayerUV[4];
     PropButton* propLayerMix[4];
@@ -1074,5 +1075,9 @@ class Properties : public ViewportBase, public WithBorder, public Scrollable, pu
 
 // limpia el latch del scroll tactil de listas (lo llama controls.cpp al soltar el dedo). Definida en Properties.cpp.
 void PropertiesTouchScrollEnd();
+bool PropertiesTouchListScrolling();
+bool PropertiesTouchListOverscrolled();
+void PropertiesListScrollStop();
+void PropertiesListScrollTick(unsigned now);
 
 #endif

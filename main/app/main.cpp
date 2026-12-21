@@ -1366,9 +1366,8 @@ static void MainLoopFrame() {
     // ANIMACION DE OBJETOS (transform pos/rot/escala): aplica los keyframes al frame actual (play o scrub del timeline).
     // Guard interno: solo trabaja al CAMBIAR de frame -> editar/keyframear un objeto en un frame fijo no lo resnapea.
     {
-        extern void ApplyAnimationObjects(), ApplyObjectAnimationPose();
-        if (W3dTimelineScrubbing()) ApplyObjectAnimationPose();
-        else ApplyAnimationObjects();
+        extern void ApplyAnimationObjects();
+        ApplyAnimationObjects();
     }
     if (PlayAnimation && ActiveAnimKind == 2) {
         extern void W3dParticlesTick(float); W3dParticlesTick(dtFrame);

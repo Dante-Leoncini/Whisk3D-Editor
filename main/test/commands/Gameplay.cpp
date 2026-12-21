@@ -1,5 +1,8 @@
 #include "Helpers.h"
 #include "script/W3dScript.h"
+#include "script/W3dEditorScript.h"
+#include "script/ScriptChannels.h"
+#include "animation/Animation.h"
 #include <filesystem>
 #include "w3dFilesystem.h"
 #include <cmath>
@@ -152,6 +155,56 @@ bool ScriptGameplayCmd(const std::string& cmd, std::istringstream& ss, std::stri
     // 'luaprops <archivo.lua> <propiedad> <valor>': corre el cuerpo del script como la tarjeta del script del editor
     // (W3dScriptReadProperties: las mismas librerias) y ASSERTEA el valor por defecto de una de sus propiedades.
     // 'luaprops <archivo.lua> error': la lectura TIENE que fallar (un script que no termina, uno con error)
+    if (cmd == "editorrig") {
+        extern void RestartScene();RestartScene();
+        PlayAnimation=false;ActiveAnimKind=0;
+        Empty* rig=new Empty(NULL);rig->name="Rig";
+        Empty* eyes=new Empty(rig);eyes->name="Ojos";
+        Empty* open=new Empty(eyes);open->name="Abiertos";
+        Empty* closed=new Empty(eyes);closed->name="Cerrados";
+        rig->scriptData=new W3dScriptData();
+        W3dScriptEntry entry;ss>>entry.path;if(entry.path.empty())entry.path="../../examples/rig_ojos.lua";
+        std::vector<W3dScriptProp> props;
+        if(!W3dScriptReadProperties(entry.path,&props)||props.size()!=1||props[0].subtype!=ScriptBool){err=std::string("editorrig: falta checkbox: ")+W3dScriptLastError();return false;}
+        entry.refs.push_back(std::make_pair(std::string("ojosAbiertos"),std::string("true")));
+        rig->scriptData->scripts.push_back(entry);
+        W3dEditorScriptsInvalidate();
+        extern void ApplyObjectAnimationPose();
+        CurrentFrame=1;ApplyObjectAnimationPose();
+        if(!open->visible||closed->visible){err=std::string("editorrig: no se inicializo el rig: ")+W3dScriptLastError();return false;}
+        rig->scriptData->scripts[0].refs[0].second="false";ApplyObjectAnimationPose();
+        if(open->visible||!closed->visible){err="editorrig: el cambio del inspector no actualizo el rig";return false;}
+        open->name="AbiertosRenombrado";
+        rig->scriptData->scripts[0].refs[0].second="true";ApplyObjectAnimationPose();
+        if(!open->visible||closed->visible){err="editorrig: no se conservo la referencia Lua guardada";return false;}
+        const int channel=W3dScriptBindChannel(rig,rig,0,props[0]);
+        if(channel<0){err="editorrig: no se pudo animar el checkbox";return false;}
+        W3dScriptChannelValue(rig,channel,true);
+        AnimationObject ao;ao.obj=rig;
+        AnimProperty& curve=ListProperty(ao.Properties,AnimScript,channel);
+        SetKeyCurve(curve,1,0);SetKeyCurve(curve,11,1);
+        curve.keyframes[0].Interpolation=KfConstant;curve.keyframes[1].Interpolation=KfConstant;
+        ao.UpdateFirstLastFrame();AnimationObjects.push_back(ao);W3dAnimCurvesInvalidate();
+        CurrentFrame=1;ApplyObjectAnimationPose();
+        if(open->visible||!closed->visible){err="editorrig: el frame 1 no oculto los ojos";return false;}
+        CurrentFrame=11;ApplyObjectAnimationPose();
+        if(!open->visible||closed->visible){err="editorrig: el frame 11 no abrio los ojos";return false;}
+        CurrentFrame=1;ApplyObjectAnimationPose();
+        if(open->visible||!closed->visible){err="editorrig: scrub hacia atras incorrecto";return false;}
+        open->name="Abiertos";
+        if(!W3dScriptLoad(rig)){err="editorrig: no cargo el script del juego";return false;}
+        W3dScriptResolveValue(rig,0,"ojosAbiertos","true");W3dScriptStart(rig);
+        W3dScriptEditValue(rig,0,"ojosAbiertos",ScriptBool,"false");
+        W3dScriptUpdate(rig,0.016f);W3dScriptEndFrame();
+        if(open->visible||!closed->visible){err="editorrig: updateAnimation no corrio en el juego";return false;}
+        std::string luaError;
+        if(!W3dScriptRun(rig,"assert(findPath('Ojos/Abiertos',self()) == find('Abiertos',self())); assert(#children(self(),true)==3); assert(#findAll('Abiertos',self())==1); assert(findPath('Ojos/NoExiste',self())==nil)",luaError)){
+            err="editorrig: "+luaError;return false;
+        }
+        W3dScriptUnloadAll();
+        printf("      [editorrig] checkbox, cache jerarquica, scrub, callbacks de juego y busquedas OK\n");
+        return true;
+    }
     if (cmd == "luaprops") {
         std::string file, name, expected; ss >> file >> name >> expected;
         if (file.empty() || name.empty()) { err = "luaprops: uso: luaprops <archivo.lua> <propiedad> <valor> | error"; return false; }
@@ -310,16 +363,37 @@ bool ScriptGameplayCmd(const std::string& cmd, std::istringstream& ss, std::stri
         paddle->width = 20.0f; paddle->height = 100.0f;
         Rect2D* anc    = new Rect2D(u, Vector3(0, 0, 0));  // ANCLADO al borde de arriba (no autoritativo)
         anc->anchor = 3; anc->width = 40.0f; anc->height = 40.0f;
-        // ---- resolver el layout con el dibujador REAL y alimentar BindsJuego (un frame) ----
-        std::vector<UI2DPos> posres;
-        UI2D_BaseClip(0, 0, 640, 480);
-        UI2D_DrawOverlay(0.0f, 0.0f, 640.0f, 480.0f, 1.0f, &posres);
-        BindsGameRender(1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 640.0f, 480.0f, &posres);
         // ---- los binds reales sobre un lua_State propio ----
         lua_State* L = luaL_newstate();
         luaL_openlibs(L);
         BindsGameRegister(L);
         W3dPhysicsRegisterBinds(L);
+
+        // Tocar la segunda fila antes del primer dibujo y despues de mover el padre:
+        // el rect crudo y el del cuadro anterior quedan fuera del punto nuevo.
+        BindsGameResetPointers();
+        BindsGamePoint(1, 160.0f, 75.0f, true);
+        bool firstTap = TstBoolBind(L, "pressed", h2, NULL) && !TstBoolBind(L, "pressed", h1, NULL);
+        // ---- resolver el layout con el dibujador REAL y alimentar BindsJuego (un frame) ----
+        std::vector<UI2DPos> posres;
+        UI2D_BaseClip(0, 0, 640, 480);
+        UI2D_DrawOverlay(0.0f, 0.0f, 640.0f, 480.0f, 1.0f, &posres);
+        BindsGameRender(1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 640.0f, 480.0f, &posres);
+        cont->pos.x = -0.25f;
+        BindsGamePoint(1, -160.0f, 75.0f, true);
+        bool movedTap = TstBoolBind(L, "pressed", h2, NULL);
+        BindsGamePoint(1, 160.0f, 75.0f, true);
+        bool staleTap = TstBoolBind(L, "pressed", h2, NULL);
+        BindsGameSnapshotPointers();
+        BindsGamePoint(1, -160.0f, 75.0f, true);
+        bool heldTap = TstBoolBind(L, "pressed", h2, NULL);
+        if (!firstTap || !movedTap || staleTap || heldTap) {
+            printf("      [collidetest] pressed before draw=%d moved=%d old=%d held=%d\n",
+                   firstTap, movedTap, staleTap, heldTap);
+            ok = false;
+        }
+        cont->pos.x = 0.25f;
+        BindsGameResetPointers();
 
         // 1) FLEX: h2 se dibuja en (160, 75) 200x150 (la celda de abajo del contenedor)
         float cs[4], ch[4];

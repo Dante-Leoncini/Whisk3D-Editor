@@ -50,7 +50,7 @@ bool RTGpuUpdateCaustics(const std::vector<float>& photons, const std::vector<in
 // un PASE: 'samples' muestras por pixel sumadas al acumulador. 'paso' = pases ya hechos (semilla y promedio); con aov
 // calcula ademas el albedo y la normal del primer impacto (para el denoiser)
 // block > 1: la VISTA PREVIA (un rayo por bloque de block x block pixeles, sin tocar lo acumulado). row0 / rows: solo esa
-// FRANJA de filas del pase (rows 0 = la imagen entera; row0 hasta 4095): el visor traza de a franjas y la UI no se traba
+// FRANJA de filas del pase (rows 0 = hasta el final; row0 hasta 4095): sin procesar el relleno del ultimo grupo de 8.
 bool RTGpuPass(const RTGpuCamera& c, int step, int samples, bool aov, int layers, int bounces = 0, int block = 0, int row0 = 0, int rows = 0);   // rebotes: los de la luz (g_rt.bounces)   // capas: las transparentes que se atraviesan
 // lo acumulado: la imagen de 8 bits (el promedio de 'pasos'), y si se piden, el color medio y los AOV (3 floats/px)
 bool RTGpuRead(unsigned char* rgba, float* middleColor, float* alb, float* nrm, int steps);

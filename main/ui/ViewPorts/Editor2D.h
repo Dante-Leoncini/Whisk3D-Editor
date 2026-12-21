@@ -14,7 +14,7 @@ enum BarRole2D {
     BR2D_Add,        // crear elementos 2D
     BR2D_Object,     // transformar / duplicar / emparentar / borrar
     BR2D_View,       // zoom / vista de juego
-    BR2D_Pivot, BR2D_Orientation, BR2D_Overlays
+    BR2D_Pivot, BR2D_Orientation, BR2D_Overlays, BR2D_Mode
 };
 
 // ROLES de la TOOLBAR inferior del Editor 2D (mecanismo compartido de ViewportBase).
@@ -154,7 +154,8 @@ class Editor2D : public ViewportBase, public WithBorder, public Gizmo2DClient {
         // ---- hooks del TRANSFORM UI COMPARTIDO (TransformUI.cpp): barra de info, entrada
         // numerica exacta (en px de LIENZO), warp del cursor y tilde/cruz/X/Y de la toolbar.
         // Mismo mecanismo que el 3D y el UV editor, sin duplicar codigo. ----
-        bool XformInProgress() const W3D_OVERRIDE { return xform != 0; }
+        bool XformInProgress() const W3D_OVERRIDE;
+        bool NoWrapCursor() const W3D_OVERRIDE;
         void XformNumValue(float v) W3D_OVERRIDE;   // v en px de lienzo (mover) / grados / factor
         void XformConfirm() W3D_OVERRIDE;           // gate: expresion invalida NO confirma
         void XformCancel() W3D_OVERRIDE;
@@ -180,6 +181,8 @@ class Editor2D : public ViewportBase, public WithBorder, public Gizmo2DClient {
         void UpdateOverrideCanvas();
         void PublishGameUI();
     private:
+        void UpdateCanvasMapping();
+        void PublishGameMapping();
         void PivotInScreen(float* px, float* py);   // el pivote actual, en px de pantalla
         void ApplyDrag(int mx, int my);             // mueve/redimensiona segun el drag activo
 };
@@ -193,6 +196,7 @@ bool LayoutDismissEditor2DHeader();
 void Editor2DZoom1a1(Editor2D* ed);             // zoom 1:1 (pixel-perfect) + vista centrada
 void Editor2DZoomExact(Editor2D* ed, int n);    // zoom exacto xN, centrado
 void Editor2DFrameSelection(Editor2D* ed);      // encuadrar lo seleccionado (numpad .)
+void Editor2DFrameBounds(Editor2D* ed, float cx0, float cy0, float cx1, float cy1);
 // VISTA DE JUEGO (numpad 0 / menu View): prende o apaga el modo en ESE viewport 2D
 void Editor2DGameView(Editor2D* ed, bool on);
 // SimJuego (input del Play): si 'vp' es un Editor2D, re-fija su override de lienzo ANTES de

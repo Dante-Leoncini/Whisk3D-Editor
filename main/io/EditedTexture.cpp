@@ -138,6 +138,7 @@ static void UploadEditRect(TextureEditable* te, unsigned id, int x0, int y0, int
 }
 void TexEditUpload(TextureEditable* te, int x0, int y0, int x1, int y1, bool stroke) {
     if (!te || !te->tex || !te->tex->iID) return;
+    te->tex->psxImageId = 0;
     if (x0 < 0) x0 = 0; if (y0 < 0) y0 = 0; if (x1 > te->w) x1 = te->w; if (y1 > te->h) y1 = te->h;
     if (x1 <= x0 || y1 <= y0) return;
     if (te->rawPreview) UploadEditRect(te, te->rawPreview, x0, y0, x1, y1, false);

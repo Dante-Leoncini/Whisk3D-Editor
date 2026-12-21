@@ -918,7 +918,9 @@ static void WriteMaterials(std::string& s, CtxSave* cx) {
             JNum(s, mt->textureOffset[0]); s += ", "; JNum(s, mt->textureOffset[1]); s += "]";
         }
         // SHADER ESCRITO (objects/WrittenShader.h): el archivo (la entrada "shaders/x.glsl" o una ruta del disco) y el tilde
-        if (mt->fastShader) s += ",\n      \"shaderModel\": \"fast\"";
+        if (mt->psxShader) s += ",\n      \"shaderModel\": \"psx\"";
+        else if (mt->fastShader) s += ",\n      \"shaderModel\": \"fast\"";
+        if (mt->psxSnap != 1.0f) { s += ",\n      \"psxSnap\": "; JNum(s, mt->psxSnap); }
         if (!mt->shaderFile.empty()) {
             // (uno del disco -el de un proyecto que todavia no se habia guardado- entra al .w3d como las texturas, y el
             //  material y el IDE pasan a usar la entrada)

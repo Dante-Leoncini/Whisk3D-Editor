@@ -1,3 +1,4 @@
+#include "ViewPorts/SpatialAnimation.h"
 #include "io/PrefabsEditor.h"
 #include "objects/InstancePrefab.h"
 #include "ui/ViewPorts/Gizmo.h"
@@ -1396,6 +1397,25 @@ static bool GuidedUnClickClick(int mx,int my,int vx,int vy,int vw,int vh,int scr
 //  Esc cancela. Compartido 4 OS (cada plataforma rutea sus eventos).
 static bool gLoopCutOn = false;
 static bool gLoopCutSlide = false;
+static Mesh* gLoopCutMesh = NULL;
+static unsigned gLoopCutSerial = 0;
+static MeshGeoUndo* gLoopCutUndo = NULL;
+static bool LoopCutOwnerCurrent() {
+    return g_editMesh == (Object*)gLoopCutMesh && W3dLiveObjectSerial(gLoopCutMesh,gLoopCutSerial);
+}
+static bool LoopCutOwnerForInput() {
+    if (!gLoopCutOn) return false;
+    if (InteractionMode != EditMode || !LoopCutOwnerCurrent()) {
+        LoopCutCancel();
+        return false;
+    }
+    return true;
+}
+static void LoopCutBind(Mesh* mesh) {
+    gLoopCutMesh = mesh;
+    gLoopCutSerial = mesh ? mesh->serial : 0;
+    gLoopCutUndo = NULL;
+}
 static int  gLoopCutCuts = 1;
 static float gLoopCutFactor = 0.0f; // -1..1 (0 = centro)
 static int  gLoopCutEdge = -1;      // arista (edit mesh) bajo el mouse = start del loop
@@ -1484,8 +1504,8 @@ static void LCSave(Mesh* m){
               gLoopCutCand[gLoopCutCandN] = c; gLoopCutCandPos[gLoopCutCandN][0] = LCPosVert(e, e->lineIdx[(size_t)c*2]); gLoopCutCandPos[gLoopCutCandN][1] = LCPosVert(e, e->lineIdx[(size_t)c*2+1]);
               if (c == gLoopCutEdge) gLoopCutCandSel = gLoopCutCandN; gLoopCutCandN++; } } }
 }
-static void LCRestore(Mesh* m){
-    if (!gLCSnap.has) return;
+static bool LCRestore(Mesh* m){
+    if (!gLCSnap.has || m != gLoopCutMesh || !W3dLiveObjectSerial(m,gLoopCutSerial)) return false;
     VertexAnimRestoreSnap(m, gLCSnap.vanims); // los keyframes vuelven al layout PRE-corte (junto con la geometria)
     // si el snapshot tiene la MISMA cantidad de verts (re-cortar sin cambiar la topologia) esto
     // es un MOVE y las claves de sharp/seam hay que re-anclarlas; si cambia, es un REBUILD y el
@@ -1507,6 +1527,7 @@ static void LCRestore(Mesh* m){
     for (int i=0;i<m->facesSize;i++) m->faces[i]=tris[i];
     } // <- aca se re-ancla sharp/seam (recien despues se puede podar)
     m->ComputeBorders(); m->RecalculateNormals();
+    return true;
 }
 
 bool LoopCutActive(){ return gLoopCutOn; }
@@ -1532,19 +1553,19 @@ static void LoopCutHint(){
 // EL CUCHILLO Y EL LOOP CUT arrancan SIN NADA ELEGIDO (asi se ve claro lo que se corta).
 // Lo elegido se guarda: si se cancela vuelve tal cual; si se corta, queda lo que deja el corte
 struct CutSelSave {
-    bool has; Mesh* m; int active;
+    bool has; Mesh* m; unsigned serial; int active;
     std::vector<unsigned char> v, e, f;
-    CutSelSave() : has(false), m(NULL), active(-1) {}
+    CutSelSave() : has(false), m(NULL), serial(0), active(-1) {}
 };
 static CutSelSave gCutSel;
 static void CutSelClear() {
     gCutSel.has = false;
-    Mesh* m = (g_editMesh && g_editMesh->getType() == ObjectType::mesh) ? (Mesh*)g_editMesh : NULL;
+    Mesh* m = (W3dObjectLive(g_editMesh) && g_editMesh->getType() == ObjectType::mesh) ? (Mesh*)g_editMesh : NULL;
     if (!m) return;
     m->EnsureEdit();
     EditMesh* e = m->edit;
     if (!e) return;
-    gCutSel.m = m; gCutSel.active = e->activeIdx;
+    gCutSel.m = m; gCutSel.serial = m->serial; gCutSel.active = e->activeIdx;
     gCutSel.v = e->vertSel; gCutSel.e = e->edgeSel; gCutSel.f = e->faceSel;
     gCutSel.has = true;
     std::fill(e->vertSel.begin(), e->vertSel.end(), (unsigned char)0);
@@ -1554,11 +1575,16 @@ static void CutSelClear() {
     e->Recolor();
     g_redraw = true;
 }
-static void CutSelForget() { gCutSel.has = false; gCutSel.m = NULL; gCutSel.v.clear(); gCutSel.e.clear(); gCutSel.f.clear(); }
+static void CutSelForget() { gCutSel.has = false; gCutSel.m = NULL; gCutSel.serial = 0; gCutSel.v.clear(); gCutSel.e.clear(); gCutSel.f.clear(); }
 static void CutSelRestore() {   // (se cancelo: la malla es la misma, lo elegido vuelve)
     if (!gCutSel.has) return;
-    Mesh* m = (g_editMesh && g_editMesh->getType() == ObjectType::mesh) ? (Mesh*)g_editMesh : NULL;
-    EditMesh* e = (m && m == gCutSel.m) ? m->edit : NULL;
+    Mesh* m = gCutSel.m;
+    EditMesh* e = NULL;
+    if (g_editMesh == (Object*)m && W3dLiveObjectSerial(m,gCutSel.serial)) {
+        // Restaurar la geometria invalida el edit; reconstruirlo antes de volver a seleccionar.
+        m->EnsureEdit();
+        e = m->edit;
+    }
     if (e && e->vertSel.size() == gCutSel.v.size() && e->edgeSel.size() == gCutSel.e.size() && e->faceSel.size() == gCutSel.f.size()) {
         e->vertSel = gCutSel.v; e->edgeSel = gCutSel.e; e->faceSel = gCutSel.f; e->activeIdx = gCutSel.active;
         e->Recolor();
@@ -1568,7 +1594,9 @@ static void CutSelRestore() {   // (se cancelo: la malla es la misma, lo elegido
 }
 
 void LoopCutStart(int mx, int my){
-    if (InteractionMode!=EditMode || !g_editMesh){ Notify(T("Loop Cut: enter Edit Mode first"), true); return; }
+    if (gLoopCutOn) LoopCutCancel();
+    if (InteractionMode!=EditMode || !W3dObjectLive(g_editMesh) || g_editMesh->getType()!=ObjectType::mesh){ Notify(T("Loop Cut: enter Edit Mode first"), true); return; }
+    LoopCutBind((Mesh*)g_editMesh);
     gLoopCutOn=true; gLoopCutSlide=false; gLoopCutOrienting=false; gLoopCutCuts=1; gLoopCutFactor=0.0f; gLCSnap.has=false;
     CutSelClear();   // (sin nada elegido: se ve claro donde va el corte)
     LoopCutUpdatePreview(mx,my);
@@ -1579,6 +1607,7 @@ void LoopCutStart(int mx, int my){
 // setup del loop cut sobre un BORDE conocido (direccion automatica). En tactil aplica+panel;
 // en PC/Symbian sigue el flujo clasico (rueda = cortes, click aplica + slide).
 static void LoopCutStartBorder(Mesh* m, int edgeIdx){
+    LoopCutBind(m);
     CutSelClear();   // (el borde ya salio de lo elegido: ahora se ve solo el corte)
     gLoopCutOn=true; gLoopCutSlide=false; gLoopCutOrienting=false;
     gLoopCutCuts=1; gLoopCutFactor=0.0f; gLCSnap.has=false;
@@ -1593,6 +1622,7 @@ static void LoopCutStartBorder(Mesh* m, int edgeIdx){
 // setup del loop cut sobre un QUAD conocido: fase ORIENTACION (2 cortes en 0.5 + 4 puntos para
 // elegir direccion con un click/toque; en PC/Symbian tambien flechas + Enter).
 static void LoopCutStartQuad(Mesh* m, EditMesh* e, int faceIdx){
+    LoopCutBind(m);
     CutSelClear();   // (la cara ya salio de lo elegido: ahora se ve solo el corte)
     gLoopCutOn=true; gLoopCutSlide=false; gLoopCutOrienting=true;
     gLoopCutCuts=1; gLoopCutFactor=0.0f; gLCSnap.has=false;
@@ -1626,7 +1656,8 @@ static void LoopCutStartQuad(Mesh* m, EditMesh* e, int faceIdx){
 //  - modo VERTICE: por la seleccion. 2 verts = un borde (direccion obvia); 4 verts = un quad
 //                  (elegir direccion). Cualquier otra cantidad (3, sueltos, etc.) = invalido.
 void LayoutLoopCutFromActive(){
-    if (InteractionMode!=EditMode || !g_editMesh){ Notify(T("Loop Cut: enter Edit Mode first"), true); return; }
+    if (gLoopCutOn) LoopCutCancel();
+    if (InteractionMode!=EditMode || !W3dObjectLive(g_editMesh) || g_editMesh->getType()!=ObjectType::mesh){ Notify(T("Loop Cut: enter Edit Mode first"), true); return; }
     Mesh* m=(Mesh*)g_editMesh; m->EnsureEdit(); if (!m->edit) return;
     EditMesh* e = m->edit;
     int act = e->activeIdx;
@@ -1668,8 +1699,10 @@ void LayoutLoopCutFromActive(){
 }
 
 static void LoopCutConfirm(){
+    if (!LoopCutOwnerCurrent() || !gLCSnap.has) { LoopCutCancel(); return; }
+    gLoopCutUndo = NULL;
     CutSelForget();   // (se corto: queda lo que deja el corte)
-    gLoopCutOn=false; gLoopCutSlide=false; gLoopCutSegs.clear(); gLoopCutSegs2.clear(); gLoopCutOrientNPts=0;
+    gLoopCutOn=false; gLoopCutSlide=false; gLoopCutOrienting=false; gLoopCutSegs.clear(); gLoopCutSegs2.clear(); gLoopCutOrientNPts=0;
     NotifyHintClear();
     OpenRedoLoopCutPanel((Mesh*)g_editMesh); // panel redo (cortes + factor); usa el snapshot
     g_redraw=true;
@@ -1678,9 +1711,10 @@ static void LoopCutConfirm(){
 // aplica el corte con los defaults (1 corte, factor 0) y abre el panel redo para editar cortes/slide.
 // Es el camino de UN CLICK/TOUCH: como no hay flechas ni rueda en tactil, se ajusta desde el panel.
 static void LoopCutApplyYPanel(){
-    if (gLoopCutEdge<0 || !g_editMesh){ LoopCutCancel(); return; }
+    if (!LoopCutOwnerForInput()) return;
+    if (gLoopCutEdge<0){ LoopCutCancel(); return; }
     Mesh* m=(Mesh*)g_editMesh;
-    UndoCaptureMeshGeo(m);           // Ctrl+Z: 1 sola captura, PRE-corte
+    gLoopCutUndo = UndoCaptureAdjustableMeshGeo(m); // Ctrl+Z: 1 sola captura, PRE-corte
     LCSave(m);
     m->LoopCutEdit(gLoopCutEdge, gLoopCutCuts, 0.0f);
     LoopCutConfirm();                // cierra el modal + abre el panel (cortes + factor)
@@ -1690,7 +1724,7 @@ static void LoopCutApplyYPanel(){
 // flechas y sigue al flujo clasico (preview con rueda -> click aplica+slide). El PICKER de puntos
 // (click/tactil) NO pasa por aca: ese va directo a aplicar + panel.
 void LoopCutOrientConfirmKeyboard(){
-    if (!gLoopCutOrienting) return;
+    if (!LoopCutOwnerForInput() || !gLoopCutOrienting) return;
     gLoopCutOrienting=false; gLoopCutOrientNPts=0; gLoopCutSegs2.clear();
     gLoopCutSegs.clear();
     if (g_editMesh) ((Mesh*)g_editMesh)->LoopCutPreview(gLoopCutEdge, gLoopCutCuts, 0.0f, gLoopCutSegs);
@@ -1701,7 +1735,7 @@ void LoopCutOrientConfirmKeyboard(){
 // OK del TELEFONO (sin mouse) en la fase de orientacion: la direccion elegida con las flechas, aplicada de una + el panel
 // (cortes/slide), como el toque de un punto. Antes el OK tomaba el punto mas cercano al cursor ESCONDIDO.
 void LoopCutOrientApplyPicked(){
-    if (!gLoopCutOrienting) return;
+    if (!LoopCutOwnerForInput() || !gLoopCutOrienting) return;
     gLoopCutOrienting=false; gLoopCutOrientNPts=0; gLoopCutSegs2.clear();
     gLoopCutEdge = gLoopCutOrientEdge[gLoopCutOrient];
     LoopCutApplyYPanel();
@@ -1709,21 +1743,22 @@ void LoopCutOrientApplyPicked(){
 }
 
 void LoopCutMotion(int mx, int my){
-    if (!gLoopCutOn) return;
-    if (!g_editMesh){ LoopCutCancel(); return; } // se salio de Edit Mode con el corte activo
+    if (!LoopCutOwnerForInput()) return;
     if (gLoopCutOrienting) return; // orientacion: los 2 previews son fijos (no re-pickear por hover)
     if (!gLoopCutSlide){ LoopCutUpdatePreview(mx,my); g_redraw=true; }
     else {
         float f = (float)(mx - gLoopCutSlideX0) / (float)(gLoopCutSlideW*0.4f);
         if (f>1.0f) f=1.0f; if (f<-1.0f) f=-1.0f;
         gLoopCutFactor=f;
-        Mesh* m=(Mesh*)g_editMesh; LCRestore(m); LCReanchor(m); m->LoopCutEdit(gLoopCutEdge, gLoopCutCuts, f, gLoopCutCorrectUV);
+        Mesh* m=(Mesh*)g_editMesh;
+        if (!LCRestore(m)) { LoopCutCancel(); return; }
+        LCReanchor(m); m->LoopCutEdit(gLoopCutEdge, gLoopCutCuts, f, gLoopCutCorrectUV);
         g_redraw=true;
     }
 }
 
 void LoopCutWheel(int dir){
-    if (!gLoopCutOn || gLoopCutSlide || gLoopCutOrienting) return; // rueda = cortes (fase preview)
+    if (!LoopCutOwnerForInput() || gLoopCutSlide || gLoopCutOrienting) return; // rueda = cortes (fase preview)
     gLoopCutCuts += dir; if (gLoopCutCuts<1) gLoopCutCuts=1; if (gLoopCutCuts>32) gLoopCutCuts=32;
     gLoopCutSegs.clear();
     if (gLoopCutEdge>=0 && g_editMesh) ((Mesh*)g_editMesh)->LoopCutPreview(gLoopCutEdge, gLoopCutCuts, 0.0f, gLoopCutSegs);
@@ -1735,7 +1770,7 @@ void LoopCutWheel(int dir){
 //  cortes (preview):   arriba/derecha = +1, abajo/izquierda = -1.
 //  slide:              izquierda/derecha mueve el factor.
 void LoopCutKey(int dir){
-    if (!gLoopCutOn || !g_editMesh) return;
+    if (!LoopCutOwnerForInput()) return;
     Mesh* m=(Mesh*)g_editMesh;
     if (gLoopCutOrienting){
         gLoopCutOrient = (dir==1 || dir==3) ? 1 : 0;
@@ -1757,13 +1792,14 @@ void LoopCutKey(int dir){
     else return;
     if (gLoopCutFactor>1.0f) gLoopCutFactor=1.0f;
     if (gLoopCutFactor<-1.0f) gLoopCutFactor=-1.0f;
-    LCRestore(m); LCReanchor(m); m->LoopCutEdit(gLoopCutEdge, gLoopCutCuts, gLoopCutFactor, gLoopCutCorrectUV);
+    if (!LCRestore(m)) { LoopCutCancel(); return; }
+    LCReanchor(m); m->LoopCutEdit(gLoopCutEdge, gLoopCutCuts, gLoopCutFactor, gLoopCutCorrectUV);
     g_redraw=true;
 }
 
 // click IZQUIERDO durante el loop cut: en preview aplica+entra al slide; en slide confirma
 void LoopCutClickLeft(int mx, int my){
-    if (!gLoopCutOn) return;
+    if (!LoopCutOwnerForInput()) return;
     if (gLoopCutOrienting){
         // PICKER: elegir la direccion tocando/clickeando el PUNTO mas cercano (uno de los 4
         // midpoints del quad). Con un solo click sacamos la direccion; despues se aplica el
@@ -1796,7 +1832,7 @@ void LoopCutClickLeft(int mx, int my){
     if (!gLoopCutSlide){
         if (gLoopCutEdge<0 || !g_editMesh){ LoopCutCancel(); return; }
         Mesh* m=(Mesh*)g_editMesh;
-        UndoCaptureMeshGeo(m); // Ctrl+Z: 1 sola captura, PRE-corte (el slide/redo re-cortan sin recapturar)
+        gLoopCutUndo = UndoCaptureAdjustableMeshGeo(m); // 1 captura PRE-corte; cancelar descarta este paso
         LCSave(m);
         m->LoopCutEdit(gLoopCutEdge, gLoopCutCuts, 0.0f);
         gLoopCutSlide=true; gLoopCutFactor=0.0f; gLoopCutSlideX0=mx;
@@ -1809,16 +1845,25 @@ void LoopCutClickLeft(int mx, int my){
 
 // click DERECHO: en slide deja el factor en 0 (centro) + confirma; en preview cancela
 void LoopCutClickRight(){
-    if (!gLoopCutOn) return;
+    if (!LoopCutOwnerForInput()) return;
     if (!gLoopCutSlide || !g_editMesh){ LoopCutCancel(); return; } // sin Edit Mode no hay malla que cortar
     gLoopCutFactor=0.0f;
-    Mesh* m=(Mesh*)g_editMesh; LCRestore(m); LCReanchor(m); m->LoopCutEdit(gLoopCutEdge, gLoopCutCuts, 0.0f, gLoopCutCorrectUV);
+    Mesh* m=(Mesh*)g_editMesh;
+    if (!LCRestore(m)) { LoopCutCancel(); return; }
+    LCReanchor(m); m->LoopCutEdit(gLoopCutEdge, gLoopCutCuts, 0.0f, gLoopCutCorrectUV);
     LoopCutConfirm();
 }
 
 void LoopCutCancel(){
     if (!gLoopCutOn) return;
-    if (gLoopCutSlide && gLCSnap.has){ LCRestore((Mesh*)g_editMesh); gLCSnap.has=false; }
+    if (gLoopCutSlide && gLCSnap.has && gLoopCutUndo && UndoLast() == gLoopCutUndo &&
+        LCRestore(gLoopCutMesh)) {
+        UndoDiscardAdjustableMeshGeo(gLoopCutUndo);
+    }
+    gLCSnap.has=false;
+    gLoopCutUndo=NULL;
+    gLoopCutMesh=NULL;
+    gLoopCutSerial=0;
     CutSelRestore();   // (vuelve lo que estaba elegido)
     // mismo reset COMPLETO que LoopCutConfirm: sin apagar la fase de orientacion,
     // el toque de 1 dedo y el Enter seguian desviandose a un loop cut ya cancelado
@@ -1830,10 +1875,12 @@ void LoopCutCancel(){
 
 // la usa el panel redo: re-corta desde el snapshot con nuevos parametros
 void LoopCutRedoApply(int cuts, float factor, bool correctUV, int edgeSel){
-    if (!gLCSnap.has || gLoopCutEdge<0 || !g_editMesh) return;
+    if (!gLCSnap.has || gLoopCutEdge<0 || !LoopCutOwnerCurrent()) return;
     if (cuts<1) cuts=1;
     gLoopCutCuts=cuts; gLoopCutFactor=factor; gLoopCutCorrectUV=correctUV;
-    Mesh* m=(Mesh*)g_editMesh; LCRestore(m); LCReanchor(m);
+    Mesh* m=(Mesh*)g_editMesh;
+    if (!LCRestore(m)) return;
+    LCReanchor(m);
     if (edgeSel >= 0 && edgeSel < gLoopCutCandN) { gLoopCutCandSel = edgeSel; gLoopCutEdge = gLoopCutCand[edgeSel]; gLoopCutEdgePos[0] = gLoopCutCandPos[edgeSel][0]; gLoopCutEdgePos[1] = gLoopCutCandPos[edgeSel][1]; }
     m->LoopCutEdit(gLoopCutEdge, cuts, factor, correctUV);
     g_redraw=true;
@@ -1850,7 +1897,7 @@ int   LoopCutGetCand(int i){ return (i >= 0 && i < gLoopCutCandN) ? gLoopCutCand
 // dibuja el preview del corte (segmentos locales) con la matriz de mundo del objeto.
 // Lo llama el viewport 3D despues de renderizar la escena.
 void LoopCutRenderPreview(){
-    if (!gLoopCutOn || !g_editMesh) return;
+    if (!gLoopCutOn || !LoopCutOwnerCurrent()) return;
     if (gLoopCutSegs.empty() && !gLoopCutOrienting) return;
     Mesh* m=(Mesh*)g_editMesh;
     Matrix4 W; m->GetWorldMatrix(W);
@@ -2090,13 +2137,28 @@ static bool ScenePick(int mx, int my, int vx, int vy, int vw, int vh, int screen
 }
 
 
+bool PickActiveObject3D(Viewport3D* view, int mx, int my) {
+    if (!ActiveObj || InteractionMode != ObjectMode) return false;
+    Viewport3DActive = view;
+    view->BindView();
+    Object* hit = NULL;
+    ScenePick(mx, my, view->x, view->y, view->width, view->height, W3dScreenHeight, false, false, &hit);
+    g_redraw = true;
+    return hit == ActiveObj;
+}
+
 bool ScenePick3D(int mx, int my, int vx, int vy, int vw, int vh, int screenH) {
+    if (SpatialAnimationMode(Viewport3DActive)) {
+        if (!SpatialAnimationTap(Viewport3DActive, mx, my) && !LShiftPressed) SpatialClearSelection();
+        return true;
+    }
     return ScenePick(mx, my, vx, vy, vw, vh, screenH, false, false);
 }
 
 void SelectContextObject3D(Viewport3D* view, int mx, int my) {
     if (!view || InteractionMode != ObjectMode || state != editNavigation) return;
     Viewport3DActive = view;
+    if (SpatialAnimationMode(view)) return;
     view->BindView();
     Object* hit = NULL;
     ScenePick(mx, my, view->x, view->y, view->width, view->height, W3dScreenHeight, false, false, &hit);
@@ -2113,6 +2175,11 @@ void SelectContextObject3D(Viewport3D* view, int mx, int my) {
 void ViewportTap3D(Viewport3D* view, int mx, int my, bool doubleTap) {
     Viewport3DActive = view;
     view->BindView();
+    if (SpatialAnimationMode(view)) {
+        if (SpatialAnimationTap(view, mx, my) || GizmoTouch(view, mx, my)) return;
+        if (!LShiftPressed) SpatialClearSelection();
+        return;
+    }
     if (doubleTap && InteractionMode == ObjectMode) {
         if (!ActiveObj || !ActiveObj->select) {
             ScenePick(mx, my, view->x, view->y, view->width, view->height, W3dScreenHeight, true, false);

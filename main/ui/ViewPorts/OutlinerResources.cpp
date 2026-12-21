@@ -1078,11 +1078,11 @@ static void BuildMenuObject(Outliner* o, bool onResource = true) {
         Gray(it, !has);
         it = WithShortcut(gMenuObject->Add(T("Duplicate Linked"), OBJ_DUPLICATE_VINC, IconType::copy), "@out.instance");
         Gray(it, !has);
-        // PREFABS: lo elegido pasa a un prefab nuevo / la instancia activa se desempaqueta
-        it = gMenuObject->Add(T("Create Prefab"), OBJ_CREATE_PREFAB, IconType::prefab);
-        Gray(it, !has);
-        it = gMenuObject->Add(T("Unpack Prefab"), OBJ_UNPACK, IconType::prefab);
-        Gray(it, !(ActiveObj && ActiveObj->getType() == ObjectType::prefab));
+        if (has) {
+            const bool prefab = ActiveObj && ActiveObj->getType() == ObjectType::prefab;
+            gMenuObject->Add(T(prefab ? "Unpack Prefab" : "Create Prefab"),
+                             prefab ? OBJ_UNPACK : OBJ_CREATE_PREFAB, IconType::prefab);
+        }
         return;
     }
     std::vector<OutRowRec> rows;

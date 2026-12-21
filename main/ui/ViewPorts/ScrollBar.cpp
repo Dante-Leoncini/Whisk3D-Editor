@@ -1,56 +1,8 @@
 #include "w3dGraphics.h" // abstraccion de graficos (independencia de OpenGL)
 #include "ViewPorts/ScrollBar.h"
 #include "WhiskUI/draw/glesdraw.h"
-
-GLubyte indicesScrollbar[] = {
-    0,1,2, 2,1,3,
-    2,3,4, 4,3,5,
-    4,5,6, 6,5,7
-};
-
-GLfloat ScrollbarUV[16] = {
-    0.0f, 0.0f,
-    0.0f, 0.0f,
-    0.0f, 0.0f,
-    0.0f, 0.0f,
-    0.0f, 0.0f,
-    0.0f, 0.0f,
-    0.0f, 0.0f,
-    0.0f, 0.0f
-};
-
-GLfloat ScrollbarBigUV[16] = {
-    0.0f, 0.0f,
-    0.0f, 0.0f,
-    0.0f, 0.0f,
-    0.0f, 0.0f,
-    0.0f, 0.0f,
-    0.0f, 0.0f,
-    0.0f, 0.0f,
-    0.0f, 0.0f
-};
-
-void CalcScrollUV(int texW, int texH) {
-    GLfloat* uv = ScrollbarUV;
-    GLfloat* uvBig = ScrollbarBigUV;
-
-    float VerticalU[2] = { 116.0f / texW, 119.0f / texW };
-    float VerticalV[4] = { 109.0f / texH, 111.0f / texH, 112.0f / texH, 114.0f / texH };
-    float VerticalUbig[2] = { 120.0f / texW, 127.0f / texW };
-    float VerticalVbig[4] = { 109.0f / texH, 111.0f / texH, 112.0f / texH, 114.0f / texH };
-
-    // Generar (fila × columna)
-    int k = 0;
-    for (int y = 0; y < 4; y++) {
-        for (int x = 0; x < 2; x++) {
-            uv[k++] = VerticalU[x];
-            uv[k++] = VerticalV[y];
-            k-=2;
-            uvBig[k++] = VerticalUbig[x];
-            uvBig[k++] = VerticalVbig[y];
-        }
-    }
-}
+#include <algorithm>
+#include <cmath>
 
 // ------------------ Constructor ------------------
 Scrollable::Scrollable()
@@ -63,20 +15,13 @@ Scrollable::Scrollable()
       viewPortActive(NULL)
 {
     scrollTopOffset = scrollBottomOffset = 0;
-    static const GLshort KDef[16] = {
-        0,0,   6,0,   12,0,   18,0,
-        0,6,   6,6,   12,6,   18,6
-    };
-    for (int i = 0; i < 16; i++) {
-        scrollVerticalMesh[i] = KDef[i];
-        scrollVerticalBigMesh[i] = KDef[i];
-        scrollHorizontalMesh[i] = KDef[i];
-        scrollHorizontalBigMesh[i] = KDef[i];
-    }
+    scrollRight = scrollBottom = scrollThumbHeight = scrollThumbWidth = 0;
+    touchElastic = false; touchPosX = touchPosY = 0.0f;
 }
 
 // ------------------ Scroll Y ------------------
 void Scrollable::ScrollY(int dy){
+    if (touchElastic) SnapTouchScroll();
     // mouseOverScrollYpress: el drag AGARRADO sigue valiendo aunque el cursor se
     // salga unos pixeles de la barra (7px de ancho) mientras el boton siga apretado
     if (leftMouseDown && (mouseOverScrollY || mouseOverScrollYpress)) {
@@ -95,6 +40,7 @@ void Scrollable::ScrollY(int dy){
 
 // ------------------ Scroll X ------------------
 void Scrollable::ScrollX(int dx){
+    if (touchElastic) SnapTouchScroll();
     if (leftMouseDown && mouseOverScrollX) {
         PosX += dx * scrollDragFactorX;
         if (PosX > 0) PosX = 0;
@@ -108,12 +54,48 @@ void Scrollable::ScrollX(int dx){
 }
 
 // ------------------ Scroll por TOUCH (arrastrar el contenido con el dedo, 1:1) ------------------
-void Scrollable::ScrollByTouch(int dx, int dy){
-    PosY += dy; if (PosY > 0) PosY = 0; if (MaxPosY > PosY) PosY = MaxPosY;
-    PosX += dx; if (PosX > 0) PosX = 0; if (MaxPosX > PosX) PosX = MaxPosX;
+static int ScrollPixel(float pos) { return (int)floorf(pos + 0.5f); }
+static float ScrollBound(float pos, int minimum) { return (std::max)((float)minimum, (std::min)(0.0f, pos)); }
+static float ScrollOvershoot() { return (RowHeightGS + gapGS) * 0.65f; }
+void Scrollable::ScrollByTouch(int dx, int dy, bool elastic){
+    if (!elastic) {
+        SnapTouchScroll();
+        PosY = (int)ScrollBound((float)PosY + dy, MaxPosY);
+        PosX = (int)ScrollBound((float)PosX + dx, MaxPosX);
+        return;
+    }
+    if (!touchElastic || ScrollPixel(touchPosX) != PosX || ScrollPixel(touchPosY) != PosY) {
+        touchPosX = (float)PosX; touchPosY = (float)PosY;
+    }
+    touchElastic = true;
+    touchPosY = scrollY ? W3dElasticScrollBy(touchPosY, (float)dy, (float)MaxPosY, 0.0f, ScrollOvershoot()) : 0.0f;
+    touchPosX = scrollX ? W3dElasticScrollBy(touchPosX, (float)dx, (float)MaxPosX, 0.0f, ScrollOvershoot()) : 0.0f;
+    PosY = ScrollPixel(touchPosY); PosX = ScrollPixel(touchPosX);
+}
+bool Scrollable::TouchOverscrolled() const {
+    return touchElastic && (touchPosY != ScrollBound(touchPosY, MaxPosY) || touchPosX != ScrollBound(touchPosX, MaxPosX));
+}
+void Scrollable::SnapTouchScroll() {
+    PosY = (int)ScrollBound((float)PosY, MaxPosY);
+    PosX = (int)ScrollBound((float)PosX, MaxPosX);
+    touchElastic = false;
+}
+bool Scrollable::TickTouchBounce(float elapsedMs) {
+    if (!touchElastic) return false;
+    if (ScrollPixel(touchPosX) != PosX || ScrollPixel(touchPosY) != PosY) {
+        // Un cambio de foco/seleccion pudo mover el panel durante el retorno.
+        SnapTouchScroll(); return false;
+    }
+    const float targetY = ScrollBound(touchPosY, MaxPosY), targetX = ScrollBound(touchPosX, MaxPosX);
+    touchPosY = W3dElasticScrollReturn(touchPosY, targetY, elapsedMs);
+    touchPosX = W3dElasticScrollReturn(touchPosX, targetX, elapsedMs);
+    PosY = ScrollPixel(touchPosY); PosX = ScrollPixel(touchPosX);
+    if (touchPosY == targetY && touchPosX == targetX) { SnapTouchScroll(); return false; }
+    return true;
 }
 
 void Scrollable::TeleportY(int myLocal, int heightVp){
+    if (touchElastic) SnapTouchScroll();
     if (!scrollY || MaxPosY >= 0 || scrollDragFactor <= 0.0f) return;
     const float height = (float)(heightVp - scrollTopOffset - scrollBottomOffset);
     const float range  = (float)(-MaxPosY) / scrollDragFactor;   // lo que recorre el agarre
@@ -132,8 +114,8 @@ void Scrollable::TeleportY(int myLocal, int heightVp){
 // ------------------ Mouse Over ------------------
 void Scrollable::ScrollMouseOver(ViewportBase* current, int mx, int my){
     // (mx, my vienen LOCALES al viewport)
-    int barXStart = current->width - borderGS - 7*GlobalScale;
-    int barXEnd   = current->width - borderGS - GlobalScale;
+    int barXStart = scrollRight - W3dScrollbarWidth(true);
+    int barXEnd   = scrollRight;
     int barYStart = borderGS + GlobalScale + scrollTopOffset;
     int barYEnd   = current->height - scrollBottomOffset - borderGS - GlobalScale;
 
@@ -142,8 +124,8 @@ void Scrollable::ScrollMouseOver(ViewportBase* current, int mx, int my){
         (my >= barYStart && my <= barYEnd);
 
     // la barra HORIZONTAL (abajo): mismo hover-agrandar que la vertical
-    int hYStart = current->height - scrollBottomOffset - borderGS - 7*GlobalScale;
-    int hYEnd   = current->height - scrollBottomOffset - borderGS - GlobalScale;
+    int hYStart = scrollBottom - W3dScrollbarWidth(true);
+    int hYEnd   = scrollBottom;
     mouseOverScrollX = scrollX && !mouseOverScrollY &&
         (my >= hYStart && my <= hYEnd) &&
         (mx >= borderGS && mx < barXStart);
@@ -162,19 +144,23 @@ void Scrollable::ResizeScrollbar(int width, int height, int MaxX, int MaxY,
 
     if (MaxPosY > 0) MaxPosY = 0;
     if (MaxPosX > 0) MaxPosX = 0;
-    if (MaxPosY > PosY) PosY = MaxPosY;
-    if (MaxPosX > PosX) PosX = MaxPosX;
-
     scrollY = (MaxPosY < 0);
     scrollX = (MaxPosX < 0);
+    if (touchElastic && (ScrollPixel(touchPosX) != PosX || ScrollPixel(touchPosY) != PosY)) SnapTouchScroll();
+    if (touchElastic) {
+        // Un relayout no corta el rebote; si el contenido se achica, acotar el exceso al nuevo limite.
+        touchPosY = scrollY ? W3dElasticScrollBy(touchPosY, 0.0f, (float)MaxPosY, 0.0f, ScrollOvershoot()) : 0.0f;
+        touchPosX = scrollX ? W3dElasticScrollBy(touchPosX, 0.0f, (float)MaxPosX, 0.0f, ScrollOvershoot()) : 0.0f;
+        PosY = ScrollPixel(touchPosY); PosX = ScrollPixel(touchPosX);
+    } else SnapTouchScroll();
 
     int limit = borderGS + GlobalScale*5 + borderGS;
 
     // la VERTICAL llega siempre hasta el borde inferior; la HORIZONTAL
     // es la que cede la esquina (no llega al borde derecho si hay
     // barra vertical, para no pisarla)
-    int areaScroll = borderGS + GlobalScale * 9;
-    int widthH = width - (scrollY ? areaScroll : 0); // recorrido horizontal
+    int areaScroll = borderGS + W3dScrollbarWidth(true) + 2 * GlobalScale;
+    int widthH = (std::max)(0, width - (scrollY ? areaScroll : 0)); // recorrido horizontal
 
     // --- Scroll vertical ---
     float scrollHeight = 0.0f;
@@ -205,7 +191,7 @@ void Scrollable::ResizeScrollbar(int width, int height, int MaxX, int MaxY,
         float rangeContentX = -MaxPosX;
         float rangeScrollX = widthH - scrollWidth;
         scrollPosFactorX = rangeScrollX / rangeContentX;
-        scrollDragFactorX = rangeContentX / rangeScrollX;
+        scrollDragFactorX = rangeScrollX > 0.0f ? rangeContentX / rangeScrollX : 0.0f;
 
         scrollWidthGlobal = scrollWidth;
     } else {
@@ -214,86 +200,23 @@ void Scrollable::ResizeScrollbar(int width, int height, int MaxX, int MaxY,
         scrollDragFactorX = 1.0f;
     }
 
-    // --- Generar meshes ---
-    GLshort horizontalX[4] = { (GLshort)(borderGS+GlobalScale), (GLshort)(borderGS + 3*GlobalScale),
-                               (GLshort)(scrollWidthGlobal - 3*GlobalScale - borderGS), (GLshort)(scrollWidthGlobal - GlobalScale - borderGS) };
-    GLshort horizontalY[2] = { (GLshort)(height - GlobalScale - borderGS), (GLshort)(height - 4*GlobalScale - borderGS) };
-    GLshort horizontalYbig[2] = { (GLshort)(height - GlobalScale - borderGS), (GLshort)(height - 8*GlobalScale - borderGS) };
-
-    GLshort verticalU[2] = { (GLshort)(width - GlobalScale - borderGS), (GLshort)(width - 4*GlobalScale - borderGS) };
-    GLshort verticalV[4] = { (GLshort)(topOffset + borderGS + GlobalScale), (GLshort)(topOffset + borderGS + 3*GlobalScale),
-                             (GLshort)(topOffset + scrollHeight - 3*GlobalScale - borderGS), (GLshort)(topOffset + scrollHeight - GlobalScale - borderGS) };
-
-    GLshort verticalUbig[2] = { (GLshort)(width - GlobalScale - borderGS), (GLshort)(width - 8*GlobalScale - borderGS) };
-    GLshort verticalVbig[4] = { (GLshort)(topOffset + borderGS + GlobalScale), (GLshort)(topOffset + borderGS + 3*GlobalScale),
-                                (GLshort)(topOffset + scrollHeight - 3*GlobalScale - borderGS), (GLshort)(topOffset + scrollHeight - GlobalScale - borderGS) };
-
-    int k = 0;
-    for(int y=0;y<4;y++){
-        for(int x=0;x<2;x++){
-            scrollHorizontalMesh[k]      = horizontalX[y%4];
-            scrollHorizontalMesh[k+1]    = horizontalY[x%2];
-            scrollHorizontalBigMesh[k]   = horizontalX[y%4];
-            scrollHorizontalBigMesh[k+1] = horizontalYbig[x%2];
-            scrollVerticalMesh[k]        = verticalU[x];
-            scrollVerticalMesh[k+1]      = verticalV[y];
-            scrollVerticalBigMesh[k]     = verticalUbig[x];
-            scrollVerticalBigMesh[k+1]   = verticalVbig[y];
-            k += 2;
-        }
-    }
+    // El ancho se dibuja desde este mismo borde en ambos estados.
+    scrollRight = width - GlobalScale - borderGS;
+    scrollBottom = height - GlobalScale - borderGS;
+    scrollThumbHeight = (int)scrollHeight - 2 * (borderGS + GlobalScale);
+    scrollThumbWidth = (int)scrollWidthGlobal - 2 * (borderGS + GlobalScale);
 }
 
 // ------------------ Dibujar Scrollbar ------------------
 void Scrollable::DrawScrollbar(ViewportBase* current){
-    if (scrollY){
-        w3dEngine::PushMatrix();
-        w3dEngine::Translatef(0, (int)(-PosY * scrollPosFactor), 0);
-        //si es la vista activa
-        const GLfloat* uvSel;
-        const GLshort* meshSel;
-        if (mouseOverScrollY){
-            uvSel = ScrollbarBigUV;
-            meshSel = scrollVerticalBigMesh;
-            if (ViewPortClickDown && mouseOverScrollYpress){
-                w3dEngine::Color4fv(ColorList[static_cast<int>(ColorID::accent)]);
-            }
-            else {
-                w3dEngine::Color4fv(ColorList[static_cast<int>(ColorID::white)]);
-            }
-        }
-        else {
-            uvSel = ScrollbarUV;
-            meshSel = scrollVerticalMesh;
-            w3dEngine::Color4fv(ColorList[static_cast<int>(ColorID::grayUI)]);
-        }
-
-        W3dDrawElemsB(meshSel, uvSel, indicesScrollbar, 18);
-        w3dEngine::PopMatrix();
+    if (scrollY) {
+        const int pos = PosY > 0 ? 0 : PosY < MaxPosY ? MaxPosY : PosY;
+        const int top = scrollTopOffset + borderGS + GlobalScale + (int)(-pos * scrollPosFactor);
+        W3dDrawScrollbarThumb(scrollRight, top, scrollThumbHeight, false, mouseOverScrollY, mouseOverScrollYpress);
     }
-    if (scrollX){
-        w3dEngine::PushMatrix();
-        w3dEngine::Translatef((int)(-PosX * scrollPosFactorX), 0, 0);
-        //si es la vista activa
-        const GLfloat* uvSel;
-        const GLshort* meshSel;
-        if (mouseOverScrollX){
-            uvSel = ScrollbarBigUV;
-            meshSel = scrollHorizontalBigMesh;
-            if (ViewPortClickDown && mouseOverScrollXpress){
-                w3dEngine::Color4fv(ColorList[static_cast<int>(ColorID::accent)]);
-            }
-            else {
-                w3dEngine::Color4fv(ColorList[static_cast<int>(ColorID::white)]);
-            }
-        }
-        else {
-            uvSel = ScrollbarUV;
-            meshSel = scrollHorizontalMesh;
-            w3dEngine::Color4fv(ColorList[static_cast<int>(ColorID::grayUI)]);
-        }
-
-        W3dDrawElemsB(meshSel, uvSel, indicesScrollbar, 18);
-        w3dEngine::PopMatrix();
+    if (scrollX) {
+        const int pos = PosX > 0 ? 0 : PosX < MaxPosX ? MaxPosX : PosX;
+        const int left = borderGS + GlobalScale + (int)(-pos * scrollPosFactorX);
+        W3dDrawScrollbarThumb(scrollBottom, left, scrollThumbWidth, true, mouseOverScrollX, mouseOverScrollXpress);
     }
 }

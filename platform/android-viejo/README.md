@@ -8,6 +8,7 @@ Para Android 5.0 o más nuevo está el [APK de siempre](../android/README.md). E
 
 - **SDL 2.0.7**, el último SDL que anda en Android 2.3 (desde 2.0.8 piden la API 14), y el **NDK r15c**, el último que compila para ARMv5/v6. Lo que el editor usa de SDL más nuevo está en `jni/shim/w3d_sdl207.h`.
 - **Instrucciones ARM con la FPU (VFP)**: sin eso, `armeabi` hace las cuentas de punto flotante por software.
+- El APK incluye también `armeabi-v7a`, compilado para ARMv7-A con VFPv3-D16. Android elige la ABI al instalar. La multiplicación de matrices usa vectores NEON de 128 bits cuando `cpufeatures` detecta esa extensión; los ARMv7 sin NEON usan la implementación escalar.
 - El compilador de ese NDK no trae `<filesystem>`: hay uno mínimo en `jni/shim`.
 - **La interfaz a escala 1** (la densidad de estas pantallas es la del N95) y **sin antialiasing**.
 - Los permisos se otorgan al instalar (Android 2.3 no los pide aparte).

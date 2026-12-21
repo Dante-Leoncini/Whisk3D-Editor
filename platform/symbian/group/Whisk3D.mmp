@@ -543,6 +543,7 @@ SOURCEPATH ..\..\..\libs\Whisk3DCore\objects
 SOURCE Armature.cpp              // clase Armature (PuntoFoco/RadioFoco/RenderObject) — C++03, render de esqueleto
 
 SOURCEPATH ..\..\..\main\ui\ViewPorts
+SOURCE SpatialAnimation.cpp
 SOURCE Timeline.cpp              // viewport Timeline (los metodos SDL van #ifndef W3D_SYMBIAN; el resto compila)
 SOURCE StripEditor.cpp
 SOURCE VideoModifiersPanel.cpp

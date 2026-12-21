@@ -9,6 +9,8 @@
  * Select Linked / Loop Select (modos guiados) y Loop Cut. Extraido de LayoutInput (Fase 2).
  */
 
+class Viewport3D;
+bool PickActiveObject3D(Viewport3D* view, int mx, int my);
 bool EditSelAdvance(int step, bool extend);
 bool EditSelAllToggle();
 bool EditSelToggleCurrent();

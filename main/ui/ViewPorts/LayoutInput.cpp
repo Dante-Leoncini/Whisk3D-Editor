@@ -1,3 +1,5 @@
+#include "ViewPorts/PopUp/TransformRedoPanel.h"
+#include "ViewPorts/SpatialAnimation.h"
 #include "edit/MeshKeyframes.h"
 #include "edit/NormalEdit.h"
 #include "ViewPorts/VideoPicker.h"
@@ -694,6 +696,7 @@ void LayoutRequest(const std::string& name) {
 // queda anotado y vuelve el de la otra; la primera vez, el de fabrica de esa orientacion (LayoutDefault ya arma uno
 // distinto para cada una). Lo llama main.cpp al cambiar el tamano de la ventana (y al arrancar, para saber cual es).
 // En la PC no hace nada: achicar la ventana no es girar un telefono
+static int gSurfaceOrientation = -1;
 static int gOrientation = -1;                 // 0 parado, 1 acostado (-1: todavia no se midio)
 static std::string gLayoutOfOrientation[2];   // el texto "Layout { ... }" de cada una
 void LayoutScreenSize(int w, int h) {
@@ -702,8 +705,14 @@ void LayoutScreenSize(int w, int h) {
     const int o = (w > h) ? 1 : 0;
     // The system camera can change the SDL surface dimensions while the photo is open.
     // Keep the actual editor tree and resize it in place for those dimensions.
-    if (W3dPhotoTextureActive()) { gOrientation = o; return; }
-    if (gOrientation < 0) { gOrientation = o; return; }
+    if (W3dPhotoTextureActive()) { gSurfaceOrientation = gOrientation = o; return; }
+    if (gOrientation < 0) { gSurfaceOrientation = gOrientation = o; return; }
+    if (o == gSurfaceOrientation) return;
+    gSurfaceOrientation = o;
+    // La edicion espacial vive en el viewport. Cambiar el arbol por el de
+    // otra orientacion lo destruye y cancela el transform. Al girar durante
+    // esta sesion se adapta el mismo arbol a la superficie nueva.
+    if (SpatialAnimationKeepLayout()) return;
     if (o == gOrientation) return;
     const std::string current = W3dLayoutTextOf(NULL);
     gLayoutOfOrientation[gOrientation] = current;
@@ -716,7 +725,7 @@ void LayoutScreenSize(int w, int h) {
 }
 // (harness) olvidar la orientacion (cada prueba arranca de cero)
 void LayoutClearOrientationCache() { gLayoutOfOrientation[0].clear(); gLayoutOfOrientation[1].clear(); }
-void LayoutOrientationForget() { gOrientation = -1; LayoutClearOrientationCache(); }
+void LayoutOrientationForget() { gSurfaceOrientation = gOrientation = -1; LayoutClearOrientationCache(); }
 
 // ====================================================================
 // menus desplegables compartidos
@@ -2667,6 +2676,7 @@ bool SnapFindTarget(int mx, int my, Viewport3D* vp, Vector3& outWorld, float& ou
     // proyeccion de la OTRA vista y el punto que devuelve -que despues se escribe en pos- salia de
     // una camara que el usuario ni esta mirando.
     vp->BindView();
+    if(g_snap.target==SNAP_ORIGIN || g_snap.target==SNAP_KEYFRAME) return SpatialSnapTarget(vp,mx,my,g_snap.target==SNAP_KEYFRAME,outWorld,outSx,outSy);
     float lmx = (float)mx - (float)vp->x, lmy = (float)my - (float)vp->y; // a coords del viewport (ProjectPoint)
     std::vector<Mesh*> meshes; SnapCollect(SceneCollection, meshes);
     if (meshes.empty()) return false;
@@ -2684,7 +2694,8 @@ bool SnapFindTarget(int mx, int my, Viewport3D* vp, Vector3& outWorld, float& ou
         Mesh* m = meshes[mi];
         if (!m->vertex || m->vertexSize<=0) continue;
         // en MODO OBJETO no se snapea a la propia seleccion que se mueve (todos los objetos seleccionados)
-        if (InteractionMode==ObjectMode && m->select) continue;
+        if (InteractionMode == ObjectMode && m->select && (!SpatialAnimationMoving(vp) ||
+            (SpatialAnimationObjectTarget(vp) && m == ActiveObj))) continue;
         Matrix4 W; m->GetWorldMatrix(W);
         bool isEdit = (m == em);
 
@@ -3046,8 +3057,8 @@ void LayoutMenuUV(int mx, int my) {
         gMenuUVops->Add(T("Sphere Projection"), 355);
         gMenuUVops->Add(T("Project from View"), 356);
         gMenuUVops->Add(T("Project from View (Bounds)"), 357);
-        gMenuUVops->Add(T("Mark Seam"), 358);
-        gMenuUVops->Add(T("Clear Seam"), 359);
+        gMenuUVops->Add(T("Mark Seam"), 358, IconType::selEdge);
+        gMenuUVops->Add(T("Clear Seam"), 359, IconType::selEdge);
         gMenuUVops->Add(T("Reset"), 368);
     }
     if (OpenMenu) OpenMenu->Close();
@@ -3206,13 +3217,46 @@ void InsertKeyframeContext(int channels, bool fromUV) {
 // item "Insert Keyframe" de los menus Animation/Pose. En los contextos de VERTICES/UV no abre nada:
 // inserta DIRECTO (que es lo que hacia siempre).
 PopupMenu* MenuInsertKey = NULL;
+static PopupMenu* MenuInsertKey2D = NULL;
+static void LayoutActionUVAnim(int id);
+static void InsertKeyframeAxis3D(int channels) { InsertKeyframeContext(channels); }
+static void InsertKeyframeAxis2D(int channels) { InsertKeyframeContext(channels, true); }
+
+PopupMenu* LayoutInsertKeyMenu(bool fromUV) {
+    PopupMenu*& menu = fromUV ? MenuInsertKey2D : MenuInsertKey;
+    if (menu) return menu;
+    menu = new PopupMenu();
+    menu->title = T("Insert Keyframe");
+    menu->action = fromUV ? LayoutActionUVAnim : LayoutActionObject;
+    menu->Add(T("All"), 530, IconType::keyframe);
+    menu->Add(T("Location Only"), 531, IconType::move);
+    menu->Add(T("Rotation Only"), 532, IconType::rotate);
+    menu->Add(T("Scale Only"), 533, IconType::scale);
+
+    const int groups[] = { KfChannelLoc, KfChannelRot, KfChannelScl };
+    const char* labels[] = { "Location", "Rotation", "Scale" };
+    const int icons[] = { IconType::move, IconType::rotate, IconType::scale };
+    const char* axes[] = { "X", "Y", "Z" };
+    const char* uvAxes[] = { "U", "V" };
+    for (int g = 0; g < 3; ++g) {
+        PopupMenu* sub = new PopupMenu();
+        sub->action = fromUV ? InsertKeyframeAxis2D : InsertKeyframeAxis3D;
+        for (int axis = AnimX; axis <= AnimZ; ++axis) {
+            if (fromUV && (g == 1 ? axis != AnimZ : axis == AnimZ)) continue;
+            const char* label = fromUV && g == 0 ? uvAxes[axis] : axes[axis];
+            sub->Add(label, KfChannelAxis(groups[g], axis));
+        }
+        menu->Add(T(labels[g]), 534 + g, icons[g], sub)->lineUp = (g == 0);
+    }
+    return menu;
+}
 // El item "Insert Keyframe" de un menu (Animation del 3D, Pose, Animation del UV) abre el submenu
 // de canales SOLO donde los canales existen. En vertices/UV queda PLANO (click = inserta), que es
 // justamente el pedido 3: ahi no hay Loc/Rot/Scl que elegir.
 void LayoutSyncInsertKeySubmenu(PopupMenu* menu, int idxItem, bool fromUV) {
     if (!menu || idxItem < 0 || idxItem >= (int)menu->items.size()) return;
     int ctx = InsertKeyframeCurrentContext(NULL, fromUV);
-    menu->items[idxItem]->submenu = (ctx == 3 || ctx == 4) ? NULL : MenuInsertKey;
+    menu->items[idxItem]->submenu = (ctx == 3 || ctx == 4) ? NULL : LayoutInsertKeyMenu(ctx == 2);
 }
 static void InsertMeshKeys(int layer) { EditMeshKeyframes(MeshKeyInsert, (MeshKeyLayer)layer); }
 static void DeleteMeshKeys(int layer) { EditMeshKeyframes(MeshKeyDelete, (MeshKeyLayer)layer); }
@@ -3245,16 +3289,26 @@ static PopupMenu* MeshEditKeyMenu() {
     return &menu;
 }
 
+static PopupMenu* LayoutKeyframeMenu3D() {
+    if (InteractionMode == EditMode && g_editMesh)
+        return MeshEditKeyMenu();
+    if (!MenuAnimation) return NULL;
+    MenuAnimation->action = LayoutActionObject;
+    extern void MenuAnimationBuild();
+    MenuAnimationBuild();
+    LayoutSyncInsertKeySubmenu(MenuAnimation, 0);
+    return MenuAnimation;
+}
+
 void LayoutMenuInsertKeyframe(int mx, int my, bool fromUV) {
     if (!fromUV && NormalEditActive()) { InsertKeyframeContext(KfChannelAll, false); return; }
     if (KeyframeInGame()) return;
     int ctx = InsertKeyframeCurrentContext(NULL, fromUV);
     if (ctx == 3 || ctx == 4) { InsertKeyframeContext(KfChannelAll, fromUV); return; } // vertices/UV: sin menu
-    if (!MenuInsertKey) return;
-    if (!MenuInsertKey->action) MenuInsertKey->action = LayoutActionObject;
-    if (OpenMenu && OpenMenu != MenuInsertKey) OpenMenu->Close();
-    MenuInsertKey->Open(mx, my, MenuScreenW, MenuScreenH);
-    OpenMenu = MenuInsertKey;
+    PopupMenu* menu = LayoutInsertKeyMenu(ctx == 2);
+    if (OpenMenu && OpenMenu != menu) OpenMenu->Close();
+    menu->Open(mx, my, MenuScreenW, MenuScreenH);
+    OpenMenu = menu;
 }
 
 
@@ -3695,12 +3749,14 @@ void UpdateActiveEditMesh() {
     if (gCurveInEdit && (InteractionMode != EditMode || ActiveObj != (Object*)gCurveInEdit))
         CurveFinishEdit();
     // (noEditable: red de seguridad app-wide; los gates de Tab/menu ya avisaron)
-    g_editMesh = (InteractionMode == EditMode && ActiveObj &&
+    Object* nextEditMesh = (InteractionMode == EditMode && ActiveObj &&
                   ActiveObj->getType() == ObjectType::mesh &&
                   !((Mesh*)ActiveObj)->noEditable) ? ActiveObj : NULL;
     // curva en edicion: la MALLA INTERNA de la curva es la editable (el activo sigue siendo la curva)
     if (gCurveInEdit && InteractionMode == EditMode && ActiveObj == (Object*)gCurveInEdit)
-        g_editMesh = (Object*)gCurveInEdit->edit;
+        nextEditMesh = (Object*)gCurveInEdit->edit;
+    if (LoopCutActive() && nextEditMesh != g_editMesh) LoopCutCancel();
+    g_editMesh = nextEditMesh;
     // SPLINES: lo que la maquinaria de malla hizo con el proxy (mover, elegir) pasa a las manijas
     if (CurveBezEditing() && InteractionMode == EditMode && g_editMesh == (Object*)gCurveInEdit->edit)
         CurveBezSync(gCurveInEdit);
@@ -3828,6 +3884,14 @@ static bool IsFromLibNotice(Object* o) {
 //  - ARMATURE:  Object / Edit (placeholder) / Pose (posa el esqueleto).
 static PopupMenu* gMenuNormals = NULL;
 static void LayoutActionMode(int aId) {
+    if (aId == SpatialAnimationModeItem) {
+        if (SpatialAnimationCanEdit(viewPortActive)) {
+            LayoutActionMode(ObjectMode);
+            SpatialAnimationSetMode(viewPortActive, true);
+        }
+        return;
+    }
+    if (SpatialAnimationMode(viewPortActive)) SpatialAnimationSetMode(viewPortActive,false);
     if (NormalEditRotating()) EditXformCancel();
     const bool normals = aId == NormalEditModeItem;
     if (normals) aId = EditMode;
@@ -3881,6 +3945,8 @@ static void LayoutRebuildMenuMode() {
     bool isArm = (ActiveObj && ActiveObj->getType() == ObjectType::armature);
     bool isCurve = (ActiveObj && ActiveObj->getType() == ObjectType::curve);   // (curva: Object / Edit, nada mas)
     MenuMode->Add(T("Object Mode"), ObjectMode, IconType::object);
+    if (SpatialAnimationCanEdit(viewPortActive))
+        MenuMode->Add(T("Animation"), SpatialAnimationModeItem, IconType::interp_bezier)->green = SpatialAnimationMode(viewPortActive);
     MenuMode->Add(T("Edit Mode"),   EditMode,   isArm ? IconType::armature : isCurve ? IconType::curve : IconType::mesh);
     if (isArm) {
         MenuMode->Add(T("Pose Mode"), PoseMode, IconType::armature);
@@ -5039,9 +5105,17 @@ static void LayoutOpenMenu2DView(Editor2D* ed, int x, int y) {
 
 // click en la barra del Editor 2D: por ROL (BarRole2D), no por indice -> agregar/reordenar
 // botones no rompe el dispatch (mismo esquema que la barra del 3D).
+static void Layout2DAnimationMode(int id) {
+    if (id) {
+        if (!SpatialAnimationCanEdit(viewPortActive)) return;
+        LayoutModePick(ObjectMode);
+    }
+    SpatialAnimationSetMode(viewPortActive,id!=0);
+}
 static bool LayoutClickBar2D(Editor2D* ed, int mx, int my) {
     if (!ed) return false;
     ed->UpdateBar(); // sx/sy frescos
+    if (SpatialAnimationBarClick(ed, mx, my)) return true;
     std::vector<Button*>& B = ed->BarButtons;
     for (size_t i = 1; i < B.size(); i++) {
         Button* b = B[i];
@@ -5049,6 +5123,13 @@ static bool LayoutClickBar2D(Editor2D* ed, int mx, int my) {
         ed->barFocusIndex = (int)i;
         int bx = b->sx, by = b->sy + b->height - GlobalScale;
         switch (b->role) {
+            case BR2D_Mode: {
+                static PopupMenu menu; menu.Clear(); menu.action=Layout2DAnimationMode;
+                menu.Add(T("Object Mode"),0,IconType::object)->green=!SpatialAnimationMode(ed);
+                if (SpatialAnimationCanEdit(ed))
+                    menu.Add(T("Animation"),1,IconType::interp_bezier)->green=SpatialAnimationMode(ed);
+                if(OpenMenu && OpenMenu!=&menu)OpenMenu->Close(); menu.Open(bx,by,MenuScreenW,MenuScreenH);OpenMenu=&menu;return true;
+            }
             case BR2D_Select: LayoutOpenMenu2DSelect(bx, by);    return true;
             case BR2D_Add:    LayoutOpenMenu2DAdd(bx, by);       return true;
             case BR2D_Object: LayoutOpenMenu2DObj(ed, bx, by);   return true;
@@ -5766,6 +5847,18 @@ static bool LayoutTransportBar3D(ViewportBase* vp, int mx, int my) {
     return false;
 }
 
+static void LayoutSyncObjectPrefabMenu() {
+    if (!MenuObject) return;
+    const bool prefab = ActiveObj && ActiveObj->getType() == ObjectType::prefab;
+    for (size_t i = 0; i < MenuObject->items.size(); ++i) {
+        MenuItem* item = MenuObject->items[i];
+        if (item->id != 700 && item->id != 701) continue;
+        item->id = prefab ? 701 : 700;
+        item->text = T(prefab ? "Unpack Prefab" : "Create Prefab");
+        break;
+    }
+}
+
 bool LayoutOpenBarMenu(ViewportBase* vp, int mx, int my) {
     if (!vp || !vp->isLeaf()) return false;
     // el viewport 3D tiene su cadena propia (abajo); los demas se abren solos por el virtual compartido, asi no
@@ -5776,6 +5869,7 @@ bool LayoutOpenBarMenu(ViewportBase* vp, int mx, int my) {
     // tras abrir un proyecto en caliente Viewport3DActive podia quedar apuntando
     // al 3D del layout ANTERIOR y View > Viewpoint "no hacia nada"
     Viewport3DActive = (Viewport3D*)vp;
+    if (SpatialAnimationBarClick(vp, mx, my)) return true;
     // (el transporte Stop/Play NO va aca: es accion directa y solo se dispara por click real ->
     //  LayoutTransportBar3D, llamada desde el path del click. Ver el comentario de esa funcion.)
 
@@ -5870,15 +5964,7 @@ bool LayoutOpenBarMenu(ViewportBase* vp, int mx, int my) {
         LayoutCtxSelectMenu();   // (Vertex / Edge / Face > Select, segun el sub-modo de ahora)
     } else if (MenuAnimation && bAnim && bAnim->visible && bAnim->Contains(mx, my)) {
         button = bAnim;
-        if (InteractionMode == EditMode && g_editMesh) {
-            target = MeshEditKeyMenu();
-        } else {
-            target = MenuAnimation;
-            target->action = LayoutActionObject;
-            extern void MenuAnimationBuild();
-            MenuAnimationBuild();
-            LayoutSyncInsertKeySubmenu(target, 0);
-        }
+        target = LayoutKeyframeMenu3D();
     } else if (bObj && bObj->visible && bObj->Contains(mx, my)) {
         // Edit Mode -> menu de contexto Vertex/Edge/Face (o "Armature" si se editan huesos);
         // Pose Mode -> menu "Pose"; Object Mode -> menu "Object".
@@ -5893,6 +5979,7 @@ bool LayoutOpenBarMenu(ViewportBase* vp, int mx, int my) {
             if (MenuPose){ target = MenuPose; button = bObj; if (!MenuPose->action) MenuPose->action = LayoutActionObject; // reusa ids 100/101/102/500
                            LayoutSyncInsertKeySubmenu(MenuPose, 0); } // "Insert Keyframe" -> submenu de canales
         } else if (MenuObject) {
+            LayoutSyncObjectPrefabMenu();
             target = MenuObject; button = bObj;
             if (!MenuObject->action) MenuObject->action = LayoutActionObject;
         }
@@ -5943,6 +6030,7 @@ extern bool BrushBarHasFocus(const ViewportBase* vp);
 extern bool BrushBarEditFocused(ViewportBase* vp);
 
 static bool LayoutKeypadBrushTools(const ViewportBase* vp) {
+    if (SpatialAnimationTimingVisible(vp)) return true;
     if (!vp || !vp->isLeaf() || !vp->BrushBarVisible()) return false;
     if (vp->ViewportKind() == 1) return InteractionMode == TexturePaint || InteractionMode == SculptMode;
     return vp->ViewportKind() == 4 && static_cast<const UVEditor*>(vp)->uvMode == UVModeTexture;
@@ -6338,7 +6426,32 @@ static PopupMenu* g_menuCtxWithUndo = NULL;
 static bool g_ctxHasUndo = false, g_ctxHasRedo = false;
 static void CtxUndo() { extern void RebindMaterialMeshPart(); UndoUndo(); RebindMaterialMeshPart(); g_redraw = true; }
 static void CtxRedo()  { extern void RebindMaterialMeshPart(); UndoRedo();  RebindMaterialMeshPart(); g_redraw = true; }
-static void ContextWithUndo(int mx, int my) {
+// El submodo cambia al elegir una herramienta, igual que desde la barra. Pasar el
+// puntero por una categoria o cerrar el menu conserva la seleccion original.
+template<int Mode>
+static void RunContextMeshTool(int id) {
+    if (EditSelectMode != Mode) LayoutActionSelMode(Mode);
+    if (EditSelectMode == Mode) LayoutActionObject(id);
+    g_redraw = true;
+}
+
+template<int Mode>
+static void AddContextMeshTools(PopupMenu* context, PopupMenu* source, const char* title, int icon) {
+    static PopupMenu tools;
+    if (tools.items.empty()) {
+        tools.title = title;
+        tools.action = RunContextMeshTool<Mode>;
+        for (size_t i = 0; i < source->items.size(); ++i) {
+            const MenuItem* tool = source->items[i];
+            if (tool->submenu) continue; // Transform, Merge y Snap ya estan en el menu principal.
+            tools.Add(tool->text, tool->id, tool->icon)->shortcut = tool->shortcut;
+        }
+    }
+    MenuItem* category = context->Add(title, 0, icon, &tools);
+    if (Mode == SelFace) category->gray = &g_selFaceAvailable;
+}
+
+static void ContextWithUndo(int mx, int my, PopupMenu* keyframes = NULL) {
     PopupMenu* base = LayoutMenuOpen() ? OpenMenu : NULL;
     if (!base) return;
     if (!g_menuCtxWithUndo) g_menuCtxWithUndo = new PopupMenu();
@@ -6351,16 +6464,28 @@ static void ContextWithUndo(int mx, int my) {
     MenuItem* u = c->Add(T("Undo"), idUndo, (int)IconType::undo); u->action = CtxUndo; u->shortcut = "@global.undo"; u->gray = &g_ctxHasUndo;
     MenuItem* r = c->Add(T("Redo"), idRedo, (int)IconType::redo);  r->action = CtxRedo;  r->shortcut = "@global.redo";  r->gray = &g_ctxHasRedo;
     if (base == MenuObject && InteractionMode == ObjectMode) W3dPrefabMenuEdit(c);
-    if (base == gMenuVertex || base == gMenuEdge || base == gMenuFace || base == gMenuNormals ||
+    const bool componentMenu = base == gMenuVertex || base == gMenuEdge || base == gMenuFace;
+    if (componentMenu || base == gMenuNormals ||
         (base == MenuObject && InteractionMode == ObjectMode)) {
         c->Add(T("Select"), 0, (int)IconType::selection, LayoutCtxSelectMenu())->lineUp = true;
     }
+    if (keyframes) c->Add(T("Keyframes"), 0, IconType::keyframe, keyframes);
     for (size_t i = 0; i < base->items.size(); i++) {
         const MenuItem* o = base->items[i];
         MenuItem* n = c->Add(o->text, o->id, o->icon, o->submenu);
         n->checkbox = o->checkbox; n->gray = o->gray; n->action = o->action; n->shortcut = o->shortcut; n->green = o->green;
         n->valueFloat = o->valueFloat; n->vmin = o->vmin; n->vmax = o->vmax;
-        n->lineUp = o->lineUp || i == 0;   // (una linea entre las flechas y el menu de siempre)
+        n->lineUp = o->lineUp || i == 0 || (componentMenu && i == 1);
+        if (i == 0 && componentMenu) {
+            // Transform es la primera fila de los tres menus de componentes.
+            for (int offset = 1; offset <= 2; ++offset) {
+                switch ((EditSelectMode + offset) % 3) {
+                    case SelVertex: AddContextMeshTools<SelVertex>(c, LayoutSubmenuEditVertex(), T("Vertices"), IconType::selVertex); break;
+                    case SelEdge:   AddContextMeshTools<SelEdge>(c, LayoutSubmenuEditEdge(), T("Edges"), IconType::selEdge); break;
+                    case SelFace:   AddContextMeshTools<SelFace>(c, LayoutSubmenuEditFace(), T("Faces"), IconType::selFace); break;
+                }
+            }
+        }
     }
     base->Close();
     c->Resize();
@@ -6445,6 +6570,7 @@ void LayoutMenuContextPointer3D(int mx, int my) {
 }
 
 void LayoutMenuContext3D(int mx, int my) {
+    if (SpatialAnimationMode(Viewport3DActive)) {if(!SpatialAnimationRelease(Viewport3DActive,true))SpatialAnimationContextMenu(Viewport3DActive,mx,my);return;}
     if (OpenMenu) OpenMenu->Close();
     if (InteractionMode == SculptMode && Viewport3DActive) {
         extern void SculptToolbarMenu(Viewport3D*, int, int, int);
@@ -6454,7 +6580,8 @@ void LayoutMenuContext3D(int mx, int my) {
     if (InteractionMode == EditMode) {
         if (BoneEditActive()) LayoutMenuArmEdit(mx, my);
         else                  LayoutMenuEditContext(mx, my);
-        ContextWithUndo(mx, my);
+        const bool mesh = ActiveObj && ActiveObj->getType() == ObjectType::mesh && g_editMesh;
+        ContextWithUndo(mx, my, mesh ? LayoutKeyframeMenu3D() : NULL);
         return;
     }
     PopupMenu* m = NULL;
@@ -6464,6 +6591,7 @@ void LayoutMenuContext3D(int mx, int my) {
         if (m) { if (!m->action) m->action = LayoutActionObject; LayoutSyncInsertKeySubmenu(m, 0); }
     } else {
         if (!ActiveObj) return;      // Object Mode sin seleccion: no se abre nada
+        LayoutSyncObjectPrefabMenu();
         m = MenuObject;
         if (m && !m->action) m->action = LayoutActionObject;
     }
@@ -6471,7 +6599,7 @@ void LayoutMenuContext3D(int mx, int my) {
     m->Resize();
     m->Open(mx, my, MenuScreenW, MenuScreenH);
     OpenMenu = m;
-    ContextWithUndo(mx, my);
+    ContextWithUndo(mx, my, InteractionMode == ObjectMode ? LayoutKeyframeMenu3D() : NULL);
     g_redraw = true;
 }
 
@@ -6503,7 +6631,7 @@ PopupMenu* LayoutSubmenuEditFace() {
         // (sin "Select": esta repetido, el menu Select de la vista 3D tiene lo mismo)
         gMenuFace->Add(T("Extrude Faces"), 300)->shortcut = "@3d.extrude";
         gMenuFace->Add(T("Inset Faces"), 344)->shortcut = "I";   // (texto: la I del 3D es Insert Keyframe en la tabla)
-        gMenuFace->Add(T("Bevel"), 345)->shortcut = "Ctrl+B";      // (los bordes de las caras elegidas)
+        gMenuFace->Add(T("Bevel"), 345, IconType::falloff_root)->shortcut = "Ctrl+B";      // (los bordes de las caras elegidas)
         gMenuFace->Add(T("Loop Cut and Slide"), 340)->shortcut = "@3d.loopcut";
         gMenuFace->Add(T("Merge"), 0, -1, LayoutSubmenuMerge())->shortcut = "@3d.merge";   // (en los tres menus de la W)
         gMenuFace->Add(T("Rip"), 341, IconType::scissors)->shortcut = "@3d.rip";
@@ -6524,13 +6652,13 @@ PopupMenu* LayoutSubmenuEditEdge() {
         gMenuEdge->Add(T("Extrude Edges"), 300)->shortcut = "@3d.extrude";
         gMenuEdge->Add(T("Loop Cut and Slide"), 340)->shortcut = "@3d.loopcut";
         gMenuEdge->Add(T("Merge"), 0, -1, LayoutSubmenuMerge())->shortcut = "@3d.merge";   // (en los tres menus de la W)
-        gMenuEdge->Add(T("Bevel Edges"), 345)->shortcut = "Ctrl+B";
+        gMenuEdge->Add(T("Bevel Edges"), 345, IconType::falloff_root)->shortcut = "Ctrl+B";
         gMenuEdge->Add(T("Rip"), 341, IconType::scissors)->shortcut = "@3d.rip";
         gMenuEdge->Add(T("Snap"), 0, (int)IconType::snap, LayoutSubmenuSnap())->shortcut = "@global.menuSnap";
-        gMenuEdge->Add(T("Mark Sharp"), 330);
-        gMenuEdge->Add(T("Clear Sharp"), 331);
-        gMenuEdge->Add(T("Mark Seam"), 358);   // costuras del unwrap (tambien en el menu U)
-        gMenuEdge->Add(T("Clear Seam"), 359);
+        gMenuEdge->Add(T("Mark Sharp"), 330, IconType::selEdge);
+        gMenuEdge->Add(T("Clear Sharp"), 331, IconType::selEdge);
+        gMenuEdge->Add(T("Mark Seam"), 358, IconType::selEdge);   // costuras del unwrap (tambien en el menu U)
+        gMenuEdge->Add(T("Clear Seam"), 359, IconType::selEdge);
         // (Delete se movio al menu "Mesh": es comun a vertice/borde/cara)
     }
     return gMenuEdge;
@@ -6542,7 +6670,7 @@ PopupMenu* LayoutSubmenuEditVertex() {
         gMenuVertex->Add(T("New Edge/Face from Vertices"), 310)->shortcut = "@3d.face";
         gMenuVertex->Add(T("Connect Vertex Path"), 342)->shortcut = "@3d.connect";
         gMenuVertex->Add(T("Extrude Vertices"), 300)->shortcut = "@3d.extrude";
-        gMenuVertex->Add(T("Bevel Vertices"), 346)->shortcut = "Ctrl+Shift+B";
+        gMenuVertex->Add(T("Bevel Vertices"), 346, IconType::falloff_root)->shortcut = "Ctrl+Shift+B";
         gMenuVertex->Add(T("Slide Vertices"), 343)->shortcut = "@3d.slide";
         gMenuVertex->Add(T("Merge"), 0, -1, LayoutSubmenuMerge())->shortcut = "@3d.merge";   // (en los tres menus de la W)
         gMenuVertex->Add(T("Rip"), 341, IconType::scissors)->shortcut = "@3d.rip";
@@ -6581,10 +6709,10 @@ void LayoutMenuSharp(int mx, int my) {
     if (gCurveInEdit) { LayoutMenuCurveEdit(mx, my); return; }   // (una curva no tiene bordes que afilar: su menu)
     if (!gMenuSharp) {
         gMenuSharp = new PopupMenu(); gMenuSharp->title = T("Edge"); gMenuSharp->action = LayoutActionObject;
-        gMenuSharp->Add(T("Mark Sharp"), 330);
-        gMenuSharp->Add(T("Clear Sharp"), 331);
-        gMenuSharp->Add(T("Mark Seam"), 358);
-        gMenuSharp->Add(T("Clear Seam"), 359);
+        gMenuSharp->Add(T("Mark Sharp"), 330, IconType::selEdge);
+        gMenuSharp->Add(T("Clear Sharp"), 331, IconType::selEdge);
+        gMenuSharp->Add(T("Mark Seam"), 358, IconType::selEdge);
+        gMenuSharp->Add(T("Clear Seam"), 359, IconType::selEdge);
     }
     if (OpenMenu) OpenMenu->Close();
     gMenuSharp->Open(mx, my, MenuScreenW, MenuScreenH);
@@ -6612,7 +6740,7 @@ static void ActionSnapRouter(int id){
     else if (id >= 100) ActionSnapBase(id - 100);
 }
 static const char* SnapBaseName(int b){ return b==SNAP_CLOSEST?"Closest":b==SNAP_CENTER?"Center":b==SNAP_MEDIAN?"Median":"Active"; }
-static const char* SnapTargetName(int t){ return t==SNAP_VERTEX?"Vertex":t==SNAP_EDGE?"Edge":t==SNAP_FACE?"Face":t==SNAP_EDGECENTER?"Edge Center":"Face Center"; }
+static const char* SnapTargetName(int t){ return t==SNAP_VERTEX?"Vertex":t==SNAP_EDGE?"Edge":t==SNAP_FACE?"Face":t==SNAP_EDGECENTER?"Edge Center":t==SNAP_FACECENTER?"Face Center":t==SNAP_ORIGIN?"Origin":"Keyframe"; }
 // ===== menu PROPORTIONAL EDITING (el icono de la curva de la barra / tecla O) =====
 static PopupMenu* gMenuProp = NULL;
 void LayoutProportionalMenu(int mx, int my){
@@ -6632,12 +6760,16 @@ void LayoutProportionalMenu(int mx, int my){
 }
 
 void LayoutMenuSnapTool(int mx, int my){
+    if (SpatialAnimationMode(viewPortActive)) {
+        SpatialAnimationSnapMenu(viewPortActive,mx,my);
+        return;
+    }
     if (!gMenuSnapBase){ gMenuSnapBase=new PopupMenu(); gMenuSnapBase->title=T("Snap Base"); }
     gMenuSnapBase->Clear();
     for (int b=SNAP_CLOSEST;b<=SNAP_ACTIVE;b++) gMenuSnapBase->Add(T(SnapBaseName(b)), 100+b)->green=(g_snap.base==b);
     if (!gMenuSnapTarget){ gMenuSnapTarget=new PopupMenu(); gMenuSnapTarget->title=T("Snap Target"); }
     gMenuSnapTarget->Clear();
-    for (int t=SNAP_VERTEX;t<=SNAP_FACECENTER;t++) gMenuSnapTarget->Add(T(SnapTargetName(t)), 200+t)->green=(g_snap.target==t);
+    for (int t=SNAP_VERTEX;t<=SNAP_KEYFRAME;t++) gMenuSnapTarget->Add(T(SnapTargetName(t)), 200+t)->green=(g_snap.target==t);
     // sin titulo: el boton "Snap" de la barra ya lo dice; una cabecera "Snap" gastaria una fila (240p Symbian)
     // REGLA DE DISENO de los titulos: un menu que se abre desde algo SIN TEXTO (un icono, o un atajo de teclado)
     // lleva titulo -- es lo unico que te dice que estas mirando. Si lo abre un boton/item que YA decia el texto, NO
@@ -8084,6 +8216,10 @@ PopupMenu* LayoutSubmenuDelete() {
 }
 
 void LayoutMenuSnap(int mx, int my) {
+    if (SpatialAnimationMode(viewPortActive)) {
+        SpatialAnimationSnapMenu(viewPortActive,mx,my);
+        return;
+    }
     if (NormalEditActive()) return;
     PopupMenu* m = LayoutSubmenuSnap();
     m->Open(mx, my, MenuScreenW, MenuScreenH);
@@ -8192,8 +8328,8 @@ PopupMenu* LayoutSubmenuNormals() {
     LayoutAddNormalClipboard(gMenuNormals);
     gMenuNormals->Add(T("Shade Smooth"), 320)->lineUp = true;
     gMenuNormals->Add(T("Shade Flat"), 321);
-    gMenuNormals->Add(T("Mark Sharp"), 330);
-    gMenuNormals->Add(T("Clear Sharp"), 331);
+    gMenuNormals->Add(T("Mark Sharp"), 330, IconType::selEdge);
+    gMenuNormals->Add(T("Clear Sharp"), 331, IconType::selEdge);
     normalLockItem = gMenuNormals->AddCheck(T("Lock Normals"), 327, &g_w3dLockNormals, NormalLockIcon());
     normalLockItem->lineUp = true;
     gMenuNormals->AddFloat(T("Normal Size"), 328, editing ? &normalEditLength : &OverlayNormalSize, 0.0f, 1.0f);
@@ -8273,14 +8409,15 @@ static void ScrollBarDragRelease() {
 // la ZONA de la barra de scroll de un panel (un "scrollbar area" reservada al borde derecho / de abajo): la MISMA para
 // el hover y para el agarre del click
 static bool ScrollBarZone(ViewportBase* v, Scrollable* sc, int mx, int my, bool& zoneV, bool& zoneH) {
-    int areaScroll = borderGS + GlobalScale * 9;
+    int areaScroll = borderGS + W3dScrollbarWidth(true) + 2 * GlobalScale;
+    const int leftOfVertical = v->x + sc->scrollRight - W3dScrollbarWidth(true) - GlobalScale;
     const int bottom = v->y + v->height - sc->scrollBottomOffset;
     zoneV = my < bottom && sc->scrollY &&
-        mx >= v->x + v->width - areaScroll &&
+        mx >= leftOfVertical &&
         my >= v->y + v->BarTopOffset();
     zoneH = my < bottom && !zoneV && sc->scrollX &&
         my >= bottom - areaScroll &&
-        mx < v->x + v->width - (sc->scrollY ? areaScroll : 0);
+        mx < (sc->scrollY ? leftOfVertical : v->x + v->width);
     return zoneV || zoneH;
 }
 
@@ -8417,13 +8554,13 @@ bool LayoutMenuDragStart(int mx, int my){
 //  opcion de abajo del dedo se RESALTA mientras se desliza (y una que abre un submenu lo abre, como el hover del mouse)
 //  y SOLTAR elige esa. Soltar AFUERA del menu lo cierra sin elegir nada. En un menu largo (con barra de scroll), llevar
 //  el dedo al borde de arriba o de abajo lo va scrolleando solo (mas rapido cuanto mas al borde).
-//  Lo arranca controls.cpp con el down de un dedo. La pulsacion larga del 3D abre el menu contextual con el dedo
-//  todavia apoyado: ahi soltar sin haberlo movido deja el menu abierto (para tocar la opcion despues).
+//  Lo arranca controls.cpp con el down de un dedo. La pulsacion larga que abre el menu contextual
+//  consume todo ese toque. La navegacion empieza en la siguiente pulsacion.
 //  El mouse sigue como siempre (click elige).
 // ============================================================================================================
 extern void MenuClearGuardOpen();   // PopupMenu.cpp
 static bool g_mtActive = false;
-static bool g_mtLength = false;     // lo abrio una pulsacion larga (ver arriba)
+static bool g_mtLength = false;     // el dedo que abrio el menu, espera que se levante
 static bool g_mtMoved  = false;
 static int  g_mtX0 = 0, g_mtY0 = 0, g_mtX = 0, g_mtY = 0;
 static unsigned g_mtLastScroll = 0;
@@ -8466,12 +8603,12 @@ bool LayoutMenuTouchStart(int mx, int my, bool fromLength){
     if (!inside && !fromLength) return LayoutDismissMenuOutside(mx, my);
     // una fila SLIDER (un valor con su barra) sigue con su arrastre de siempre
     PopupMenu* m = inside ? MenuMoreDeepIn(mx, my) : NULL;
-    if (m) { const int f = MenuRow(m, my);
+    if (m && !fromLength) { const int f = MenuRow(m, my);
              if (f >= 0 && f < (int)m->items.size() && m->items[f]->valueFloat) return false; }
     g_mtActive = true; g_mtLength = fromLength; g_mtMoved = false;
     g_mtX0 = g_mtX = mx; g_mtY0 = g_mtY = my; g_mtLastScroll = 0;
     g_mtMenu0 = m;   // (ANTES de resaltar: resaltar puede abrir un submenu encima del dedo)
-    if (inside) MenuTouchHighlight(mx, my);
+    if (inside && !fromLength) MenuTouchHighlight(mx, my);
     g_redraw = true;
     return true;
 }
@@ -8481,6 +8618,7 @@ bool LayoutMenuTouchActive(){
 }
 void LayoutMenuTouchMove(int mx, int my){
     if (!LayoutMenuTouchActive()) return;
+    if (g_mtLength) return;
     g_mtX = mx; g_mtY = my;
     if (abs(mx - g_mtX0) + abs(my - g_mtY0) > 8 * GlobalScale) g_mtMoved = true;
     MenuTouchHighlight(mx, my);
@@ -8490,7 +8628,7 @@ void LayoutMenuTouchRelease(int mx, int my){
     if (!LayoutMenuTouchActive()) { g_mtActive = false; return; }
     g_mtActive = false;
     g_redraw = true;
-    if (g_mtLength && !g_mtMoved) return;   // el dedo de la pulsacion larga: el menu queda abierto
+    if (g_mtLength) return;   // el dedo de la pulsacion larga deja el menu abierto, aunque se haya movido
     PopupMenu* m = OpenMenu;
     if (!m->ContainsWithSubmenus(mx, my)) { m->Close(); return; }   // soltado afuera: se cierra sin elegir
     // UN TOQUE que abrio un submenu encima del dedo: el submenu queda abierto y no se elige nada (ver g_mtMenu0)
@@ -8502,7 +8640,7 @@ void LayoutMenuTouchRelease(int mx, int my){
 void LayoutMenuTouchCancel(){ g_mtActive = false; }   // (un 2do dedo)
 // cada cuadro: el dedo en el borde de arriba o de abajo de un menu largo lo va scrolleando
 void LayoutMenuTouchTick(unsigned nowMs){
-    if (!LayoutMenuTouchActive()) return;
+    if (!LayoutMenuTouchActive() || g_mtLength) return;
     PopupMenu* m = MenuMoreDeepIn(g_mtX, g_mtY);
     if (!m || m->MaxScroll() <= 0) return;
     const int rowH = RowHeightGS + gapGS;
@@ -8669,6 +8807,12 @@ bool LayoutClickUI(int mx, int my) {
     if (!rootViewport) return false;
     if (LayoutDismissMenuOutside(mx, my)) return true;
     OutlinerNoteClick(mx, my);   // (antes de que un popup, un menu o un campo se queden con el click)
+    // Las acciones de la barra pertenecen a la ultima operacion antes de cerrar su tarjeta.
+    if (TransformRedoOpen(NULL) && !LayoutMenuOpen()) {
+        ViewportBase* owner = FindViewportUnderMouse(rootViewport,mx,my);
+        if (owner && TransformRedoOpen(owner) && owner->OnToolbar(mx,my))
+            return owner->ToolbarClick(mx,my);
+    }
     if (PopUpActive && !(LayoutMenuOpen() && PopUpActive->MenuOnTop())) {
         if (PopUpActive->Click(mx, my)) return true; // adentro: el popup lo maneja
         // afuera: cerrarlo. Si es semi-modal (redo-panel) el click ademas cae al
@@ -8776,6 +8920,7 @@ bool LayoutDoubleClickUI(int mx, int my) {
     ViewportBase* under = FindViewportUnderMouse(rootViewport, mx, my);
     if (!under || !under->isLeaf()) return false;
     if (VpIsOutliner(under)) return ((Outliner*)under)->DoubleClick(mx, my);
+    if (under->ViewportKind() == 5) return AnimationCurveDoubleClick((Timeline*)under,mx,my);
     if (under->ViewportKind() == 3) return ((Properties*)under)->DoubleClick(mx, my);   // (una fila de una lista: renombrarla)
     return false;
 }
@@ -9590,6 +9735,7 @@ bool LayoutEditHide(int what) {
 bool LayoutToggleEditMode() {
     if (state != editNavigation) return false; // no en medio de un transform
     if (!ActiveObj) return false;
+    if (LoopCutActive()) LoopCutCancel();
     // ARMATURE: Tab alterna Object <-> Pose (antes Tab no hacia nada con un esqueleto seleccionado).
     // Desde el EDIT de huesos, Tab tambien sale (a Pose): cierra el grab pendiente y prepara el
     // skin autorado (el rig editado tiene que deformar apenas se posa).

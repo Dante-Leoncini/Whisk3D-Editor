@@ -805,6 +805,7 @@ bool TexModsUpdatePaint(Texture* texture, const unsigned char* source, int w, in
         }
         rgba.swap(scaled);
     }
+    texture->psxImageId = 0;
     w3dEngine::UpdateRGBA(texture->iID, 0, 0, ww, hh, &rgba[0], !stroke);
     return true;
 }
@@ -926,9 +927,19 @@ void TexModsReadJson(JVal* root, const std::string& base,
 }
 
 namespace {
+bool ReadPSXEditedPixels(Texture* texture) {
+    TexPixels image;
+    if (!TexEditPixels(texture, image)) return false;
+    texture->psxWidth = image.w;
+    texture->psxHeight = image.h;
+    texture->psxPixels.assign(image.px, image.px + (size_t)image.w * image.h * 4);
+    return true;
+}
+
 struct RegisterTextureModifiers {
     RegisterTextureModifiers() {
         w3dEngine::TextureDerivedLoader = LoadEvaluated;
+        W3dPSXReadEditedPixels = ReadPSXEditedPixels;
         Texture2DHasMask = TexModsHasMask;
     }
 } registerModifiers;

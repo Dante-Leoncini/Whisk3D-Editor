@@ -16,6 +16,8 @@
 #include "WhiskUI/widgets/card.h"
 #include "WhiskUI/text/bitmapText.h"
 #include "ViewPorts/ViewPort3D.h"
+#include "ViewPorts/SpatialAnimation.h"
+#include "ViewPorts/LayoutTree.h"
 #include "ViewPorts/LayoutInput.h"          // LayoutKey, EditXform*
 #include "objects/ObjectMode.h"             // BeginTranslate / BeginRotate / BeginScale / SetNumericTransform
 #include "objects/Mesh.h"
@@ -29,12 +31,15 @@ extern bool g_redraw;
 
 bool g_transformRedoAuto = true;
 static TransformRedoPanel* gTR = NULL;
-static Viewport3D* gTRvp = NULL;
+static ViewportBase* gTRvp = NULL;
 static bool gTRReapplying = false;
 
 // la operacion: que se hizo y sobre que
 struct OpTR {
-    bool valid, edit, free;
+    bool valid, edit, free, spatial;
+    int spatialAxis, frame;
+    bool objectTarget;
+    Vector3 rotationAxis;
     int type, axis, orient;
     Vector3 world;       // mover: el delta de MUNDO (engine xyz)
     const void* undo;    // su paso de undo (NULL = no dejo paso: el estado es el de antes)
@@ -47,9 +52,15 @@ static bool  gTRpropOn = false, gTRpropWith = false;
 static float gTRpropRadius = 1.0f;
 
 bool TransformRedoReapplying() { return gTRReapplying; }
-bool TransformRedoOpen(const Viewport3D* vp) { return gTR && PopUpActive == gTR && (!vp || vp == gTRvp); }
+bool TransformRedoOpen(const ViewportBase* vp) { return gTR && PopUpActive == gTR && (!vp || vp == gTRvp); }
 int  TransformRedoType() { return (gTR && PopUpActive == gTR) ? gOp.type : -1; }
 void TransformRedoClose() { if (gTR && PopUpActive == gTR) gTR->Close(); }
+static void ForgetViewport(ViewportBase* vp) {
+    if (vp != gTRvp) return;
+    TransformRedoClose();
+    gTRvp = NULL;
+    gOp.valid = false;
+}
 static void HookUndo() { if (!gTRReapplying) TransformRedoClose(); }   // Ctrl+Z / Ctrl+Y: el panel ya no vale
 
 // ---------------------------------------------------------------------------
@@ -89,7 +100,7 @@ void TransformRedoCapture(Viewport3D* vp) {
     if (state != translation && state != rotation && state != EditScale) return;
     if (edit && EditShrinkActive()) return;                         // shrink/fatten: no
     if (!edit && !ActiveObj) return;
-    OpTR o; o.valid = true; o.edit = edit; o.free = false; o.type = state; o.axis = axisSelect;
+    OpTR o = {}; o.valid = true; o.spatial = false; o.spatialAxis = -1; o.edit = edit; o.free = false; o.type = state; o.axis = axisSelect;
     o.orient = transformOrientation; o.world = Vector3(0, 0, 0); o.undo = NULL; o.prev = UndoLast();
     gOp = o;   // (AxesOrient usa gOp.edit)
     if (state == translation) {
@@ -131,43 +142,88 @@ void TransformRedoCapture(Viewport3D* vp) {
     gTRvp = vp;
 }
 
+void TransformRedoCaptureSpatial(ViewportBase* vp, int mode, int axis, const Vector3& delta,
+                                 const Vector3& rotationAxis, float angle, float scale) {
+    if (gTRReapplying) return;
+    gOp.valid = false;
+    if (!g_transformRedoAuto || !vp) return;
+    gOp.valid = gOp.spatial = true;
+    gOp.edit = gOp.free = false;
+    gOp.type = mode == 1 ? translation : mode == 2 ? rotation : EditScale;
+    gOp.axis = axis == 0 ? X : axis == 1 ? Y : axis == 2 ? Z : ViewAxis;
+    gOp.spatialAxis = axis;
+    gOp.objectTarget = SpatialAnimationObjectTarget(vp);
+    gOp.frame = CurrentFrame;
+    gOp.orient = GlobalOrient;
+    gOp.world = delta;
+    gOp.rotationAxis = rotationAxis;
+    gOp.prev = UndoLast();
+    gOp.undo = NULL;
+    gTRvp = vp;
+    gTRang = angle;
+    if (mode == 1) {
+        gTRv[0] = delta.x;
+        gTRv[1] = vp->ViewportKind() == 6 ? delta.y : delta.z;
+        gTRv[2] = vp->ViewportKind() == 6 ? delta.z : delta.y;
+    } else gTRv[0] = gTRv[1] = gTRv[2] = scale;
+}
+
 // ---------------------------------------------------------------------------
 //  re-hacer con los valores del panel
 // ---------------------------------------------------------------------------
 static int ScaleOne(int axis, float f) {
     if (gOp.edit) {
         if (!EditXformStart(EditScale, axis)) return 0;
-        axisSelect = axis; EditXformNumValue(f); gTRvp->Accept(); return 1;
+        axisSelect = axis; EditXformNumValue(f); static_cast<Viewport3D*>(gTRvp)->Accept(); return 1;
     }
     BeginScale(); if (state != EditScale) return 0;
-    axisSelect = axis; SetNumericTransform(f); gTRvp->Accept(); return 1;
+    axisSelect = axis; SetNumericTransform(f); static_cast<Viewport3D*>(gTRvp)->Accept(); return 1;
 }
 static bool Reapply() {
     if (!gOp.valid || !gTRvp) return false;
     // el historial cambio por otro lado (otra operacion, un undo): el panel ya no sabe que deshacer
     if (UndoLast() != (gOp.undo ? gOp.undo : gOp.prev)) { TransformRedoClose(); return false; }
+    if (gOp.spatial && (SpatialAnimationObjectTarget(gTRvp) != gOp.objectTarget ||
+        (gOp.objectTarget && CurrentFrame != gOp.frame))) { TransformRedoClose(); return false; }
     gTRReapplying = true;
     if (gOp.undo) UndoUndo();
     transformOrientation = gOp.orient;
     g_prop.on = gTRpropOn; g_prop.connected = gTRpropWith; g_prop.radius = (gTRpropRadius > 1e-4f) ? gTRpropRadius : 1e-4f;
-    Viewport3DActive = gTRvp;
-    if (gOp.type == translation) {
-        const Vector3 D = WorldFromValues(gTRv, OrientPanel(gOp.orient));
-        if (gOp.edit) { if (EditXformStart(translation, ViewAxis)) { EditXformTranslationWorld(D); gTRvp->Accept(); } }
-        else { BeginTranslate(); if (state == translation) { SetTranslationObjectsWorld(D); gTRvp->Accept(); } }
-        gOp.world = D;
-    } else if (gOp.type == rotation) {
-        if (gOp.edit) { if (EditXformStart(rotation, gOp.axis)) { axisSelect = gOp.axis; EditXformNumValue(gTRang); gTRvp->Accept(); } }
-        else { BeginRotate(); if (state == rotation) { axisSelect = gOp.axis; SetNumericTransform(gTRang); gTRvp->Accept(); } }
-    } else {
-        int n = 0;
-        if (fabsf(gTRv[0] - gTRv[1]) < 1e-6f && fabsf(gTRv[1] - gTRv[2]) < 1e-6f) {
-            if (fabsf(gTRv[0] - 1.0f) > 1e-6f) n += ScaleOne(XYZ, gTRv[0]);
-        } else {
-            const int axes[3] = { X, Y, Z };
-            for (int k = 0; k < 3; k++) if (fabsf(gTRv[k] - 1.0f) > 1e-6f) n += ScaleOne(axes[k], gTRv[k]);
+    if (gOp.spatial) {
+        const int mode = gOp.type == translation ? 1 : gOp.type == rotation ? 2 : 3;
+        const Vector3 delta = gTRvp->ViewportKind() == 6
+            ? Vector3(gTRv[0],gTRv[1],gTRv[2]) : Vector3(gTRv[0],gTRv[2],gTRv[1]);
+        SpatialAnimationStart(gTRvp,mode,gTRvp->x+gTRvp->width/2,gTRvp->y+gTRvp->height/2,
+                              mode == 1 ? -1 : gOp.spatialAxis);
+        if (!SpatialAnimationMoving(gTRvp)) {
+            if (gOp.undo) UndoRedo();
+            gTRReapplying = false;
+            TransformRedoClose();
+            return false;
         }
-        if (n > 1) UndoMergeLast(n);   // un solo paso de undo para los tres ejes
+        SpatialAnimationApply(gTRvp,mode == 1 ? delta : Vector3(),gOp.rotationAxis,
+                              mode == 2 ? gTRang : 0,mode == 3 ? gTRv[0] : 1);
+        SpatialAnimationRelease(gTRvp,false);
+    } else {
+        Viewport3DActive = static_cast<Viewport3D*>(gTRvp);
+        if (gOp.type == translation) {
+            const Vector3 D = WorldFromValues(gTRv, OrientPanel(gOp.orient));
+            if (gOp.edit) { if (EditXformStart(translation, ViewAxis)) { EditXformTranslationWorld(D); static_cast<Viewport3D*>(gTRvp)->Accept(); } }
+            else { BeginTranslate(); if (state == translation) { SetTranslationObjectsWorld(D); static_cast<Viewport3D*>(gTRvp)->Accept(); } }
+            gOp.world = D;
+        } else if (gOp.type == rotation) {
+            if (gOp.edit) { if (EditXformStart(rotation, gOp.axis)) { axisSelect = gOp.axis; EditXformNumValue(gTRang); static_cast<Viewport3D*>(gTRvp)->Accept(); } }
+            else { BeginRotate(); if (state == rotation) { axisSelect = gOp.axis; SetNumericTransform(gTRang); static_cast<Viewport3D*>(gTRvp)->Accept(); } }
+        } else {
+            int n = 0;
+            if (fabsf(gTRv[0] - gTRv[1]) < 1e-6f && fabsf(gTRv[1] - gTRv[2]) < 1e-6f) {
+                if (fabsf(gTRv[0] - 1.0f) > 1e-6f) n += ScaleOne(XYZ, gTRv[0]);
+            } else {
+                const int axes[3] = { X, Y, Z };
+                for (int k = 0; k < 3; k++) if (fabsf(gTRv[k] - 1.0f) > 1e-6f) n += ScaleOne(axes[k], gTRv[k]);
+            }
+            if (n > 1) UndoMergeLast(n);   // un solo paso de undo para los tres ejes
+        }
     }
     const void* u = UndoLast();
     gOp.undo = (u != gOp.prev) ? u : NULL;
@@ -198,6 +254,8 @@ void TransformRedoAfterConfirm() {
     gOp.undo = u;
     gTRpropOn = g_prop.on; gTRpropWith = g_prop.connected; gTRpropRadius = g_prop.radius;
     g_undoChangeHook = HookUndo;
+    static const bool registered = ViewportForgetRegister(ForgetViewport);
+    (void)registered;
     if (gTR) { if (PopUpActive == gTR) PopUpActive = NULL; delete gTR; gTR = NULL; }
     gTR = new TransformRedoPanel();
     PopUpActive = gTR;
@@ -240,8 +298,9 @@ void TransformRedoPanel::Build() {
         group->properties.push_back(e);
     } else {
         const char* et[3] = { "X", "Y", "Z" };
-        for (int k = 0; k < 3; k++) {
-            PropFloat* f = new PropFloat(et[k], (gOp.type == translation) ? "m" : "");
+        const int count = gOp.spatial ? (gOp.type == EditScale ? 1 : (gTRvp->ViewportKind() == 6 ? 2 : 3)) : 3;
+        for (int k = 0; k < count; k++) {
+            PropFloat* f = new PropFloat(gOp.spatial && gOp.type == EditScale ? T("Scale") : et[k], (gOp.type == translation) ? "m" : "");
             f->value = &gTRv[k];
             if (gOp.type == translation) { f->SetRange(-1e6f, 1e6f); f->fineStep = 0.1f; f->thickStep = 1.0f; f->dragStep = 0.01f; }
             else { f->SetRange(-1e4f, 1e4f); f->fineStep = 0.05f; f->thickStep = 0.5f; f->dragStep = 0.005f; }
@@ -249,9 +308,11 @@ void TransformRedoPanel::Build() {
             group->properties.push_back(f);
         }
     }
-    PropButton* o = new PropButton(T("Orientation"));
-    o->withLabel = true; o->button->text = T(OrientName(OrientPanel(gOp.orient))); o->action = OpenOrient; o->gray = gOp.free;
-    group->properties.push_back(o);
+    if (!gOp.spatial) {
+        PropButton* o = new PropButton(T("Orientation"));
+        o->withLabel = true; o->button->text = T(OrientName(OrientPanel(gOp.orient))); o->action = OpenOrient; o->gray = gOp.free;
+        group->properties.push_back(o);
+    }
     if (!gOp.free) {
         PropBool* p = new PropBool(T("Proportional Editing"));
         p->value = &gTRpropOn; p->onChange = OnProp;
@@ -286,16 +347,21 @@ void TransformRedoPanel::ResizeGroup() {
     int height = group->height;
     if (listOpen) { int lx, ly, lw, lh; ListRect(lx, ly, lw, lh); if (ly + lh + borderGS > height) height = ly + lh + borderGS; }
     dz.Measure(height);                      // mas de media pantalla: se ve la mitad y se desplaza
+    if (gTRvp) {
+        const int available = gTRvp->height - gTRvp->BarTopOffset() -
+            gTRvp->ToolbarHeight() - gTRvp->BrushBarHeight() - gapGS * 3;
+        if (available > 0 && dz.visible > available) { dz.visible = available; dz.Limit(); }
+    }
     popUpWindow->Resize(w, dz.visible);
 }
-void TransformRedoPanel::Relocate() {   // abajo a la izquierda del viewport (donde estaba la barra de herramientas)
+void TransformRedoPanel::Relocate() {   // abajo a la izquierda, encima de las filas de herramientas
     const int height = dz.visible;
     if (!gTRvp) { x = gapGS * 2; y = MenuScreenH - height - gapGS * 2; return; }
     x = gTRvp->x + gapGS * 2;
-    y = gTRvp->y + gTRvp->height - height - gapGS * 2;
+    y = gTRvp->y + gTRvp->height - gTRvp->ToolbarHeight() - gTRvp->BrushBarHeight() - height - gapGS * 2;
     if (PopUpActive && PopUpActive != this && PopUpActive->y < y + height + gapGS * 2)
         y = PopUpActive->y - height - gapGS * 2;   // el teclado numerico abierto encima: el panel sube
-    if (y < gTRvp->y + gapGS) y = gTRvp->y + gapGS;
+    if (y < gTRvp->y + gTRvp->BarTopOffset() + gapGS) y = gTRvp->y + gTRvp->BarTopOffset() + gapGS;
     if (x < gapGS) x = gapGS;
 }
 int TransformRedoPanel::ListCount() const { return (listOpen == 1) ? 2 : (listOpen == 2) ? PropTypes : 0; }

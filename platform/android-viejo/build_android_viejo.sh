@@ -1,10 +1,10 @@
 #!/bin/bash
 # ---------------------------------------------------------------------------------------------------------------
-#  build_android_viejo.sh -- Whisk3D para Android 2.3 (API 10) en ARMv6: build/whisk3d-android-viejo.apk
+#  build_android_viejo.sh -- Whisk3D para Android 2.3 (API 10) en ARMv6 y ARMv7-A: build/whisk3d-android-viejo.apk
 #  Antes, una vez: preparar_android_viejo.sh (el NDK r15c y SDL 2.0.7, en ~/android-viejo).
 #  Con "instalar" al final, lo instala en el telefono conectado (adb) y lo abre.
 #
-#  1. lo nativo con ndk-build (NDK r15c): libSDL2.so y libmain.so (el editor) para armeabi
+#  1. lo nativo con ndk-build (NDK r15c): libSDL2.so y libmain.so (el editor) para las dos ABI
 #  2. el Java (la actividad de SDL 2.0.7 + la nuestra) con javac y d8, para la API 10
 #  3. el APK con aapt (manifiesto, icono y res/ del editor como assets), alineado y firmado con la llave de debug
 # ---------------------------------------------------------------------------------------------------------------
@@ -46,7 +46,7 @@ javac -nowarn -source 8 -target 8 -bootclasspath "$JAR" -classpath "$JAR" -d "$B
 "$BT/d8" --min-api 10 --lib "$JAR" --output "$B/dex" $(find "$B/clases" -name '*.class')
 
 echo "== apk"
-rm -rf "$B/res" "$B/assets" "$B/apk" && mkdir -p "$B/res/drawable" "$B/assets" "$B/apk/lib/armeabi"
+rm -rf "$B/res" "$B/assets" "$B/apk" && mkdir -p "$B/res/drawable" "$B/assets" "$B/apk"
 convert "$RAIZ/res/Whisk3D.png" -resize 48x48 "$B/res/drawable/icono.png"
 cp -r "$RAIZ/res" "$B/assets/res"
 rm -rf "$B/assets/res/installer"
@@ -54,8 +54,11 @@ VERSION="$(date +%y.%m.%d)"
 "$BT/aapt" package -f -M "$AQUI/AndroidManifest.xml" -S "$B/res" -A "$B/assets" -I "$JAR" \
     --version-name "$VERSION" -F "$B/sin_firmar.apk"
 cp "$B/dex/classes.dex" "$B/apk/"
-cp "$B"/lib/armeabi/*.so "$B/apk/lib/armeabi/"
-(cd "$B/apk" && "$BT/aapt" add "$B/sin_firmar.apk" classes.dex lib/armeabi/*.so > /dev/null)
+for ABI in armeabi armeabi-v7a; do
+    mkdir -p "$B/apk/lib/$ABI"
+    cp "$B/lib/$ABI/libmain.so" "$B/lib/$ABI/libSDL2.so" "$B/apk/lib/$ABI/"
+done
+(cd "$B/apk" && "$BT/aapt" add "$B/sin_firmar.apk" classes.dex lib/armeabi/*.so lib/armeabi-v7a/*.so > /dev/null)
 "$BT/zipalign" -f 4 "$B/sin_firmar.apk" "$B/alineado.apk"
 "$BT/apksigner" sign --ks "$KS" --ks-pass pass:android --key-pass pass:android --min-sdk-version 10 \
     --out "$B/whisk3d-android-viejo.apk" "$B/alineado.apk"

@@ -53,6 +53,7 @@
 (unnamed)	(sin nombre)
 16-bit textures	Texturas de 16 bits
 2D Armature Animation	Animación de Armature 2D
+Animation Curves	Curvas de animación
 2D Cursor	Cursor 2D
 2D Editor	Editor 2D
 2D armature animation: the mesh has no 2D armature	Animación de armature 2D: la malla no tiene armature 2D
@@ -161,8 +162,11 @@ Animations	Animaciones
 Animations of	Animaciones de
 Another probe is baking	Otra sonda se está precalculando
 Antialiasing	Antialiasing
+End Speed	Velocidad final
 FXAA Fast	FXAA rápido
 FXAA Quality	FXAA calidad
+Lock axes	Bloquear ejes
+Start Speed	Velocidad inicial
 Temporal (TAA)	Temporal (TAA)
 Viewport antialiasing	Antialiasing 3D
 Any mode	Cualquier modo
@@ -1505,6 +1509,8 @@ Per Pixel Shading	Sombreado por píxel
 Per Vertex Shading	Sombreado por vértice
 Per pixel	Por píxel
 Per vertex	Por vértice
+Convert to Corners	Convertir a esquinas
+Convert to Vertices	Convertir a vértices
 Per-Corner	Por Esquina
 Per-Vertex	Por Vértice
 Per-Vertex uses one color per vertex: the colors of the other face corners are lost when painting. Continue?	Per-Vertex usa un color por vértice: los colores de los otros face corners se pierden al pintar. ¿Continuar?
@@ -2795,3 +2801,5 @@ Telephone	Teléfono
 Could not play audio preview	No se pudo reproducir la vista previa del audio
 New sound created	Se creó un sonido nuevo
 Apply as New Sound	Aplicar como sonido nuevo
+Outgoing Speed	Velocidad de salida
+Incoming Speed	Velocidad de entrada

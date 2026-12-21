@@ -15,6 +15,7 @@
 #include "objects/Textures.h"           // Textures[0] = atlas de la fuente
 #include "render/RenderOptions.h"       // g_redraw (render event-driven)
 #include "script/W3dScript.h"           // W3dScriptData (rutas de scripts de los objetos)
+#include "script/W3dEditorScript.h"
 #include "ViewPorts/Notifications.h"    // toasts de guardado / refresh
 #include "w3dFilesystem.h"              // ReadTextFile / ListDir (colector + abrir)
 #include "io/W3dContainer.h"
@@ -718,7 +719,9 @@ void IDE::ReloadLive(bool notifyIfNothing) {
     // (SimGame.cpp -SimActive/SimScriptsChanged- compila tambien en el .mmp del N95)
     extern bool SimActive();
     extern void SimScriptsChanged(Object*);
-    if (file.empty() || !SimActive()) return;
+    if (file.empty()) return;
+    W3dEditorScriptsInvalidate();
+    if (!SimActive()) return;
     // juntar primero (SimScriptsChanged puede agregar a la lista interna de la sim)
     std::vector<Object*> use;
     std::vector<Object*> stack;

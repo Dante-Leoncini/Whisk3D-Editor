@@ -158,6 +158,7 @@ outrender
 outclick sounds/tones-eq-2-eq.wav
 propstab 4
 drawframe
+listrow 1 Audio Modifiers
 proprightclick Audio Modifiers
 menuitem Edit
 menuitem Apply Modifier
@@ -168,6 +169,7 @@ undo
 savew3d restored.w3d
 redo
 drawframe
+listrow 1 Audio Modifiers
 proprightclick Audio Modifiers
 menupick Duplicate Modifier
 savew3d duplicated.w3d
@@ -185,6 +187,7 @@ outrender
 outclick sounds/tones-eq-2-eq.wav
 propstab 4
 drawframe
+listrow 1 Audio Modifiers
 proprightclick Audio Modifiers
 menupick Apply Modifier
 savew3d applied_one.w3d
@@ -203,11 +206,9 @@ menupick Compressor
 renderrange 1 90
 renderaudiobutton {folder} eq_first.png
 # The selected second row moves up and back down using the two buttons on the right.
-mouse down 1344 525
-mouse up 1344 525
+propclick Audio Modifiers | Move Up
 renderaudiobutton {folder} compressor_first.png
-mouse down 1344 566
-mouse up 1344 566
+propclick Audio Modifiers | Move Down
 renderaudiobutton {folder} eq_first_again.png
 """, encoding="utf-8")
     run_editor(binary, folder, script)

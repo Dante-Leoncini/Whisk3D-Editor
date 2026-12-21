@@ -3,6 +3,9 @@
 | Fonction | Ce qu'elle fait |
 |---|---|
 | `find(name [, root]) → obj \| nil` | Cherche un objet par son nom dans l'Outliner (ou seulement à l'intérieur de `root`). |
+| `findPath(path [, root]) → obj \| nil` | Recherche un objet par un chemin hiérarchique exact séparé par des barres, relatif à root ou à la scène. |
+| `findAll(name [, root]) → { obj, … }` | Renvoie tous les objets portant ce nom dans le sous-arbre. |
+| `children(obj [, recursive]) → { obj, … }` | Renvoie les enfants directs ou tous les descendants avec recursive=true. |
 | `selected() → { obj, … }` | Les objets sélectionnés dans l'éditeur (pour les [boutons](scripts-y-objetos.md#boutons) qui servent de modules complémentaires de l'éditeur). |
 | `getName(obj) → text` | Le nom de l'objet. |
 | `getType(obj) → text` | Ce que c'est : `"mesh"`, `"light"`, `"camera"`, `"empty"`, `"armature"`, `"text"`, `"image"`, `"button"`, `"hitbox"`, `"prefab"`, `"rutina"`… (`""` s'il n'existe pas). |

@@ -46,9 +46,10 @@ drawframe
 propclick Interpolation
 menupick Ease
 texturemodscheck ramp
+window 1440 1120
+drawframe
 propclick Color
 texturemodscheck rampcolor
-window 1440 1120
 texturemodscheck begincurve
 drawframe
 texturemodscheck curve

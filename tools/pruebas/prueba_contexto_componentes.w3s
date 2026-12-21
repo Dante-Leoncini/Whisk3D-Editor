@@ -1,0 +1,47 @@
+window 1280 900
+scale 1
+layoutdefault
+add plane
+mode edit
+selmode vertex ui
+select all
+
+# Inspeccionar Caras y cerrar conserva los cuatro vértices.
+mouse down 340 230 right
+mouse up 340 230 right
+menuitem Edges
+menuitem Faces
+fail menuitem Vertices
+menupick Faces
+selcount 4
+key Escape
+selcount 4
+
+# Desde vértices, triangular la cara usa el mismo cambio de selección que la barra.
+mouse down 340 230 right
+mouse up 340 230 right
+menupick Faces
+fingertouch subitem Triangulate Faces
+expect tris3d 2
+select all
+selcount 2
+
+# Desde caras, marcar los bordes de los dos triángulos como costura.
+mouse down 340 230 right
+mouse up 340 230 right
+menuitem Vertices
+menuitem Edges
+fail menuitem Faces
+menupick Edges
+fingertouch subitem Mark Seam
+expect seams 5
+selcount 5
+
+# En bordes se mantienen las herramientas propias y aparecen Caras y Vértices.
+mouse down 340 230 right
+mouse up 340 230 right
+menuitem Faces
+menuitem Vertices
+fail menuitem Edges
+menupick Clear Seam
+expect seams 0

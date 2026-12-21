@@ -132,6 +132,7 @@ bool RTRenderStripes(Viewport3D* vp, int w, int h, int stripeHeight, W3dStripeFn
 
 // --- pruebas (harness): render sincronico a un buffer propio + lectura de pixeles ---
 bool RTHarnessRender(Viewport3D* vp, int w, int h, int passes);
+bool RTHarnessGpuBands(Viewport3D* vp, int& pixelsChanged, unsigned long long& wholeRays, unsigned long long& bandRays);
 bool RTHarnessPixel(int x, int y, unsigned char* rgb);
 bool RTHarnessSave(const std::string& path);
 int  RTHarnessTriangles();

@@ -58,6 +58,7 @@
 #include "WhiskUI/objects/UI.h"
 #include "W3dPalettes.h"   // paletas a nivel PROYECTO (gestion + resolucion efectiva)
 #include "WhiskUI/render/UIOverlay.h"   // UI2D_PointAnchor (rebase del ancla)   // T(): los textos salen en el idioma del sistema
+#include "ViewPorts/SpatialAnimation.h"
 #include "ViewPorts/Timeline.h"   // keyframe ACTIVO + InvalidateAnimAndRedraw (tarjeta "Keyframe")
 #include "Properties.h"
 #include "PropertiesInternal.h"
@@ -205,7 +206,6 @@ static std::string FreeMaterialName(){
 // el desplegable del selector de materiales (se reconstruye al abrir)
 static PopupMenu* MenuMaterials = NULL;
 
-// opcion elegida: 0 = New Material, 1 = Default Material, 2+ = existentes
 // Crea un material nuevo (nombre clasico: Material, Material.001, ...) y lo pone en el mesh part 'idx'. Vive aca
 // porque aca vive FreeMaterialName; lo usa el Add > Reference, que necesita el material hecho para poder abrirle
 // el selector de textura de una.
@@ -223,13 +223,15 @@ static int LayerMatCount(Mesh* m, int idx) {
     return 1 + (int)m->materialsGroup[(size_t)idx].layersMat.size();
 }
 static int LayerPickedMat(Mesh* m, int idx) {
-    // (otra malla u otra parte: arranca en la capa 1)
-    static Mesh* lastM = NULL; static int lastI = -1;
-    if (m != lastM || idx != lastI) { lastM = m; lastI = idx; gLayerMatSel = 0; }
     const int n = LayerMatCount(m, idx);
+    // Las listas sin malla tambien se consultan al refrescar el panel (por ejemplo durante Undo).
+    // Solo un cambio a una parte valida debe restablecer la capa elegida.
+    if (!n) return -1;
+    static unsigned lastSerial = 0; static int lastI = -1;
+    if (m->serial != lastSerial || idx != lastI) { lastSerial = m->serial; lastI = idx; gLayerMatSel = 0; }
     if (gLayerMatSel >= n) gLayerMatSel = n - 1;
     if (gLayerMatSel < 0) gLayerMatSel = 0;
-    return n ? gLayerMatSel : -1;
+    return gLayerMatSel;
 }
 // el lugar del material de la capa k de la parte idx (NULL = no existe)
 static Material** LayerMatPlace(Mesh* m, int idx, int k) {
@@ -238,13 +240,15 @@ static Material** LayerMatPlace(Mesh* m, int idx, int k) {
     if (k == 0) return &g.material;
     return (k - 1 < (int)g.layersMat.size()) ? &g.layersMat[(size_t)(k - 1)] : NULL;
 }
-enum MaterialMenuItem { MatMenuNew, MatMenuDefault, MatMenuDuplicate, MatMenuExisting };
+enum MaterialMenuItem { MatMenuNew, MatMenuDefault, MatMenuDuplicate, MatMenuAddLayer, MatMenuExisting };
+static void ActionLayerNewMat();
 
 static void ActionPickedMaterial(int id){
     if (!PropsActive) return;
     if (!ActiveObj || ActiveObj->getType() != ObjectType::mesh) return;
     Mesh* mesh = static_cast<Mesh*>(ActiveObj);
-    if (mesh->materialsGroup.empty()) return;
+    if (mesh->materialsGroup.empty() || W3dReadOnlyMeshNotice(mesh, true)) return;
+    if (id == MatMenuAddLayer) { ActionLayerNewMat(); return; }
     PropListMeshParts* list =
         static_cast<PropListMeshParts*>(PropsActive->propMeshParts->properties[0]);
     int idx = list->selectIndex;
@@ -254,29 +258,25 @@ static void ActionPickedMaterial(int id){
     const int layer = LayerPickedMat(mesh, idx);
     Material** place = LayerMatPlace(mesh, idx, layer);
     if (!place) return;
-    Material* copy = NULL;
-    if (id == MatMenuDuplicate) {
-        if (!*place) return;
+    Material* replacement = NULL;
+    const bool created = id == MatMenuNew || id == MatMenuDuplicate;
+    if (created) {
+        // Crear un recurso local y asignarlo a la capa elegida en un solo paso de undo.
+        const Material* source = id == MatMenuDuplicate ? (*place ? *place : MaterialDefault) : NULL;
         UndoGroupStart();
-        copy = W3dMaterialCopyWithUndo(*place, (*place)->name);
-    }
-    if (layer <= 0) UndoCaptureMaterial(mesh, idx); // Ctrl+Z: guarda el Material* previo del mesh part
-    else UndoCaptureMeshGeo(mesh);                  // (una capa de encima: la foto de las partes, con sus capas)
-
-    if (id == MatMenuNew) {
-        // nombre clasico del programa: Material, Material.001, ...
-        *place = FactoryMaterial(new Material(FreeMaterialName()));
+        replacement = W3dMaterialCopyWithUndo(source, source ? source->name : "Material");
+        replacement->lib.clear();
     } else if (id == MatMenuDefault) {
-        // el material por defecto (fuera de la lista global Materials:
-        // no aparece entre los "existentes")
         if (!MaterialDefault) MaterialDefault = FactoryMaterial(new Material("Default Material", true));
-        *place = MaterialDefault;
-    } else if (id == MatMenuDuplicate) {
-        *place = copy;
+        replacement = MaterialDefault;
+    } else if (id >= MatMenuExisting && id - MatMenuExisting < (int)Materials.size()) {
+        replacement = Materials[id - MatMenuExisting];
+    } else return;
+    UndoCaptureMaterial(mesh, idx);
+    *place = replacement;
+    if (created) {
         UndoGroupSequentialEnd();
         W3dResourcesViewInvalidate();
-    } else if (id >= MatMenuExisting && id - MatMenuExisting < (int)Materials.size()) {
-        *place = Materials[id - MatMenuExisting];
     }
     RebindMaterialMeshPart();
 }
@@ -286,6 +286,11 @@ extern bool LayoutToggleEditMode(); // LayoutInput.cpp
 
 // el contenido cambio (material/modo/rename distinto): recalcular la tarjeta y el scroll el proximo frame
 static bool PropertiesLayoutDirty = false;
+#ifdef W3D_SYMBIAN
+static const bool kCollectionButtonRows = true;
+#else
+static const bool kCollectionButtonRows = false;
+#endif
 // (lo mismo desde las tarjetas que viven en su propio archivo: PropsPrefab.cpp)
 void PropsLayoutDirty() { PropertiesLayoutDirty = true; }
 
@@ -614,7 +619,7 @@ static void RenameStart(Button* button, std::string* destination, std::string (*
     g_activeTextField = &g_renameField;
     // TACTIL (Android/Symbian): abrir el teclado QWERTY, igual que al tocar un campo de texto (antes el rename
     // enfocaba el campo pero no salia teclado -> inconsistente con render/export). En PC/web sigue el camino normal.
-    { extern bool g_uiTapInProgress; void KeyboardTextOpen(); if (g_uiTapInProgress) KeyboardTextOpen(); }
+    { extern bool g_uiTapInProgress; void KeyboardTextOpen(); extern bool ToolbarUsesTouch(); if (g_uiTapInProgress || ToolbarUsesTouch()) KeyboardTextOpen(); }
 }
 static void ActionRenameMeshPart(){ // las PARTES tambien son unicas dentro de la malla
     Mesh* m = MaterialMesh(); int idx = ActiveMeshPartIdx(m); if (idx < 0 || !PropsActive) return;
@@ -1013,8 +1018,16 @@ static void DragPropertyNumber(PropFloat* row, float dx) {
 }
 
 static void ActionEditPos();
+static PropertieBase* gSpeedGesture = NULL;
+static void FinishSpeedGesture(PropertieBase* row) {
+    if (row && row == gSpeedGesture) {
+        UndoKeyframesConfirm();
+        gSpeedGesture = NULL;
+    }
+}
 static void ReleasePropertyNumber(Properties& panel, PropFloat* row) {
     if (row && row->onChange == ActionEditPos) NormalEditReleaseAngles();
+    FinishSpeedGesture(row);
     FinishRotationProperty(row);
     TextureParameterRelease(panel, row);
 }
@@ -1897,8 +1910,8 @@ static void ActionMenuTexturesB(){
 // ===========================================================================
 //  CAPAS DE TEXTURA (TexLayer, objects/Materials.h): hasta 4, en una LISTA como la de las partes de malla (el tacho
 //  de cada fila la borra, se arrastran para reordenar, click derecho = menu). Abajo, lo de la capa ELEGIDA: su
-//  textura, la capa UV de la malla con la que se dibuja, la mezcla y si esta prendida. "Add Layer" (abajo de la
-//  lista): elegir una textura CREA la capa. Los desplegables comparten menu; gLayerMenu dice sobre que capa se abrio.
+//  textura, la capa UV de la malla con la que se dibuja, la mezcla y si esta prendida. El + del costado abre el
+//  selector que crea la capa. Los desplegables comparten menu; gLayerMenu dice sobre que capa se abrio.
 // ===========================================================================
 static const int kLayersUI = 4;
 static PopupMenu* MenuLayerTex = NULL;
@@ -1988,7 +2001,11 @@ static void ActionMenuLayerTex(int n) {
     if (!PropsActive || !ActiveMaterialUI()) return;
     // (los campos de abajo de la lista -la fila 0- son los de la capa ELEGIDA; n = -1: "Add Layer", una capa nueva)
     Button* button = PropsActive->propLayerTex[0]->button;
-    if (n < 0) { n = LayerTexCount(); if (PropsActive->propLayerAdd) button = PropsActive->propLayerAdd->button; }
+    if (n < 0) {
+        if (!PropsActive->propListLayers || !PropsActive->propListLayers->SideEnabled(3)) return;
+        n = LayerTexCount();
+        button = PropsActive->propListLayers->sideBtn[3];
+    }
     else n = LayerPickedTex();
     if (n < 0 || n >= kLayersUI) return;
     gLayerMenu = n;
@@ -2085,12 +2102,13 @@ static PopupMenu* MenuShaderModel = NULL;
 static PopupMenu* MenuShaderInputTexture = NULL;
 static std::vector<std::string> gShaderPaths;   // las entradas del menu (por id)
 static const int kNewShader = 100000, kShaderDisk = 100001;
-enum ShaderModelItem { ShaderFast, ShaderQuality, ShaderCustom };
+enum ShaderModelItem { ShaderFast, ShaderQuality, ShaderPSX, ShaderCustom };
 static const char* ShaderModelName(int model) {
+    if (model == ShaderPSX) return "PSX";
     return T(model==ShaderFast ? "Fast" : model==ShaderQuality ? "Special (PBR)" : "Custom shader");
 }
 static int ShaderModelOf(const Material& mat) {
-    return mat.shaderOn ? ShaderCustom : mat.fastShader ? ShaderFast : ShaderQuality;
+    return mat.shaderOn ? ShaderCustom : mat.UsesPSX() ? ShaderPSX : mat.fastShader ? ShaderFast : ShaderQuality;
 }
 static void ActionPickShaderModel(int id) {
     Material* mat=ActiveMaterialUI();
@@ -2100,6 +2118,7 @@ static void ActionPickShaderModel(int id) {
     if (id!=ShaderCustom) {
         const bool fromFast=mat->fastShader;
         mat->fastShader=id==ShaderFast;
+        mat->psxShader=id==ShaderPSX;
         if(id==ShaderQuality && fromFast) mat->perPixel=true;
     }
     UndoMaterialModCommit();
@@ -2792,20 +2811,15 @@ static void SyncRepoField(PropText* pt){
 }
 
 static void BuildMenuMaterials();
-// la FLECHA de una capa de la lista: el menu de materiales, ahi (lo que se elija va a esa capa)
-static int gMenuMatX = 0, gMenuMatY = 0;
 static void ActionChangeMaterialLayer(){
-    if (!PropsActive || !ActiveObj || ActiveObj->getType() != ObjectType::mesh) return;
+    if (!PropsActive || !PropsActive->propListLayersMat || !ActiveObj || ActiveObj->getType() != ObjectType::mesh) return;
+    if (W3dReadOnlyMeshNotice((Mesh*)ActiveObj, true)) return;
     BuildMenuMaterials();
-    if (OpenMenu && OpenMenu != MenuMaterials) OpenMenu->Close();
-    MenuMaterials->Open(gMenuMatX, gMenuMatY, MenuScreenW, MenuScreenH);
-    OpenMenu = MenuMaterials;
-    g_redraw = true;
+    OpenMenuUnderButton(MenuMaterials, PropsActive->propListLayersMat->sideBtn[3]);
 }
-void PropsMenuMaterialsIn(int x, int y) { gMenuMatX = x; gMenuMatY = y; ActionChangeMaterialLayer(); }
-// "Cambiar material" (abajo de la lista): el material de la capa elegida, de la lista de materiales
 static void ActionButtonChangeMaterial(){
     if (!PropsActive || !PropsActive->propLayerMatChange || !ActiveObj || ActiveObj->getType() != ObjectType::mesh) return;
+    if (W3dReadOnlyMeshNotice((Mesh*)ActiveObj, true)) return;
     BuildMenuMaterials();
     OpenMenuUnderButton(MenuMaterials, PropsActive->propLayerMatChange->button);
 }
@@ -2819,6 +2833,7 @@ static void BuildMenuMaterials(){
     MenuMaterials->gridCell = 64 * GlobalScale;
     Material* current = ActiveMaterialUI();
     MenuMaterials->Add(T("New Material"), MatMenuNew, IconType::plus);
+    MenuMaterials->Add(T("Add Layer"), MatMenuAddLayer, IconType::plus);
     MenuMaterials->Add(T("Duplicate Material"), MatMenuDuplicate, IconType::copy);
     MenuMaterials->Add(T("Default Material"), MatMenuDefault, IconType::material)->green = current && current == MaterialDefault;
     for (size_t i = 0; i < Materials.size(); i++) {
@@ -2828,47 +2843,87 @@ static void BuildMenuMaterials(){
 // ---- LAS CAPAS DE MATERIAL (la lista de arriba de la tarjeta Material) ----
 static int LayerMatRows() { Mesh* m = MaterialMesh(); return LayerMatCount(m, ActiveMeshPartIdx(m)); }
 static std::string LayerMatText(int k) {
-    Mesh* m = MaterialMesh(); Material** l = LayerMatPlace(m, ActiveMeshPartIdx(m), k);
+    Mesh* m = MaterialMesh(); const int part = ActiveMeshPartIdx(m);
+    Material** l = LayerMatPlace(m, part, LayerMatCount(m, part) - 1 - k);
     if (!l) return std::string();
     return (*l && *l != MaterialDefault) ? (*l)->name : std::string(T("Default Material"));
 }
-static void LayerMatPick(int k) { gLayerMatSel = k; RebindMaterialMeshPart(); }
-static int LayerActiveMat() { Mesh* m = MaterialMesh(); return LayerPickedMat(m, ActiveMeshPartIdx(m)); }
+static void LayerMatPick(int row) {
+    Mesh* m = MaterialMesh(); const int part = ActiveMeshPartIdx(m);
+    const int count = LayerMatCount(m, part);
+    if (row < 0 || row >= count) return;
+    LayerPickedMat(m, part); // sincroniza la parte antes de cambiar la capa activa
+    gLayerMatSel = count - 1 - row;
+    RebindMaterialMeshPart();
+}
+static int LayerActiveMat() {
+    Mesh* m = MaterialMesh(); const int part = ActiveMeshPartIdx(m);
+    const int layer = LayerPickedMat(m, part);
+    return layer >= 0 ? LayerMatCount(m, part) - 1 - layer : -1;
+}
 static struct LayerMatHooks { LayerMatHooks() { LayerMatRowsCount = LayerMatRows; LayerMatRowText = LayerMatText;
     LayerMatRowSelect = LayerMatPick; LayerMatActiveRow = LayerActiveMat; } } gLayerMatHooks;
-// "Nuevo material" (+): una capa NUEVA arriba de todo, con un material nuevo, y queda elegida
+static void RefreshMaterialLayers() {
+    RebindMaterialMeshPart();
+    if (PropsActive && PropsActive->propListLayersMat) {
+        PropListMeshParts* list = PropsActive->propListLayersMat;
+        list->selectIndex = LayerActiveMat();
+        list->FitWindow();
+    }
+    PropertiesLayoutDirty = true; g_redraw = true;
+}
+// Add Layer: agrega un material encima de todas las capas y lo selecciona.
 static void ActionLayerNewMat() {
     Mesh* m = MaterialMesh(); const int idx = ActiveMeshPartIdx(m);
     if (!m || idx < 0 || W3dReadOnlyMeshNotice(m, true)) return;
-    UndoCaptureMeshGeo(m);
-    m->materialsGroup[(size_t)idx].layersMat.push_back(FactoryMaterial(new Material(FreeMaterialName())));
+    UndoGroupStart();
+    Material* material = W3dMaterialCopyWithUndo(NULL, "Material");
+    UndoCaptureMaterial(m, idx);
+    m->materialsGroup[(size_t)idx].layersMat.push_back(material);
     gLayerMatSel = (int)m->materialsGroup[(size_t)idx].layersMat.size();
-    RebindMaterialMeshPart(); PropertiesLayoutDirty = true; g_redraw = true;
+    UndoGroupSequentialEnd();
+    W3dResourcesViewInvalidate();
+    RefreshMaterialLayers();
 }
-// borrar la capa elegida (queda siempre una: la de abajo pasa a ser la 1)
+// Duplicar la capa elegida como un material nuevo encima de las demas.
+static void ActionLayerMatDuplicate() {
+    Mesh* m = MaterialMesh(); const int idx = ActiveMeshPartIdx(m);
+    Material** source = LayerMatPlace(m, idx, LayerPickedMat(m, idx));
+    if (!source || W3dReadOnlyMeshNotice(m, true)) return;
+    Material* original = *source ? *source : MaterialDefault;
+    UndoGroupStart();
+    Material* copy = W3dMaterialCopyWithUndo(original, original ? original->name : "Material");
+    copy->lib.clear();
+    UndoCaptureMaterial(m, idx);
+    m->materialsGroup[(size_t)idx].layersMat.push_back(copy);
+    gLayerMatSel = (int)m->materialsGroup[(size_t)idx].layersMat.size();
+    UndoGroupSequentialEnd();
+    W3dResourcesViewInvalidate();
+    RefreshMaterialLayers();
+}
 static void ActionLayerMatDelete() {
     Mesh* m = MaterialMesh(); const int idx = ActiveMeshPartIdx(m);
     const int k = LayerPickedMat(m, idx);
     if (!m || k < 0 || LayerMatCount(m, idx) <= 1 || W3dReadOnlyMeshNotice(m, true)) return;
-    UndoCaptureMeshGeo(m);
+    UndoCaptureMaterial(m, idx);
     MaterialGroup& g = m->materialsGroup[(size_t)idx];
     if (k == 0) { g.material = g.layersMat[0]; g.layersMat.erase(g.layersMat.begin()); }
     else g.layersMat.erase(g.layersMat.begin() + (k - 1));
     if (gLayerMatSel > 0 && gLayerMatSel >= LayerMatCount(m, idx)) gLayerMatSel = LayerMatCount(m, idx) - 1;
-    RebindMaterialMeshPart(); PropertiesLayoutDirty = true; g_redraw = true;
+    RefreshMaterialLayers();
 }
 static void LayerMatMove(int d) {
     Mesh* m = MaterialMesh(); const int idx = ActiveMeshPartIdx(m);
     const int k = LayerPickedMat(m, idx);
     Material** a = LayerMatPlace(m, idx, k); Material** b = LayerMatPlace(m, idx, k + d);
     if (!a || !b || W3dReadOnlyMeshNotice(m, true)) return;
-    UndoCaptureMeshGeo(m);
+    UndoCaptureMaterial(m, idx);
     Material* t  = *a; *a = *b; *b = t;
     gLayerMatSel = k + d;
-    RebindMaterialMeshPart(); g_redraw = true;
+    RefreshMaterialLayers();
 }
-static void ActionLayerMatUpload() { LayerMatMove(-1); }
-static void ActionLayerMatLower() { LayerMatMove(1); }
+static void ActionLayerMatUpload() { LayerMatMove(1); }
+static void ActionLayerMatLower() { LayerMatMove(-1); }
 
 
 // ====================================================================
@@ -4391,6 +4446,7 @@ static void ActionVidFile(){
 
 // ============================ SCRIPT ============================
 #include "script/W3dScript.h"
+#include "script/W3dEditorScript.h"
 #include "ViewPorts/Notifications.h"   // el progreso de Compilar juego
 // las propiedades expuestas por CADA script del objeto activo (una tarjeta por script)
 typedef std::vector<std::vector<W3dScriptProp> > ScriptSchema;
@@ -4494,6 +4550,7 @@ static void ScriptAssign(int slot, const W3dScriptProp& p, const std::string& va
     if (!SimActive() && channel.keyed && W3dKeyframeState && W3dKeyframeState(AnimScript, id)) {
         channel.preview = value;
         channel.previewing = true;
+        W3dEditorScriptsTick(SceneCollection,CurrentFrame,g_animCurvesGen);
         return;
     }
     W3dScriptEntry& e = host->scriptData->scripts[slot];
@@ -4503,6 +4560,7 @@ static void ScriptAssign(int slot, const W3dScriptProp& p, const std::string& va
     else e.refs[i].second = value;
     channel.previewing = false;
     W3dScriptEditValue(host, slot, p.name, type, value);
+    if (!SimActive()) W3dEditorScriptsTick(SceneCollection,CurrentFrame,g_animCurvesGen);
 }
 static std::string ScriptDisplayValue(Object* host, int slot, const W3dScriptProp& p) {
     std::string live;
@@ -5279,15 +5337,74 @@ static Mesh* VerticesMesh() {
 }
 // (la SELECCION de la capa activa la hace la lista PropListMeshParts; aca solo Add + el toggle)
 // PropertiesLayoutDirty = recalcula alturas + la SCROLLBAR (sino no se podia scrollear al item nuevo)
-static void ActionVertAddUVMap()  { Mesh* m = VerticesMesh(); if (m && !W3dReadOnlyMeshNotice(m, true)) { DuplicateActiveUVMap(m); PropertiesLayoutDirty = true; g_redraw = true; } }
-static void ActionVertAddColor()  { Mesh* m = VerticesMesh(); if (m && !W3dReadOnlyMeshNotice(m, true)) { DuplicateActiveColorLayer(m); PropertiesLayoutDirty = true; g_redraw = true; } }
+static bool MeshCollectionReadOnly() { Mesh* m = VerticesMesh(); return !m || W3dMeshReadOnly(m, true); }
+static void ActionVertAddUVMap() {
+    Mesh* m = VerticesMesh(); if (!m || W3dReadOnlyMeshNotice(m, true)) return;
+    m->PopulateLayers();
+    UndoCaptureMeshGeo(m);
+    UVMap* map = new UVMap(m->FreeNameUVMap("UVMap", -1));
+    if (m->uvActiveMap >= 0 && m->uvActiveMap < (int)m->uvMaps.size())
+        map->uv = m->uvMaps[m->uvActiveMap]->uv;
+    else map->uv.assign((size_t)m->CountCorners() * 2, 0.0f);
+    m->uvMaps.push_back(map);
+    m->uvActiveMap = (int)m->uvMaps.size() - 1;
+    W3dMeshMarkEdited(m);
+    m->ApplyLayersToRender(); PropertiesLayoutDirty = true; g_redraw = true;
+}
+static void ActionVertDuplicateUVMap() {
+    Mesh* m = VerticesMesh(); if (!m || W3dReadOnlyMeshNotice(m, true)) return;
+    UndoCaptureMeshGeo(m);
+    DuplicateActiveUVMap(m);
+    m->ApplyLayersToRender(); PropertiesLayoutDirty = true; g_redraw = true;
+}
+static void ActionVertAddColor() {
+    Mesh* m = VerticesMesh(); if (!m || W3dReadOnlyMeshNotice(m, true)) return;
+    m->PopulateLayers();
+    UndoCaptureMeshGeo(m);
+    ColorLayer* color = new ColorLayer(m->FreeNameColor("Col", -1));
+    color->color.assign((size_t)m->CountCorners() * 4, 255);
+    m->colorLayers.push_back(color);
+    m->activeColor = (int)m->colorLayers.size() - 1;
+    W3dMeshMarkEdited(m);
+    m->ApplyLayersToRender(); PropertiesLayoutDirty = true; g_redraw = true;
+}
+static void ActionVertDuplicateColor() {
+    Mesh* m = VerticesMesh(); if (!m || W3dReadOnlyMeshNotice(m, true)) return;
+    UndoCaptureMeshGeo(m);
+    DuplicateActiveColorLayer(m);
+    m->ApplyLayersToRender(); PropertiesLayoutDirty = true; g_redraw = true;
+}
+static void ActionVertDuplicateGroup() {
+    Mesh* m = VerticesMesh(); if (!m || W3dReadOnlyMeshNotice(m, true)) return;
+    const int i = m->activeGroup;
+    if (i < 0 || i >= (int)m->vertexGroups.size() || !m->vertexGroups[i]) return;
+    UndoCaptureMeshGeo(m);
+    VertexGroup* group = new VertexGroup(*m->vertexGroups[i]);
+    group->name = m->FreeNameVGroup(group->name, -1);
+    m->vertexGroups.push_back(group);
+    m->activeGroup = (int)m->vertexGroups.size() - 1;
+    W3dMeshMarkEdited(m);
+    PropertiesLayoutDirty = true; g_redraw = true;
+}
+static void ActionUVGroupDuplicate() {
+    Mesh* m = VerticesMesh(); if (!m || W3dReadOnlyMeshNotice(m, true)) return;
+    const int i = m->uvActiveGroup;
+    if (i < 0 || i >= (int)m->uvGroups.size() || !m->uvGroups[i]) return;
+    UndoCaptureMeshGeo(m);
+    UVGroup* group = new UVGroup(*m->uvGroups[i]);
+    group->name = m->FreeNameUVGroup(group->name, -1);
+    m->uvGroups.push_back(group);
+    m->uvActiveGroup = (int)m->uvGroups.size() - 1;
+    W3dMeshMarkEdited(m);
+    PropertiesLayoutDirty = true; g_redraw = true;
+}
 static void ActionUVMapVert()  { Mesh* m = VerticesMesh(); if (m && !W3dReadOnlyMeshNotice(m, true)) { DeleteActiveUVMap(m);   m->ApplyLayersToRender(); PropertiesLayoutDirty = true; g_redraw = true; } }
 static void ActionVertUVMapUp()   { Mesh* m = VerticesMesh(); if (m && !W3dReadOnlyMeshNotice(m, true)) { MoveActiveUVMap(m,-1);  m->ApplyLayersToRender(); PropertiesLayoutDirty = true; g_redraw = true; } }
 static void ActionVertUVMapDown() { Mesh* m = VerticesMesh(); if (m && !W3dReadOnlyMeshNotice(m, true)) { MoveActiveUVMap(m,+1);  m->ApplyLayersToRender(); PropertiesLayoutDirty = true; g_redraw = true; } }
 static void ActionColorVert()  { Mesh* m = VerticesMesh(); if (m && !W3dReadOnlyMeshNotice(m, true)) { DeleteActiveColorLayer(m);  m->ApplyLayersToRender(); PropertiesLayoutDirty = true; g_redraw = true; } }
 static void ActionVertColorUp()   { Mesh* m = VerticesMesh(); if (m && !W3dReadOnlyMeshNotice(m, true)) { MoveActiveColorLayer(m,-1); m->ApplyLayersToRender(); PropertiesLayoutDirty = true; g_redraw = true; } }
 static void ActionVertColorDown() { Mesh* m = VerticesMesh(); if (m && !W3dReadOnlyMeshNotice(m, true)) { MoveActiveColorLayer(m,+1); m->ApplyLayersToRender(); PropertiesLayoutDirty = true; g_redraw = true; } }
-static void ActionVertAddGroup()  { Mesh* m = VerticesMesh(); if (m && !W3dReadOnlyMeshNotice(m, true)) { CreateVertexGroup(m);         PropertiesLayoutDirty = true; g_redraw = true; } }
+static void ActionVertAddGroup()  { Mesh* m = VerticesMesh(); if (m && !W3dReadOnlyMeshNotice(m, true)) { UndoCaptureMeshGeo(m); CreateVertexGroup(m);         PropertiesLayoutDirty = true; g_redraw = true; } }
 static void ActionGroupVert()  { Mesh* m = VerticesMesh(); if (m && !W3dReadOnlyMeshNotice(m, true)) { DeleteActiveVertexGroup(m);  PropertiesLayoutDirty = true; g_redraw = true; } }
 static void ActionVertGroupUp()   { Mesh* m = VerticesMesh(); if (m && !W3dReadOnlyMeshNotice(m, true)) { MoveActiveVertexGroup(m,-1); PropertiesLayoutDirty = true; g_redraw = true; } }
 static void ActionVertGroupDown() { Mesh* m = VerticesMesh(); if (m && !W3dReadOnlyMeshNotice(m, true)) { MoveActiveVertexGroup(m,+1); PropertiesLayoutDirty = true; g_redraw = true; } }
@@ -5315,7 +5432,7 @@ static void ActionUVGroupRemove()     { Mesh* m = VerticesMesh(); if (!W3dReadOn
 static void ActionUVGroupSelect()     { Mesh* m = VerticesMesh(); UVGroupSelect(m, true); }
 static void ActionUVGroupDeselect()   { Mesh* m = VerticesMesh(); UVGroupSelect(m, false); }
 // UV GROUPS (pesos por corner: editor UV + armature 2D). Mismas 4 acciones, otra entidad.
-static void ActionUVAddGroup()    { Mesh* m = VerticesMesh(); if (m && !W3dReadOnlyMeshNotice(m, true)) { CreateUVGroup(m, "UV Group"); PropertiesLayoutDirty = true; g_redraw = true; } }
+static void ActionUVAddGroup()    { Mesh* m = VerticesMesh(); if (m && !W3dReadOnlyMeshNotice(m, true)) { UndoCaptureMeshGeo(m); CreateUVGroup(m, "UV Group"); PropertiesLayoutDirty = true; g_redraw = true; } }
 static void ActionGroupUV()    { Mesh* m = VerticesMesh(); if (m && !W3dReadOnlyMeshNotice(m, true)) { DeleteActiveUVGroup(m);   PropertiesLayoutDirty = true; g_redraw = true; } }
 static void ActionUVGroupUp()     { Mesh* m = VerticesMesh(); if (m && !W3dReadOnlyMeshNotice(m, true)) { MoveActiveUVGroup(m,-1); PropertiesLayoutDirty = true; g_redraw = true; } }
 static void ActionUVGroupDown()   { Mesh* m = VerticesMesh(); if (m && !W3dReadOnlyMeshNotice(m, true)) { MoveActiveUVGroup(m,+1); PropertiesLayoutDirty = true; g_redraw = true; } }
@@ -6957,6 +7074,7 @@ static void VertColorModeApply() {
     if (m->activeColor >= 0 && m->activeColor < (int)m->colorLayers.size()) {
         ColorLayer* cl = m->colorLayers[m->activeColor];
         const bool aPerVertex = !cl->perVertex;
+        UndoCaptureMeshGeo(m);
         cl->perVertex = aPerVertex;
         if (aPerVertex) {
             // FUSIONA de verdad: los 3, 4 o los que sean corners de cada vertice quedan con el
@@ -6964,10 +7082,9 @@ static void VertColorModeApply() {
             // color del primer corner y los demas quedaban guardados intactos), asi que volver
             // atras devolvia todo: no perdia nada, pero tampoco mezclaba nada. Va con su paso de
             // undo porque ahora SI se pierden los colores originales de los otros corners.
-            UndoColorStart(m, m->activeColor);
-            const bool change = VertexColorMergePerVertex(m, m->activeColor);
-            UndoColorConfirm(change);
+            VertexColorMergePerVertex(m, m->activeColor);
         }
+        W3dMeshMarkEdited(m);
         m->ApplyLayersToRender(); g_redraw = true;
     }
 }
@@ -6991,6 +7108,17 @@ static void ActionVertColorMode() {   // toggle Per-Vertex / Per-Corner de la ca
     VertColorModeApply();   // volver a Per-Corner: sin perdida, sin preguntar
 }
 
+static void ActionVertColorCorner() {
+    Mesh* m = VerticesMesh();
+    if (m && m->activeColor >= 0 && m->activeColor < (int)m->colorLayers.size() && m->colorLayers[m->activeColor]->perVertex)
+        ActionVertColorMode();
+}
+static void ActionVertColorVertex() {
+    Mesh* m = VerticesMesh();
+    if (m && m->activeColor >= 0 && m->activeColor < (int)m->colorLayers.size() && !m->colorLayers[m->activeColor]->perVertex)
+        ActionVertColorMode();
+}
+
 
 // ============================================================================
 //  Tarjeta "Keyframe": edita con EXACTITUD el keyframe elegido en el editor de curvas (el ultimo clickeado).
@@ -7000,6 +7128,8 @@ static void ActionVertColorMode() {   // toggle Per-Vertex / Per-Corner de la ca
 static float g_kfFrame = 0.0f, g_kfValue = 0.0f;
 static float g_kfInDF = 0.0f, g_kfInDV = 0.0f, g_kfOutDF = 0.0f, g_kfOutDV = 0.0f;
 static PropFloat *gKfFrame=NULL, *gKfValue=NULL, *gKfInDF=NULL, *gKfInDV=NULL, *gKfOutDF=NULL, *gKfOutDV=NULL;
+static PropFloat* gKfSpeed[2] = {NULL,NULL};
+static float g_kfSpeed[2] = {1,1};
 static PropButton *gKfInterp=NULL, *gKfHandle=NULL;
 static void KfApplied();   // (abajo)
 static void CfOfActive();  // (abajo: enlaza las filas del panel en uso)
@@ -7011,12 +7141,49 @@ static const char* KfHandleName(int h){
     switch (h){ case HFree: return "Free"; case HAligned: return "Aligned"; case HVector: return "Vector";
                 case HAuto: return "Automatic"; case HPlane: return "Flat"; default: return "Auto Clamped"; }
 }
-static void KfApplied(){ ApplyAnimationObjects(); InvalidateAnimAndRedraw(); }
+static void KfApplied(){ InvalidateAnimAndRedraw(); }
 
 // VARIOS keyframes elegidos: lo que se tipea va a todos (Timeline.cpp, DopeKeysFijar*)
 static int KfCountPicked(){ std::vector<AnimProperty*> c; std::vector<int> i; return DopeKeysPicked(c, i, false); }
+// Los controles de velocidad editan el mismo tramo que la herramienta espacial.
+static void KfUpdateSpeed(int side, const std::vector<AnimProperty*>& curves,
+                          const std::vector<int>& keys, bool edit) {
+    bool found = false, mixed = false;
+    float first = 1.0f;
+    for (size_t i = 0; i < keys.size(); ++i) {
+        AnimProperty& curve = *curves[i];
+        const int left = keys[i] - side;
+        if (!AnimationHasTangent(curve,left)) continue;
+        if (edit) AnimationSetTangentSpeed(curve, left, side, g_kfSpeed[side]);
+        else {
+            const float speed = AnimationTangentSpeed(curve, left, side);
+            if (!found) first = speed;
+            else if (first != speed) mixed = true;
+        }
+        found = true;
+    }
+    if (!edit && gKfSpeed[side]) {
+        gKfSpeed[side]->value = found ? &g_kfSpeed[side] : NULL;
+        gKfSpeed[side]->mixed = mixed;
+        if (g_propFloatEditing != gKfSpeed[side]) g_kfSpeed[side] = first;
+    }
+}
+static void KfSetSpeed(int side) {
+    std::vector<AnimProperty*> curves;
+    std::vector<int> keys;
+    if (!DopeKeysPicked(curves, keys, true)) return;
+    PropFloat* row = gKfSpeed[side];
+    const bool dragging = PropsNumberGestureActive(row);
+    if (!dragging || gSpeedGesture != row) UndoKeyframesStart();
+    if (dragging) gSpeedGesture = row;
+    KfUpdateSpeed(side, curves, keys, true);
+    if (!dragging) UndoKeyframesConfirm();
+    KfApplied();
+}
+static void ActionKfSpeedIn(){ KfSetSpeed(1); }
+static void ActionKfSpeedOut(){ KfSetSpeed(0); }
 static void ActionKfFrame(){
-    if (KfCountPicked() > 1){ DopeKeysSetFrame((int)floorf(g_kfFrame + 0.5f)); KfApplied(); return; }
+    if (KfCountPicked() > 0){ DopeKeysSetFrame((int)floorf(g_kfFrame + 0.5f)); KfApplied(); return; }
     int i; AnimProperty* ap = DopeActiveKeyframe(&i); if (!ap) return;
     int nf = (int)floorf(g_kfFrame + 0.5f);
     if (nf == ap->keyframes[i].frame) return;
@@ -7188,7 +7355,7 @@ static PropButtonRow* gCmRowAdd = NULL;
 // LAS FILAS SON DE CADA PANEL (ver prueba_propsarm2d.w3s): los punteros de arriba (y los gKf* de la tarjeta Keyframe)
 // se enlazan al panel que se refresca o que se esta usando. Uno que se libera los suelta si eran los suyos.
 struct CurveRowsUI {
-    PropFloat *kfFrame, *kfValue, *kfInDF, *kfInDV, *kfOutDF, *kfOutDV;
+    PropFloat *kfSpeedIn, *kfSpeedOut, *kfFrame, *kfValue, *kfInDF, *kfInDV, *kfOutDF, *kfOutDV;
     PropButton *kfInterp, *kfHandle, *cuInterp, *cuHandle;
     PropBool *cmOn, *cmOld, *cmUseStart, *cmUseEnd, *cmUseInf, *cmUseRange;
     PropButton *cmPrevMode, *cmOffsetMode, *cmMix;
@@ -7199,7 +7366,7 @@ struct CurveRowsUI {
 static CurveRowsUI* g_cfLinked = NULL;
 // (gKf* estan declarados mas arriba, con la tarjeta Keyframe)
 #define CF_FIELDS(X) \
-    X(kfFrame, gKfFrame) X(kfValue, gKfValue) X(kfInDF, gKfInDF) X(kfInDV, gKfInDV) X(kfOutDF, gKfOutDF) X(kfOutDV, gKfOutDV) \
+    X(kfSpeedIn, gKfSpeed[1]) X(kfSpeedOut, gKfSpeed[0]) X(kfFrame, gKfFrame) X(kfValue, gKfValue) X(kfInDF, gKfInDF) X(kfInDV, gKfInDV) X(kfOutDF, gKfOutDF) X(kfOutDV, gKfOutDV) \
     X(kfInterp, gKfInterp) X(kfHandle, gKfHandle) X(cuInterp, gCuInterp) X(cuHandle, gCuHandle) \
     X(cmOn, gCmOn) X(cmOld, gOldCm) X(cmUseStart, gCmUseStart) X(cmUseEnd, gCmUseEnd) X(cmUseInf, gCmUseInf) X(cmUseRange, gCmUseRange) \
     X(cmPrevMode, gCmPrevMode) X(cmOffsetMode, gCmOffsetMode) X(cmMix, gCmMix) \
@@ -7260,7 +7427,7 @@ static void ActionCmAdd(){
     g_menuCmAdd->title = T("Add Modifier");
     for (int t = 0; t < KfModTypes; t++) g_menuCmAdd->Add(T(KfModName(t)), t);
     if (OpenMenu && OpenMenu != g_menuCmAdd) OpenMenu->Close();
-    if (gCmRowAdd && !gCmRowAdd->buttons.empty()) OpenMenuUnderButton(g_menuCmAdd, gCmRowAdd->buttons[0]);
+    if (PropsActive && PropsActive->propListCurveMods) OpenMenuUnderButton(g_menuCmAdd, PropsActive->propListCurveMods->sideBtn[3]);
 }
 static void ActionCmRemove(){
     AnimProperty* ap = CmCurve(true);
@@ -7325,7 +7492,8 @@ static RegisterCurveModsList gRegisterCurveModsList;
 // un PropFloat de la tarjeta del modificador (mismo formato en todas las filas)
 static PropFloat* CmFloat(GroupPropertie* g, const char* name, float mn, float mx, float fine, float thick, float drag, bool integer = false){
     PropFloat* f = new PropFloat(T(name));
-    f->SetRange(mn, mx); f->fineStep = fine; f->thickStep = thick; f->dragStep = drag; f->integer = integer;
+    if (mn < mx) f->SetRange(mn, mx);
+    f->fineStep = fine; f->thickStep = thick; f->dragStep = drag; f->integer = integer;
     f->onChange = ActionCmChange;
     g->properties.push_back(f);
     return f;
@@ -7373,7 +7541,7 @@ static void CmRows(Properties* P, AnimProperty* ap){
     if (gCmREnd) gCmREnd->value = (has && g_cm.useRange) ? &g_cm.endRange : NULL;
     if (gCmMIn)  gCmMIn->value  = (has && g_cm.useRange) ? &g_cm.mixIn : NULL;
     if (gCmMOut) gCmMOut->value = (has && g_cm.useRange) ? &g_cm.mixOut : NULL;
-    if (P && P->propListCurveMods){ P->propListCurveMods->selectIndex = g_cmActive; P->propListCurveMods->FitWindow(); }
+    if (P && P->propListCurveMods && P->propListCurveMods->selectIndex != g_cmActive) { P->propListCurveMods->selectIndex = g_cmActive; P->propListCurveMods->FitWindow(); }
 }
 
 // ===== tarjeta ARCHIVO: abrir/guardar el proyecto .w3d (v3: JSON plano + archivos externos) =====
@@ -8690,8 +8858,9 @@ void Properties::BuildGroups(){
       // (la fila: el tacho -con mas de una parte-, doble click = renombrar, arrastrar = reordenar, click derecho = menu;
       //  asignar / seleccionar / deseleccionar, solo en Edicion)
       lp->opDelete = ActionDeleteMeshPart; lp->opRename = ActionRenameMeshPart;
-      lp->opUpload = ActionMeshPartUp; lp->opLower = ActionMeshPartDown; lp->minItems = 1;
-      lp->rowsMax = 3; lp->minRows = 3; lp->buttonsSide = true;   // (3 renglones y, a la derecha, subir / bajar / opciones)
+      lp->SetCollectionActions(ActionMeshPartUp, ActionMeshPartDown, ActionDeleteMeshPart, ActionNewMeshPart);
+      lp->sideBtn[3]->help = "New Mesh Part";
+      lp->minItems = 1; lp->opReadOnly = MeshCollectionReadOnly;
       lp->AddExtra("Assign", ActionAssignMeshPart, (int)IconType::mesh, true);
       lp->AddExtra("Select", ActionSelectMeshPart, (int)IconType::selection, true);
       lp->AddExtra("Deselect", ActionDeselectMeshPart, (int)IconType::selection, true);
@@ -8700,7 +8869,7 @@ void Properties::BuildGroups(){
       propMeshParts->properties.push_back(lp); } // [0] selector (lo lee Rebind)
     propMeshParts->icon = (int)IconType::mesh;
     PropButton* pbNewPart = new PropButton(T("New Mesh Part"), IconType::plus);
-    pbNewPart->action = ActionNewMeshPart;      propMeshParts->properties.push_back(pbNewPart);
+    pbNewPart->action = ActionNewMeshPart; pbNewPart->hidden = !kCollectionButtonRows;      propMeshParts->properties.push_back(pbNewPart);
     propBtnNewPart = pbNewPart;   // (se oculta con una malla de una libreria)
     // fila: Assign | Select | Deselect (sin icono, 33% c/u, auto-ancho con gap)
     propRowPartOps = new PropButtonRow();
@@ -8816,10 +8985,34 @@ void Properties::BuildGroups(){
     // se estiran hasta el borde y los tildes llevan la casilla a la derecha; sin rombo, sin el hueco de su columna
     propMaterial->labelsLeft = true;
     propMaterial->valueWidth = 0.30f;
+    // Capas del mesh part: la de arriba se dibuja sobre las de abajo. El control principal cambia el material.
+    propListLayersMat = new PropListMeshParts(T("Material")); propListLayersMat->mode = 18;
+    propListLayersMat->SetCollectionActions(ActionLayerMatUpload, ActionLayerMatLower, ActionLayerMatDelete, ActionLayerNewMat, ActionLayerMatDuplicate);
+    propListLayersMat->sideBtn[3]->icon = IconType::swap;
+    propListLayersMat->sideBtn[3]->help = "Change Material";
+    propListLayersMat->opReadOnly = MeshCollectionReadOnly;
+    propListLayersMat->minItems = 1;
+    propListLayersMat->opRename = ActionRenameMaterial;
+    propListLayersMat->opChange = ActionChangeMaterialLayer;
+    propMaterial->properties.push_back(propListLayersMat);
+    propLayerMatAdd = new PropButton(T("Add Layer"), IconType::plus);
+    propLayerMatAdd->action = ActionLayerNewMat; propLayerMatAdd->hidden = !kCollectionButtonRows;
+    propMaterial->properties.push_back(propLayerMatAdd);
+    propLayerMatChange = new PropButton(T("Change Material"), IconType::swap);   // (el de la capa elegida)
+    propLayerMatChange->button->dropdown = true;
+    propLayerMatChange->hidden = !kCollectionButtonRows;
+    propLayerMatChange->action = ActionButtonChangeMaterial;
+    propMaterial->properties.push_back(propLayerMatChange);
     propBtnShaderModel=new PropButton(T("Shader"),IconType::material);
     propBtnShaderModel->withLabel=true; propBtnShaderModel->button->dropdown=true;
     propBtnShaderModel->action=ActionMenuShaderModel;
     propMaterial->properties.push_back(propBtnShaderModel);
+    propPSXSnap = new PropFloat(T("Snap"));
+    propPSXSnap->SetRange(0.0f, 32.0f);
+    propPSXSnap->fineStep = 0.25f;
+    propMaterial->properties.push_back(propPSXSnap);
+    propPSXSpecular = new PropColor(T("Specular"));
+    propMaterial->properties.push_back(propPSXSpecular);
     propBtnShader=new PropButton(T("Shader file"),IconType::script);
     propBtnShader->withLabel=true; propBtnShader->button->dropdown=true;
     propBtnShader->action=ActionMenuShader;
@@ -8850,23 +9043,6 @@ void Properties::BuildGroups(){
         propShaderTexture[i]->action=textureMenu[i]; propShaderTexture[i]->hidden=true;
         propMaterial->properties.push_back(propShaderTexture[i]);
     }
-    // LAS CAPAS DE MATERIAL del mesh part: una lista con el material ADENTRO (la capa 1 arranca en el por defecto y
-    // siempre queda una). Cada fila: doble click = renombrar el material, la FLECHA = cambiarlo por otro, el TACHO =
-    // borrar la capa. A la derecha subir / bajar / opciones. Abajo "Nuevo material". Lo de mas abajo en la tarjeta
-    // edita el material de la capa elegida
-    propListLayersMat = new PropListMeshParts(T("Material")); propListLayersMat->mode = 18;
-    propListLayersMat->SetStackActions(ActionLayerMatUpload, ActionLayerMatLower, ActionLayerMatDelete);
-    propListLayersMat->minItems = 1;
-    propListLayersMat->opRename = ActionRenameMaterial;
-    propListLayersMat->opChange = ActionChangeMaterialLayer;
-    propMaterial->properties.push_back(propListLayersMat);
-    propLayerMatAdd = new PropButton(T("New Material"), IconType::plus);
-    propLayerMatAdd->action = ActionLayerNewMat;
-    propMaterial->properties.push_back(propLayerMatAdd);
-    propLayerMatChange = new PropButton(T("Change Material"), IconType::material);   // (el de la capa elegida)
-    propLayerMatChange->button->dropdown = true;
-    propLayerMatChange->action = ActionButtonChangeMaterial;
-    propMaterial->properties.push_back(propLayerMatChange);
     propBtnRenameMat = new PropButton(T("Rename Material"), -1); // ANTES de la textura, SIN icono
     propBtnRenameMat->action = ActionRenameMaterial; // se vuelve input al apretarlo; oculto si es el default
 #ifdef W3D_SYMBIAN
@@ -9036,16 +9212,12 @@ void Properties::BuildGroups(){
     // --- CAPAS DE TEXTURA: titulo + hasta 4 filas [textura | UV | mezcla | on] (ver el bloque de arriba) ---
     propLayersTitle = new PropLabel(T("Texture Layers"));
     propMaterial->properties.push_back(propLayersTitle);
-    // (la lista: una fila por capa, con su tacho; se arrastran para reordenar. Abajo, "Add Layer" y lo de la elegida)
+    // La lista usa los mismos controles laterales que las otras colecciones.
     propListLayers = new PropListMeshParts(T("Texture Layers")); propListLayers->mode = 17;
-    propListLayers->rowsMax = 3; propListLayers->minRows = 3; propListLayers->showEmpty = true;   // (3 renglones, siempre)
-    propListLayers->buttonsSide = true;                                                                // subir / bajar / opciones
-    propListLayers->opDelete = ActionLayerDelete; propListLayers->opUpload = ActionLayerUpload; propListLayers->opLower = ActionLayerLower;
+    propListLayers->SetCollectionActions(ActionLayerUpload, ActionLayerLower, ActionLayerDelete, ActionLayerAdd);
+    propListLayers->maxItems = kLayersUI;
+    propListLayers->sideBtn[3]->help = "Add Layer";
     propMaterial->properties.push_back(propListLayers);
-    propLayerAdd = new PropButton(T("Add Layer"), IconType::plus);
-    propLayerAdd->button->dropdown = true;
-    propLayerAdd->action = ActionLayerAdd;
-    propMaterial->properties.push_back(propLayerAdd);
     for (int i = 0; i < kLayersUI; i++) {
         propLayerTex[i] = new PropButton(T("Texture"), IconType::texture);
         propLayerTex[i]->withLabel = true;
@@ -9904,6 +10076,13 @@ void Properties::BuildGroups(){
     { PropFloat* p1 = new PropFloat("Y");
       p1->value = &g_kfOutDV; p1->onChange = ActionKfOutDV; gKfOutDV = p1;
       propKeyframe->properties.push_back(p1); }
+    for (int side = 1; side >= 0; --side) {
+        PropFloat* speed = new PropFloat(T(side ? "Incoming Speed" : "Outgoing Speed"));
+        speed->onChange = side ? ActionKfSpeedIn : ActionKfSpeedOut;
+        speed->dragStep = 0.01f;
+        gKfSpeed[side] = speed;
+        propKeyframe->properties.push_back(speed);
+    }
     GroupProperties.push_back(propKeyframe);
 
     // tarjeta "Camara activa" (pestania Animacion): cual camara manda y los CORTES de la cinematica
@@ -10088,14 +10267,16 @@ void Properties::BuildGroups(){
     propVertexGroups = new GroupPropertie(T("Vertex Groups"));
     propListVertGroups = new PropListMeshParts(T("Vertex Groups")); propListVertGroups->mode = 4;
     propListVertGroups->opDelete = ActionGroupVert; propListVertGroups->opRename = ActionRenameGroup;
-    propListVertGroups->opUpload = ActionVertGroupUp; propListVertGroups->opLower = ActionVertGroupDown;
+    propListVertGroups->SetCollectionActions(ActionVertGroupUp, ActionVertGroupDown, ActionGroupVert, ActionVertAddGroup, ActionVertDuplicateGroup);
+    propListVertGroups->sideBtn[3]->help = "Add Vertex Group";
+    propListVertGroups->opReadOnly = MeshCollectionReadOnly;
     propListVertGroups->AddExtra("Assign", ActionVertGroupAssign, (int)IconType::mesh, true);
     propListVertGroups->AddExtra("Remove", ActionVertGroupRemove, (int)IconType::mesh, true);
     propListVertGroups->AddExtra("Select", ActionVertGroupSelect, (int)IconType::selection, true);
     propListVertGroups->AddExtra("Deselect", ActionVertGroupDeselect, (int)IconType::selection, true);
     propVertexGroups->properties.push_back(propListVertGroups);
     PropButton* pbAddGrp = new PropButton(T("Add Vertex Group"), IconType::mesh);
-    pbAddGrp->action = ActionVertAddGroup;
+    pbAddGrp->action = ActionVertAddGroup; pbAddGrp->hidden = !kCollectionButtonRows;
     propVertexGroups->properties.push_back(pbAddGrp);
     propBtnAddVG = pbAddGrp;
     propBtnRenameGroup = new PropButton(T("Rename"), -1); // renombra el grupo activo (nombre unico por malla)
@@ -10134,10 +10315,12 @@ void Properties::BuildGroups(){
     propUVGroups = new GroupPropertie(T("UV Groups"));
     propListUVGroups = new PropListMeshParts(T("UV Groups")); propListUVGroups->mode = 9;
     propListUVGroups->opDelete = ActionGroupUV; propListUVGroups->opRename = ActionRenameUVGroup;
-    propListUVGroups->opUpload = ActionUVGroupUp; propListUVGroups->opLower = ActionUVGroupDown;
+    propListUVGroups->SetCollectionActions(ActionUVGroupUp, ActionUVGroupDown, ActionGroupUV, ActionUVAddGroup, ActionUVGroupDuplicate);
+    propListUVGroups->sideBtn[3]->help = "Add UV Group";
+    propListUVGroups->opReadOnly = MeshCollectionReadOnly;
     propUVGroups->properties.push_back(propListUVGroups);
     PropButton* pbAddUVGrp = new PropButton(T("Add UV Group"), IconType::mesh);
-    pbAddUVGrp->action = ActionUVAddGroup;
+    pbAddUVGrp->action = ActionUVAddGroup; pbAddUVGrp->hidden = !kCollectionButtonRows;
     propUVGroups->properties.push_back(pbAddUVGrp);
     propBtnAddUVG = pbAddUVGrp;
     propBtnRenameUVGroup = new PropButton(T("Rename"), -1);
@@ -10276,10 +10459,12 @@ void Properties::BuildGroups(){
     propUVMaps = new GroupPropertie(T("UV Maps"));
     propListUV = new PropListMeshParts(T("UV Maps")); propListUV->mode = 1;
     propListUV->opDelete = ActionUVMapVert; propListUV->opRename = ActionRenameUVMap;
-    propListUV->opUpload = ActionVertUVMapUp; propListUV->opLower = ActionVertUVMapDown; propListUV->minItems = 1;
+    propListUV->SetCollectionActions(ActionVertUVMapUp, ActionVertUVMapDown, ActionUVMapVert, ActionVertAddUVMap, ActionVertDuplicateUVMap);
+    propListUV->sideBtn[3]->help = "Add UV Map";
+    propListUV->opReadOnly = MeshCollectionReadOnly; propListUV->minItems = 1;
     propUVMaps->properties.push_back(propListUV);
     PropButton* pbAddUV = new PropButton(T("Add UV Map"), IconType::mesh);
-    pbAddUV->action = ActionVertAddUVMap;
+    pbAddUV->action = ActionVertAddUVMap; pbAddUV->hidden = !kCollectionButtonRows;
     propUVMaps->properties.push_back(pbAddUV);
     propBtnAddUV = pbAddUV;
     propBtnRenameUV = new PropButton(T("Rename"), -1); // renombra la UV map activa (nombre unico por malla)
@@ -10302,14 +10487,16 @@ void Properties::BuildGroups(){
     propColorLayers = new GroupPropertie(T("Color"));
     propListColor = new PropListMeshParts(T("Color")); propListColor->mode = 2;
     propListColor->opDelete = ActionColorVert; propListColor->opRename = ActionRenameColor;
-    propListColor->opUpload = ActionVertColorUp; propListColor->opLower = ActionVertColorDown; propListColor->minItems = 1;
+    propListColor->SetCollectionActions(ActionVertColorUp, ActionVertColorDown, ActionColorVert, ActionVertAddColor, ActionVertDuplicateColor);
+    propListColor->sideBtn[3]->help = "Add Color Layer";
+    propListColor->opReadOnly = MeshCollectionReadOnly; propListColor->minItems = 1;
     propColorLayers->properties.push_back(propListColor);
     PropButton* pbAddCol = new PropButton(T("Add Color Layer"), IconType::mesh);
-    pbAddCol->action = ActionVertAddColor;
+    pbAddCol->action = ActionVertAddColor; pbAddCol->hidden = !kCollectionButtonRows;
     propColorLayers->properties.push_back(pbAddCol);
     propBtnAddCol = pbAddCol;
     propBtnColorMode = new PropButton(T("Color Mode"), IconType::mesh);
-    propBtnColorMode->action = ActionVertColorMode;
+    propBtnColorMode->action = ActionVertColorMode; propBtnColorMode->hidden = !kCollectionButtonRows;
     propColorLayers->properties.push_back(propBtnColorMode);
     propBtnRenameColor = new PropButton(T("Rename"), -1); // renombra la capa de color activa (nombre unico)
     propBtnRenameColor->action = ActionRenameColor;
@@ -10343,10 +10530,10 @@ void Properties::BuildGroups(){
     propCurveMods->valueWidth = 0.30f;
     propListCurveMods = new PropListMeshParts(T("Modifiers"));
     propListCurveMods->mode = 16;
-    propListCurveMods->SetStackActions(ActionCmUpload, ActionCmLower, ActionCmRemove, true);
+    propListCurveMods->SetCollectionActions(ActionCmUpload, ActionCmLower, ActionCmRemove, ActionCmAdd);
     propCurveMods->properties.push_back(propListCurveMods);
     gCmRowAdd = new PropButtonRow();
-    { Button* b = gCmRowAdd->Add(T("Add"), ActionCmAdd, (int)IconType::plus); if (b) b->dropdown = true; }
+    { Button* b = gCmRowAdd->Add(T("Add"), ActionCmAdd, (int)IconType::plus); if (b) { b->dropdown = true; b->visible = false; } }
     propCurveMods->properties.push_back(gCmRowAdd);
     GroupProperties.push_back(propCurveMods);
     propCurveModProps = new GroupPropertie(T("Modifier"));
@@ -10519,6 +10706,8 @@ static void ListRename(Properties* p, PropListMeshParts* l, int row, int yTop, G
 static int RowListIn(Properties* p, int mx, int my, PropListMeshParts** list, int* yTop, GroupPropertie** group);
 // LA BARRITA DE SCROLL de una lista bajo el puntero (NULL = ninguna); deja la y de arriba de su riel en pantalla
 static PropListMeshParts* gListSbDrag = NULL;
+static PropListMeshParts* gListSbHover = NULL;
+static Properties* gListSbHoverPanel = NULL;
 static Button* gHighlightedSide = NULL;   // (el boton del costado resaltado: se suelta al levantar el dedo)
 static int gListSbTop = 0;
 static PropListMeshParts* ListSbIn(Properties* p, int mx, int my, int* top) {
@@ -10527,7 +10716,7 @@ static PropListMeshParts* ListSbIn(Properties* p, int mx, int my, int* top) {
     int track = 0, th = 0;
     if (!l || !g || !l->ScrollGeo(&track, &th, NULL)) return NULL;
     const int cx = p->x + p->PosX + borderGS * 2 + gapGS + l->RowsXOffset();
-    const int x1 = cx + l->width - gapGS * 3 + GlobalScale * 3, x0 = x1 - GlobalScale * 9;
+    const int x1 = cx + l->ScrollRight(), x0 = x1 - W3dScrollbarWidth(true);
     const int y0 = yTop + borderGS;
     if (mx < x0 || mx > x1 + GlobalScale * 2 || my < y0 || my > y0 + track) return NULL;
     if (top) *top = y0;
@@ -10594,7 +10783,14 @@ static int gFloatDragClickX = 0;
 static bool gFloatDragFirstMotion = false;
 static float gFloatDragAccum = 0.0f;  // delta acumulado desde el mouse-down (zona muerta antes de arrastrar)
 
-// el rebind global opera sobre el panel con el que se interactuo
+// Un cambio externo a Properties (por ejemplo un drop) puede ocurrir sin
+// PropsActive. Todas las tarjetas existentes deben refrescar sus bindings.
+void PropsRebindMaterialPanels(){
+    for (size_t i = 0; i < gMeshPartPanels.size(); ++i) gMeshPartPanels[i]->Rebind();
+    g_redraw = true;
+}
+
+// el rebind global actualiza el material del recurso y las tarjetas
 void RebindMaterialMeshPart(){
     // EL MATERIAL ES DATO DE LA MALLA: si la malla del objeto activo es un RECURSO compartido,
     // el material que se le acaba de poner a una parte lo ven TODOS sus objetos
@@ -10605,7 +10801,7 @@ void RebindMaterialMeshPart(){
                 if (k >= m->mesh->materials.size() || m->mesh->materials[k] != m->materialsGroup[k].material)
                     W3dMeshResourceChangeMaterial(m->mesh, (int)k, m->materialsGroup[k].material);
     }
-    if (PropsActive) PropsActive->Rebind();
+    PropsRebindMaterialPanels();
 }
 
 void PropsSelectPickedMeshPart(Mesh* mesh, int part) {
@@ -11175,9 +11371,7 @@ static PropButton* TypeDestination(Properties* p, int type) {
         case W3D_VIEW_MESHES:
             return (m && p->propMesh3D && p->propMesh3D->visible) ? p->propBtnMeshSel : NULL;
         case W3D_VIEW_MATERIALS:
-            // (el desplegable "Cambiar material": el selector viejo que iba aca nunca estuvo en la tarjeta)
-            return (m && p->propMaterial && p->propMaterial->visible && p->propLayerMatChange && !p->propLayerMatChange->hidden)
-                   ? p->propLayerMatChange : NULL;
+            return NULL; // el selector de material es ahora un boton lateral de la lista
         case W3D_VIEW_TEXTURES:
             return (p->propMaterial && p->propMaterial->visible && p->propBtnTexture && !p->propBtnTexture->hidden)
                    ? p->propBtnTexture : NULL;
@@ -11192,26 +11386,53 @@ static PropButton* TypeDestination(Properties* p, int type) {
 // el rectangulo EN PANTALLA de un boton de una tarjeta (el mismo recorrido que SetRectRowSelected / ClickIn:
 // titulo, tarjetas visibles de arriba, la cabecera de la suya y las filas de antes). Lo deja en button->sx/sy.
 // false = su tarjeta no se ve o esta plegada
-static bool LocateCardButton(Properties* p, PropButton* pb) {
-    if (!p || !pb || !pb->button || pb->hidden) return false;
-    int yRow = borderGS + RowHeightGS + gapGS;   // titulo
+static bool LocateCardRow(Properties* p, PropertieBase* row, int& top, int& groupWidth) {
+    if (!p || !row) return false;
+    int yRow = borderGS + RowHeightGS + gapGS;
     for (size_t i = 0; i < p->GroupProperties.size(); i++) {
         GroupPropertie* g = p->GroupProperties[i];
         if (!g->visible) continue;
-        int j = -1;
-        for (size_t k = 0; k < g->properties.size(); k++) if (g->properties[k] == pb) { j = (int)k; break; }
-        if (j < 0) { yRow += g->height + borderGS + (g->open ? GlobalScale : 0); continue; }
+        std::vector<PropertieBase*>::iterator it = std::find(g->properties.begin(), g->properties.end(), row);
+        if (it == g->properties.end()) { yRow += g->height + borderGS + (g->open ? GlobalScale : 0); continue; }
         if (!g->open) return false;
-        yRow += borderGS + RowHeightGS + gapGS;  // cabecera de la tarjeta
-        for (int k = 0; k < j; k++) yRow += g->properties[(size_t)k]->Resize(g->width);
-        pb->button->sx = p->x + p->PosX + borderGS + borderGS + pb->ColButton();
-        pb->button->sy = p->y + p->BarTopOffset() + p->PosY + yRow;
-        return true;
+        yRow += borderGS + RowHeightGS + gapGS;
+        for (std::vector<PropertieBase*>::iterator k = g->properties.begin(); k != it; ++k) yRow += (*k)->Resize(g->width);
+        top = p->y + p->BarTopOffset() + p->PosY + yRow;
+        groupWidth = g->width;
+        return row->Resize(groupWidth) > 0;
     }
     return false;
 }
+static bool LocateCardButton(Properties* p, PropButton* pb) {
+    if (!p || !pb || !pb->button || pb->hidden) return false;
+    int top = 0, groupWidth = 0;
+    if (!LocateCardRow(p, pb, top, groupWidth)) return false;
+    pb->button->sx = p->x + p->PosX + borderGS * 2 + pb->ColButton();
+    pb->button->sy = top;
+    return true;
+}
+static Button* LocateMaterialChangeButton(Properties* p) {
+    Mesh* m = ActiveMeshProps();
+    if (!p || !m || p->activeTab != 2 || W3dMeshReadOnly(m, true) || m->materialsGroup.empty()) return NULL;
+    PropListMeshParts* list = p->propListLayersMat;
+    int top = 0, groupWidth = 0;
+    if (!list || !LocateCardRow(p, list, top, groupWidth)) return NULL;
+    Button* b = list->sideBtn[3];
+    if (!b) return NULL;
+    b->sx = p->x + p->PosX + borderGS * 2 + list->SideButtonX(b->width);
+    b->sy = top - GlobalScale + 3 * (list->sideBtn[0]->height + gapGS);
+    return b;
+}
 void PropsDestinationsResource(Properties* p, int type, std::vector<int>& rects) {
     rects.clear();
+    if (type == W3D_VIEW_MATERIALS) {
+        Button* b = LocateMaterialChangeButton(p);
+        if (b && b->sx + b->width >= p->x && b->sx <= p->x + p->width &&
+            b->sy + b->height >= p->y && b->sy <= p->y + p->height) {
+            rects.push_back(b->sx); rects.push_back(b->sy); rects.push_back(b->width); rects.push_back(b->height);
+        }
+        return;
+    }
     std::vector<PropButton*> bs; TypeDestinations(p, type, bs);
     for (size_t i = 0; i < bs.size(); i++) {
         PropButton* b = bs[i];
@@ -11295,7 +11516,7 @@ static int ButtonListSideIn(Properties* p, int mx, int my, PropListMeshParts** l
     PropListMeshParts* l = p->ListIn(my, &yTop, &hF, &g);
     if (!l || !g || !l->buttonsSide) return -1;
     const int bh = l->sideBtn[0]->height > 0 ? l->sideBtn[0]->height : RowHeightGS;
-    for (int k = 0; k < 3; k++) {
+    for (int k = 0; k < l->SideCount(); k++) {
         Button* b = l->sideBtn[k];
         const int bw = b->width > 0 ? b->width : RowHeightGS;
         const int bx = p->x + p->PosX + borderGS * 2 + l->SideButtonX(bw);
@@ -11353,7 +11574,8 @@ bool PropsReleaseResource(Properties* p, int mx, int my, int type, const std::st
                 my >= c->button->sy && my < c->button->sy + c->button->height) b = c;
         }
     }
-    const bool over = (b != NULL);
+    Button* materialButton = type == W3D_VIEW_MATERIALS ? LocateMaterialChangeButton(p) : NULL;
+    const bool over = b != NULL || (materialButton && materialButton->Contains(mx, my));
     if (!over) {
         if (that) *that = T("Drop it on a compatible selector");
         return false;
@@ -11387,8 +11609,11 @@ bool PropsReleaseResource(Properties* p, int mx, int my, int type, const std::st
             PropListMeshParts* list = static_cast<PropListMeshParts*>(p->propMeshParts->properties[0]);
             int idx = list->selectIndex;
             if (idx < 0 || idx >= (int)m->materialsGroup.size()) idx = 0;
+            const int layer = LayerPickedMat(m, idx);
+            Material** place = LayerMatPlace(m, idx, layer);
+            if (!place) return false;
             UndoCaptureMaterial(m, idx);
-            m->materialsGroup[(size_t)idx].material = mat;
+            *place = mat;
             RebindMaterialMeshPart();
             return true;
         }
@@ -11533,8 +11758,8 @@ void Properties::Rebind(){
         material = l ? *l : mesh->materialsGroup[idx].material;
     }
     if (propListLayersMat) propListLayersMat->showEmpty = (recMat == NULL);
-    if (propLayerMatAdd) propLayerMatAdd->hidden = (recMat != NULL);
-    if (propLayerMatChange) propLayerMatChange->hidden = (recMat != NULL);
+    if (propLayerMatAdd) propLayerMatAdd->hidden = (recMat != NULL || !kCollectionButtonRows);
+    if (propLayerMatChange) propLayerMatChange->hidden = (recMat != NULL || !kCollectionButtonRows);
 
     // Tarjeta "Material" (propMaterial): el bind es POR MEMBER (propMatChk/...),
     // reordenar la tarjeta no rompe nada. El material POR DEFECTO no se edita: se ocultan
@@ -11743,12 +11968,12 @@ void Properties::Rebind(){
             if (propMap[k]) { propMap[k]->animProp = (hasMat && !material->mapWithTexture[k]) ? kAnimMap[k] : -1; propMap[k]->animComp = AnimX; }
         if (gPropMatEmitK) gPropMatEmitK->value = hasMat ? &material->emissionStrength : NULL;
     }
-    // CAPAS DE TEXTURA: una fila por capa + la de "Add Layer" (si quedan filas); el resto oculto
+    const bool psx = !isDefault && material->UsesPSX();
+    // CAPAS DE TEXTURA: debajo de la lista solo se muestran los campos de la capa elegida.
     if (propLayersTitle) {
-        const int nLayers = (isDefault || !material) ? 0 : (int)material->layers.size();
-        propLayersTitle->hidden = isDefault;
-        if (propListLayers) propListLayers->hidden = isDefault;   // (el material por defecto no se edita: sin la lista)
-        if (propLayerAdd) propLayerAdd->hidden = isDefault || nLayers >= kLayersUI;   // (hasta 4 capas)
+        const int nLayers = (isDefault || psx) ? 0 : (int)material->layers.size();
+        propLayersTitle->hidden = isDefault || psx;
+        if (propListLayers) propListLayers->hidden = isDefault || psx;   // (el material por defecto no se edita: sin la lista)
         const int sel = LayerPickedTex();   // (los campos son los de la capa elegida en la lista: la fila 0)
         for (int i = 0; i < kLayersUI; i++) {
             const bool has = !isDefault && i == 0 && sel >= 0 && sel < nLayers;
@@ -11769,7 +11994,18 @@ void Properties::Rebind(){
         }
     }
 
-    if (!isDefault && material->UsesFastShader()) {
+    propPSXSnap->value = psx ? &material->psxSnap : NULL;
+    propPSXSpecular->value = psx && material->lighting ? material->specular : NULL;
+    if (psx) {
+        propMatChk[0]->value = NULL;
+        HiddenIfChanges(propMap[W3D_MAP_EMISSION], true);
+        if (gPropMatEmitK) gPropMatEmitK->value = NULL;
+        HiddenIfChanges(propBtnTexB, true);
+        propMatMixB->value = NULL;
+        propMatLines->value = NULL;
+        propMatThicknessLine->value = NULL;
+    }
+    if (!isDefault && (material->UsesFastShader() || psx)) {
         HiddenIfChanges(propBtnShading,true); HiddenIfChanges(propBtnNormalTex,true);
         HiddenIfChanges(propBtnReflectMode,true);
         propMatChk[8]->value=NULL; propMatChk[10]->value=NULL;
@@ -11779,7 +12015,7 @@ void Properties::Rebind(){
     }
     if (propMaterial && withShader) {
         std::vector<PropertieBase*>& v = propMaterial->properties;
-        for (std::vector<PropertieBase*>::iterator row=std::find(v.begin(),v.end(),propListLayersMat);row!=v.end();++row) {
+        for (std::vector<PropertieBase*>::iterator row=std::find(v.begin(),v.end(),propMsgDefault);row!=v.end();++row) {
             PropertieBase* p=*row;
             if (p == propBtnRenameMat || p == propListLayersMat || p == propLayerMatAdd || p == propLayerMatChange) continue;
             switch (p->GetType()) {
@@ -13068,6 +13304,8 @@ void Properties::UpdateTabs(){
         if (!kap && nk > 0){ kap = kc[0]; ki = kix[0]; }
         propKeyframe->visible = (activeTab == 9) && kap != NULL;   // keyframe elegido: pestania Animacion
         if (propKeyframe->visible){
+            KfUpdateSpeed(0,kc,kix,false);
+            KfUpdateSpeed(1,kc,kix,false);
             const keyFrame& k   = kap->keyframes[ki];
             std::string channel = DopeActiveKeyframeChannel();
             if (nk > 1){ char b[96]; snprintf(b, sizeof b, T("%d keyframes selected"), nk); propKeyframe->name = b; }
@@ -13304,7 +13542,7 @@ void Properties::UpdateTabs(){
         Mesh* mp = (Mesh*)ActiveObj;
         const bool ro = W3dMeshReadOnly(mp, true);
         const bool more = mp->materialsGroup.size() > 1;
-        HiddenIfChanges(propBtnNewPart, ro);
+        HiddenIfChanges(propBtnNewPart, ro || !kCollectionButtonRows);
         // (asignar / seleccionar / deseleccionar caras: solo tienen sentido en Edicion)
         if (propRowPartOps) for (size_t b = 0; b < propRowPartOps->buttons.size(); b++) VisibleIfChanges(propRowPartOps->buttons[b], !ro && InteractionMode == EditMode);
         if (propRowDelRow && propRowDelRow->buttons.size() >= 2) {
@@ -13632,9 +13870,11 @@ void Properties::UpdateTabs(){
         if (propListColor) propListColor->mesh = mv;
         if (propListVertGroups) propListVertGroups->mesh = mv; // grupos de vertices (huesos del rig 3D)
         if (propListUVGroups)   propListUVGroups->mesh   = mv; // UV groups (pesos por corner del rig 2D)
-        if (propBtnColorMode && mv->activeColor >= 0 && mv->activeColor < (int)mv->colorLayers.size())
-            propBtnColorMode->button->text =
-                T(mv->colorLayers[mv->activeColor]->perVertex ? "Per-Vertex" : "Per-Corner");
+        if (propBtnColorMode && mv->activeColor >= 0 && mv->activeColor < (int)mv->colorLayers.size()) {
+            const bool perVertex = mv->colorLayers[mv->activeColor]->perVertex;
+            propBtnColorMode->button->text = T(perVertex ? "Convert to Corners" : "Convert to Vertices");
+            propBtnColorMode->button->icon = perVertex ? IconType::selFace : IconType::selVertex;
+        }
         // Delete | Move Up | Move Down: toda la fila solo si hay >1 elemento (borrar/reordenar necesita >=2)
         if (propRowUVOps && propRowUVOps->buttons.size() >= 3){
             bool more = (mv->uvMaps.size() > 1);
@@ -13665,18 +13905,19 @@ void Properties::UpdateTabs(){
             propRowUVGroupOps->buttons[1]->visible = (mv->uvGroups.size() > 1); // Move Up
             propRowUVGroupOps->buttons[2]->visible = (mv->uvGroups.size() > 1); // Move Down
         }
-        if (propRowUVGroupAssign && propRowUVGroupAssign->buttons.size() >= 2)
-            for (int b = 0; b < 2; b++) propRowUVGroupAssign->buttons[b]->visible = hasUVG;
-        if (propRowUVGroupSel && propRowUVGroupSel->buttons.size() >= 2)
-            for (int b = 0; b < 2; b++) propRowUVGroupSel->buttons[b]->visible = hasUVG;
         // una malla de una LIBRERIA (o de lo que genera un proxy) es de SOLO LECTURA: las listas se ven, lo que las
         // edita no (el aviso esta en la tarjeta 3D Mesh; las acciones avisan igual: W3dReadOnlyMeshNotice)
         const bool ro = W3dMeshReadOnly(mv, true);
-        HiddenIfChanges(propBtnAddUV, ro);
-        HiddenIfChanges(propBtnAddCol, ro);
-        HiddenIfChanges(propBtnAddVG, ro);
-        HiddenIfChanges(propBtnAddUVG, ro);
-        HiddenIfChanges(propBtnColorMode, ro);
+        const bool uvGroupEdit = hasUVG && InteractionMode == EditMode && !ro;
+        if (propRowUVGroupAssign && propRowUVGroupAssign->buttons.size() >= 2)
+            for (int b = 0; b < 2; b++) VisibleIfChanges(propRowUVGroupAssign->buttons[b], uvGroupEdit);
+        if (propRowUVGroupSel && propRowUVGroupSel->buttons.size() >= 2)
+            for (int b = 0; b < 2; b++) VisibleIfChanges(propRowUVGroupSel->buttons[b], uvGroupEdit);
+        HiddenIfChanges(propBtnAddUV, ro || !kCollectionButtonRows);
+        HiddenIfChanges(propBtnAddCol, ro || !kCollectionButtonRows);
+        HiddenIfChanges(propBtnAddVG, ro || !kCollectionButtonRows);
+        HiddenIfChanges(propBtnAddUVG, ro || !kCollectionButtonRows);
+        HiddenIfChanges(propBtnColorMode, ro || !kCollectionButtonRows);
         HiddenIfChanges(propBtnRenameUV, ro);
         HiddenIfChanges(propBtnRenameColor, ro);
         if (ro) {
@@ -13765,6 +14006,10 @@ bool Properties::TabGlobal() const {
     return activeTab == 3 && (W3dResourceActive(NULL, NULL) || W3dResourceExtActive(NULL, NULL, NULL));   // (uno de una libreria: tambien)
 }
 
+static int PropertiesCardWidth(int width, bool scrolling) {
+    return width - bordersGS - gapGS - (scrolling ? 2 * GlobalScale : 0);
+}
+
 void Properties::Resize(int newW, int newH){
     ViewportBase::Resize(newW, newH);
     ResizeBorder(newW, newH);
@@ -13778,10 +14023,7 @@ void Properties::Resize(int newW, int newH){
         return;
     }
 
-    // la barra de scroll solo necesita su ancho (4px) + un respiro
-    int WidthCard = width - bordersGS - gapGS
-        - (scrollY ? GlobalScale*8 : 0); // la reserva de la barra
-    // (incluso GRANDE) solo cuando la barra existe
+    int WidthCard = PropertiesCardWidth(width, scrollY);
     int heightCard = borderGS + borderGS + borderGS + (RowHeightGS + gapGS)*10;
     maxPixelsTitle = WidthCard - IconSizeGS - gapGS;
 
@@ -13806,6 +14048,7 @@ void Properties::Resize(int newW, int newH){
         if (target == ActiveObj) restoringScroll = false;
     }
     ResizeScrollbar(newW, newH, 0, -contentH, BarTopOffset());
+    scrollRight += 2 * GlobalScale;
 }
 
 void PropsUpdatePickerThumbnails() {
@@ -13877,7 +14120,11 @@ static void SyncMatAnim(Properties* p){
 
 void Properties::Render(){
     // (sin puntero -se levanto el dedo, el mouse salio de la ventana-: nada queda resaltado)
-    { extern int g_mouseHoverX; if (g_mouseHoverX < -9000 && gHighlightedSide) { gHighlightedSide->hover = false; gHighlightedSide = NULL; g_redraw = true; } }
+    { extern int g_mouseHoverX;
+      if (g_mouseHoverX < -9000) {
+          if (gHighlightedSide) { gHighlightedSide->hover = false; gHighlightedSide = NULL; g_redraw = true; }
+          if (gListSbHover && gListSbHover->sbState == 1) { gListSbHover->sbState = 0; gListSbHover = NULL; gListSbHoverPanel = NULL; g_redraw = true; }
+      } }
     RowDragTick();   // (arrastrando una fila contra el borde de su lista: scrollea)
     MapNumContinue();
     SyncIOR(this);
@@ -13947,8 +14194,7 @@ void Properties::Render(){
         // en cada cuadro, con todas sus filas (las de las otras pestanias y las de otros tipos de objeto); la que se
         // vuelve visible se mide aca mismo, en el cuadro en que aparece (UpdateTabs ya corrio)
         {
-            int WidthCard = width - bordersGS - gapGS
-                          - (scrollY ? GlobalScale*8 : 0); // la reserva de la barra (incluso GRANDE) solo cuando la barra existe
+            int WidthCard = PropertiesCardWidth(width, scrollY);
             int heightCard = borderGS * 3 + (RowHeightGS + gapGS) * 10;
             for (size_t i = 0; i < GroupProperties.size(); i++){
                 if (GroupProperties[i]->visible) GroupProperties[i]->Resize(WidthCard, heightCard);
@@ -14224,7 +14470,16 @@ void Properties::mouse_button_up(int button){
     gListScrollList = NULL; // fin del drag-scroll de la lista
     if (gListResizeList) gListResizeList->handleState = 0;
     gListResize = false; gListResizeList = NULL;
-    if (gListSbDrag) { gListSbDrag->sbState = 0; gListSbDrag = NULL; }
+    if (gListSbDrag) {
+        extern int g_mouseHoverX, g_mouseHoverY;
+        PropListMeshParts* hover = ToolbarUsesTouch() ? NULL : ListSbIn(this, g_mouseHoverX, g_mouseHoverY, NULL);
+        gListSbDrag->sbState = 0;
+        if (hover) hover->sbState = 1;
+        gListSbHover = hover;
+        gListSbHoverPanel = hover ? this : NULL;
+        gListSbDrag = NULL;
+        g_redraw = true;
+    }
     if (gRowDrag && !gRowFinger) RowDragRelease();   // (la fila arrastrada con el mouse cae donde marca la linea)
     // fin del arrastre de un paso de rutina: cae ARRIBA de la fila marcada
     if (gStepDrag && gStepMoved && g_routineRowDestination >= 0) PropsRoutineMoveStep(gStepFrom, g_routineRowDestination);
@@ -14244,18 +14499,17 @@ void Properties::event_mouse_wheel(float dy, int mx, int my){
     // Symbian de Enter+flechas). Reusa el hover ya trackeado (PropHoverGroup/Fila).
     static PropListMeshParts* wheelList = NULL;
     static float wheelRemainder = 0.0f;
-    if (PropHoverGroup && PropHoverRow >= 0 && PropHoverRow < (int)PropHoverGroup->properties.size()) {
-        PropertieBase* prop = PropHoverGroup->properties[PropHoverRow];
-        if (prop->GetType() == PropertyType::List) {
-            PropListMeshParts* lst = static_cast<PropListMeshParts*>(prop);
-            int n = lst->ListCount(); // parts / uv maps / colors segun el modo
-            int vis = n < lst->rowsMax ? n : lst->rowsMax;
+    if (PropListMeshParts* lst = ListIn(my, NULL, NULL, NULL)) {
+        {
+            int n = lst->ListCount();
+            int vis = (std::min)(n, lst->RowsHeight());
             if (n > vis) {
                 if (wheelList != lst) wheelRemainder = 0.0f;
                 wheelList = lst;
                 wheelRemainder += dy;
                 const int rows = (int)wheelRemainder;
                 wheelRemainder -= rows;
+                lst->SnapScroll();
                 lst->scrollRow -= rows;
                 if (lst->scrollRow > n - vis) lst->scrollRow = n - vis;
                 if (lst->scrollRow < 0) lst->scrollRow = 0;
@@ -14281,6 +14535,10 @@ void Properties::ResetButtonHovers(){
 }
 
 void Properties::ClearHover(){
+    if (gListSbHoverPanel == this) {
+        if (gListSbHover && gListSbHover->sbState == 1) { gListSbHover->sbState = 0; g_redraw = true; }
+        gListSbHover = NULL; gListSbHoverPanel = NULL;
+    }
     ResetButtonHovers();
     PropHoverGroup = NULL;
     PropHoverRow = -1;
@@ -14332,8 +14590,48 @@ void Properties::FindMouseOver(int mx, int my){
 static PropListMeshParts* gTouchScrollList = NULL;
 static bool  gTouchScrollDecided = false;
 static float gTouchScrollAccum = 0.0f;
+static PropListMeshParts* gListSettling = NULL;
+static float gListSettleTarget = 0.0f;
+static unsigned gListSettleLast = 0;
+static bool SmoothListTouch() {
+#ifdef __ANDROID__
+    return true;
+#elif !defined(W3D_NO_TESTS) && !defined(W3D_SYMBIAN)
+    extern bool g_w3dTestScene;
+    return g_w3dTestScene;
+#else
+    return false;
+#endif
+}
+bool PropertiesTouchListScrolling() { return gTouchScrollList && SmoothListTouch(); }
+bool PropertiesTouchListOverscrolled() { return PropertiesTouchListScrolling() && gTouchScrollList->Overscrolled(); }
+bool PropertiesListScrollSettling() { return gListSettling != NULL; }
+void PropertiesListScrollStop() {
+    if (gListSettling) { gListSettling->SnapScroll(); gListSettling = NULL; g_redraw = true; }
+}
+void PropertiesListScrollTick(unsigned now) {
+    if (!gListSettling) return;
+    const float dt = (float)(std::min)(50u, now - gListSettleLast);
+    gListSettleLast = now;
+    const float pos = gListSettling->ScrollPosition();
+    const float target = (std::min)(gListSettleTarget, gListSettling->ScrollLimit());
+    const float next = W3dElasticScrollReturn(pos, target, dt);
+    if (next == target) {
+        gListSettling->SetScrollPosition(target);
+        gListSettling->SnapScroll();
+        gListSettling = NULL;
+    } else gListSettling->SetScrollPosition(next);
+    g_redraw = true;
+}
 
 void PropertiesTouchScrollEnd(){ // llamada desde controls.cpp al soltar (fin del gesto tactil)
+    if (PropertiesTouchListScrolling() && gTouchScrollList->scrollOffset != 0.0f) {
+        const int rowH = (std::max)(1, RowHeightGS + gapGS);
+        gListSettling = gTouchScrollList;
+        gListSettleTarget = (std::max)(0.0f, (std::min)(gListSettling->ScrollLimit(), floorf(gListSettling->ScrollPosition() / rowH + 0.5f) * rowH));
+        gListSettleLast = PropertyKeyTimeMs();
+        g_redraw = true;
+    }
     gTouchScrollList = NULL; gTouchScrollDecided = false; gTouchScrollAccum = 0.0f;
     gListScrollList  = NULL; // por las dudas, tambien el latch de mouse
     if (gTouchResize) { gTouchResize = false; if (gListResizeList) gListResizeList->handleState = 0; gListResizeList = NULL; }
@@ -14348,12 +14646,13 @@ bool Properties::event_finger_scroll(int px, int py, int dx, int dy){
         gTouchResize = false; gTouchResizeAcc = 0.0f;
         { int yTop = 0, hF = 0; GroupPropertie* gg = NULL;
           PropListMeshParts* la = ListIn(py, &yTop, &hF, &gg);
-          if (la && py >= yTop + hF - gapGS - borderGS - PropListMeshParts::Handle() - GlobalScale * 3) {
+          const int left = la ? x + PosX + borderGS * 2 + la->RowsXOffset() : 0;
+          if (la && px >= left && px < left + la->width && py >= yTop + hF - gapGS - borderGS - PropListMeshParts::Handle() - GlobalScale * 3) {
               gTouchResize = true; gListResizeList = la; } }
-        PropListMeshParts* l = ListUnderY(py);
-        if (l) { int n = l->ListCount(); int vis = n < l->rowsMax ? n : l->rowsMax;
-                 gTouchScrollList = (n > vis) ? l : NULL; }
-        else gTouchScrollList = NULL;
+        int listTop = 0, listHeight = 0; GroupPropertie* listGroup = NULL;
+        PropListMeshParts* l = ListIn(py, &listTop, &listHeight, &listGroup);
+        const int rowX = l ? x + PosX + borderGS * 2 + l->RowsXOffset() : 0;
+        gTouchScrollList = l && px >= rowX && px < rowX + l->width && l->ListCount() > l->RowsHeight() ? l : NULL;
     }
     if (gTouchResize && gListResizeList) {
         PropListMeshParts* la = gListResizeList;
@@ -14371,8 +14670,13 @@ bool Properties::event_finger_scroll(int px, int py, int dx, int dy){
     }
     if (gTouchScrollList) {
         int n = gTouchScrollList->ListCount();
-        int vis = n < gTouchScrollList->rowsMax ? n : gTouchScrollList->rowsMax;
+        int vis = (std::min)(n, gTouchScrollList->RowsHeight());
         if (n > vis) {
+            if (SmoothListTouch()) {
+                gTouchScrollList->DragScroll(-(float)dy);
+                g_redraw = true;
+                return true;
+            }
             int rowH = RowHeightGS + gapGS; if (rowH < 1) rowH = 1;
             gTouchScrollAccum += (float)dy;               // dedo hacia abajo (dy>0) = ver items de arriba
             int steps = (int)(gTouchScrollAccum / rowH);
@@ -14386,7 +14690,7 @@ bool Properties::event_finger_scroll(int px, int py, int dx, int dy){
             return true; // consumido por la lista: el panel NO scrollea
         }
     }
-    ScrollByTouch(0, dy);
+    ScrollByTouch(0, dy, true);
     return true;
 }
 
@@ -14495,12 +14799,11 @@ void Properties::event_mouse_motion(int mx, int my) {
     }
     // ...y con el puntero encima, mas ancha y blanca
     {
-        static PropListMeshParts* overSb = NULL;
         PropListMeshParts* now = (!leftMouseDown && !middleMouseDown) ? ListSbIn(this, mx, my, NULL) : NULL;
-        if (now != overSb) {
-            if (overSb && overSb->sbState == 1) overSb->sbState = 0;
+        if (now != gListSbHover || (now && now->sbState == 0)) {
+            if (gListSbHover && gListSbHover->sbState == 1) gListSbHover->sbState = 0;
             if (now) now->sbState = 1;
-            overSb = now; g_redraw = true;
+            gListSbHover = now; gListSbHoverPanel = now ? this : NULL; g_redraw = true;
         }
     }
     // UNA FILA arrastrada (cualquier lista): mas de media fila de movimiento = arrastre; la linea marca donde cae
@@ -14622,7 +14925,7 @@ PropListMeshParts* Properties::ListKeyboard(int* yTopOut, GroupPropertie** group
     PropertieBase* prop = gsel->properties[gsel->selectIndex];
     if (prop->GetType() != PropertyType::List) return NULL;
     PropListMeshParts* l = (PropListMeshParts*)prop;
-    if (l->hidden || l->ListCount() <= 0) return NULL;
+    if (l->hidden || (l->ListCount() <= 0 && !(l->showEmpty && l->opAdd))) return NULL;
     // (la misma cuenta que ListIn: donde empieza la lista en pantalla)
     int yRow = y + BarTopOffset() + PosY + borderGS + RowHeightGS + gapGS;
     for (int i = 0; i < (int)GroupProperties.size() && i <= selectIndex; i++) {
@@ -14642,7 +14945,7 @@ PropListMeshParts* Properties::ListKeyboard(int* yTopOut, GroupPropertie** group
 bool Properties::ListMenuKeyboard() {
     int yTop = 0; GroupPropertie* g = NULL;
     PropListMeshParts* l = ListKeyboard(&yTop, &g);
-    if (!l || !(l->opDelete || l->opRename || l->opUpload || l->nExtras || l->opPaste)) return false;
+    if (!l || !(l->opDelete || l->opRename || l->opUpload || l->nExtras || l->opPaste || l->opAdd)) return false;
     int row = l->selectIndex;
     if (row < 0 || row >= l->ListCount()) row = 0;
     l->FitWindow();
@@ -14655,7 +14958,7 @@ bool Properties::ListMenuKeyboard() {
 bool Properties::ListRenameKeyboard() {
     int yTop = 0; GroupPropertie* g = NULL;
     PropListMeshParts* l = ListKeyboard(&yTop, &g);
-    if (!l || !l->opRename) return false;
+    if (!l || !l->opRename || l->ListCount() <= 0) return false;
     int row = l->selectIndex;
     if (row < 0 || row >= l->ListCount()) return false;
     editing = false; g->editing = false;   // (sale de la lista: el teclado va al nombre)
@@ -15200,6 +15503,10 @@ void Properties::ClickIn(int mx, int my) {
                                 if (k == 0 && list->opUpload) list->opUpload();
                                 else if (k == 1 && list->opLower) list->opLower();
                                 else if (k == 2) ListRowMenu(this, list, sel, yRow, g, mx, my);
+                                else if (k == 3 && list->opChange) list->opChange();
+                                else if (k == 3 && list->opAdd) list->opAdd();
+                                else if (k == 4 && list->opDelete) list->opDelete();
+                                list->Resize(g->width);
                                 list->FitWindow();
                                 PropertiesLayoutDirty = true; g_redraw = true;
                             }
@@ -15217,13 +15524,22 @@ void Properties::ClickIn(int mx, int my) {
                         }
                         // LA BARRITA DE SCROLL de la lista: el agarre salta a donde se apreto y queda agarrado
                         { int top = 0; PropListMeshParts* ls = ListSbIn(this, mx, my, &top);
-                          if (ls == list) { gListSbDrag = list; gListSbTop = top; list->sbState = 2;
-                                             list->ScrollFromY(my - top); ViewPortClickDown = true; g_redraw = true; return; } }
+                          if (ls == list) {
+                              int grab = 0, pos = 0;
+                              list->ScrollGeo(NULL, &grab, &pos);
+                              gListSbDrag = list; gListSbTop = top; list->sbState = 2;
+                              if (my >= top + pos && my < top + pos + grab)
+                                  gListSbTop += my - (top + pos + grab / 2);
+                              else list->ScrollFromY(my - top);
+                              // El tap tactil se ejecuta al soltar: no queda un scrollbar agarrado sin dedo.
+                              if (g_uiTapInProgress) { list->sbState = 0; gListSbDrag = NULL; }
+                              ViewPortClickDown = !g_uiTapInProgress; g_redraw = true; return;
+                          } }
                         // item clickeado (la ventana arranca en scrollRow)
                         int item = list->scrollRow +
                                    (my - yRow - borderGS) / (RowHeightGS + gapGS);
                         int n = list->ListCount(); // parts / uv maps / colors segun el modo
-                        if (item >= n) item = -1;   // (un renglon en blanco: nada)
+                        if (item >= n || item >= list->scrollRow + list->RowsHeight()) item = -1;   // (un renglon en blanco: nada)
                         // los PASOS de una rutina: el checkbox de la derecha prende/apaga el paso sin elegirlo; en el
                         // resto de la fila se elige y, arrastrando, se mueve (en vez del drag-scroll de la lista)
                         if (list->mode == 14 && item >= 0 && item < n) {
@@ -15732,10 +16048,11 @@ static int RowListIn(Properties* p, int mx, int my, PropListMeshParts** list, in
     }
     if (yTop) *yTop = yF;
     if (group) *group = g;
-    if (l->sideButtonsLeft && mx < p->x + p->PosX + borderGS * 2 + l->RowsXOffset()) return -1;
+    const int rowX = p->x + p->PosX + borderGS * 2 + l->RowsXOffset();
+    if (mx < rowX || mx >= rowX + l->width) return -1;
     if (my < yF + borderGS || my >= yF + hF - gapGS - borderGS - PropListMeshParts::Handle()) return -1;
     const int row = l->scrollRow + (my - yF - borderGS) / (RowHeightGS + gapGS);
-    if (row < 0 || row >= l->ListCount()) return -1;
+    if (row < 0 || row >= l->ListCount() || row >= l->scrollRow + l->RowsHeight()) return -1;
     return row;
 }
 // RENOMBRAR la fila en su lugar: el campo de la lista toma el lugar del texto (y el "Rename" de la tarjeta lo usa)
@@ -15749,7 +16066,7 @@ static void ListRenameRow(Properties* p, PropListMeshParts* l, int row, int yTop
     b->sx = p->x + p->PosX + borderGS * 2 + l->RowsXOffset();
     b->sy = yTop + borderGS + (row - l->scrollRow) * (RowHeightGS + gapGS) - GlobalScale;
     b->rowHeight = true;
-    b->Resize(g ? g->width - bordersGS : 100);
+    b->Resize(l->width - bordersGS - gapGS * 3);
     g_rowListButton = b;
     l->opRename();
     g_rowListButton = NULL;   // (si el "Rename" no llego a usarlo)
@@ -15762,22 +16079,27 @@ static PropListMeshParts* gMenuRowList = NULL;
 static Properties* gMenuRowPanel = NULL;
 static int gMenuRowRow = -1, gMenuRowY = 0;
 static GroupPropertie* gMenuRowGroup = NULL;
-enum { ROW_RENAME = 1, ROW_UPLOAD, ROW_LOWER, ROW_DELETE, ROW_CHANGE, ROW_APPLY_MODIFIER, ROW_PASTE, ROW_EXTRA0 = 10 };
-static int gMenuRowX = 0, gMenuRowY2 = 0;   // (donde se abrio: el menu de "cambiar" sale ahi)
+enum { ROW_RENAME = 1, ROW_UPLOAD, ROW_LOWER, ROW_DELETE, ROW_CHANGE, ROW_APPLY_MODIFIER, ROW_PASTE, ROW_ADD, ROW_DUPLICATE, ROW_EXTRA0 = 10, ROW_COLOR_CORNER = 30, ROW_COLOR_VERTEX };
 static void ActionMenuRow(int id) {
     PropListMeshParts* l = gMenuRowList;
     if (!l || !gMenuRowPanel) return;
     PropsActive = gMenuRowPanel;
     if (gMenuRowRow >= 0 && gMenuRowRow < l->ListCount()) l->ListSelect(gMenuRowRow);
     if (id == ROW_RENAME) { ListRenameRow(gMenuRowPanel, l, gMenuRowRow, gMenuRowY, gMenuRowGroup); return; }
-    if (id == ROW_UPLOAD && l->opUpload) l->opUpload();
+    if (l->opReadOnly && l->opReadOnly()) return;
+    if (id == ROW_ADD && l->opAdd && l->SideEnabled(3)) l->opAdd();
+    else if (id == ROW_DUPLICATE && l->opDuplicate) l->opDuplicate();
+    else if (id == ROW_COLOR_CORNER) ActionVertColorCorner();
+    else if (id == ROW_COLOR_VERTEX) ActionVertColorVertex();
+    else if (id == ROW_UPLOAD && l->opUpload) l->opUpload();
     else if (id == ROW_LOWER && l->opLower) l->opLower();
     else if (id == ROW_DELETE && l->opDelete) l->opDelete();
-    else if (id == ROW_CHANGE && l->opChange) { extern void PropsMenuMaterialsIn(int, int); PropsMenuMaterialsIn(gMenuRowX, gMenuRowY2); return; }
+    else if (id == ROW_CHANGE && l->opChange) { l->opChange(); return; }
     else if (id == ROW_APPLY_MODIFIER && l->mode == 3 && l->mesh == ActiveObj) PropsApplyMeshModifier();
     else if (id == ROW_PASTE && l->opPaste && (!l->opReadOnly || !l->opReadOnly()) &&
              (!l->opCanPaste || l->opCanPaste())) l->opPaste();
     else if (id >= ROW_EXTRA0 && id < ROW_EXTRA0 + l->nExtras && l->extras[id - ROW_EXTRA0].action) l->extras[id - ROW_EXTRA0].action();
+    if (gMenuRowGroup) l->Resize(gMenuRowGroup->width);
     l->FitWindow();
     PropertiesLayoutDirty = true; g_redraw = true;
 }
@@ -15797,19 +16119,33 @@ static void ListRename(Properties* p, PropListMeshParts* l, int row, int yTop, G
 }
 static bool OpenMenuRow(Properties* p, PropListMeshParts* l, int row, int yTop, GroupPropertie* g, int mx, int my, int menuX, int menuY) {
     const bool hasRow = row >= 0 && row < l->ListCount();
-    if (!l->opPaste && (!hasRow || (!l->opDelete && !l->opRename && !l->opUpload && !l->nExtras))) return false;
+    if (!l->opPaste && !l->opAdd && (!hasRow || (!l->opDelete && !l->opRename && !l->opUpload && !l->nExtras))) return false;
     PropsActive = p;
     if (hasRow) l->ListSelect(row);
     l->FitWindow();
+    if (l->opAdd) {
+        Button* add = l->sideBtn[3];
+        add->sx = p->x + p->PosX + borderGS * 2 + l->SideButtonX(add->width);
+        add->sy = yTop - GlobalScale + 3 * (l->sideBtn[0]->height + gapGS);
+    }
     const bool ro = l->opReadOnly && l->opReadOnly();
     const int n = l->ListCount();
     if (!gMenuRow) { gMenuRow = new PopupMenu(); gMenuRow->action = ActionMenuRow; }
     gMenuRow->Clear();
-    gMenuRow->title = hasRow ? l->ListName(row) : T("Modifiers");
-    static bool sYes = true, sRow = true, sUploads = true, sLow = true, sDeletes = true, sPaste = false;
+    gMenuRow->title = hasRow ? l->ListName(row) : l->opAdd ? l->name : T("Modifiers");
+    static bool sYes = true, sRow = true, sUploads = true, sLow = true, sDeletes = true, sPaste = false, sAdd = false;
     sRow = !ro; sUploads = !ro && row > 0; sLow = !ro && row < n - 1; sDeletes = !ro && n > l->minItems;
     MenuItem* it;
-    if (hasRow && l->opChange) { it = gMenuRow->Add(T("Change Material"), ROW_CHANGE, (int)IconType::material); it->gray = &sRow; }
+    if (l->opAdd) { sAdd = l->SideEnabled(3); it = gMenuRow->Add(T(l->opChange ? "Add Layer" : l->sideBtn[3]->help.c_str()), ROW_ADD, (int)IconType::plus); it->gray = &sAdd; }
+    if (hasRow && l->opDuplicate) { it = gMenuRow->Add(T("Duplicate"), ROW_DUPLICATE, (int)IconType::copy); it->gray = &sRow; }
+    if (hasRow && l->mode == 2 && l->mesh && row < (int)l->mesh->colorLayers.size()) {
+        const bool perVertex = l->mesh->colorLayers[row]->perVertex;
+        it = gMenuRow->Add(T(perVertex ? "Convert to Corners" : "Convert to Vertices"),
+                           perVertex ? ROW_COLOR_CORNER : ROW_COLOR_VERTEX,
+                           perVertex ? IconType::selFace : IconType::selVertex);
+        it->gray = &sRow;
+    }
+    if (hasRow && l->opChange) { it = gMenuRow->Add(T("Change Material"), ROW_CHANGE, (int)IconType::swap); it->gray = &sRow; }
     if (hasRow && l->opRename) { it = gMenuRow->Add(T("Rename"), ROW_RENAME, (int)IconType::script); it->gray = &sRow; }
     if (hasRow && l->opUpload) { it = gMenuRow->Add(T("Move Up"), ROW_UPLOAD, (int)IconType::arrow); it->gray = &sUploads; }
     if (hasRow && l->opLower) { it = gMenuRow->Add(T("Move Down"), ROW_LOWER, (int)IconType::arrow); it->gray = &sLow; }
@@ -15830,7 +16166,6 @@ static bool OpenMenuRow(Properties* p, PropListMeshParts* l, int row, int yTop, 
         it->gray = &sPaste;
     }
     gMenuRowList = l; gMenuRowPanel = p; gMenuRowRow = row; gMenuRowY = yTop; gMenuRowGroup = g;
-    gMenuRowX = menuX >= 0 ? menuX : mx; gMenuRowY2 = menuY >= 0 ? menuY : my;
     if (OpenMenu && OpenMenu != gMenuRow) OpenMenu->Close();
     gMenuRow->Open(menuX >= 0 ? menuX : mx, menuY >= 0 ? menuY : my, MenuScreenW, MenuScreenH);
     OpenMenu = gMenuRow;
@@ -16043,6 +16378,7 @@ static void PropsForgetRow(PropertieBase* p) {
         if (pc->PaletteIdx() >= 0 && g_activeTextField == &((PropColorPal*)pc)->field)
             g_activeTextField = NULL;
     }
+    FinishSpeedGesture(p);
     if (g_kfFocusProp == (void*)p) g_kfFocusProp = 0;
     // un rename EN CURSO sobre un boton de esta fila (el boton se volvio input): se cancela
     // antes de que el boton muera (RenameClear le escribe editField)
@@ -16059,7 +16395,7 @@ static void PropsForgetRow(PropertieBase* p) {
     if ((PropertieBase*)g_nameEditField == p) { g_nameEditField = NULL; g_nameEditTarget = NULL; g_nameEditObj = NULL; }
     if ((PropertieBase*)g_palButton == p) { g_palButton = NULL; g_palTarget = NULL; }
     PropFloat** pfs[] = { &gPropAnimFps, &gPropAnimStart, &gPropAnimEnd, &gPropVertVel,
-                          &gKfFrame, &gKfValue, &gKfInDF, &gKfInDV, &gKfOutDF, &gKfOutDV,
+                          &gKfSpeed[0], &gKfSpeed[1], &gKfFrame, &gKfValue, &gKfInDF, &gKfInDV, &gKfOutDF, &gKfOutDV,
                           &gPropObjAnimStart, &gPropObjAnimEnd, &gPropObjAnimFps,
                           &gFloatDrag, &gTouchSlide };
     for (size_t i = 0; i < sizeof(pfs) / sizeof(pfs[0]); i++)
@@ -16067,7 +16403,10 @@ static void PropsForgetRow(PropertieBase* p) {
     if ((PropertieBase*)gKfInterp == p) gKfInterp = NULL;
     if ((PropertieBase*)gKfHandle == p) gKfHandle = NULL;
     if ((PropertieBase*)gListScrollList == p) gListScrollList = NULL;
+    if ((PropertieBase*)gListSbHover == p) { gListSbHover = NULL; gListSbHoverPanel = NULL; }
+    if ((PropertieBase*)gListSbDrag == p) gListSbDrag = NULL;
     if ((PropertieBase*)gTouchScrollList == p) gTouchScrollList = NULL;
+    if ((PropertieBase*)gListSettling == p) gListSettling = NULL;
     if ((PropertieBase*)gOpenColor == p) gOpenColor = NULL;
 }
 

@@ -1,0 +1,82 @@
+window 1280 900
+scale 1
+
+# La pendiente de entrada se guarda en la manija y sigue a la clave al moverla.
+add cube
+frame 1
+keychan 0 0
+frame 20
+objmove 4 0 0
+keychan 0 0
+tl curves
+tl selframe 20
+propstab 9
+tick
+propclick Incoming Speed
+text 5.5
+key Return
+tick
+propvalue 5.5 Incoming Speed
+propfingerdrag 130 Incoming Speed
+tick
+fail propvalue 5.5 Incoming Speed
+keyreal props Ctrl+Z
+tl selframe 20
+tick
+propvalue 5.5 Incoming Speed
+keyreal timeline G
+tl value 7
+tl accept
+tl selframe 27
+tick
+propvalue 5.5 Incoming Speed
+keyreal timeline G
+tl value 4
+tl cancel
+tlframes 1 27
+propvalue 5.5 Incoming Speed
+
+savew3d prueba_curva_tangente_rt.w3d
+openw3d prueba_curva_tangente_rt.w3d
+tl selframe 27
+propstab 9
+tick
+propvalue 5.5 Incoming Speed
+
+# El cabezal recorre X (1,27) aunque Y tenga una clave intermedia.
+frame 12
+keychan 0 1
+tl selframe 27
+tl frame 1
+keyreal timeline Up
+tl expectframe 27
+keyreal timeline Down
+tl expectframe 1
+keyreal timeline Right
+tl expectframe 2
+keyreal timeline Left
+tl expectframe 1
+openw3d prueba_curva_tangente_rt.w3d
+
+# Un objeto con sólo X animada también se puede mover en XYZ desde una clave espacial.
+spatialposition 27 1 2 -3 4
+spatialcurves
+spatialobjectpose
+
+# Un arco con dos extremos a la misma altura y manijas horizontales.
+add cube
+objname Arco
+keyset 1 loc 0 0 0
+keyset 11 loc 0 0 4
+keyset 21 loc 0 0 0
+spatialdelete 11
+frame 1
+objat Arco 0 0 0 0.001
+frame 11
+objat Arco 0 4 0 0.8
+frame 21
+objat Arco 0 0 0 0.001
+undo
+frame 11
+objat Arco 0 4 0 0.001
+simpltest

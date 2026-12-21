@@ -53,6 +53,7 @@
 (unnamed)	(без имени)
 16-bit textures	16-битные текстуры
 2D Armature Animation	Анимация 2D-арматуры
+Animation Curves	Кривые анимации
 2D Cursor	2D-курсор
 2D Editor	2D-редактор
 2D armature animation: the mesh has no 2D armature	Анимация 2D-арматуры: у меша нет 2D-арматуры
@@ -635,6 +636,7 @@ End	Конец
 End Frame	Конечный кадр
 End color	Конечный цвет
 End of frame	Конец кадра
+End Speed	Конечная скорость
 End:%d	Конец:%d
 Entry	Запись
 Equal	Равно
@@ -953,6 +955,7 @@ Knife: click = point, Enter = cut, Esc = cancel, Backspace = undo point, Z = cut
 Knife: drag the finger to place the point, "Next point" fixes it, the tick cuts, the monitor moves the view	Нож: ведите пальцем, чтобы поставить точку, «Следующая точка» закрепляет её, галочка режет, монитор двигает вид
 Knife: enter Edit Mode first	Нож: сначала войдите в Режим редактирования
 Knife: the cut does not cross any face	Нож: разрез не пересекает ни одной грани
+Lock axes	Заблокировать оси
 LOD	LOD
 Lacunarity	Лакунарность
 Landscape only	Только альбомная
@@ -1388,6 +1391,8 @@ Per Pixel Shading	Попиксельное затенение
 Per Vertex Shading	Повершинное затенение
 Per pixel	Попиксельно
 Per vertex	Повершинно
+Convert to Corners	Преобразовать в углы
+Convert to Vertices	Преобразовать в вершины
 Per-Corner	По углам
 Per-Vertex	По вершинам
 Per-Vertex uses one color per vertex: the colors of the other face corners are lost when painting. Continue?	Режим «По вершинам» хранит один цвет на вершину: цвета других углов граней теряются при рисовании. Продолжить?
@@ -1601,6 +1606,7 @@ Routine	Процедура
 Routine loop	Цикл процедуры
 Routines	Процедуры
 Rows	Строки
+Start Speed	Начальная скорость
 STL imported successfully!	STL импортирован!
 STL only stores the triangles: the skeleton, animations, UVs and materials will be lost. It will overwrite the file if it already exists. Continue?	STL хранит только треугольники: арматура, анимации, UV и материалы будут потеряны. Существующий файл будет перезаписан. Продолжить?
 STL saved successfully!	STL сохранён!
@@ -2359,3 +2365,5 @@ Telephone	Телефон
 Could not play audio preview	Не удалось воспроизвести предпросмотр звука
 New sound created	Создан новый звук
 Apply as New Sound	Применить как новый звук
+Outgoing Speed	Исходящая скорость
+Incoming Speed	Входящая скорость

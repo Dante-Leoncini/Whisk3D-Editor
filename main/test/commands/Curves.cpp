@@ -1332,6 +1332,37 @@ bool ScriptCurvesCmd(const std::string& cmd, std::istringstream& ss, std::string
         Timeline* tl = new Timeline(); tl->x = 0; tl->y = 0; tl->Resize(900, 300);
         tl->BuildDopeRows();
         if (tl->dopeRows.size() < 3){ printf("      [tlpanel] sin filas (keychan antes)\n"); delete tl; err = "tlpanel: sin filas"; return false; }
+        // Ocultar desde Vista debe quitar tambien el resumen flotante, sin cambiar el plegado manual.
+        for (int mode = Timeline::TL_MODE_DOPE; mode <= Timeline::TL_MODE_CURVES; ++mode) {
+            tl->mode = mode;
+            tl->BuildDopeRows();
+            tl->DopeClickPanel(tl->x + marginGS + IconSizeGS / 2, tl->y + tl->stripY + tl->rowH / 2);
+            tl->BuildDopeRows();
+            int rx = 0, ry = 0, rw = 0, rh = 0;
+            TLP_SHOW(tl->DopeRectFloating(rx, ry, rw, rh), "plegar Resumen a mano deja su boton flotante");
+            const int mx = tl->x + rx + rw / 2, my = tl->y + ry + rh / 2;
+            tl->OpenMenuView(100, 100);
+            PopupMenu* menu = OpenMenu;
+            int row = -1;
+            if (menu) for (size_t i = 0; i < menu->items.size(); ++i)
+                if (menu->items[i]->text == T("Show Panel")) { row = (int)i; break; }
+            if (row < 0) { err = "tlpanel: falta Mostrar panel"; delete tl; return false; }
+            menu->selectIndex = row;
+            menu->Run(menu->Enter());
+            tl->BuildDopeRows();
+            TLP_SHOW(tl->panelW == 0 && !tl->DopeRectFloating(rx, ry, rw, rh) && !tl->DopeClickPanel(mx, my),
+                     "ocultar panel desde Vista quita el resumen y su area de click");
+            menu->selectIndex = row;
+            menu->Run(menu->Enter());
+            menu->Close();
+            tl->BuildDopeRows();
+            TLP_SHOW(tl->DopeRectFloating(rx, ry, rw, rh) && tl->DopeClickPanel(mx, my),
+                     "volver a mostrar respeta el resumen plegado y permite desplegarlo");
+            tl->BuildDopeRows();
+            TLP_SHOW(tl->panelW > 0, "el resumen desplegado recupera el panel");
+        }
+        tl->mode = Timeline::TL_MODE_DOPE;
+        tl->BuildDopeRows();
         const int rows0 = (int)tl->dopeRows.size();
         tl->panelWUser = 50 * GlobalScale; tl->BuildDopeRows();
         TLP_SHOW(tl->PanelMaxX() < 0, "panel angosto: el texto no entra -> scroll horizontal");

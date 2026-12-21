@@ -2296,12 +2296,13 @@ struct RTRender {
             if (g_rtProfile) w3dLogf("[rt perfil] pase %d: %.1f ms", step, msPasses);
             step++; passDone = true;
             if (g_rtBetweenPasses && !Finished() && g_rtBetweenPasses(step)) break;
+            if (bands && denoiser && !denoiserFailed) break;   // el filtro necesita la misma cuenta de muestras en cada fila
             if (budgetMs > 0 && W3dNowMs() - t0 > budgetMs) break;
         }
         RTCountRays(RTGpuRays(), msPasses);
         // A MITAD DE UN PASE con denoiser: la imagen limpia del pase anterior sigue (lo trazado es de cuentas distintas). En
         // el PRIMER pase todavia no hay limpia: se ve como se va formando, franja por franja, sobre la vista previa
-        if (!passDone && denoiser && !denoiserFailed && step > 0) return true;
+        if ((!passDone || gpuRow != 0) && denoiser && !denoiserFailed && step > 0) return true;
         // EL DENOISER: el de la GPU trabaja sobre lo acumulado sin bajarlo (va en tiempo real); los otros (OIDN, OptiX)
         // necesitan el color en la CPU: mientras se forma la imagen, como mucho cada 250 ms, y siempre al terminar
         bool den = denoiser && !denoiserFailed && passDone;
@@ -3014,6 +3015,44 @@ bool RTRenderToBuffer(Viewport3D* vp, int w, int h, std::vector<unsigned char>& 
     return true;
 }
 bool RTHarnessRender(Viewport3D* vp, int w, int h, int passes) { return RenderComplete(vp, w, h, passes, false); }
+// La particion del pase en franjas debe dar exactamente la misma acumulacion
+// y cantidad de rayos que un dispatch de la imagen completa.
+bool RTHarnessGpuBands(Viewport3D* vp, int& pixelsChanged, unsigned long long& wholeRays, unsigned long long& bandRays) {
+    const int w = 137, h = 103, passes = 3;
+    RTRender r;
+    r.Start(vp, w, h, false);
+    if (!r.gpu) return false;
+    RTGpuCamera c;
+    r.GpuCamera(c);
+    g_rtGpuOwner = NULL; // la GPU queda disponible para el proximo render real
+    RTGpuRays();
+    for (int step = 0; step < passes; ++step)
+        if (!RTGpuPass(c, step, 1, true, g_rt.layers, g_rt.bounces)) return false;
+    wholeRays = RTGpuRays();
+    const size_t n = (size_t)w * h;
+    std::vector<unsigned char> full(n * 4), sliced(n * 4);
+    std::vector<float> fullColor(n * 3), bandColor(n * 3), fullAlb(n * 3), bandAlb(n * 3), fullNrm(n * 3), bandNrm(n * 3);
+    if (!RTGpuRead(&full[0], &fullColor[0], &fullAlb[0], &fullNrm[0], passes) || !RTGpuImage(w, h)) return false;
+    for (int step = 0; step < passes; ++step)
+        for (int row = 0; row < h; row += 13)
+            if (!RTGpuPass(c, step, 1, true, g_rt.layers, g_rt.bounces, 0, row, (std::min)(13, h - row))) return false;
+    bandRays = RTGpuRays();
+    if (!RTGpuRead(&sliced[0], &bandColor[0], &bandAlb[0], &bandNrm[0], passes)) return false;
+    pixelsChanged = 0;
+    for (size_t i = 0; i < n; ++i) {
+        bool changed = false;
+        for (int channel = 0; channel < 3; ++channel) {
+            const size_t index = i * 3 + channel;
+            if (full[i * 4 + channel] != sliced[i * 4 + channel] ||
+                fabsf(fullColor[index] - bandColor[index]) > 1e-6f ||
+                fabsf(fullAlb[index] - bandAlb[index]) > 1e-6f ||
+                fabsf(fullNrm[index] - bandNrm[index]) > 1e-6f) changed = true;
+        }
+        if (changed) ++pixelsChanged;
+    }
+    return true;
+}
+
 bool RTHarnessPixel(int x, int y, unsigned char* rgb) {
     if (!g_rtOff || x < 0 || y < 0 || x >= g_rtOff->w || y >= g_rtOff->h) return false;
     const unsigned char* p = &g_rtOff->img[((size_t)y * g_rtOff->w + x) * 4];

@@ -1,6 +1,6 @@
-# Android 2.3 (API 10) en un ARMv6 (armeabi): el NDK r15c es el ultimo que compila para los dos (ver README.md).
+# Android 2.3 (API 10): ARMv6 (armeabi) y ARMv7-A (armeabi-v7a), con NDK r15c.
 # La plataforma android-9 es la de la 2.3 (r15c no trae una android-10 aparte).
-APP_ABI := armeabi
+APP_ABI := armeabi armeabi-v7a
 APP_PLATFORM := android-9
 APP_STL := c++_static
 NDK_TOOLCHAIN_VERSION := clang

@@ -209,6 +209,7 @@ class ViewportBase {
         bool barDown;
         GLfloat barAlpha; // 1 = opaca; el 3D usa 0.5 (se ve la escena)
         std::vector<Button*> BarButtons; // [0] = boton de icono (derecha)
+        bool animationAxisLocked[3]; // restricciones del modo Animacion, conservadas al cambiar de modo
         std::vector<Tab*> BarTabs; // pestanias (por ahora sin accion)
         // indice del menu ENFOCADO con el teclado (-1 = ninguno). La barra se
         // auto-scrollea para centrarlo (menus mas anchos que la pantalla, Symbian)

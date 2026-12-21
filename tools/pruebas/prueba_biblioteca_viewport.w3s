@@ -44,6 +44,20 @@ outnorow bsp_azul.png
 outclick Fotos
 outrow bsp_azul.png folder Fotos
 outclick back
+# El drop desde la biblioteca crea el material propio y refresca Properties
+# aunque el ultimo click haya sido en la biblioteca. Un undo vuelve al Default.
+selobj Cubo
+propstab 2
+outclick Fotos
+outrelease bsp_azul.png 3d 0 0 materialbound
+undo
+meshcheck Cubo material 0 Default
+redo
+meshcheck Cubo material 0 Material
+mattex Material bsp_azul.png
+undo
+meshcheck Cubo material 0 Default
+outclick back
 # en el 3D (el cubo esta en el centro y tiene el material POR DEFECTO: recibe uno nuevo con la textura)
 releasefile bsp_rojo.png 1
 resources textures

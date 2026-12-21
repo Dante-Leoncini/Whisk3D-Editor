@@ -1,3 +1,9 @@
+#include "edit/Proportional.h"
+#include "ViewPorts/SpatialAnimation.h"
+#include "ViewPorts/Pick3D.h"
+#include "ViewPorts/W3dInput.h"
+#include "ViewPorts/Gizmo.h"
+#include "ViewPorts/PopUp/TransformRedoPanel.h"
 #include "Helpers.h"
 #include "ViewPorts/NumInput.h"
 #include "WhiskUI/widgets/PopupMenu.h"
@@ -9,6 +15,10 @@
 #include "ViewPorts/LayoutInput.h"
 #include "ViewPorts/Timeline.h"
 #include "ViewPorts/ViewPort3D.h"
+#include "ViewPorts/Editor2D.h"
+#include "ViewPorts/TransformUI.h"
+#include "WhiskUI/objects/UI.h"
+#include "WhiskUI/objects/Rect2D.h"
 #include "ViewPorts/UVEditor.h"
 #include "objects/ObjectMode.h"
 #include "objects/Armature.h"
@@ -780,6 +790,7 @@ bool ScriptTimelineCmd(const std::string& cmd, std::istringstream& ss, std::stri
         // ---- un tramo LINEAL no se toca: borrar deja la recta (no hay forma que mantener) ----
         AnimProperty li; li.Property = AnimPosition; li.component = AnimX;
         SetKeyCurve(li, 0, 0.0f); SetKeyCurve(li, 10, 8.0f); SetKeyCurve(li, 20, 10.0f);
+        for (size_t i=0;i<li.keyframes.size();++i) li.keyframes[i].Interpolation=KfLinear;
         DeleteKeyframeKeepingShape(li, 10);
         printf("      [simpltest] curva LINEAL: keyframes=%d | f10=%.3f (esperado 5 = la recta 0->10) -> %s\n",
                (int)li.keyframes.size(), li.EvalF(10,0),
@@ -1184,7 +1195,7 @@ bool ScriptTimelineCmd(const std::string& cmd, std::istringstream& ss, std::stri
 
     // ---- kfmenu : el MENU DESPLEGABLE de Insert Keyframe. Verifica (a) que la mascara de canales
     //      llegue: InsertKeyframeObject(KfChannelRot) deja curvas SOLO en AnimRotation; (b) que el
-    //      menu tenga los 4 items; (c) que en el contexto de VERTICES la 'i' NO abra menu (inserta
+    //      menu tenga los 4 items y los submenus por eje; (c) que en el contexto de VERTICES la 'i' NO abra menu (inserta
     //      directo) y que en Object/Pose Mode SI lo abra. ----
     // ---- kfmenukeyboard : "Insert Keyframe > All" del menu ANIMATION por TECLADO (como el N95, sin la tecla I: la
     //      I le ponia la accion al submenu y sin ella elegir "All" no hacia nada). ERROR si no hay keyframes ----
@@ -1209,6 +1220,599 @@ bool ScriptTimelineCmd(const std::string& cmd, std::istringstream& ss, std::stri
         }
         printf("      [kfmenuteclado] '%s' frame %d: %d keyframes\n", ActiveObj->name.c_str(), CurrentFrame, n);
         if (n == 0) { err = "kfmenukeyboard: no se inserto ningun keyframe"; return false; }
+        return true;
+    }
+    // Usar el mismo punto proyectado, selección y tecla que en el viewport del usuario.
+    if (cmd == "spatialdelete") {
+        int frame;
+        if (!(ss >> frame) || !ActiveObj) { err="spatialdelete: falta el objeto o la clave"; return false; }
+        extern Matrix4 WorldInFrame(Object*, float);
+        const Matrix4 world = WorldInFrame(ActiveObj,(float)frame);
+        const Vector3 point = world * Vector3();
+        Viewport3D view(Vector3(0,0,0));
+        view.Resize(900,600);
+        view.FrameRadius(point,2);
+        SpatialAnimationSetMode(&view,true);
+        float x,y;
+        if (!view.ProjectPoint(point,x,y)) { err="spatialdelete: punto fuera de la vista"; return false; }
+        ViewportTap3D(&view,view.x+(int)(x+0.5f),view.y+(int)(y+0.5f),false);
+        std::vector<SpatialCurveRef> refs;
+        SpatialObjectCurves(ActiveObj,refs);
+        bool found=false;
+        for (size_t c=0;c<refs.size();++c) {
+            if (refs[c].group!=AnimPosition) continue;
+            const W3dKeys& keys=SpatialResolveCurve(refs[c])->keyframes;
+            for (size_t k=0;k<keys.size();++k) if (keys.Frame(k)==frame) {
+                if (!SpatialKeySelected(refs[c],frame)) { err="spatialdelete: clave sin seleccionar"; return false; }
+                found=true;
+            }
+        }
+        if (!found) { err="spatialdelete: falta la clave"; return false; }
+        view.event_key_down(W3dK_DELETE,false);
+        for (size_t c=0;c<refs.size();++c) {
+            if (refs[c].group!=AnimPosition) continue;
+            const AnimProperty* curve=SpatialResolveCurve(refs[c]);
+            if (!curve) continue;
+            for (size_t k=0;k<curve->keyframes.size();++k)
+                if (curve->keyframes.Frame(k)==frame) { err="spatialdelete: la clave sigue en la curva"; return false; }
+        }
+        SpatialAnimationSetMode(&view,false);
+        return true;
+    }
+    if (cmd == "spatialposition") {
+        int frame, other;
+        Vector3 delta;
+        if (!(ss >> frame >> other >> delta.x >> delta.y >> delta.z) || !ActiveObj) {
+            err="spatialposition: se necesita un objeto y dos frames, dx dy dz"; return false;
+        }
+        const bool proportional = g_prop.on;
+        g_prop.on = false;
+        Viewport3D view(Vector3(0,0,0));
+        view.Resize(900,600);
+        SpatialAnimationSetMode(&view,true);
+        std::vector<SpatialCurveRef> refs;
+        SpatialObjectCurves(ActiveObj,refs);
+        std::vector<SpatialKeyRef> keys;
+        for (size_t c=0; c<refs.size(); ++c) {
+            if (refs[c].property != AnimPosition) continue;
+            AnimProperty* ap = SpatialResolveCurve(refs[c]);
+            for (size_t k=0; k<ap->keyframes.size(); ++k)
+                if (ap->keyframes.Frame(k) == frame) {
+                    SpatialKeyRef pick; pick.curve=refs[c]; pick.frame=frame; keys.push_back(pick);
+                }
+        }
+        if (keys.empty()) { err="spatialposition: el objeto no tiene esa clave"; return false; }
+        extern void _DopePickKeyFwd(const std::string&,int,int,int);
+        extern bool _DopeKeySelHasFwd(const std::string&,int,int,int);
+        const SpatialCurveRef& ref = keys[0].curve;
+        SpatialEndSelection();
+        _DopePickKeyFwd(ref.owner,ref.property,ref.component,other);
+        SpatialSelectKeys(keys,false,false);
+        SpatialEndSelection();
+        if (!SpatialKeySelected(ref,frame) || SpatialKeySelected(ref,other) ||
+            !_DopeKeySelHasFwd(ref.owner,ref.property,ref.component,other)) {
+            err="spatialposition: se mezclaron las selecciones del timeline y del viewport"; return false;
+        }
+        Vector3 from;
+        if (!SpatialAnimationPivot(&view,from)) { err="spatialposition: falta el pivote"; return false; }
+        CurrentFrame = other;
+        ApplyObjectAnimationPose();
+        const Vector3 otherPosition = ActiveObj->GetGlobalPosition();
+        SpatialAnimationStart(&view,1,100,100);
+        SpatialAnimationApply(&view,delta,Vector3(),0,1);
+        SpatialAnimationRelease(&view,true);
+        if (CurrentFrame != other || (ActiveObj->GetGlobalPosition()-otherPosition).Length()>0.0001f) {
+            err="spatialposition: arrastrar una clave cambió el cabezal o dejó la pose equivocada"; return false;
+        }
+        CurrentFrame = frame;
+        ApplyObjectAnimationPose();
+        SpatialAnimationStart(&view,1,100,100);
+        SpatialAnimationApply(&view,delta,Vector3(),0,1);
+        const Vector3 target = from+delta;
+        if (CurrentFrame != frame || (ActiveObj->GetGlobalPosition()-target).Length()>0.0001f) {
+            err="spatialposition: el cubo no alcanzó el punto del gizmo durante la vista previa"; return false;
+        }
+        SpatialAnimationRelease(&view,false);
+        Vector3 end;
+        if (!SpatialAnimationPivot(&view,end) || (end-target).Length()>0.0001f ||
+            (ActiveObj->GetGlobalPosition()-end).Length()>0.0001f) {
+            err="spatialposition: confirmar separó el cubo de la clave"; return false;
+        }
+        UndoUndo();
+        if ((ActiveObj->GetGlobalPosition()-from).Length()>0.0001f) {
+            err="spatialposition: deshacer dejó el cubo fuera de la clave"; return false;
+        }
+        UndoRedo();
+        if ((ActiveObj->GetGlobalPosition()-target).Length()>0.0001f) {
+            err="spatialposition: rehacer no recuperó la posición"; return false;
+        }
+        SpatialAnimationSetMode(&view,false);
+        g_prop.on = proportional;
+        return true;
+    }
+    if (cmd == "spatialobjectpose") {
+        extern void RestartScene(); RestartScene();
+        PlayAnimation = false;
+        InteractionMode = ObjectMode;
+        ActiveAnimKind = 0;
+        Mesh* cube = static_cast<Mesh*>(NewMesh(MeshType(MeshType::cube), NULL, false));
+        DeselectAll(); cube->Select();
+        // X termina en 60, Y tiene una clave con tangente propia en 59.
+        extern std::vector<AnimProperty>& ActiveCurves(Object*);
+        std::vector<AnimProperty>& curves = ActiveCurves(cube);
+        SetKeyCurve(ListProperty(curves,AnimPosition,AnimX),1,-5);
+        SetKeyCurve(ListProperty(curves,AnimPosition,AnimX),60,3);
+        AnimProperty& cy = ListProperty(curves,AnimPosition,AnimY);
+        SetKeyCurve(cy,1,-2);
+        SetKeyCurve(cy,59,1,HFree);
+        cy.keyframes[1].inDV = 0.25f;
+        CurrentFrame = 59;
+        Viewport3D view(Vector3(0,0,0));
+        view.Resize(900,600);
+        SpatialAnimationSetMode(&view,true);
+        const Vector3 start = cube->GetGlobalPosition();
+        const Vector3 first(-5,-2,0);
+        view.FrameRadius(first,2);
+        float x,y;
+        if (!view.ProjectPoint(first,x,y)) { err="spatialobjectpose: clave fuera de cámara"; return false; }
+        ViewportTap3D(&view,view.x+(int)x,view.y+(int)y,false);
+        std::vector<SpatialCurveRef> refs;
+        SpatialObjectCurves(cube,refs);
+        if (refs.empty() || !SpatialKeySelected(refs[0],1) || CurrentFrame!=59) {
+            err="spatialobjectpose: seleccionar la clave 1 desplazó el cabezal de 59"; return false;
+        }
+        view.FrameRadius(start,2);
+        if (!view.ProjectPoint(start,x,y)) { err="spatialobjectpose: cubo fuera de cámara"; return false; }
+        ViewportTap3D(&view,view.x+(int)x+24,view.y+(int)y+24,false);
+        if (!SpatialAnimationObjectTarget(&view)) { err="spatialobjectpose: el clic sobre el cubo no lo seleccionó"; return false; }
+        const Vector3 offset(2,3,0);
+        SpatialAnimationStart(&view,1,100,100);
+        SpatialAnimationApply(&view,offset,Vector3(),0,1);
+        SpatialAnimationRelease(&view,false);
+        const AnimProperty& cx = ListProperty(curves,AnimPosition,AnimX);
+        const AnimProperty& editedY = ListProperty(curves,AnimPosition,AnimY);
+        if (CurrentFrame != 59 || cx.keyframes.size()!=3 || cx.keyframes.Frame(1)!=59 ||
+            cx.keyframes.Frame(2)!=60 || cx.keyframes.Key(2).value!=3 ||
+            editedY.keyframes.size()!=2 || editedY.keyframes.Key(1).value!=4 || editedY.keyframes.Key(1).inDV!=0.25f ||
+            (cube->GetGlobalPosition()-start-offset).Length()>0.0001f) {
+            err="spatialobjectpose: mover no respetó la clave de 59 y su vecina en 60"; return false;
+        }
+        UndoUndo();
+        if (cx.keyframes.size()!=2 || (cube->GetGlobalPosition()-start).Length()>0.0001f) {
+            err="spatialobjectpose: deshacer no restauró la posición"; return false;
+        }
+        UndoRedo();
+        for (int mode=2; mode<=3; ++mode) {
+            const int prop = mode==2 ? AnimRotation : AnimScale;
+            const float original = mode==2 ? cube->rotEuler.x : cube->scale.x;
+            SpatialAnimationStart(&view,mode,100,100,0);
+            SpatialAnimationApply(&view,Vector3(),Vector3(1,0,0),45,2);
+            SpatialAnimationRelease(&view,true);
+            for (size_t c=0;c<curves.size();++c)
+                if (curves[c].Property==prop && !curves[c].keyframes.empty()) {
+                    err="spatialobjectpose: cancelar dejó una clave"; return false;
+                }
+            SpatialAnimationStart(&view,mode,100,100,0);
+            SpatialAnimationApply(&view,Vector3(),Vector3(1,0,0),45,2);
+            SpatialAnimationRelease(&view,false);
+            const AnimProperty& channel = ListProperty(curves,prop,AnimX);
+            if (channel.keyframes.size()!=1 || channel.keyframes.Frame(0)!=59 ||
+                fabsf(channel.keyframes.Key(0).value-(mode==2 ? 45.0f : 2.0f))>0.0001f) {
+                err="spatialobjectpose: rotar o escalar creó una clave incorrecta"; return false;
+            }
+            UndoUndo();
+            if (fabsf((mode==2 ? cube->rotEuler.x : cube->scale.x)-original)>0.0001f) {
+                err="spatialobjectpose: deshacer dejó la pose de la primera clave"; return false;
+            }
+            UndoRedo();
+        }
+        SpatialAnimationSetMode(&view,false);
+        return true;
+    }
+    if (cmd == "spatialcurves") {
+        extern void RestartScene(); RestartScene();
+        PlayAnimation=false; InteractionMode=ObjectMode; ActiveAnimKind=0;
+        Mesh* m=(Mesh*)NewMesh(MeshType(MeshType::cube),NULL,false);
+        DeselectAll(); m->Select(); ActiveObj=m;
+        CurrentFrame=1; m->pos=Vector3(1,0,0); InsertKeyframeObject(KfChannelAxis(KfChannelLoc,AnimX));
+        CurrentFrame=21; m->pos.x=5; InsertKeyframeObject(KfChannelAxis(KfChannelLoc,AnimX));
+        std::vector<SpatialCurveRef> refs; SpatialObjectCurves(m,refs);
+        if(refs.size()!=1 || refs[0].component!=AnimX){err="spatialcurves: se crearon canales adicionales";return false;}
+        AnimProperty* ap=SpatialResolveCurve(refs[0],true);
+        float values[21];for(int i=0;i<21;++i)values[i]=ap->EvalF(1.0f+i,0);
+        if(!AnimationCurveInsert(*ap,11)||ap->keyframes.size()!=3){err="spatialcurves: no se subdividio la curva";return false;}
+        for(int i=0;i<21;++i)if(fabsf(values[i]-ap->EvalF(1.0f+i,0))>0.001f){err="spatialcurves: la subdivision altero la forma";return false;}
+        AnimProperty reunited=*ap;
+        DeleteKeyframeKeepingShape(reunited,11);
+        for(int i=0;i<21;++i)if(fabsf(values[i]-reunited.EvalF(1.0f+i,0))>0.001f){
+            err="spatialcurves: borrar una subdivision no reconstruyo la curva original";return false;
+        }
+        Viewport3D testView(Vector3(0,0,0));
+        testView.Resize(900,600);
+        Viewport3D* view=&testView;
+        ViewportBase* savedActive = viewPortActive;
+        SpatialAnimationSetMode(view,true);
+        view->UpdateBar();
+        Button* filters[3] = {NULL, NULL, NULL};
+        const char* filterNames[] = {"Location", "Rotation", "Scale"};
+        for (size_t i = 0; i < view->BarButtons.size(); ++i) {
+            Button* b = view->BarButtons[i];
+            for (int j = 0; j < 3; ++j)
+                if (b->visible && b->help == filterNames[j]) filters[j] = b;
+        }
+        if (!filters[0] || !filters[1] || !filters[2] || !filters[0]->tint || filters[1]->tint || filters[2]->tint) {
+            err="spatialcurves: faltan los filtros de curvas en la barra superior"; return false;
+        }
+        if (!SpatialAnimationBarClick(view, filters[1]->sx + filters[1]->width / 2, filters[1]->sy + filters[1]->height / 2) || !filters[1]->tint || filters[0]->tint) {
+            err="spatialcurves: no se selecciono el filtro Rotacion"; return false;
+        }
+        SpatialAnimationBarClick(view, filters[0]->sx + filters[0]->width / 2, filters[0]->sy + filters[0]->height / 2);
+        viewPortActive = savedActive;
+        for (size_t i=0;i<view->ToolButtons.size();++i)
+            if(view->ToolButtons[i]->help=="Curve")SpatialAnimationToolbarAction(view,view->ToolButtons[i]->role);
+        std::vector<SpatialKeyRef> timingKeys(2);
+        timingKeys[0].curve=timingKeys[1].curve=refs[0];timingKeys[0].frame=1;timingKeys[1].frame=11;
+        SpatialSelectKeys(timingKeys,false,false);
+        if(!SpatialAnimationTimingVisible(view)||view->BrushBarHeight()<=0){err="spatialcurves: faltan los controles de velocidad";return false;}
+        // La misma fila del pincel debe editar la velocidad con un arrastre real.
+        extern void BrushBarDragMove(int,int);extern void BrushBarDragRelease();
+        const int rowY=view->y+view->height-view->ToolbarHeight()-view->BrushBarHeight()/2;
+        const int cellWidth=(view->width-3*gapGS)/2;
+        const int grabX = view->x+gapGS+cellWidth/2;
+        const float initial = SpatialAnimationTimingValue(view,0);
+        const keyFrame originalKey = ap->keyframes.Key(0);
+        const keyFrame otherKey = ap->keyframes.Key(1);
+        if (!view->BrushBarClick(grabX,rowY)) {err="spatialcurves: falta la herramienta de velocidad";return false;}
+        BrushBarDragMove(grabX+400*GlobalScale,rowY);
+        BrushBarDragRelease();
+        const keyFrame adjusted = ap->keyframes.Key(0);
+        if (!ap->mods.empty() || adjusted.outDF == 0 ||
+            fabsf(adjusted.outDV/adjusted.outDF-initial-4.0f)>0.001f ||
+            ap->keyframes.Key(1).inDV != otherKey.inDV || ap->EvalF(4,0)==values[3]) {
+            err="spatialcurves: la velocidad de salida no edito su manija Bezier";return false;
+        }
+        const float beforeCancel = ap->EvalF(4,0);
+        SpatialAnimationTimingBegin(view);
+        SpatialAnimationTimingSet(view,0,-2.0f);
+        SpatialAnimationTimingEnd(view,true);
+        if (ap->EvalF(4,0)!=beforeCancel) {err="spatialcurves: cancelar no restauro la tangente";return false;}
+        ap->keyframes[0] = originalKey;
+        for(size_t i=0;i<view->ToolButtons.size();++i)
+            if(view->ToolButtons[i]->help=="Keyframe")SpatialAnimationToolbarAction(view,view->ToolButtons[i]->role);
+        SpatialKeyRef key;key.curve=refs[0];key.frame=11;
+        std::vector<SpatialKeyRef> keys(1,key);SpatialSelectKeys(keys,false,false);
+        CurrentFrame = 11;
+        const int arrows[] = {W3dK_LEFT,W3dK_RIGHT,W3dK_DOWN,W3dK_UP,W3dK_UP,W3dK_UP,W3dK_DOWN};
+        const int frames[] = {10,11,1,11,21,21,11};
+        for (size_t i = 0; i < sizeof(arrows)/sizeof(arrows[0]); ++i) {
+            view->event_key_down(arrows[i],false);
+            if (CurrentFrame != frames[i] || !SpatialKeySelected(key.curve,11) ||
+                fabsf(m->pos.x-ap->Eval(frames[i],0))>0.001f) {
+                err="spatialcurves: las flechas no recorren la curva con el cabezal y el objeto";return false;
+            }
+        }
+        {
+            const Vector3 savedCursor=cursor3D.pos;
+            Button* snap=NULL;
+            view->ToolbarUpdate();
+            for (size_t i=0;i<view->ToolButtons.size();++i)
+                if (view->ToolButtons[i]->visible && view->ToolButtons[i]->help=="Snap") snap=view->ToolButtons[i];
+            if(!snap || !snap->dropdown) {err="spatialcurves: el iman no abre las acciones del cursor";return false;}
+            // El menu contextual y el iman de la barra deben compartir las acciones.
+            SpatialAnimationContextMenu(view,100,100);
+            int cursorRole=-1, selectionRole=-1;
+            if(OpenMenu) for(size_t i=0;i<OpenMenu->items.size();++i){
+                MenuItem* item=OpenMenu->items[i];
+                if(item->text!=T("Snap") || !item->submenu) continue;
+                for(size_t j=0;j<item->submenu->items.size();++j){
+                    MenuItem* action=item->submenu->items[j];
+                    if(action->text==T("Cursor to Selection")) cursorRole=action->id;
+                    if(action->text==T("Selection to Cursor")) selectionRole=action->id;
+                }
+            }
+            if(OpenMenu) OpenMenu->Close();
+            if(cursorRole<0 || selectionRole<0){err="spatialcurves: faltan acciones del cursor en el menu contextual";return false;}
+            SpatialAnimationToolbarAction(view,snap->role);
+            if(!OpenMenu || !OpenMenu->Run(cursorRole)){err="spatialcurves: el iman no ejecuta cursor a seleccion";return false;}
+            if(OpenMenu) OpenMenu->Close();
+            if((cursor3D.pos-Vector3(values[10],0,0)).Length()>0.001f){
+                err="spatialcurves: el cursor no quedo en el keyframe";return false;
+            }
+            std::vector<SpatialKeyRef> ends(2,key);ends[0].frame=1;ends[1].frame=21;
+            SpatialSelectKeys(ends,false,false);
+            cursor3D.pos=Vector3(4,0,0);
+            const bool savedProp=g_prop.on;g_prop.on=true;
+            SpatialAnimationToolbarAction(view,snap->role);
+            if(!OpenMenu || !OpenMenu->Run(selectionRole)){err="spatialcurves: el iman no ejecuta seleccion a cursor";return false;}
+            if(OpenMenu) OpenMenu->Close();
+            ap=SpatialResolveCurve(refs[0],false);
+            if(fabsf(ap->keyframes.Value(0)-2)>0.001f || fabsf(ap->keyframes.Value(2)-6)>0.001f ||
+               fabsf(ap->keyframes.Value(1)-values[10])>0.001f || !g_prop.on){
+                err="spatialcurves: el snap no traslado rigido solo los keyframes seleccionados";return false;
+            }
+            UndoUndo();
+            ap=SpatialResolveCurve(refs[0],false);
+            if(fabsf(ap->keyframes.Value(0)-1)>0.001f || fabsf(ap->keyframes.Value(2)-5)>0.001f){
+                err="spatialcurves: deshacer el snap no restauro las claves";return false;
+            }
+            g_prop.on=savedProp;cursor3D.pos=savedCursor;
+            SpatialSelectKeys(keys,false,false);
+        }
+        if (SpatialAnimationTimingMask(view) != 3 || !view->BrushBarHeight()) {
+            err="spatialcurves: faltan los dos sliders de la clave intermedia";return false;
+        }
+        keys[0].frame=1;SpatialSelectKeys(keys,false,false);
+        extern bool BrushBarCellCenter(ViewportBase*,int,int&,int&);
+        int cellX,cellY;
+        if (SpatialAnimationTimingMask(view)!=1 || !BrushBarCellCenter(view,0,cellX,cellY) ||
+            abs(cellX-view->x-view->width/2)>2 || !view->BrushBarClick(cellX,cellY)) {
+            err="spatialcurves: la primera clave no tiene un slider a todo el ancho";return false;
+        }
+        const float beforeDrag = SpatialAnimationTimingValue(view,0);
+        BrushBarDragMove(cellX-50*GlobalScale,cellY);BrushBarDragRelease();
+        if (fabsf(SpatialAnimationTimingValue(view,0)-beforeDrag+0.5f)>0.03f) {
+            err="spatialcurves: el slider de salida no modifica el tramo correcto";return false;
+        }
+        SpatialAnimationTimingSet(view,0,beforeDrag);
+        keys[0].frame=21;SpatialSelectKeys(keys,false,false);
+        if (SpatialAnimationTimingMask(view)!=2 || !BrushBarCellCenter(view,1,cellX,cellY) ||
+            abs(cellX-view->x-view->width/2)>2 || BrushBarCellCenter(view,0,cellX,cellY)) {
+            err="spatialcurves: la ultima clave no tiene un slider de entrada a todo el ancho";return false;
+        }
+        keys[0].frame=11;SpatialSelectKeys(keys,false,false);
+        SpatialAnimationToolbarSync(view);
+        int transforms = 0;
+        for (size_t i = 0; i < view->ToolButtons.size(); ++i) {
+            Button* b = view->ToolButtons[i];
+            if (b->visible && (b->help == "Move" || b->help == "Rotate" || b->help == "Scale")) ++transforms;
+        }
+        if (transforms != 3) {err="spatialcurves: faltan herramientas de transformacion abajo";return false;}
+        Vector3 pivot;if(!SpatialAnimationPivot(view,pivot)){err="spatialcurves: sin pivote del keyframe";return false;}
+        const bool prop=g_prop.on;g_prop.on=false;
+        {
+            const bool oldGizmo=g_gizmoOn;const int oldMode=GizmoMode();
+            g_gizmoOn=true;GizmoSetMode(GizmoModeMove);
+            float x,y;
+            if (!GizmoHandleInScreen(view,GizmoAxisX,x,y)) { err="spatialcurves: falta la flecha X"; return false; }
+            const int mx = view->x+(int)(x+0.5f), my = view->y+(int)(y+0.5f);
+            Viewport3D* saved3D = Viewport3DActive;
+            if (!GizmoDown(view,mx,my) || !GizmoMotion(view,mx+18,my)) { err="spatialcurves: no agarra la flecha X"; return false; }
+            const float first = SpatialResolveCurve(refs[0])->Eval(11,0);
+            view->event_mouse_motion(mx+36,my);
+            const float second = SpatialResolveCurve(refs[0])->Eval(11,0);
+            view->event_mouse_motion(mx+54,my);
+            const float third = SpatialResolveCurve(refs[0])->Eval(11,0);
+            GizmoRelease(view);
+            if (fabsf(second-first)<0.001f || fabsf(third-second)<0.001f || SpatialAnimationMoving(view)) {
+                err="spatialcurves: la flecha se detuvo durante el arrastre"; return false;
+            }
+            UndoUndo();
+            Viewport3DActive=saved3D;
+            SpatialSelectKeys(keys,false,false);
+            if (!GizmoHandleInScreen(view,GizmoCenter,x,y) ||
+                !SpatialAnimationTap(view,view->x+(int)(x+0.5f),view->y+(int)(y+0.5f)) ||
+                GizmoMode()!=GizmoModeRotate) {
+                err="spatialcurves: tocar el gizmo no cambio a rotacion";return false;
+            }
+            if (!SpatialAnimationTap(view,view->x+(int)(x+0.5f),view->y+(int)(y+0.5f)) ||
+                GizmoMode()!=GizmoModeScale) {
+                err="spatialcurves: tocar el gizmo no cambio a escala";return false;
+            }
+            g_gizmoOn=oldGizmo;GizmoSetMode(oldMode);
+            ap=SpatialResolveCurve(refs[0],true);
+            const keyFrame original=ap->keyframes.Key(1);
+            ap->keyframes[1].handleType=HFree;
+            ap->keyframes[1].inDF=-3;ap->keyframes[1].outDF=3;
+            ap->keyframes[1].inDV=-1;ap->keyframes[1].outDV=1;
+            SpatialAnimationStart(view,3,100,100);
+            SpatialAnimationApply(view,Vector3(),Vector3(0,1,0),0,2);
+            keyFrame changed=ap->keyframes.Key(1);
+            if(fabsf(changed.value-original.value)>0.001f || fabsf(changed.inDV+2)>0.001f || fabsf(changed.outDV-2)>0.001f){
+                err="spatialcurves: escalar la clave no escalo ambas manijas";return false;
+            }
+            SpatialAnimationRelease(view,true);
+            SpatialAnimationStart(view,2,100,100);
+            SpatialAnimationApply(view,Vector3(),Vector3(0,1,0),90,1);
+            changed=ap->keyframes.Key(1);
+            if(fabsf(changed.value-original.value)>0.001f || fabsf(changed.inDV)>0.001f || fabsf(changed.outDV)>0.001f){
+                err="spatialcurves: rotar la clave no roto ambas manijas";return false;
+            }
+            SpatialAnimationRelease(view,true);
+            ap->keyframes[1]=original;
+        }
+        // Los handles planos de las claves insertadas desde el viewport coinciden en el espacio 3D.
+        // Comprobar que ambos controles visuales se pueden agarrar y editar sin mover la clave.
+        {
+            const keyFrame original = ap->keyframes.Key(1);
+            ap->keyframes[1].handleType = HPlane;
+            float sx, sy;
+            if (!view->ProjectPoint(pivot, sx, sy)) {err="spatialcurves: clave fuera de la vista";return false;}
+            extern Uint32 g_lastFingerTicks;
+            const Uint32 savedFinger = g_lastFingerTicks;
+            const bool savedShift = LShiftPressed;
+            g_lastFingerTicks = 1;
+            LShiftPressed = false;
+            const int my = view->y + (int)(sy - 48.0f * 0.6f * GlobalScale + 0.5f);
+            const int left = view->x + (int)(sx - 48.0f * 0.8f * GlobalScale + 0.5f);
+            const int right = view->x + (int)(sx + 48.0f * 0.8f * GlobalScale + 0.5f);
+            if (!SpatialAnimationDrag(view, right, my, true)) {err="spatialcurves: no se pudo agarrar el handle de salida";return false;}
+            if (!SpatialAnimationHideGizmo(view)){err="spatialcurves: el gizmo tapa la manija durante un arrastre";return false;}
+            SpatialAnimationApply(view, Vector3(1,0,0), Vector3(0,1,0), 0, 1);
+            ap = SpatialResolveCurve(refs[0], false);
+            keyFrame moved = ap->keyframes.Key(1);
+            if (fabsf(moved.value-original.value)>0.001f || fabsf(moved.outDV-1)>0.001f || fabsf(moved.inDV)>0.001f) {
+                err="spatialcurves: arrastrar la manija de salida modifico la clave u otro handle";return false;
+            }
+            SpatialAnimationReleaseDrag(view, true);
+            if (!SpatialAnimationTap(view, left, my)) {err="spatialcurves: no se pudo seleccionar la manija de entrada";return false;}
+            LShiftPressed = true;
+            if (!SpatialAnimationTap(view, right, my)) {err="spatialcurves: no se pudo sumar la manija de salida";return false;}
+            LShiftPressed = false;
+            SpatialAnimationStart(view, 1, right, my);
+            SpatialAnimationApply(view, Vector3(2,0,0), Vector3(0,1,0), 0, 1);
+            ap = SpatialResolveCurve(refs[0], false);
+            moved = ap->keyframes.Key(1);
+            if (fabsf(moved.value-original.value)>0.001f || fabsf(moved.outDV-2)>0.001f || fabsf(moved.inDV-2)>0.001f) {
+                err="spatialcurves: no se movieron ambos handles seleccionados";return false;
+            }
+            SpatialAnimationRelease(view, true);
+            ap = SpatialResolveCurve(refs[0], true);
+            ap->keyframes[1] = original;
+            g_lastFingerTicks = savedFinger;
+            SpatialAnimationTap(view, view->x + (int)(sx + 0.5f), view->y + (int)(sy + 0.5f));
+            LShiftPressed = savedShift;
+        }
+        SpatialAnimationStart(view,1,100,100);
+        if(!SpatialAnimationMoving(view)){err="spatialcurves: no arranco el transform";return false;}
+        view->ToolbarUpdate();
+        std::vector<Button*> visibleTools;
+        for (size_t i = 0; i < view->ToolButtons.size(); ++i)
+            if (view->ToolButtons[i]->visible) visibleTools.push_back(view->ToolButtons[i]);
+        if (visibleTools.size() < 5 || visibleTools[0]->role != TBR_Accept || visibleTools[1]->role != TBR_Cancel ||
+            visibleTools[0]->tint != TbGreenBg() || visibleTools[1]->tint != TbRedBg() ||
+            visibleTools[2]->role != TBR_AxisX || visibleTools[3]->role != TBR_AxisY || visibleTools[4]->role != TBR_AxisZ) {
+            err="spatialcurves: la barra de transformacion no empieza con aceptar, cancelar y ejes"; return false;
+        }
+        SpatialAnimationToolbarAction(view, TBR_AxisY);
+        Vector3 guideCenter, guideDirection; int guideAxis = -1;
+        if (!SpatialAnimationAxisGuide(view, guideCenter, guideDirection, guideAxis) || guideAxis != 1 ||
+            (guideDirection - Vector3(0,0,1)).Length() > 0.001f) {err="spatialcurves: falta la guia del eje Y";return false;}
+        SpatialAnimationToolbarAction(view, TBR_AxisY);
+        if (SpatialAnimationAxisGuide(view, guideCenter, guideDirection, guideAxis)) {err="spatialcurves: el eje no se desbloqueo";return false;}
+        view->animationAxisLocked[0]=true;
+        SpatialAnimationApply(view,Vector3(2,3,4),Vector3(0,1,0),0,1);
+        ap=SpatialResolveCurve(refs[0],false);
+        if(fabsf(ap->Eval(11,0)-values[10])>0.001f){err="spatialcurves: se movio un eje bloqueado";return false;}
+        view->animationAxisLocked[0]=false;
+        SpatialAnimationApply(view,Vector3(2,3,4),Vector3(0,1,0),0,1);
+        ap=SpatialResolveCurve(refs[0],true);
+        if(fabsf(ap->Eval(11,0)-values[10]-2)>0.001f){err="spatialcurves: el movimiento no actualizo X";return false;}
+        if (CurrentFrame != 11 || (m->pos-Vector3(values[10]+2,3,4)).Length()>0.001f) {
+            err="spatialcurves: el cubo no sigue la posición XYZ del gizmo durante el arrastre";return false;
+        }
+        SpatialAnimationRelease(view,true);
+        ap=SpatialResolveCurve(refs[0],false);
+        if(fabsf(ap->Eval(11,0)-values[10])>0.001f){err="spatialcurves: cancelar no restauro la curva";return false;}
+        SpatialObjectCurves(m,refs);
+        if (refs.size()!=1 || (m->pos-Vector3(values[10],0,0)).Length()>0.001f) {
+            err="spatialcurves: cancelar dejó ejes o una pose del arrastre";return false;
+        }
+        const bool autoRedo = g_transformRedoAuto;
+        g_transformRedoAuto = true;
+        SpatialAnimationStart(view,1,100,100);
+        SpatialAnimationTouchMotion(view,700,view->height-5,false);
+        SpatialAnimationTouchMotion(view,700,view->height-5,true);
+        ap=SpatialResolveCurve(refs[0],false);
+        if(fabsf(ap->Eval(11,0)-values[10])>0.001f){err="spatialcurves: tocar la UI desplazo la clave";return false;}
+        SpatialAnimationTouchAnchor(view,400,300);
+        SpatialAnimationTouchMotion(view,400,300,true);
+        if(fabsf(ap->Eval(11,0)-values[10])>0.001f){err="spatialcurves: apoyar de nuevo salto la clave";return false;}
+        SpatialAnimationTouchEnd(view);
+        SpatialAnimationApply(view,Vector3(2,3,4),Vector3(0,1,0),0,1);SpatialAnimationRelease(view,false);
+        ap=SpatialResolveCurve(refs[0],false);
+        if(fabsf(ap->Eval(11,0)-values[10]-2)>0.001f){err="spatialcurves: confirmar no guardo el movimiento";return false;}
+        if (!TransformRedoOpen(view) || !view->ToolbarVisible() || !TransformRedoSet(0,3)) {
+            err="spatialcurves: no se puede ajustar la ultima operacion";return false;
+        }
+        ap=SpatialResolveCurve(refs[0],false);
+        if(fabsf(ap->Eval(11,0)-values[10]-3)>0.001f){err="spatialcurves: editar la tarjeta no reaplico el movimiento";return false;}
+        SpatialAnimationToolbarAction(view,TBR_Cancel);
+        ap=SpatialResolveCurve(refs[0],false);
+        if(TransformRedoOpen(view) || fabsf(ap->Eval(11,0)-values[10])>0.001f){
+            err="spatialcurves: cancelar desde la barra no restauro la clave";return false;
+        }
+        g_transformRedoAuto = autoRedo;
+        SpatialAnimationStart(view,1,100,100);SpatialAnimationApply(view,Vector3(2,3,4),Vector3(0,1,0),0,1);SpatialAnimationRelease(view,false);
+        ap=SpatialResolveCurve(refs[0],false);
+        std::vector<AnimProperty*> picked;std::vector<int> indices;
+        if(DopeKeysPicked(picked,indices,false)!=3){err="spatialcurves: Propiedades no ve las tres componentes de la clave espacial";return false;}
+        DopeKeysSetInterp(KfLinear);ap=SpatialResolveCurve(refs[0],false);
+        if(ap->keyframes.Key(1).Interpolation!=KfLinear){err="spatialcurves: la interpolacion compartida no cambio";return false;}
+        view->animationAxisLocked[2]=true;
+        g_prop.on=prop;SpatialAnimationSetMode(view,false);
+        SpatialAnimationSetMode(view,true);
+        if(!view->animationAxisLocked[2]){err="spatialcurves: se perdio el candado al cambiar de modo";return false;}
+        view->animationAxisLocked[2]=false;
+        SpatialAnimationSetMode(view,false);
+        if (filters[0]->visible || filters[1]->visible || filters[2]->visible) {
+            err="spatialcurves: los filtros siguen visibles fuera del modo curvas"; return false;
+        }
+        {
+            Editor2D editor;
+            editor.Resize(900, 600);
+            if (SpatialAnimationCanEdit(&editor)) {err="spatialcurves: habilita curvas 2D con una malla 3D";return false;}
+            UI* ui = new UI(NULL);
+            Rect2D* rect = new Rect2D(ui, Vector3());
+            DeselectAll(); rect->Select(); ActiveObj = rect;
+            SpatialAnimationSetMode(&editor, true);
+            editor.UpdateBar();
+            Button* scale = NULL;
+            for (size_t i = 0; i < editor.BarButtons.size(); ++i)
+                if (editor.BarButtons[i]->visible && editor.BarButtons[i]->help == "Scale") scale = editor.BarButtons[i];
+            if (!scale || !SpatialAnimationBarClick(&editor, scale->sx + scale->width / 2, scale->sy + scale->height / 2) || !scale->tint) {
+                err="spatialcurves: no se pudo cambiar el filtro de curvas en 2D"; return false;
+            }
+            SpatialAnimationSetMode(&editor, false);
+            DeselectAll(); m->Select(); ActiveObj = m;
+            viewPortActive = savedActive;
+        }
+        // Rotar el telefono y volver conserva el mismo viewport, su modo,
+        // la seleccion y la operacion en curso.
+        {
+            extern bool g_w3dPhone;
+            extern void LayoutOrientationForget();
+            extern void LayoutScreenSize(int,int);
+            const bool wasPhone = g_w3dPhone;
+            ViewportBase* tree = rootViewport;
+            extern Viewport3D* LayoutFirst3DOf(ViewportBase*);
+            Viewport3D* live = LayoutFirst3DOf(tree);
+            if (live && live != view && tree) {
+                int w = tree->width, h = tree->height;
+                g_w3dPhone = true; LayoutOrientationForget(); LayoutScreenSize(w,h);
+                SpatialAnimationSetMode(live,true);
+                SpatialSelectKeys(keys,false,false);
+                SpatialAnimationStart(live,1,100,100);
+                SpatialAnimationApply(live,Vector3(1,0,0),Vector3(0,1,0),0,1);
+                const float pending = SpatialResolveCurve(refs[0])->Eval(11,0);
+                tree->Resize(h,w); LayoutScreenSize(h,w);
+                tree->Resize(w,h); LayoutScreenSize(w,h);
+                if (rootViewport != tree || !SpatialAnimationMode(live) || !SpatialAnimationMoving(live) ||
+                    fabsf(SpatialResolveCurve(refs[0])->Eval(11,0)-pending)>0.001f) {
+                    err="spatialcurves: girar la pantalla perdio el transform";return false;
+                }
+                SpatialAnimationTouchAnchor(live,200,200);
+                SpatialAnimationTouchMotion(live,200,200,true);
+                if (fabsf(SpatialResolveCurve(refs[0])->Eval(11,0)-pending)>0.001f) {
+                    err="spatialcurves: retomar tras girar movio la curva";return false;
+                }
+                SpatialAnimationRelease(live,true);
+                SpatialAnimationSetMode(live,false);
+                g_w3dPhone=wasPhone;LayoutOrientationForget();LayoutScreenSize(w,h);
+                viewPortActive=savedActive;
+            }
+        }
+        Timeline timeline;
+        timeline.Resize(900,300); timeline.mode=Timeline::TL_MODE_CURVES; timeline.BuildDopeRows();
+        bool grouped=false;
+        for(size_t r=0;r<timeline.dopeRows.size();++r) {
+            const Timeline::DopeRow& row=timeline.dopeRows[r];
+            if(row.propId<0 && row.compId==AnimPosition && !row.keyExpansion.empty()) grouped=true;
+        }
+        if(!grouped){err="spatialcurves: falta el grupo Posicion";return false;}
+        timeline.DopeSelectNone();
+        key.frame=1; keys[0]=key; key.frame=11; keys.push_back(key);
+        SpatialSelectKeys(keys,false,false);
+        AnimationCurveCut(&timeline);
+        if (SpatialResolveCurve(refs[0])->keyframes.size()!=3 || !SpatialKeySelected(key.curve,11)) {
+            err="spatialcurves: la tijera del timeline usó o borró la selección 3D"; return false;
+        }
+        extern void _DopePickKeyFwd(const std::string&,int,int,int);
+        _DopePickKeyFwd(key.curve.owner,key.curve.property,key.curve.component,1);
+        _DopePickKeyFwd(key.curve.owner,key.curve.property,key.curve.component,11);
+        AnimationCurveCut(&timeline);
+        ap=SpatialResolveCurve(refs[0],false);
+        if(ap->keyframes.size()!=4 || ap->keyframes.Frame(1)!=6){err="spatialcurves: tijera no corto en el punto medio";return false;}
+        printf("      [spatialcurves] subdividir conserva la forma, mover solo X, cancelar, confirmar y propiedades OK\n");
         return true;
     }
     if (cmd == "kfmenu") {
@@ -1254,15 +1858,51 @@ bool ScriptTimelineCmd(const std::string& cmd, std::istringstream& ss, std::stri
         bool allOk = (nPos == 3 && nRot == 3 && nScl == 3);
         printf("      [kfmenu] KfCanalTodos: keys pos=%d rot=%d scl=%d (esperado 3/3/3) %s\n", nPos, nRot, nScl, allOk?"OK":"MAL");
         if (!allOk) ok = false;
-        // (b) los 4 items del submenu
+        // (b) las propiedades completas y los tres submenus por eje
         extern PopupMenu* MenuInsertKey;
         int nItems = MenuInsertKey ? (int)MenuInsertKey->items.size() : -1;
-        bool itemsOk = (nItems == 4);
-        printf("      [kfmenu] submenu de canales: items=%d (esperado 4:", nItems);
+        bool itemsOk = (nItems == 7);
+        printf("      [kfmenu] submenu de canales: items=%d (esperado 7:", nItems);
         if (MenuInsertKey) for (size_t i = 0; i < MenuInsertKey->items.size(); i++)
             printf(" '%s'(%d)", MenuInsertKey->items[i]->text.c_str(), MenuInsertKey->items[i]->id);
         printf(") %s\n", itemsOk?"OK":"MAL");
         if (!itemsOk) ok = false;
+        if (!itemsOk || !MenuInsertKey->items[4]->lineUp) { err = "kfmenu: faltan los submenus de ejes"; return false; }
+        const int props[] = { AnimPosition, AnimRotation, AnimScale };
+        const int comps[] = { AnimX, AnimZ, AnimY };
+        m->pos = Vector3(1, 2, 3);
+        m->SetRotEuler(Vector3(10, 20, 30));
+        m->scale = Vector3(2, 3, 4);
+        for (int g = 0; g < 3; ++g) {
+            for (int axis = 0; axis < 3; ++axis) {
+                CurrentFrame = 30 + g * 3 + axis;
+                LayoutMenuInsertKeyframe(100, 100);
+                MenuInsertKey->selectIndex = 4 + g;
+                LayoutKeyUI(LayoutKey::Enter, 0, 0);
+                PopupMenu* sub = MenuInsertKey->openSubmenu;
+                if (!sub || sub->items.size() != 3) { err = "kfmenu: submenu de ejes incompleto"; return false; }
+                sub->selectIndex = axis;
+                LayoutKeyUI(LayoutKey::Enter, 0, 0);
+                int count = 0;
+                bool correct = false;
+                for (size_t i = 0; i < AnimationObjects.size(); ++i) {
+                    if (AnimationObjects[i].obj != m) continue;
+                    const std::vector<AnimProperty>& curves = AnimationObjects[i].Properties;
+                    for (size_t p = 0; p < curves.size(); ++p) {
+                        const AnimProperty& ap = curves[p];
+                        for (size_t k = 0; k < ap.keyframes.size(); ++k) {
+                            if (ap.keyframes.Frame(k) != CurrentFrame) continue;
+                            ++count;
+                            const Vector3& values = g == 0 ? m->pos : g == 1 ? m->rotEuler : m->scale;
+                            if (ap.Property == props[g] && ap.component == comps[axis] &&
+                                fabs(ap.Eval(CurrentFrame, 0.0f) - values[comps[axis]]) < 0.001f) correct = true;
+                        }
+                    }
+                }
+                if (count != 1 || !correct) { err = "kfmenu: el eje elegido no coincide con la curva insertada"; return false; }
+            }
+        }
+        printf("      [kfmenu] los nueve ejes insertan una sola curva cada uno\n");
         // (c) OBJECT MODE: la 'i' ABRE el menu
         if (OpenMenu) OpenMenu->Close();
         LayoutMenuInsertKeyframe(100, 100);
@@ -1329,7 +1969,24 @@ bool ScriptTimelineCmd(const std::string& cmd, std::istringstream& ss, std::stri
             bool poseOk = (opensPose && kp == 0 && kr == 3);
             printf("      [kfmenu] pose 3D: abre menu=%d | KfCanalRot -> keys pos=%d rot=%d (esperado 0/3) %s\n",
                    opensPose?1:0, kp, kr, poseOk?"OK":"MAL");
-            if (!poseOk) ok = false;
+            if (!poseOk) { err = "kfmenu: no se crearon las curvas de la pose 3D"; return false; }
+            CurrentFrame = 5;
+            a->bones[0].poseT = Vector3(1, 2, 3);
+            InsertKeyframeContext(KfChannelAxis(KfChannelLoc, AnimY));
+            SkeletalAnimation* cl = a->animations[a->activeAnim];
+            int poseAxisCount = 0;
+            for (size_t t = 0; t < cl->tracks.size(); ++t) {
+                const std::vector<AnimProperty>& curves = cl->tracks[t].Properties;
+                for (size_t p = 0; p < curves.size(); ++p) {
+                    const AnimProperty& ap = curves[p];
+                    if (ap.Property != AnimPosition) continue;
+                    if (ap.component != AnimZ || fabs(ap.Eval(5, 0.0f) - 3.0f) > 0.001f) {
+                        err = "kfmenu: eje Y de la pose 3D incorrecto"; return false;
+                    }
+                    poseAxisCount += (int)ap.keyframes.size();
+                }
+            }
+            if (poseAxisCount != 1) { err = "kfmenu: la pose 3D debe keyear una componente"; return false; }
             InteractionMode = ObjectMode;
         }
         // (e) POSE 2D (UV editor en modo Pose): la I abre el menu y el canal va al CLIP del rig 2D
@@ -1344,7 +2001,7 @@ bool ScriptTimelineCmd(const std::string& cmd, std::istringstream& ss, std::stri
             mp->Arm2DBones()[0].select = true; mp->Arm2DActiveBone() = 0;
             if (OpenMenu) OpenMenu->Close();
             LayoutMenuInsertKeyframe(100, 100, true);   // true = lo pide el UV editor
-            bool opens2D = (OpenMenu == MenuInsertKey);
+            bool opens2D = (OpenMenu == LayoutInsertKeyMenu(true));
             if (OpenMenu) OpenMenu->Close();
             // ... y la MISMA I desde el 3D (que sigue en Edit Mode) keyframea VERTICES, no la pose 2D:
             // el contexto lo da QUIEN pide, no el estado global.
@@ -1367,13 +2024,36 @@ bool ScriptTimelineCmd(const std::string& cmd, std::istringstream& ss, std::stri
             bool pose2dOk = (opens2D && notOpens3D && c2d && k2p == 2 && k2r == 0 && k2s == 0 && ActiveAnimKind == 4 && ActiveAnimMesh == mp);
             printf("      [kfmenu] pose 2D: la I del UV abre menu=%d | la I del 3D (Edit Mode) NO abre=%d | KfCanalLoc -> keys posU/V=%d rot=%d escala=%d (esperado 2/0/0) | timeline kind=%d (esperado 4) %s\n",
                    opens2D?1:0, notOpens3D?1:0, k2p, k2r, k2s, ActiveAnimKind, pose2dOk?"OK":"MAL");
-            if (!pose2dOk) ok = false;
+            if (!pose2dOk) { err = "kfmenu: no se crearon las curvas de la pose 2D"; return false; }
+            CurrentFrame = 10;
+            mp->Arm2DBones()[0].poseTV = 0.25f;
+            LayoutMenuInsertKeyframe(100, 100, true);
+            PopupMenu* menu2d = LayoutInsertKeyMenu(true);
+            menu2d->selectIndex = 4;
+            LayoutKeyUI(LayoutKey::Enter, 0, 0);
+            if (!menu2d->openSubmenu || menu2d->openSubmenu->items.size() != 2) {
+                err = "kfmenu: submenu UV incompleto"; return false;
+            }
+            menu2d->openSubmenu->selectIndex = 1;
+            LayoutKeyUI(LayoutKey::Enter, 0, 0);
+            int uvAxisCount = 0;
+            for (size_t p = 0; p < c2d->tracks[0].Properties.size(); ++p) {
+                const AnimProperty& ap = c2d->tracks[0].Properties[p];
+                for (size_t k = 0; k < ap.keyframes.size(); ++k) {
+                    if (ap.keyframes.Frame(k) != 10) continue;
+                    if (ap.Property != AnimPosition || ap.component != AnimY || fabs(ap.Eval(10, 0.0f) - 0.25f) > 0.001f) {
+                        err = "kfmenu: eje V de la pose 2D incorrecto"; return false;
+                    }
+                    ++uvAxisCount;
+                }
+            }
+            if (uvAxisCount != 1) { err = "kfmenu: la pose 2D debe keyear una componente"; return false; }
             uvp->uvMode = UVModeEdit;
             InteractionMode = ObjectMode;
             ActiveAnimKind = 0; ActiveAnimMesh = NULL;
         }
         if (!ok) { err = "kfmenu: el menu/mascara de Insert Keyframe no se comporta como se espera"; return false; }
-        printf("      [kfmenu] OK (mascara de canales + 4 items + contexto objeto/pose3D/pose2D + la I directa en vertices)\n");
+        printf("      [kfmenu] OK (mascara de canales + submenus por eje + contexto objeto/pose3D/pose2D + la I directa en vertices)\n");
         return true;
     }
 

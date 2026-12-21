@@ -321,13 +321,14 @@ VertexAnimation* AnimActiveObject(Object* o){
 }
 // las curvas donde van/de donde salen los keyframes: la animacion PROPIA activa, o
 // la de ESCENA (cada cosa sus propias curvas, por diseno)
-static std::vector<AnimProperty>& ActiveCurves(Object* o){
+std::vector<AnimProperty>& ActiveCurves(Object* o){
 	VertexAnimation* an = AnimActiveObject(o);
 	if (an) return an->curves;          // animacion propia del objeto (kind 3)
 	return AnimObjOf(o).Properties;     // animacion de escena (kind 0)
 }
 // valor ACTUAL de un canal (prop, comp) del objeto: lo que se ve ahora (para keyar)
 #include "script/W3dScript.h"
+#include "script/W3dEditorScript.h"
 static float ChannelCurrentValue(Object* o, int prop, int comp){
     if (prop == AnimScript) return W3dScriptChannelValue(o, comp, false);
     if (prop == AnimElement2D && UI2D_IsElement2D(o)) {
@@ -710,13 +711,15 @@ void W3dAnimDeleteStep(Object* o, unsigned id) {
 	if (an) RemoveCurvesStep(an->curves, id);
 }
 
-// keyframe en las TRES curvas (X/Y/Z) de una propiedad del objeto. Cada componente es una curva independiente
-// (ListProperty las crea/encuentra por (propiedad, componente)); keyar toca las 3 en el mismo frame, pero
-// despues se mueven/borran/curvan por separado desde el dope sheet.
-static void SetKeyObj3(std::vector<AnimProperty>& props, int prop, int frame, float x, float y, float z){
-	SetKeyCurve(ListProperty(props, prop, AnimX), frame, x, HPlane);
-	SetKeyCurve(ListProperty(props, prop, AnimY), frame, y, HPlane);
-	SetKeyCurve(ListProperty(props, prop, AnimZ), frame, z, HPlane);
+// Cada componente tiene su propia curva. Los objetos 3D se muestran con Z arriba,
+// mientras que los elementos 2D usan directamente los ejes internos.
+static void SetKeyObj3(std::vector<AnimProperty>& props, int prop, int frame, const Vector3& v,
+                       int channels, int group, bool is2D){
+	const int axes[3] = { AnimX, is2D ? AnimY : AnimZ, is2D ? AnimZ : AnimY };
+	for (int comp = AnimX; comp <= AnimZ; ++comp) {
+		if (KfChannelHasAxis(channels, group, axes[comp]))
+			SetKeyCurve(ListProperty(props, prop, comp), frame, v[comp], HPlane);
+	}
 }
 
 // ============================================================================
@@ -782,15 +785,15 @@ int AutoKeyObjects(){
 
 // El transform de UN objeto en el frame f: su animacion si la tiene, y si no su transform actual. Cada canal se
 // mira por separado (X/Y/Z son curvas propias: puede estar animado solo X).
-static void TransformInFrame(Object* o, int f, Vector3& T, Vector3& R, Vector3& S){
+static void TransformInFrame(Object* o, float f, Vector3& T, Vector3& R, Vector3& S){
 	o->UpdateDisplayRot();
 	T = o->pos; R = o->rotEuler; S = o->scale;
 	for (size_t i=0;i<AnimationObjects.size();i++){
 		if (AnimationObjects[i].obj != o) continue;
 		const std::vector<AnimProperty>& P = AnimationObjects[i].Properties;
-		T = EvalPropVec(P, AnimPosition, f, T);
-		R = EvalPropVec(P, AnimRotation, f, R);
-		S = EvalPropVec(P, AnimScale,    f, S);
+		T = EvalPropVecF(P, AnimPosition, f, T);
+		R = EvalPropVecF(P, AnimRotation, f, R);
+		S = EvalPropVecF(P, AnimScale, f, S);
 		break;
 	}
 }
@@ -798,7 +801,7 @@ static void TransformInFrame(Object* o, int f, Vector3& T, Vector3& R, Vector3& 
 // frame. Sin esto el trail de un objeto emparentado sale mal apenas el padre tambien se mueve: se dibujaba con el
 // world ACTUAL del padre, o sea el camino del hijo pegado a donde el padre esta AHORA, no a donde estaba en cada
 // frame. NULL -> identidad (no tiene padre).
-static Matrix4 WorldInFrame(Object* o, int f){   // solo la usa MotionTrailOf, aca mismo
+Matrix4 WorldInFrame(Object* o, float f){
 	Matrix4 M; M.Identity();
 	if (!o) return M;
 	// de la raiz hacia abajo: world = padre * local
@@ -869,9 +872,10 @@ void InsertKeyframeObject(int channels){
 		if (!W3dAnimObjectAllowed(o)) { outside++; continue; }
 		o->UpdateDisplayRot(); // rotEuler al dia
 		std::vector<AnimProperty>& props = ActiveCurves(o);   // propia (kind 3) o escena (kind 0)
-		if (channels & KfChannelLoc) SetKeyObj3(props, AnimPosition, CurrentFrame, o->pos.x, o->pos.y, o->pos.z);
-		if (channels & KfChannelRot) SetKeyObj3(props, AnimRotation, CurrentFrame, o->rotEuler.x, o->rotEuler.y, o->rotEuler.z);
-		if (channels & KfChannelScl) SetKeyObj3(props, AnimScale,    CurrentFrame, o->scale.x, o->scale.y, o->scale.z);
+		const bool is2D = UI2D_IsElement2D(o);
+		SetKeyObj3(props, AnimPosition, CurrentFrame, o->pos, channels, KfChannelLoc, is2D);
+		SetKeyObj3(props, AnimRotation, CurrentFrame, o->rotEuler, channels, KfChannelRot, is2D);
+		SetKeyObj3(props, AnimScale,    CurrentFrame, o->scale, channels, KfChannelScl, is2D);
 	}
 	if (outside) Notify(T("This hierarchy clip only animates its root and its children"), true);
 	if (generated) W3dPrefabIsGeneratedNotice(generated, true);
@@ -977,7 +981,7 @@ static void ApplySceneTracksEditor(){
 	ApplySceneVertexAnimations((float)CurrentFrame);
 }
 
-void ApplyObjectAnimationPose(){
+static void ApplyObjectAnimationPoseBase(){
 	extern int ActiveAnimKind; extern class Mesh* ActiveAnimMesh;
 	// (los materiales van aparte de los objetos: tambien con el Mix de escenas, que solo mezcla transformaciones)
 	ApplySceneTracksEditor();
@@ -1012,6 +1016,10 @@ void ApplyObjectAnimationPose(){
 		ApplyCurvesOf(ao);
 	}
 	W3dActiveCamApply(ActiveSceneAnim, CurrentFrame);   // pista "Camara activa": los cortes de la cinematica
+}
+void ApplyObjectAnimationPose() {
+    ApplyObjectAnimationPoseBase();
+    W3dEditorScriptsTick(SceneCollection,CurrentFrame,g_animCurvesGen);
 }
 extern int ActiveAnimKind;
 

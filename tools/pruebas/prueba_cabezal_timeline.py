@@ -119,11 +119,56 @@ uishot custom.png
         assert lines == edges, (mode, zoom, name, lines, edges)
 
 
+def scrub_viewport3d(binary, folder):
+    project(folder/"scrub.w3d", """ ViewportColumn {
+  Viewport3D
+  Timeline {
+   mode: dope
+   zoomFrame: 20
+   frameLeft: -2
+  }
+  Split: 0.6
+ }""")
+    run_editor(binary, folder, """window 1024 600
+scale 2
+openw3d scrub.w3d
+add cube
+frame 1
+keychan 0 0
+frame 10
+objmove 4 0 0
+keychan 0 0
+drawframe
+buffershot pose10.png
+frame 1
+drawframe
+buffershot pose1.png
+mouse down 414 419
+mouse move 594 419
+objat Cube 4 0 0 0.001
+buffershot forward.png
+mouse move 414 419
+objat Cube 0 0 0 0.001
+buffershot backward.png
+mouse up 414 419
+""")
+    # El borde cambia de color cuando el foco pasa a la línea de tiempo.
+    def scene(name):
+        rgb = frame(folder, name+".png")
+        return b"".join(rgb[(y*1024+8)*3:(y*1024+1016)*3] for y in range(80, 300))
+
+    first, last = scene("pose1"), scene("pose10")
+    assert first != last, "El cubo debe cambiar de posición entre las dos referencias"
+    assert scene("forward") == last, "El viewport debe mostrar el cuadro 10 durante el arrastre"
+    assert scene("backward") == first, "El viewport debe volver al cuadro 1 durante el arrastre"
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("binary", type=Path)
     binary = parser.parse_args().binary.resolve()
     with tempfile.TemporaryDirectory(prefix="w3d-cabezal-") as temp:
+        scrub_viewport3d(binary, Path(temp))
         context(binary, Path(temp))
         keypad2d(binary, Path(temp))
         for mode in ("dope", "curves", "video"):

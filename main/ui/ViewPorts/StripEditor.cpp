@@ -540,7 +540,7 @@ struct StripBounds {
     int leftGrip, rightGrip;
 };
 
-StripBounds Bounds(const Timeline* t, const W3dStripRow& row, int topChannel) {
+StripBounds Bounds(const Timeline* t, const W3dStripRow& row, int topChannel, bool clipY = true) {
     const W3dStrip& strip = row.strip;
     StripBounds b;
     b.start = (int)t->FrameToX((float)strip.start);
@@ -548,8 +548,12 @@ StripBounds Bounds(const Timeline* t, const W3dStripRow& row, int topChannel) {
     b.left = (std::max)(b.start, t->panelW);
     b.right = (std::min)(b.end, t->width);
     b.rowY = RowY(t, strip.channel, topChannel);
-    b.top = (std::max)(t->stripY, b.rowY + 2);
-    b.bottom = (std::min)(StripBodyBottom(t), b.rowY + t->rowH - 2);
+    b.top = b.rowY + 2;
+    b.bottom = b.rowY + t->rowH - 2;
+    if (clipY) {
+        b.top = (std::max)(t->stripY, b.top);
+        b.bottom = (std::min)(StripBodyBottom(t), b.bottom);
+    }
     const int grip = TrimHandleWidth * GlobalScale;
     // Dejar dos anchos de tirador libres en el centro para agarrar todo el strip.
     const bool hasRoom = row.object->select && b.end - b.start >= 4 * grip &&
@@ -1262,15 +1266,17 @@ void W3dStripEditorDraw(Timeline* t) {
         const int a = (std::max)(y, t->stripY), b = (std::min)(y+t->rowH,bottom);
         if (t->panelW > 0) {
             SetColorID(ColorID::headerColor);
-            Box(0,a,t->panelW,b-1);
+            Box(0,a,t->panelW,b - (y + t->rowH <= bottom ? 1 : 0));
             char name[48];
             snprintf(name,sizeof name,"%s %d", T("Channel"), channel);
             const int labelY = y + (t->rowH - LetterHeightGS) / 2;
             if (labelY >= t->stripY && labelY + LetterHeightGS <= b)
                 Label(name, 5 * GlobalScale, labelY, t->panelW - 8 * GlobalScale);
         }
-        SetColorID(ColorID::grayLine);
-        Box(t->panelW,b-1,t->width,b);
+        if (y + t->rowH <= bottom) {
+            SetColorID(ColorID::grayLine);
+            Box(t->panelW,b-1,t->width,b);
+        }
     }
     if (W3dStripEditorShowsSnapGuide(t, drag.snapGuide)) {
         const int x = (int)t->FrameToX((float)drag.snapGuide);
@@ -1280,16 +1286,21 @@ void W3dStripEditorDraw(Timeline* t) {
         }
     }
 
+    int oldClip[4], vp[4];
+    gfx::GetScissor(oldClip); gfx::GetViewport(vp);
+    const int clipBottom = (std::max)(oldClip[1], vp[1] + vp[3] - bottom);
+    const int clipTop = (std::min)(oldClip[1] + oldClip[3], vp[1] + vp[3] - t->stripY);
+    gfx::Scissor(oldClip[0], clipBottom, oldClip[2], (std::max)(0, clipTop - clipBottom));
     std::set<std::pair<int, int> > starts;
     for (size_t i = 0; i < rows.size(); ++i)
         starts.insert(std::make_pair(rows[i].strip.channel, rows[i].strip.start));
     for (size_t i = 0; i < rows.size(); ++i) {
         const W3dStripRow& row = rows[i];
         const W3dStrip& s = row.strip;
-        const StripBounds bounds = Bounds(t, row, top);
+        const StripBounds bounds = Bounds(t, row, top, false);
         const int a = bounds.start, b = bounds.end;
         const int xl = bounds.left, xr = bounds.right, y = bounds.rowY, ya = bounds.top, yb = bounds.bottom;
-        if (xr <= xl || yb <= ya) continue;
+        if (xr <= xl || yb <= t->stripY || ya >= bottom) continue;
         const ObjectType type = row.object->getType();
         const W3dVideoColor role = type == ObjectType::video2d ? VideoColorClip :
                                   type == ObjectType::sound ? VideoColorAudio :
@@ -1355,8 +1366,8 @@ void W3dStripEditorDraw(Timeline* t) {
     // The strip painted on top must leave the crossfade controls and both trims available.
     if (!compact) for (size_t i = 0; i < rows.size(); ++i) {
         const W3dStrip& s = rows[i].strip;
-        const StripBounds b = Bounds(t, rows[i], top);
-        if (b.right <= b.left || b.bottom <= b.top) continue;
+        const StripBounds b = Bounds(t, rows[i], top, false);
+        if (b.right <= b.left || b.bottom <= t->stripY || b.top >= bottom) continue;
         const W3dStripRow* other = FindFade(rows, rows[i]);
         if (!other) continue;
         const int end = (std::min)(b.right, (int)t->FrameToX((float)other->strip.end));
@@ -1372,8 +1383,8 @@ void W3dStripEditorDraw(Timeline* t) {
     }
     for (size_t i = 0; i < rows.size(); ++i) {
         const W3dStripRow& row = rows[i];
-        const StripBounds b = Bounds(t, row, top);
-        if (!b.leftGrip && !b.rightGrip) continue;
+        const StripBounds b = Bounds(t, row, top, false);
+        if ((!b.leftGrip && !b.rightGrip) || b.bottom <= t->stripY || b.top >= bottom) continue;
         const bool editing = drag.timeline == t;
         const bool grabbed = editing && !drag.strips.empty() && drag.strips.front().object == row.object;
         const bool hovered = !editing && pointerX >= b.left && pointerX < b.right &&
@@ -1407,6 +1418,7 @@ void W3dStripEditorDraw(Timeline* t) {
         Box(t->panelW - (t->panelBorderHover || t->panelResize ? 2 * GlobalScale : 1), t->stripY,
             t->panelW, bottom);
     }
+    gfx::Scissor(oldClip[0], oldClip[1], oldClip[2], oldClip[3]);
     const int laneEnd = t->height - TimelineToolbarHeight(t);
     if (bottom >= t->stripY && t->width > t->panelW) {
         SetColorID(ColorID::gray);

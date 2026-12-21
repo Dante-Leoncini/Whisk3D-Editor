@@ -28,6 +28,7 @@ rtlight 0 0 0
 rtlight 1.5 1 0
 rtopt 1 1 2
 rtdenoiser 0
+rtgpubands
 rtrender 160 120 2
 rtnoise 20 70 70 100 greaterthan 10.0
 rtdenoiser 4

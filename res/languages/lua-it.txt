@@ -21,6 +21,7 @@ captureMouse	captureMouse(bool)	Mouse catturato per guardarsi intorno con il mou
 captureScreen	captureScreen(name [, withHud]) -> path	Copia l'immagine 3D di questo fotogramma (alla fine della scena; con withHud, dopo l'HUD) in una texture. Il percorso ("pantalla:") serve per setTexture, un materiale o il passo "Bind texture" di una routine.
 captureUV	captureUV(name) -> u0, v0, u1, v1	La parte della texture catturata con l'immagine dritta, per setUVRect (o nil se la copia non è ancora stata fatta: si fa quando si disegna il fotogramma).
 changeScene	changeScene(name [, restart])	Passa a un'altra scena (menu, livello 2...) alla fine del fotogramma.
+children	children(obj [, recursive]) -> { obj, ... }	Restituisce i figli diretti o tutti i discendenti con recursive=true.
 clockMs	clockMs() -> ms	Millisecondi, per misurare quanto tempo richiede qualcosa.
 colGround	colGround(mesh, x, y, z)	Collisione contro i triangoli di una mesh (camminare sul pavimento, non attraversare i muri).
 collide	collide(a, b) -> bool	Se due elementi 2D si sovrappongono sullo schermo.
@@ -39,6 +40,8 @@ emit	emit(obj [, n])	Una raffica di particelle, o accendere/spegnere un emettito
 error	error(msg)	Messaggi di informazione, avviso o errore nel registro. error non interrompe lo script.
 fade	fade(obj, objetivo, paso)	Trasparenza e dissolvenze.
 find	find(name [, root]) -> obj | nil	Cerca un oggetto per nome nell'outliner (o solo dentro root).
+findAll	findAll(name [, root]) -> { obj, ... }	Restituisce tutti gli oggetti con quel nome nel sottoalbero.
+findPath	findPath(path [, root]) -> obj | nil	Cerca un oggetto tramite un percorso gerarchico esatto separato da barre, relativo a root o alla scena.
 finger	finger([n]) -> x, y, active	Multitouch: il dito numero n (da 1 a 4).
 getColor	getColor(light) -> r, g, b	Il colore di una luce.
 getConfig	getConfig(clave [, def]) -> text	Leggere e scrivere le opzioni del gioco (record, volume...).
@@ -54,6 +57,7 @@ getGlobalRotationY	getGlobalRotationY(obj)	Rotazione globale su un solo asse in 
 getGlobalRotationZ	getGlobalRotationZ(obj)	Rotazione globale su un solo asse in gradi.
 getLens	getLens(cam) -> fov, near, far	Angolo di visione e distanze di clipping.
 getLocalPosition	getLocalPosition(obj) -> x, y, z	Posizione locale rispetto al genitore.
+getMaterial	getMaterial(mat, prop)	I numeri e le caselle di un materiale: ior, transmission, alphaTest, roughness, metallic, alpha, emissionStrength, lineWidth; caselle lighting, indirectLight, vertexColor, filtering, repeat, reflection, lines, culling, ssr (true/false). Gli stessi che anima la timeline.
 getMemory	getMemory(name, i)	Scrivere e leggere le memorie (l'indice va da 0 a 255).
 getName	getName(obj) -> text	Il nome dell'oggetto.
 getPosition	getPosition(obj) -> x, y, z	Posizione locale rispetto al genitore.
@@ -151,6 +155,7 @@ setEmitting	setEmitting(obj, bool)	Una raffica di particelle, o accendere/spegne
 setEnergy	setEnergy(light, e)	La sua luminosità, da 0 a 1 (per farla tremolare o spegnerla gradualmente).
 setFog	setFog(obj, density [, r, g, b, inicio, fin])	Leggere e cambiare la nebbia.
 setLens	setLens(cam [, fov, near, far])	Angolo di visione e distanze di clipping.
+setMaterial	setMaterial(mat, prop, valore)	I numeri e le caselle di un materiale: ior, transmission, alphaTest, roughness, metallic, alpha, emissionStrength, lineWidth; caselle lighting, indirectLight, vertexColor, filtering, repeat, reflection, lines, culling, ssr (true/false). Gli stessi che anima la timeline.
 setMemories	setMemories(name, i, v1, v2, ...)	Scrivere e leggere le memorie (l'indice va da 0 a 255).
 setMemory	setMemory(name, i, v)	Scrivere e leggere le memorie (l'indice va da 0 a 255).
 setOpacity	setOpacity(obj, 0..1)	Trasparenza e dissolvenze.
@@ -179,6 +184,7 @@ showHitboxes	showHitboxes(bool)	Disegna gli hitbox per il debug.
 sound	sound("sounds/x.wav" [, vol, pitch, loop, pan]) -> h	Riproduce un suono; restituisce un identificatore.
 soundObject	soundObject(obj) -> t	Leggere / cambiare un oggetto Suono: file (la sorgente), active, volume, pitch, reverb, pan, start, clipStart, clipEnd, loop, positional, radius, range (e in lettura duration, playing).
 start	start()	Una volta, quando premi Play (o appena l'oggetto viene creato con instantiate). Serve per cercare oggetti e preparare variabili.
+startEditor	startEditor()	Chiamato una volta all'inizializzazione nello editor. Memorizza qui i riferimenti.
 step	step(name, ...)	Esegue un passo di disegno; vale solo dentro una funzione chiamata dal passo "Chiama Lua" di una routine.
 stick	stick(["left"|"right"] [, gamepad]) -> x, y	Levetta del controller, da -1 a 1 (in alto è -1).
 stopScene	stopScene()	Animazioni di tutta la scena.
@@ -198,6 +204,8 @@ unixTime	unixTime() -> seconds, ms	L'ora del sistema come tempo Unix: i secondi 
 unixTimeMs	unixTimeMs() -> ms	Lo stesso tempo Unix in un solo numero: in millisecondi (intero) o in secondi con decimali. Misurare è una sottrazione: t = unixTimeSec() - inizio. Esatti con Lua a 64 bit (tutte le piattaforme tranne il Dreamcast; lì, unixTime()).
 unixTimeSec	unixTimeSec() -> seconds	Lo stesso tempo Unix in un solo numero: in millisecondi (intero) o in secondi con decimali. Misurare è una sottrazione: t = unixTimeSec() - inizio. Esatti con Lua a 64 bit (tutte le piattaforme tranne il Dreamcast; lì, unixTime()).
 update	update(dt)	A ogni fotogramma, finché l'oggetto è visibile e nella scena attiva. dt sono i secondi passati dal fotogramma precedente (tra 0.001 e 0.1).
+updateAnimation	updateAnimation(frame)	Chiamato dopo aver applicato i valori animati, nell'editor e nel gioco.
+updateEditor	updateEditor(frame)	Chiamato quando cambiano le proprietà esposte o il fotogramma dell'editor.
 vertexCount	vertexCount(m)	Leggere e spostare i vertici uno per uno.
 vertexGroup	vertexGroup(m, "grupo") -> {índices}	I vertici di un gruppo (chiamala una sola volta, in start).
 vertexPos	vertexPos(m, i)	Leggere e spostare i vertici uno per uno.

@@ -107,6 +107,9 @@
 #include "ViewPorts/PopUp/PopUpBase.h"
 #include "ViewPorts/PopUp/ConfirmPopup.h"
 #include "WhiskUI/widgets/Button.h"
+#include "WhiskUI/Propieties/PropBool.h"
+#include "WhiskUI/Propieties/PropButton.h"
+#include "WhiskUI/Propieties/PropLabel.h"
 #include "WhiskUI/widgets/PopupMenu.h"
 #include "WhiskUI/widgets/TextField.h"
 #include "io/ProjectResources.h"
@@ -1992,6 +1995,7 @@ static bool CmdOutRelease(std::istringstream& ss, std::string& err) {
     const std::string qt = g_outDrag.destinationText;
     rootViewport->Render();
     LayoutRenderMenu(MenuScreenW, MenuScreenH);   // (el resaltado de los destinos se dibuja sin romper nada)
+    Texture* defaultTexture = MaterialDefault ? MaterialDefault->texture : NULL;
     leftMouseDown = false;
     LayoutRelease(x1, y1);
     printf("      [outsoltar] '%s' -> %s %s: arrastre %s, destino %d ('%s')\n", n.c_str(), where.c_str(), that.c_str(),
@@ -2000,6 +2004,23 @@ static bool CmdOutRelease(std::istringstream& ss, std::string& err) {
     std::string k;
     if ((ss >> k) && k == "invalidated") { if (destination > 0) { err = "outrelease: el destino era valido"; return false; } }
     else if (destination <= 0) { err = "outrelease: el destino no era valido: " + qt; return false; }
+    if (k == "materialbound") {
+        // Sin renderizar de nuevo ni cambiar de seleccion: el gesto mismo debe actualizar Properties.
+        Properties* p = static_cast<Properties*>(TypeFirst(rootViewport,3));
+        Mesh* mesh = ActiveObj && ActiveObj->getType()==ObjectType::mesh ? static_cast<Mesh*>(ActiveObj) : NULL;
+        Material* mat = mesh && !mesh->materialsGroup.empty() ? mesh->materialsGroup[0].material : NULL;
+        if (!mat || mat==MaterialDefault || !mat->texture || !p || !p->propMsgDefault->hidden ||
+            p->propBtnTexture->hidden || p->propMatChk[0]->value != &mat->filtered ||
+            !MaterialDefault || MaterialDefault->texture != defaultTexture ||
+            (mesh->mesh && (mesh->mesh->materials.empty() || mesh->mesh->materials[0] != mat))) {
+            err="outrelease: material nuevo o la tarjeta de propiedades no se actualizaron al soltar la textura"; return false;
+        }
+        extern std::string TextureName(Texture*);
+        if (p->propBtnTexture->button->text != TextureName(mat->texture)) {
+            err="outrelease: Properties conserva el nombre de textura anterior"; return false;
+        }
+        printf("      [outsoltar] material propio '%s' y textura visibles inmediatamente en Properties\n",mat->name.c_str());
+    }
     return true;
 }
 // outprevia <recurso> <objeto> [dx dy]: la VISTA PREVIA de un material / shader arrastrado (DropResource.cpp). Arrastra

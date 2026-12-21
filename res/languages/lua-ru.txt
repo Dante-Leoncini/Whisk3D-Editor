@@ -21,6 +21,7 @@ captureMouse	captureMouse(bool)	Захват мыши, чтобы осматри
 captureScreen	captureScreen(name [, withHud]) -> path	Копирует 3D-изображение этого кадра (когда сцена отрисована; с withHud - после HUD) в текстуру. Путь ("pantalla:") подходит для setTexture, материала или шага "Привязать текстуру" процедуры.
 captureUV	captureUV(name) -> u0, v0, u1, v1	Часть захваченной текстуры, где изображение не перевёрнуто, для setUVRect (или nil, если копия ещё не сделана: она делается при отрисовке кадра).
 changeScene	changeScene(name [, restart])	Переходит к другой сцене (меню, уровень 2...) в конце кадра.
+children	children(obj [, recursive]) -> { obj, ... }	Возвращает непосредственных детей или всех потомков при recursive=true.
 clockMs	clockMs() -> ms	Миллисекунды, чтобы измерить, сколько времени что-то занимает.
 colGround	colGround(mesh, x, y, z)	Столкновение с треугольниками меша (стоять на полу, не проходить сквозь стены).
 collide	collide(a, b) -> bool	Перекрываются ли два 2D-элемента на экране.
@@ -39,6 +40,8 @@ emit	emit(obj [, n])	Выброс частиц или включение/вык�
 error	error(msg)	Информационные сообщения, предупреждения или ошибки в журнале. error не прерывает скрипт.
 fade	fade(obj, objetivo, paso)	Прозрачность и плавные переходы.
 find	find(name [, root]) -> obj | nil	Ищет объект по имени в Аутлайнере (или только внутри root).
+findAll	findAll(name [, root]) -> { obj, ... }	Возвращает все объекты с этим именем в поддереве.
+findPath	findPath(path [, root]) -> obj | nil	Ищет объект по точному пути иерархии через косую черту относительно root или сцены.
 finger	finger([n]) -> x, y, active	Мультитач: палец номер n (от 1 до 4).
 getColor	getColor(light) -> r, g, b	Цвет источника света.
 getConfig	getConfig(clave [, def]) -> text	Читать и записывать настройки игры (рекорд, громкость...).
@@ -54,6 +57,7 @@ getGlobalRotationY	getGlobalRotationY(obj)	Мировое вращение по 
 getGlobalRotationZ	getGlobalRotationZ(obj)	Мировое вращение по одной оси в градусах.
 getLens	getLens(cam) -> fov, near, far	Угол обзора и расстояния отсечения.
 getLocalPosition	getLocalPosition(obj) -> x, y, z	Локальная позиция относительно родителя.
+getMaterial	getMaterial(mat, prop)	Числа и флажки материала: ior, transmission, alphaTest, roughness, metallic, alpha, emissionStrength, lineWidth; флажки lighting, indirectLight, vertexColor, filtering, repeat, reflection, lines, culling, ssr (true/false). Те же, что анимирует шкала времени.
 getMemory	getMemory(name, i)	Запись и чтение памяти (индекс от 0 до 255).
 getName	getName(obj) -> text	Имя объекта.
 getPosition	getPosition(obj) -> x, y, z	Локальная позиция относительно родителя.
@@ -151,6 +155,7 @@ setEmitting	setEmitting(obj, bool)	Выброс частиц или включе
 setEnergy	setEnergy(light, e)	Его яркость, от 0 до 1 (чтобы он мерцал или постепенно гас).
 setFog	setFog(obj, density [, r, g, b, inicio, fin])	Чтение и изменение тумана.
 setLens	setLens(cam [, fov, near, far])	Угол обзора и расстояния отсечения.
+setMaterial	setMaterial(mat, prop, значение)	Числа и флажки материала: ior, transmission, alphaTest, roughness, metallic, alpha, emissionStrength, lineWidth; флажки lighting, indirectLight, vertexColor, filtering, repeat, reflection, lines, culling, ssr (true/false). Те же, что анимирует шкала времени.
 setMemories	setMemories(name, i, v1, v2, ...)	Запись и чтение памяти (индекс от 0 до 255).
 setMemory	setMemory(name, i, v)	Запись и чтение памяти (индекс от 0 до 255).
 setOpacity	setOpacity(obj, 0..1)	Прозрачность и плавные переходы.
@@ -179,6 +184,7 @@ showHitboxes	showHitboxes(bool)	Рисует хитбоксы для отлад�
 sound	sound("sounds/x.wav" [, vol, pitch, loop, pan]) -> h	Воспроизводит звук; возвращает идентификатор.
 soundObject	soundObject(obj) -> t	Прочитать / изменить объект Звук: file (источник), active, volume, pitch, reverb, pan, start, clipStart, clipEnd, loop, positional, radius, range (при чтении ещё duration, playing).
 start	start()	Один раз, при нажатии Play (или сразу после создания объекта через instantiate). Нужна, чтобы найти объекты и подготовить переменные.
+startEditor	startEditor()	Вызывается один раз при инициализации скрипта в редакторе. Сохраните здесь ссылки на объекты.
 step	step(name, ...)	Выполняет шаг отрисовки; работает только внутри функции, вызванной шагом процедуры "Вызвать Lua".
 stick	stick(["left"|"right"] [, gamepad]) -> x, y	Стик геймпада, от -1 до 1 (вверх - это -1).
 stopScene	stopScene()	Анимации всей сцены.
@@ -198,6 +204,8 @@ unixTime	unixTime() -> seconds, ms	Системное время в формат
 unixTimeMs	unixTimeMs() -> ms	То же время Unix одним числом: в миллисекундах (целое) или в секундах с дробной частью. Измерить - значит вычесть: t = unixTimeSec() - start. Точно с 64-битным Lua (все платформы, кроме Dreamcast; там - unixTime()).
 unixTimeSec	unixTimeSec() -> seconds	То же время Unix одним числом: в миллисекундах (целое) или в секундах с дробной частью. Измерить - значит вычесть: t = unixTimeSec() - start. Точно с 64-битным Lua (все платформы, кроме Dreamcast; там - unixTime()).
 update	update(dt)	В каждом кадре, пока объект видим и находится в активной сцене. dt - секунды, прошедшие с предыдущего кадра (от 0.001 до 0.1).
+updateAnimation	updateAnimation(frame)	Вызывается после применения анимации в редакторе и игре.
+updateEditor	updateEditor(frame)	Вызывается при изменении открытых свойств или кадра редактора.
 vertexCount	vertexCount(m)	Читать и перемещать вершины по одной.
 vertexGroup	vertexGroup(m, "grupo") -> {índices}	Вершины группы (вызывать один раз, в start).
 vertexPos	vertexPos(m, i)	Читать и перемещать вершины по одной.

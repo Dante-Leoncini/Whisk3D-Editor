@@ -6,6 +6,7 @@
 #include "undo/Undo.h"                // el deshacer de lo que hace un script FUERA del juego (botones)
 #include "base/W3dInteractionState.h" // (idem: crear/borrar lo que pidio el script, solo en el Modo Objeto)
 #include "script/W3dScript.h"
+#include "script/W3dEditorScript.h"
 #include "script/BindsGame.h"        // alimentar el estado de los binds de juego (pressed/etc) en el Play
 #include "physics/W3dPhysics.h"      // paso de fisica del Core (el MISMO que corre el juego compilado)
 #include "physics/W3dRigid.h"        // cuerpos rigidos del Core (cajas + impulsos + contactos)
@@ -476,9 +477,18 @@ static void EditorInitSubtree(Object* o, bool restart) {
     for (size_t i = 0; i < o->Childrens.size(); i++)
         EditorInitSubtree(o->Childrens[i], restart);
 }
+// Publica el mapeo del visor del juego aunque el harness avance sin Render().
+static void PrepareGameViewport(ViewportBase* v) {
+    if (!v || v->width < 1 || v->height < 1) return;
+    if (v->ViewportKind() == 1) ((Viewport3D*)v)->PublishGameUI();
+    if (v->ViewportKind() == 6) ((Editor2D*)v)->PublishGameUI();
+}
 // callback de init de UNA escena (lo registra W3dSceneSetInit): el motor multi-escena
 // lo llama al arrancar la inicial y al hacer el init perezoso de cada escena destino.
-static void EditorInitScene(UI* u, bool restart) { EditorInitSubtree((Object*)u, restart); }
+static void EditorInitScene(UI* u, bool restart) {
+    PrepareGameViewport(SimGameViewport());
+    EditorInitSubtree((Object*)u, restart);
+}
 
 // ARRANCA la partida en la raiz ACTIVA: cuerpos rigidos, escenas UI y los start() de sus scripts.
 // Lo usan el Play y el cambio a otra escena 3D (changeScene). gScripted ya tiene sus objetos.
@@ -904,6 +914,7 @@ static void SimPlay() {
     // volcar a disco/overlay los .lua editados en el IDE (sucios) ANTES de leerlos: sino Play corre el .lua VIEJO
     // (el cambio vivia solo en el buffer del IDE). Asi cambiar un valor en el script y dar Play YA se ve.
     { extern void IDESaveDirty(); IDESaveDirty(); }
+    W3dEditorScriptsInvalidate();
     // LA RED: un proyecto que juega en red sin el permiso decidido pregunta antes de arrancar (y arranca al
     // responder). Ver getConfig/W3dNetPermissions.h
     { extern bool NetCanPlay(); if (!NetCanPlay()) return; }
@@ -1118,6 +1129,7 @@ int SimPerfBreakdown(double out[SIM_PERF_N], bool restart) {
 }
 
 static void TickReal(float dt) {
+    PrepareGameViewport(SimGameViewport());
     if (W3dCinematicActive()) { TickCinematic(dt); return; }
     extern double W3dNowMs();
     double _t = W3dNowMs(), _t2;
@@ -1217,7 +1229,9 @@ void SimTickPlay(float dt) {
 // agregar/quitar/cambiar un script CON el juego andando: sus instancias se recargan
 // ya mismo (las variables internas de ESOS scripts arrancan de cero)
 void SimScriptsChanged(Object* o) {
-    if (!gActive || !o) return;
+    if (!o) return;
+    W3dEditorScriptsInvalidate();
+    if (!gActive) return;
     W3dScriptUnloadFrom(o);
     bool has = (o->scriptData && !o->scriptData->scripts.empty());
     if (has) {
@@ -1275,19 +1289,14 @@ static void MapToGame(ViewportBase* v, int mx, int my, float* cx, float* cy) {
     }
 }
 void SimTouchScreen(ViewportBase* v, int mx, int my, bool active) {
-    // El primer toque puede entrar por otro visor antes de que se vuelva a dibujar el layout.
-    if (v && v->ViewportKind() == 1) ((Viewport3D*)v)->PublishGameUI();
-    if (v && v->ViewportKind() == 6) {
-        Editor2D* ed = (Editor2D*)v;
-        ed->UpdateOverrideCanvas();
-        ed->PublishGameUI();
-    }
+    PrepareGameViewport(v);
     float cx, cy; MapToGame(v, mx, my, &cx, &cy);
     W3dScriptTouch(cx, cy, active);   // dedo 0 (compat: mouse / 1 dedo)
     BindsGamePoint(0, cx, cy, active);   // cache en LIENZO para pressed()/etc (igual que el runtime)
 }
 // MULTI-TOUCH: alimenta el dedo 'i' (0-based) al juego -> finger(i+1) en lua (2 jugadores tactiles)
 void SimTouchScreenFinger(ViewportBase* v, int i, int mx, int my, bool active) {
+    if (active) PrepareGameViewport(v);
     float cx, cy; MapToGame(v, mx, my, &cx, &cy);
     W3dScriptFinger(i, cx, cy, active);
     BindsGamePoint(i, cx, cy, active);

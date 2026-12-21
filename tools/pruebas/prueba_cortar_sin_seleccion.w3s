@@ -22,3 +22,22 @@ selcount 0
 loopcutmodal cancel
 selcount 1
 mode object
+
+# Salir del modo edicion durante el slide cancela el corte y restaura la malla.
+mode edit
+selmode edge
+loopcutmodal 0
+key Return
+meshpolys 0 10 0
+mode object
+loopcutmodal cancel
+meshpolys 0 6 0
+mode edit
+selmode edge
+loopcutmodal 0
+key Return
+meshpolys 0 10 0
+undo
+meshpolys 0 6 0
+selcount 1
+mode object

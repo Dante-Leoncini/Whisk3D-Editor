@@ -7,9 +7,12 @@ scale 2
 selobj Cubo
 propstab 2
 tick
-# el "+" de la tarjeta Material: un material nuevo en una capa nueva, que queda elegida (lo que edita la tarjeta)
-propclick New Material
+# El boton Cambiar material crea y asigna un material nuevo a la capa elegida.
+propclick Change Material
+menupick New Material
 tick
+propclick Shader
+menupick Special (PBR)
 tick
 matshow roughness 0.5
 proprightclick Roughness

@@ -1011,6 +1011,17 @@ bool W3dPrefabCreateFromSelection(std::string* nameOut, std::string* reason) {
         for (size_t i = 0; i < sel.size(); i++) {
             RelocatedRoot& r = u->roots[i];
             r.obj = sel[i];
+            // La instancia y su vacio tienen transform identidad en este padre.
+            // Los hermanos ya estan en el espacio correcto, incluso si sus antecesores
+            // combinan rotaciones con escalas no uniformes.
+            Object* currentParent = r.obj->Parent ? r.obj->Parent : SceneCollection;
+            if (currentParent == parent) {
+                r.posPre = r.obj->pos;
+                r.rotPre = r.obj->Rot();
+                r.eulPre = r.obj->rotEuler;
+                r.escPre = r.obj->scale;
+                continue;
+            }
             const Quaternion rg = RotGlobalOf(sel[i]);
             const Vector3 sg = ScaleGlobalOf(sel[i]);
             const Vector3 d = ipr * (sel[i]->GetGlobalPositionBase() - ppg);

@@ -1318,7 +1318,10 @@ static bool WriteMain(const std::string& path, const std::string& fontRel,
           "if(it->first.first!=lib&&m){w3dLogf(\"[perfil] b%d%s\",lib,l);k=m=0;}lib=it->first.first;\n"
           "k+=snprintf(l+k,sizeof(l)-k,\" %lx:%d\",it->first.second<<6,it->second);if(++m==16){w3dLogf(\"[perfil] b%d%s\",lib,l);k=m=0;}}\n"
           "if(m)w3dLogf(\"[perfil] b%d%s\",lib,l);w3dLogf(\"[perfil] fin\");}\n#endif\n", f);
-    fputs("static void frame(){SDL_Event e;while(SDL_PollEvent(&e)){\n", f);
+    fputs("static void prepareViewport(int* w,int* h){currentSize(w,h);\n"
+          "#ifdef __ANDROID__\nupdateSafeArea();\n#endif\n"
+          "W3dGamePrepareViewport(*w,*h); }\n", f);
+    fputs("static void frame(){int w,h;prepareViewport(&w,&h);SDL_Event e;while(SDL_PollEvent(&e)){\n", f);
     fputs("if(e.type==SDL_QUIT)g_run=false;\n", f);
     // Esc: con "Esc cierra el juego" (el default) cierra; apagado le llega al juego como la tecla "escape" (y el boton
     // "atras" de Android como "back", ver el hint TRAP_BACK_BUTTON): el juego decide (volver de un menu, pausar, exit())
@@ -1342,11 +1345,11 @@ static bool WriteMain(const std::string& path, const std::string& fontRel,
     // multi-touch real (tactil/movil): cada dedo -> su slot -> finger(1..4) en lua
     fputs("else if(e.type==SDL_FINGERDOWN||e.type==SDL_FINGERMOTION){\n", f);
     fputs(" int s=fingerSlot(e.tfinger.fingerId,e.type==SDL_FINGERDOWN);\n", f);
-    fputs(" if(s>=0){int w,h;currentSize(&w,&h);"
+    fputs(" if(s>=0){"
           "W3dGameFinger(s,(int)(e.tfinger.x*w*W3D_KDEDO),(int)(e.tfinger.y*h*W3D_KDEDO),true);}}\n", f);
     fputs("else if(e.type==SDL_FINGERUP){\n", f);
     fputs(" int s=fingerSlot(e.tfinger.fingerId,false);\n", f);
-    fputs(" if(s>=0){int w,h;currentSize(&w,&h);"
+    fputs(" if(s>=0){"
           "W3dGameFinger(s,(int)(e.tfinger.x*w*W3D_KDEDO),(int)(e.tfinger.y*h*W3D_KDEDO),false);\n", f);
     fputs(" g_fingerId[s]=(SDL_FingerID)-1;}}\n", f);
     fputs("}\n", f);
@@ -1431,9 +1434,8 @@ static bool WriteMain(const std::string& path, const std::string& fontRel,
     fputs("#ifndef __EMSCRIPTEN__\nif(W3dGameWantsStop()){\n", f);
     fputs("#ifdef __ANDROID__\nSDL_Quit();exit(0);\n#endif\n", f);
     fputs("g_run=false;return;}\n#endif\n", f);
-    fputs("#ifdef __ANDROID__\nupdateSafeArea();\n#endif\n", f);
     fputs("#if W3D_DEV_LOG\nUint64 m1=SDL_GetPerformanceCounter();\n#endif\n", f);
-    fputs("int w,h;currentSize(&w,&h);\n#ifdef W3D_CONSOLE\nW3dConsoleFrameBegin();\n#endif\n"
+    fputs("#ifdef W3D_CONSOLE\nW3dConsoleFrameBegin();\n#endif\n"
           "W3dGameRender(w,h);gfx::DrawPending();\n", f);
     fputs("#if W3D_DEV_LOG\nUint64 m2=SDL_GetPerformanceCounter(),mg=m2;\n"
           "static int measureGpu=-1;if(measureGpu<0){const char* g=getenv(\"W3D_MEASURE_GPU\");measureGpu=(g&&*g=='1')?1:0;}\n"
@@ -1673,7 +1675,7 @@ static bool WriteMain(const std::string& path, const std::string& fontRel,
     fputs("#ifdef __ANDROID__\nfor(int i=0;i<SDL_NumJoysticks()&&!g_acel;i++){const char* n=SDL_JoystickNameForIndex(i);\n"
           " if(n&&strstr(n,\"Accelerometer\")){g_acel=SDL_JoystickOpen(i);w3dLogf(\"[juego] acelerometro: %s\",n);}}\n"
           "#endif\n", f);
-    fputs("W3dGameStart();g_lastMs=SDL_GetTicks();\n", f);
+    fputs("{int w,h;prepareViewport(&w,&h);}W3dGameStart();g_lastMs=SDL_GetTicks();\n", f);
     fputs("#ifdef __EMSCRIPTEN__\nemscripten_set_main_loop(frame,0,1);\n#else\n", f);
     // ANDROID: al salir (la tecla de volver, SDL_QUIT) el proceso NO muere: la proxima vez que se abre el juego, main
     // corre en el mismo proceso con los globales del anterior (g_run en false: no dibujaba nada, pantalla negra). Se
@@ -1818,6 +1820,7 @@ static const char* kSources3D[] = {
     "${CORE}/importers/import_obj.cpp",   // carga diferida de texturas + materiales
     "${CORE}/importers/import_wobj.cpp",  // mallas .obj referenciadas (proyectos viejos)
     "${CORE}/edit/MeshEdit.cpp",          // genera la malla de render (modificadores, bordes, PVS)
+    "${CORE}/edit/Wireframe.cpp",         // modificador de malla Wireframe
     "${CORE}/edit/BooleanMod.cpp",        // BooleanPoly: el modificador booleano de Mesh_ApplyStack
     "${CORE}/edit/ScatterMod.cpp",        // W3dScatterRun: el modificador Scatter (copias de otros objetos sobre la malla)
     "${CORE}/edit/Decimate.cpp",

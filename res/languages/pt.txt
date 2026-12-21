@@ -53,6 +53,7 @@
 (unnamed)	(sem nome)
 16-bit textures	Texturas de 16 bits
 2D Armature Animation	Animação de Armature 2D
+Animation Curves	Curvas de animação
 2D Cursor	Cursor 2D
 2D Editor	Editor 2D
 2D armature animation: the mesh has no 2D armature	Animação de armature 2D: a malha não tem armature 2D
@@ -661,6 +662,7 @@ End	Fim
 End Frame	Quadro final
 End color	Cor final
 End of frame	Fim do quadro
+End Speed	Velocidade final
 End:%d	Fim:%d
 Entry	Entrada
 Equal	Igual
@@ -998,6 +1000,7 @@ Knife: click = point, Enter = cut, Esc = cancel, Backspace = undo point, Z = cut
 Knife: drag the finger to place the point, "Next point" fixes it, the tick cuts, the monitor moves the view	Faca: arraste o dedo para posicionar o ponto, "Próximo ponto" o fixa, o visto corta, o monitor move a vista
 Knife: enter Edit Mode first	Faca: entre no Modo de Edição primeiro
 Knife: the cut does not cross any face	Faca: o corte não cruza nenhuma face
+Lock axes	Bloquear eixos
 LOD	LOD
 Lacunarity	Lacunaridade
 Landscape only	Só horizontal
@@ -1459,6 +1462,8 @@ Per Pixel Shading	Sombreamento por pixel
 Per Vertex Shading	Sombreamento por vértice
 Per pixel	Por pixel
 Per vertex	Por vértice
+Convert to Corners	Converter para cantos
+Convert to Vertices	Converter para vértices
 Per-Corner	Por Canto
 Per-Vertex	Por Vértice
 Per-Vertex uses one color per vertex: the colors of the other face corners are lost when painting. Continue?	Per-Vertex usa uma cor por vértice: as cores dos outros face corners se perdem ao pintar. Continuar?
@@ -1687,6 +1692,7 @@ Routine	Rotina
 Routine loop	Laço de rotina
 Routines	Rotinas
 Rows	Linhas
+Start Speed	Velocidade inicial
 STL imported successfully!	STL importado!
 STL only stores the triangles: the skeleton, animations, UVs and materials will be lost. It will overwrite the file if it already exists. Continue?	STL armazena apenas os triângulos: o esqueleto, as animações, os UVs e os materiais serão perdidos. Vai sobrescrever o arquivo se já existir. Continuar?
 STL saved successfully!	STL salvo com sucesso!
@@ -2504,3 +2510,5 @@ Telephone	Telefone
 Could not play audio preview	Não foi possível reproduzir a prévia do áudio
 New sound created	Novo som criado
 Apply as New Sound	Aplicar como novo som
+Outgoing Speed	Velocidade de saída
+Incoming Speed	Velocidade de entrada

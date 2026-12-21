@@ -1,3 +1,4 @@
+#include "ViewPorts/SpatialAnimation.h"
 #include "edit/NormalEdit.h"
 #include "io/StripMedia.h"
 #include "render/ScreenShaderFrame.h"
@@ -160,7 +161,7 @@ void MenuAnimationBuild(){
     // una CAPA entera de la animacion de la malla (p. ej. las normales de un modelo sin iluminacion). No es un
     // keyframe: es una capa de la animacion, por eso va en su propio submenu.
     if (mesh) MenuAnimation->Add(T("Delete Mesh Layer"), 0, IconType::trash, MenuDeleteLayerMesh);
-    MenuAnimation->AddCheck(T("Motion Trail"), 513, &MotionTrailOn);
+    MenuAnimation->AddCheck(T("Motion Trail"), 513, &MotionTrailOn, IconType::curve);
 }
 PopupMenu* MenuMesh = NULL;      // edit mode: operaciones de malla (Transform + Extrude)
 PopupMenu* MenuTransform = NULL; // submenu de Object: Move / Rotate / Scale
@@ -212,6 +213,7 @@ Viewport3D::Viewport3D(Vector3 pos){
     Button* b;
     b = new Button(T("Object"), (int)IconType::object); b->role = BR_Mode;
         b->dropdown = true; b->visible = false; BarButtons.push_back(b); // solo si el activo es malla
+    SpatialAnimationCreateBar(this);
     // VERTICE / ARISTA / CARA: un boton ALARGADO de tres iconos, el activo en VERDE; un click (o un toque, o las flechas +
     // OK en Symbian) cambia de uno a otro sin abrir un menu. Solo en Edit Mode de una malla
     b = new Button("", (int)IconType::selVertex); b->role = BR_SelMode; b->square = true; b->help = "Vertex";
@@ -334,6 +336,7 @@ Viewport3D::Viewport3D(Vector3 pos){
     for (int i = 3; i < 8; i++){ // resto del historial (MRU, hasta 8)
         b = new Button(""); b->role = TBR_Hist + i; b->visible = false; ToolButtons.push_back(b);
     }
+    SpatialAnimationCreateToolbar(this);
     PaintBarCreate(ToolButtons);   // la BARRA DE PINTURA (pincel / texel / colores), en la de herramientas: SOLO en Texture Paint
     if (!MenuAdd){
         // el menu Add es DECLARATIVO: la lista de items (texto/icono/accion) vive en una tabla en LayoutInput
@@ -376,7 +379,7 @@ Viewport3D::Viewport3D(Vector3 pos){
         // submenu Apply (Ctrl A): hornea el transform en la malla (ids 220-223 -> LayoutActionObject -> ApplyTransform)
         MenuApply = new PopupMenu();
         MenuApply->title = T("Apply"); // titulo visible tambien cuando se abre standalone con Ctrl+A
-        MenuApply->Add(T("Location"), 220);
+        MenuApply->Add(T("Location"), 220, (int)IconType::move);
         MenuApply->Add(T("Rotation"), 221, (int)IconType::rotate);
         MenuApply->Add(T("Scale"), 222, (int)IconType::scale);
         MenuApply->Add(T("All Transforms"), 223);
@@ -404,27 +407,14 @@ Viewport3D::Viewport3D(Vector3 pos){
         MenuObject->Add(T("Set Parent"),   0, -1, LayoutSubmenuSetParent())->shortcut = "@global.parent";
         MenuObject->Add(T("Clear Parent"), 0, -1, LayoutSubmenuClearParent())->shortcut = "@global.clearParent";
         MenuObject->Add(T("Delete"), 3, IconType::trash)->shortcut = "@3d.delete";
-        // PREFABS (io/PrefabsEditor.h): lo elegido pasa a un prefab nuevo (queda una instancia) / la instancia
-        // activa se desempaqueta en objetos comunes
+        // La accion de prefab se actualiza al abrir el menu segun el objeto activo.
         MenuObject->Add(T("Create Prefab"), 700, IconType::prefab);
-        MenuObject->Add(T("Unpack Prefab"), 701, IconType::prefab);
         // CURVAS: la activa pasa a ser una malla comun (su tubo / cinta, o su linea como aristas)
         MenuObject->Add(T("Convert to Mesh"), 702, IconType::mesh);
         // menu "Animation" (barra, Object Mode): keyframes del TRANSFORM del objeto + Motion Trail. Antes era un
         // SUBMENU de "Object"; es su propio menu de la barra (queda a un click, no a dos).
-        // SUBMENU de canales de Insert Keyframe (compartido por el menu Animation, el menu Pose, el
-        // menu Animation del UV y la tecla I). Los ids 530-533 burbujean hasta la action del menu
-        // TOP (PopupMenu::Click) -> los despacha el mismo LayoutActionObject, sin plomeria nueva.
-        // Se aplica a OBJETOS y a POSES de huesos (3D y 2D); en vertices/UV ni se abre.
-        extern PopupMenu* MenuInsertKey;
-        MenuInsertKey = new PopupMenu(); MenuInsertKey->title = T("Insert Keyframe");
-        // su accion DESDE YA: un submenu ejecuta con la suya (PopupMenu::Enter / Click). Antes se ponia recien al
-        // abrirlo con la tecla I -> entrando por el menu Animation (el N95, sin la I) elegir "All" no hacia nada
-        { extern void LayoutActionObject(int); MenuInsertKey->action = LayoutActionObject; }
-        MenuInsertKey->Add(T("All"), 530, IconType::keyframe);  // localizacion + rotacion + escala
-        MenuInsertKey->Add(T("Location Only"), 531);
-        MenuInsertKey->Add(T("Rotation Only"), 532, (int)IconType::rotate);
-        MenuInsertKey->Add(T("Scale Only"), 533);
+        // Submenu de propiedades y ejes de Insert Keyframe, compartido con la tecla I.
+        PopupMenu* MenuInsertKey = LayoutInsertKeyMenu();
         MenuAnimation = new PopupMenu();
         MenuAnimation->title = T("Animation");   // el boton es un icono sin texto -> el menu lleva titulo
         // KEYFRAMES DE LA MALLA: "vertex animation", "normal animation" y "animar los UV" son la MISMA
@@ -752,6 +742,7 @@ void Viewport3D::FocusObject() {
     // respuesta depende de cual es la vista bindeada. Enfocar puede dispararse desde el menu o el
     // atajo sin haber dibujado ESTE viewport ultimo, asi que primero se bindea el suyo.
     BindView();
+    if (SpatialAnimationFocus(this)) return;
     if (W3dArActive(this) && ObjSelects.empty()) {
         FrameRadius(Vector3(0,0,0), 0.0f);
         return;
@@ -3021,9 +3012,23 @@ void Viewport3D::LoadProjectionView() {
     W3dScene3DProjection(vst);   // (deja el MatrixMode en ModelView con identidad)
 }
 
+// El marco de la camara se usa tanto para la proyeccion como para mapear el HUD antes del dibujo.
+static void UpdateCameraFrame(Viewport3D& v, bool arView) {
+    v.camFrameOn = !arView && v.ViewFromCameraActive && CameraActive;
+    v.camFrameLetterbox = false;
+    if (!v.camFrameOn) return;
+
+    const float aspect = v.aspect > 1e-4f ? v.aspect : 1.0f;
+    const bool playing = AnimIsGame && (PlayAnimation || GameSimActive());
+    if (g_pureGame) { v.camViewZoom = 1.0f; v.camViewPanX = v.camViewPanY = 0.0f; }
+    v.camFrameLetterbox = CameraActive->DeclaredAspect() > 0.01f && g_pureGame != 2 &&
+                          !gSessionView && (g_pureGame || playing);
+    const bool split = playing && Viewport3DActive == &v && W3dViewsCount() > 1 && v.width >= 8 && v.height >= 8;
+    const float margin = (v.camFrameLetterbox || g_pureGame || gSessionView || split) ? 1.0f : 0.92f;
+    W3dFramingFrame(aspect, FrameAspect(aspect), margin, &v.camFrameNX, &v.camFrameNY);
+}
+
 void Viewport3D::Render() {
-    extern bool W3dDrawLastTimelineViewport(const ViewportBase&, int);
-    if (!onlyScene && W3dDrawLastTimelineViewport(*this, W3dScreenHeight)) return;
     if (!onlyScene) W3dArUpdate(this);
     const bool arView = !onlyScene && W3dArActive(this);
     const RenderType drawMode = arView ? RenderType(RenderType::MaterialPreview) : view;
@@ -3038,35 +3043,7 @@ void Viewport3D::Render() {
     w3dEngine::MatrixMode(w3dEngine::Projection);
     w3dEngine::LoadIdentity();
 
-    // PASSEPARTOUT: mirando DESDE la camara, el viewport muestra EXACTAMENTE lo que sale en el render (aspecto
-    // g_renderAspect) ENCUADRADO adentro (letterbox/pillarbox). Se ajusta el frustum para que el render ocupe un
-    // sub-rectangulo centrado del viewport; afuera se oscurece. Asi sabes que se va a renderizar. Responsive.
-    camFrameOn = false;
-    bool camFrame = !arView && (ViewFromCameraActive && CameraActive);
-    float camNX = 1.0f, camNY = 1.0f; // medias-extensiones NDC del marco (1 = todo el viewport)
-    // Con el juego corriendo, el aspecto declarado por la camara o su riel usa bandas negras y un marco sin margen.
-    camFrameLetterbox = false;
-    if (camFrame) {
-        float va = (aspect > 1e-4f) ? aspect : 1.0f; // aspecto del viewport
-        // MODO JUEGO PURO "COVER" (VERDE+0 dos veces, g_pureGame == 2): el marco
-        // ES el viewport (ra = va -> NX = NY = 1): sin bandas, el frustum llena la
-        // pantalla (vertical u horizontal) y el culling publicado es EXACTAMENTE lo
-        // que se ve -- nada se esfuma en los bordes. La UI del juego se encaja al
-        // marco, asi que se adapta sola al viewport y los contadores quedan visibles.
-        // (una mitad de la pantalla dividida: igual, la mitad entera). Ver FrameAspect
-        const float ra = FrameAspect(va);
-        // en el modo juego puro (sin la UI) la inspeccion no va: el juego tal cual, sin zoom ni paneo
-        if (g_pureGame) { camViewZoom = 1.0f; camViewPanX = 0.0f; camViewPanY = 0.0f; }
-        camFrameLetterbox = (CameraActive->DeclaredAspect() > 0.01f) && g_pureGame != 2 && !gSessionView &&
-                            (g_pureGame || (AnimIsGame && (PlayAnimation || GameSimActive())));
-        // jugando encuadrado o sin la UI: sin aire (el marco toca los bordes)
-        const float margin = (camFrameLetterbox || g_pureGame || gSessionView) ? 1.0f : 0.92f;
-        // LA cuenta del encuadre vive en libs/Whisk3DCore/render/SceneRender.cpp: el runtime del
-        // juego compilado llama a la MISMA, asi el .deb/APK encuadra igual que el Play.
-        W3dFramingFrame(va, ra, margin, &camNX, &camNY);
-        camFrameOn = true; camFrameNX = camNX; camFrameNY = camNY;
-    }
-
+    UpdateCameraFrame(*this, arView);
     LoadProjectionView();   // (la lente de la vista: ver abajo; deja el MatrixMode en ModelView con identidad)
     // los DATOS de los Postproceso del arbol (profundidad / movimiento), ANTES de la escena: el Clear de abajo los tapa
     if (!onlyScene && view == RenderType::Rendered && camFrameOn) PostPreviousData(W3dScreenHeight - y - height);
@@ -3429,7 +3406,7 @@ void Viewport3D::Render() {
     // con su propio toggle "Armature" del menu de overlays, o jugando (ovl ya corta por modo juego).
     if (ovl && showArmature) RenderArmaturesOnTop(SceneCollection);
     // Motion Trail: mismo criterio (overlay del editor, en x-ray). Lo prende el menu Animation.
-    if (ovl) RenderMotionTrail();
+    if (ovl && !SpatialAnimationMode(this)) RenderMotionTrail();
 
     LoopCutRenderPreview(); // preview del corte (loop cut) encima de la escena
     KnifeRenderPreview();   // el cuchillo (K): el corte, los puntos y la arista enganchada
@@ -4664,6 +4641,11 @@ static void DrawLineAxisWorld(const Vector3& c, const Vector3& dir, int colorIdx
 
 void Viewport3D::RenderAllAxisTransform() {
     if (!ActiveObj) return;
+    Vector3 curveCenter, curveDirection;
+    int curveAxis;
+    const bool curveMode = SpatialAnimationMode(this);
+    const bool curveGuide = curveMode && SpatialAnimationAxisGuide(this, curveCenter, curveDirection, curveAxis);
+    if (curveMode && !curveGuide) return;
     w3dEngine::Disable(w3dEngine::DepthTest);
     w3dEngine::Disable(w3dEngine::Blend);
     w3dEngine::Disable(w3dEngine::Texture2D);
@@ -4671,6 +4653,11 @@ void Viewport3D::RenderAllAxisTransform() {
     w3dEngine::DisableArray(w3dEngine::ColorArray);
     w3dEngine::DisableArray(w3dEngine::TexCoordArray);
     w3dEngine::LineWidth(2);
+    if (curveGuide) {
+        const int colors[] = {W3dColor_ColorTransformX, W3dColor_ColorTransformY, W3dColor_ColorTransformZ};
+        DrawLineAxisWorld(curveCenter, curveDirection, colors[curveAxis]);
+        return;
+    }
 
     // las guias se dibujan en WORLD space, a lo largo del eje EN LA ORIENTACION
     // elegida (global/local/view). Un solo eje = una linea; plano = las dos del
@@ -4755,7 +4742,7 @@ void Viewport3D::RenderOverlay() {
         w3dEngine::Disable(w3dEngine::Texture2D);
 
         if (!SceneCollection->Childrens.empty() &&
-            (state == translation || state == rotation || state == EditScale))
+            (state == translation || state == rotation || state == EditScale || SpatialAnimationMoving(this)))
             RenderAllAxisTransform();
     }
 
@@ -4929,97 +4916,97 @@ bool Viewport3D::RenderSplit() {
     return true;
 }
 
-// la INTERFAZ 2D del juego sobre la pantalla del juego (el marco de la camara o el viewport): ver RenderUI. Con el
-// estado 2D del viewport ya puesto (State2D y la ortho local 0..width, 0..height)
-void Viewport3D::DrawHUDGame() {
-        { const bool playing = GameSimActive();
-          const bool publish = playing && SimGameViewport() == this;
-          const bool ownsCanvas = playing ? publish : Viewport3DActive == this;
-          hudPositions.clear();
-          std::vector<UI2DPos>* positions = playing ? &hudPositions : g_hudCapturePos;
-          int arri = barDown ? 0 : BarTopOffset();
-          // la toolbar solo resta area si de verdad se dibuja (en modo juego se oculta)
-          int abaj = (ToolbarVisible() ? ToolbarHeight() : 0) + (barDown ? BarTopOffset() : 0);
-          // 1) la PANTALLA: mirando por la camara es el MARCO del passepartout (el render
-          //    encuadrado, aspecto g_renderAspect: el HUD queda ALINEADO con la imagen del
-          //    juego y con pantallaDe()); si no, el area util del viewport.
-          float sx0 = 0.0f, sy0 = (float)arri;
-          float sw = (float)width, sh = (float)(height - arri - abaj);
-          if (camFrameOn) {
-              float cfx = (camViewPanX * 0.5f + 0.5f) * (float)width;   // misma cuenta que
-              float cfy = (0.5f - camViewPanY * 0.5f) * (float)height;  // RenderCamPassepartout
-              float chw = camFrameNX * camViewZoom * (float)width  * 0.5f;
-              float chh = camFrameNY * camViewZoom * (float)height * 0.5f;
-              if (chw > 1.0f && chh > 1.0f) { sx0 = cfx - chw; sy0 = cfy - chh; sw = chw * 2.0f; sh = chh * 2.0f; }
-          }
-          UI2D_BaseClip(x, y, width, height);   // el overflow recorta con scissor absoluto
-          UI* uGame = UI2D_EditorUI();
-          bool dynamic = (!uGame || uGame->sameAsRender);
-          if (dynamic && AnimIsGame) {
-              // 2a) MODO JUEGO con UI "igual que el render": la pantalla ES el lienzo
-              //     (override, exactamente la rama sameAsRender de w3drun donde la
-              //     ventana real es el lienzo) -> mapeo 1:1, sizeMode 2 escala con
-              //     min(w,h)/480 de ESTA pantalla (en apaisado: la ALTURA / 480).
-              //     (P5) ESTADO POR VIEWPORT: el override PERSISTENTE -- el que leen
-              //     los binds del juego (screen()/pantallaDe) entre frames -- lo
-              //     publica solo el viewport del juego; el dibujo de ESTE viewport usa
-              //     un override CON ALCANCE que al salir repone lo que habia. Antes
-              //     cada viewport lo pisaba al dibujar (el ultimo ganaba) y con dos
-              //     viewports 3D de tamanos distintos la UI del juego se re-armaba a
-              //     cada rato con una pantalla distinta ("se agranda y achica como
-              //     loca, independiente por cada viewport3d").
-              if (ownsCanvas) UI2D_OverrideWindow(this, sw, sh);
-              UI2D_OverrideWindowScope window(this, sw, sh);
-              hudX0 = sx0; hudY0 = sy0; hudW = sw; hudH = sh; hudEsc = 1.0f; hudOverride = true;
-              { extern float g_hudMarginX, g_hudMarginY, g_hudFrame[4];
-                if (ownsCanvas) {
-                    g_hudMarginX = g_hudMarginY = 0.0f;
-                    g_hudFrame[0] = g_hudFrame[1] = 0.0f; g_hudFrame[2] = sw; g_hudFrame[3] = sh;
-                } }
-              UI2D_DrawOverlay(sx0, sy0, sw, sh, 1.0f, positions, true);
-          } else {
-              // 2b) lienzo con tamano propio, o EDICION (el lienzo sigue siendo el del
-              //     render, asi el Editor 2D no cambia): ENCAJARLO (letterbox) con escala
-              //     UNIFORME min(sw/lw, sh/lh), la misma cuenta que w3drun / Editor2D.
-              UI2D_OverrideWindowRemove(this);
-              float lw, lh; UI2D_CanvasSize(&lw, &lh);
-              if (lw < 1.0f) lw = 1.0f; if (lh < 1.0f) lh = 1.0f;
-              float esc = sw / lw; if (sh / lh < esc) esc = sh / lh;
-              if (esc < 0.0001f) esc = 0.0001f;
-              float dw = lw * esc, dh = lh * esc;
-              float dx0 = sx0 + (sw - dw) * 0.5f, dy0 = sy0 + (sh - dh) * 0.5f;
-              hudX0 = dx0; hudY0 = dy0; hudW = dw; hudH = dh; hudEsc = esc; hudOverride = false;
-              // (margenPantalla() de lua) cuanto se extiende el viewport mas alla del HUD encajado, en unidades del
-              // LIENZO, hasta los bordes del VIEWPORT (no del cuadro de la camara: sus bandas tambien son pantalla): en
-              // vertical con el lienzo 4:3, las franjas de arriba y de abajo donde se pega lo que va en los bordes.
-              // (marcoPantalla()) el cuadro de la imagen 3D en unidades del lienzo, desde su centro
-              { extern float g_hudMarginX, g_hudMarginY, g_hudFrame[4];
-                if (ownsCanvas) {
-                    // (en el modo juego puro no hay barras del editor: la pantalla es el viewport entero)
-                    const float ux0 = 0.0f, uw = (float)width;
-                    const float uy0 = g_pureGame ? 0.0f : (float)arri;
-                    const float uh = g_pureGame ? (float)height : (float)(height - arri - abaj);
-                    g_hudMarginX = (dx0 - ux0) / esc; g_hudMarginY = (dy0 - uy0) / esc;
-                    if ((ux0 + uw) - (dx0 + dw) < dx0 - ux0) g_hudMarginX = ((ux0 + uw) - (dx0 + dw)) / esc;
-                    if ((uy0 + uh) - (dy0 + dh) < dy0 - uy0) g_hudMarginY = ((uy0 + uh) - (dy0 + dh)) / esc;
-                    if (g_hudMarginX < 0.0f) g_hudMarginX = 0.0f;
-                    if (g_hudMarginY < 0.0f) g_hudMarginY = 0.0f;
-                    g_hudFrame[0] = (sx0 - (dx0 + dw * 0.5f)) / esc; g_hudFrame[1] = (sy0 - (dy0 + dh * 0.5f)) / esc;
-                    g_hudFrame[2] = sw / esc; g_hudFrame[3] = sh / esc;
-                } }
-              UI2D_DrawOverlay(dx0, dy0, dw, dh, esc, positions, true);
-          }
-          if (publish) PublishGameUI();
-          if (playing && g_hudCapturePos)
-              g_hudCapturePos->insert(g_hudCapturePos->end(), hudPositions.begin(), hudPositions.end());
-          W3dCapturesDoWithHud();   // (capturarPantalla(nombre, true): con el HUD ya dibujado)
-        }
+// Encuadre y letterbox del HUD, compartidos por la simulacion, el input y el dibujo.
+void Viewport3D::UpdateHUDMapping(bool ownsCanvas) {
+    int arri = barDown ? 0 : BarTopOffset();
+    // la toolbar solo resta area si de verdad se dibuja (en modo juego se oculta)
+    int abaj = (ToolbarVisible() ? ToolbarHeight() : 0) + (barDown ? BarTopOffset() : 0);
+    // 1) la PANTALLA: mirando por la camara es el MARCO del passepartout (el render
+    //    encuadrado, aspecto g_renderAspect: el HUD queda ALINEADO con la imagen del
+    //    juego y con pantallaDe()); si no, el area util del viewport.
+    float sx0 = 0.0f, sy0 = (float)arri;
+    float sw = (float)width, sh = (float)(height - arri - abaj);
+    if (camFrameOn) {
+        float cfx = (camViewPanX * 0.5f + 0.5f) * (float)width;   // misma cuenta que
+        float cfy = (0.5f - camViewPanY * 0.5f) * (float)height;  // RenderCamPassepartout
+        float chw = camFrameNX * camViewZoom * (float)width  * 0.5f;
+        float chh = camFrameNY * camViewZoom * (float)height * 0.5f;
+        if (chw > 1.0f && chh > 1.0f) { sx0 = cfx - chw; sy0 = cfy - chh; sw = chw * 2.0f; sh = chh * 2.0f; }
+    }
+    UI* uGame = UI2D_EditorUI();
+    bool dynamic = (!uGame || uGame->sameAsRender);
+    if (dynamic && AnimIsGame) {
+        // 2a) MODO JUEGO con UI "igual que el render": la pantalla ES el lienzo
+        //     (override, exactamente la rama sameAsRender de w3drun donde la
+        //     ventana real es el lienzo) -> mapeo 1:1, sizeMode 2 escala con
+        //     min(w,h)/480 de ESTA pantalla (en apaisado: la ALTURA / 480).
+        //     (P5) ESTADO POR VIEWPORT: el override PERSISTENTE -- el que leen
+        //     los binds del juego (screen()/pantallaDe) entre frames -- lo
+        //     publica solo el viewport del juego; el dibujo de ESTE viewport usa
+        //     un override CON ALCANCE que al salir repone lo que habia. Antes
+        //     cada viewport lo pisaba al dibujar (el ultimo ganaba) y con dos
+        //     viewports 3D de tamanos distintos la UI del juego se re-armaba a
+        //     cada rato con una pantalla distinta ("se agranda y achica como
+        //     loca, independiente por cada viewport3d").
+        if (ownsCanvas) UI2D_OverrideWindow(this, sw, sh);
+        hudX0 = sx0; hudY0 = sy0; hudW = sw; hudH = sh; hudEsc = 1.0f; hudOverride = true;
+        { extern float g_hudMarginX, g_hudMarginY, g_hudFrame[4];
+          if (ownsCanvas) {
+              g_hudMarginX = g_hudMarginY = 0.0f;
+              g_hudFrame[0] = g_hudFrame[1] = 0.0f; g_hudFrame[2] = sw; g_hudFrame[3] = sh;
+          } }
+    } else {
+        // 2b) lienzo con tamano propio, o EDICION (el lienzo sigue siendo el del
+        //     render, asi el Editor 2D no cambia): ENCAJARLO (letterbox) con escala
+        //     UNIFORME min(sw/lw, sh/lh), la misma cuenta que w3drun / Editor2D.
+        UI2D_OverrideWindowRemove(this);
+        float lw, lh; UI2D_CanvasSize(&lw, &lh);
+        if (lw < 1.0f) lw = 1.0f; if (lh < 1.0f) lh = 1.0f;
+        float esc = sw / lw; if (sh / lh < esc) esc = sh / lh;
+        if (esc < 0.0001f) esc = 0.0001f;
+        float dw = lw * esc, dh = lh * esc;
+        float dx0 = sx0 + (sw - dw) * 0.5f, dy0 = sy0 + (sh - dh) * 0.5f;
+        hudX0 = dx0; hudY0 = dy0; hudW = dw; hudH = dh; hudEsc = esc; hudOverride = false;
+        // (margenPantalla() de lua) cuanto se extiende el viewport mas alla del HUD encajado, en unidades del
+        // LIENZO, hasta los bordes del VIEWPORT (no del cuadro de la camara: sus bandas tambien son pantalla): en
+        // vertical con el lienzo 4:3, las franjas de arriba y de abajo donde se pega lo que va en los bordes.
+        // (marcoPantalla()) el cuadro de la imagen 3D en unidades del lienzo, desde su centro
+        { extern float g_hudMarginX, g_hudMarginY, g_hudFrame[4];
+          if (ownsCanvas) {
+              // (en el modo juego puro no hay barras del editor: la pantalla es el viewport entero)
+              const float ux0 = 0.0f, uw = (float)width;
+              const float uy0 = g_pureGame ? 0.0f : (float)arri;
+              const float uh = g_pureGame ? (float)height : (float)(height - arri - abaj);
+              g_hudMarginX = (dx0 - ux0) / esc; g_hudMarginY = (dy0 - uy0) / esc;
+              if ((ux0 + uw) - (dx0 + dw) < dx0 - ux0) g_hudMarginX = ((ux0 + uw) - (dx0 + dw)) / esc;
+              if ((uy0 + uh) - (dy0 + dh) < dy0 - uy0) g_hudMarginY = ((uy0 + uh) - (dy0 + dh)) / esc;
+              if (g_hudMarginX < 0.0f) g_hudMarginX = 0.0f;
+              if (g_hudMarginY < 0.0f) g_hudMarginY = 0.0f;
+              g_hudFrame[0] = (sx0 - (dx0 + dw * 0.5f)) / esc; g_hudFrame[1] = (sy0 - (dy0 + dh * 0.5f)) / esc;
+              g_hudFrame[2] = sw / esc; g_hudFrame[3] = sh / esc;
+          } }
+    }
 }
 
-void Viewport3D::PublishGameUI() const {
+void Viewport3D::PublishGameUI() {
+    UpdateCameraFrame(*this, !onlyScene && W3dArActive(this));
+    UpdateHUDMapping(true);
     if (hudW <= 0.0f || hudH <= 0.0f) return;
+    BindsGameRender(hudEsc, hudX0, hudY0, hudX0, hudY0, hudW, hudH);
+}
+
+void Viewport3D::DrawHUDGame() {
+    const bool playing = GameSimActive();
+    const bool publish = playing && SimGameViewport() == this;
+    UpdateHUDMapping(playing ? publish : Viewport3DActive == this);
+    if (publish && hudW > 0.0f && hudH > 0.0f)
+        BindsGameRender(hudEsc, hudX0, hudY0, hudX0, hudY0, hudW, hudH);
+
+    UI2D_OverrideWindowScope window;
     if (hudOverride) UI2D_OverrideWindow(this, hudW, hudH);
-    BindsGameRender(hudEsc, hudX0, hudY0, hudX0, hudY0, hudW, hudH, &hudPositions);
+    UI2D_BaseClip(x, y, width, height);
+    UI2D_DrawOverlay(hudX0, hudY0, hudW, hudH, hudEsc, g_hudCapturePos, true);
+    W3dCapturesDoWithHud();
 }
 
 void Viewport3D::RenderUI() {
@@ -5029,6 +5016,7 @@ void Viewport3D::RenderUI() {
     // estado GL 2D sin resetear). (Usa el viewport ya seteado en Render().)
     {
         State2D();
+        if (!g_pureGame && !(AnimIsGame && GameSimActive()) && SpatialAnimationMode(this)) SpatialAnimationRender(this);
         // la INTERFAZ 2D del juego/programa, dibujada sobre la PANTALLA DEL JUEGO (no sobre
         // el viewport entero, que era lo que la dejaba "aplastada": estirar el lienzo al
         // rect del viewport escala X e Y con factores distintos y ademas descuadra el HUD
@@ -5087,9 +5075,12 @@ void Viewport3D::RenderUI() {
                (InteractionMode == EditMode && BoneXformMode()) ||   // G/R/S de huesos (Edit de armature)
                (InteractionMode == PoseMode && g_poseMode))) ||
              InsetActive() || BevelActive()));                     // insertar caras / bevel: su valor
-        if (transforming) {
+        if (SpatialAnimationMoving(this)) {
+            RenderBarInfo(SpatialAnimationText(this));
+        } else if (transforming) {
             RenderBarTransform();
         } else if (AnimIsGame && GameSimActive()) {
+            SpatialAnimationBarSync(this, false);
             // ===== MODO JUEGO (sim corriendo): barra MINIMA. Se puede: parar/
             // pausar/reanudar, y los menus View (cambiar camara) / Overlays /
             // Render. Nada de editar. Con STOP la interfaz vuelve a la normal. =====
@@ -5138,7 +5129,7 @@ void Viewport3D::RenderUI() {
             const bool normals = NormalEditActive();
             Button* bMode = BarRoleBtn(BarButtons, BR_Mode);
             if (bMode) {
-                bMode->visible = isMesh || isArm || isCurve;
+                bMode->visible = true;
                 if (!isMesh && !isArm && !isCurve) InteractionMode = ObjectMode;
                 // una curva solo tiene Object / Edit
                 if (isCurve && InteractionMode != EditMode) InteractionMode = ObjectMode;
@@ -5169,7 +5160,7 @@ void Viewport3D::RenderUI() {
               const int roles[3] = { BR_SelMode, BR_SelEdge, BR_SelFace }, modes[3] = { SelVertex, SelEdge, SelFace };
               for (int i = 0; i < 3; i++) {
                   Button* bs = BarRoleBtn(BarButtons, roles[i]); if (!bs) continue;
-                  bs->visible = inEdit;
+                  bs->visible = inEdit && !SpatialAnimationMode(this);
                   const bool on = (EditSelectMode == modes[i]);
                   bs->tint = on ? selGreen : NULL; bs->textColor = on ? acc : NULL;
               }
@@ -5243,6 +5234,12 @@ void Viewport3D::RenderUI() {
             for (size_t i = 0; i < BarButtons.size(); i++)
                 if (BarButtons[i]->role == BR_Overlays)
                     BarButtons[i]->icon = showOverlays ? (int)IconType::visible : (int)IconType::hidden;
+            if (SpatialAnimationMode(this)) {
+                if (bMode) { bMode->text = T("Animation"); bMode->icon = IconType::interp_bezier; }
+                const int hide[] = { BR_Add, BR_Object, BR_Mesh, BR_Animation, BR_UV, BR_Orient, BR_Pivot, BR_Select };
+                for (size_t i=0; i<sizeof hide/sizeof hide[0]; ++i) { Button* b=BarRoleBtn(BarButtons,hide[i]); if(b)b->visible=false; }
+            }
+            SpatialAnimationBarSync(this);
             RenderBar();
         }
         // barra de HERRAMIENTAS (abajo): historial + orientacion + ejes + aceptar/cancelar tactil.
@@ -5559,6 +5556,7 @@ void Viewport3DPaintDown(Viewport3D* vp, int mx, int my) {
 
 void Viewport3D::button_left(){
     W3D_ONLY_BY_CONTROLS();
+    if (SpatialAnimationMode(this)) { SaveMousePos(); return; }
 
     // EDIT de ARMATURE: un grab MODAL de huesos en curso (E/G/toolbar) se CONFIRMA con el click,
     // como cualquier transform. Se marca el click como consumido para que el ScenePick3D del mismo
@@ -5590,7 +5588,8 @@ void Viewport3D::mouse_button_up(int button){
 #ifdef W3D_SYMBIAN
     if (!W3dEventByControls() && !LayoutVirtualPaintActive()) return;
 #endif
-    if (GizmoDragging()) { GizmoRelease(this); ViewPortClickDown = false; return; }   // soltar la manija = confirmar
+    if (GizmoDragging()) { GizmoRelease(this); ViewPortClickDown = false; return; }
+    if (SpatialAnimationReleaseDrag(this, false)) return;   // soltar la manija = confirmar
     if (g_cloneSourceDrag == this && button == W3dMB_IZQ) g_cloneSourceDrag = NULL;
     if (g_wpPend) WP3DPendingResolve(this, g_wpCursorX, g_wpCursorY, true);
     if (g_wp3dPainting){ g_wp3dPainting = false; WP3DStrokeEnd(); } // fin del trazo -> commit del undo
@@ -5604,6 +5603,9 @@ void Viewport3D::mouse_button_up(int button){
 
 extern bool g_altNavActive;   // controls.cpp: arrastre izquierdo con Alt = navegar (orbitar / con Shift desplazar)
 void Viewport3D::event_mouse_motion(int mx, int my){
+    if (GizmoDragging()) {
+        if (SpatialAnimationMoving(this) && GizmoMotion(this, mx, my)) return;
+    } else if (SpatialAnimationMotion(this, mx, my)) return;
     gRotationPointerView = this;
     gRotationPointerX = mx;
     gRotationPointerY = my;
@@ -6143,6 +6145,7 @@ void Viewport3D::SetViewFromCameraActive(bool value){
 }
 
 void Viewport3D::event_key_down(int keyCode, bool repeat){
+    if (SpatialAnimationKey(this,keyCode,repeat)) return;
     const int key = keyCode;
     // Los menus que abren EN EL CURSOR (Shift+A, U, X, W, Ctrl+R...) usan lastMouseX/Y, que solo se
     // refrescaban en el CLICK -> el menu salia de la ULTIMA posicion clickeada, no del mouse. Aca
@@ -6741,3 +6744,11 @@ static bool ListenerView(Vector3& pos, Vector3& right, Vector3& forward) {
     return true;
 }
 namespace { struct RegListener { RegListener() { W3dSoundListenerHook = ListenerView; } } gRegListener; }
+
+bool Viewport3D::XformInProgress() const {return SpatialAnimationMoving(this);}
+bool Viewport3D::NoWrapCursor() const {return SpatialAnimationMoving(this);}
+void Viewport3D::XformNumValue(float v){SpatialAnimationNumeric(this,v);}
+void Viewport3D::XformConfirm(){float v;if(!NumInputActive()||NumInputValue(v))SpatialAnimationRelease(this,false);}
+void Viewport3D::XformCancel(){SpatialAnimationRelease(this,true);}
+void Viewport3D::XformToggleAxis(int axis){SpatialAnimationAxis(this,axis-1);}
+std::string Viewport3D::XformTextBar(){return SpatialAnimationText(this);}

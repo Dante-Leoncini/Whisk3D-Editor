@@ -6,6 +6,9 @@ Il tuo script definisce funzioni con nomi speciali e il motore le chiama da solo
 |---|---|
 | `start()` | Una volta, quando premi Play (o appena l'oggetto viene creato con `instantiate`). Serve per cercare oggetti e preparare variabili. |
 | `update(dt)` | A ogni fotogramma, finché l'oggetto è **visibile** e nella scena attiva. `dt` sono i secondi passati dal fotogramma precedente (tra 0.001 e 0.1). |
+| `startEditor()` | Chiamato una volta all’inizializzazione nello editor. Memorizza qui i riferimenti. |
+| `updateEditor(frame)` | Chiamato quando cambiano le proprietà esposte o il fotogramma dell’editor. |
+| `updateAnimation(frame)` | Chiamato dopo aver applicato i valori animati, nell’editor e nel gioco. |
 | `onEnter(other, myHitbox, otherHitbox)` | Quando un hitbox inizia a toccarne un altro. |
 | `onStay(other, myHitbox, otherHitbox)` | A ogni fotogramma finché continuano a toccarsi. |
 | `onExit(other, myHitbox, otherHitbox)` | Quando smettono di toccarsi (anche se uno dei due viene nascosto o disattivato). |

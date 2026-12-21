@@ -6,6 +6,9 @@ Your script defines functions with special names, and the engine calls them by i
 |---|---|
 | `start()` | Once, when you press Play (or as soon as the object is created with `instantiate`). Use it to find objects and set up variables. |
 | `update(dt)` | Every frame, while the object is **visible** and in the active scene. `dt` is the number of seconds since the previous frame (between 0.001 and 0.1). |
+| `startEditor()` | Called once when the editor initializes this script. Cache object references here. |
+| `updateEditor(frame)` | Called after changes to exposed properties and when the editor frame changes, including scrubbing. |
+| `updateAnimation(frame)` | Called after animation values are applied, in the editor and during game playback. Use it for deterministic rig updates. |
 | `onEnter(other, myHitbox, otherHitbox)` | When a hitbox starts touching another one. |
 | `onStay(other, myHitbox, otherHitbox)` | Every frame while they keep touching. |
 | `onExit(other, myHitbox, otherHitbox)` | When they stop touching (also if one of them is hidden or disabled). |

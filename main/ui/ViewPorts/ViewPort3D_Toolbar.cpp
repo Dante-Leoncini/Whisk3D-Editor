@@ -1,3 +1,5 @@
+#include "ViewPorts/SpatialAnimation.h"
+#include "ViewPorts/PopUp/TransformRedoPanel.h"
 #include <algorithm>
 #include "edit/NormalEdit.h"
 // ===================================================================================================
@@ -157,13 +159,14 @@ static bool ToolbarTransforming(){
 bool g_captureNoBar3D = false;
 
 bool Viewport3D::ToolbarVisible() const {
+    if (SpatialAnimationMode(this)) return true;
     if (g_captureNoBar3D) return false;
     // MODO JUEGO: sin toolbar (RenderToolbar tampoco la dibuja). Sin esto la barra
     // INVISIBLE seguia consumiendo los clicks (ToolbarClick "consumia igual") y le
     // restaba su franja al lienzo del juego.
     { extern bool SimActive(); if (AnimIsGame && SimActive()) return false; }
     // el panel "ajustar la ultima operacion" ocupa su lugar mientras esta abierto
-    { extern bool TransformRedoOpen(const Viewport3D*); if (TransformRedoOpen(this)) return false; }
+    if (TransformRedoOpen(this)) return true;
 #ifdef W3D_SYMBIAN
     return cfg.newUser || InteractionMode == TexturePaint || InteractionMode == SculptMode;
 #else
@@ -178,6 +181,7 @@ bool Viewport3D::BrushBarVisible() const {
     return W3dBrushMode(InteractionMode);
 }
 bool Viewport3D::PropBarVisible() const {
+    if (SpatialAnimationMode(this)) return g_prop.on && SpatialAnimationMoving(this);
     { extern bool SimActive(); if (AnimIsGame && SimActive()) return false; } // modo juego: pantalla limpia
     // SOLO mientras se mueve/rota/escala (al confirmar o cancelar se va): fuera del transform el radio se ve en el
     // menu de la curva y prender/apagar es el boton de la toolbar o la tecla O
@@ -226,6 +230,8 @@ static bool ToolbarCanDeleteObject() {
 // descubribilidad; los botones de eje y el resto siguen su regla de siempre).
 // Mismos Button de arriba.
 void Viewport3D::ToolbarSync(){
+    if (SpatialAnimationToolbarSync(this)) return;
+    const bool redo = TransformRedoOpen(this);
     const bool normals = NormalEditActive();
     bool transforming = (Viewport3DActive == this) && ToolbarTransforming();
     bool touch = ToolbarUsesTouch();
@@ -439,6 +445,10 @@ void Viewport3D::ToolbarSync(){
         if (!cfg.newUser && !transforming && role != TBR_Undo && role != TBR_Redo && role != TBR_Snap && role != TBR_CameraLock &&
             !(brush && role >= TBR_BrushSize && role <= TBR_ColorBrush) &&
             !(sculpt && (role == TBR_View || (role >= TBR_SculptBrush && role <= TBR_SculptSettings)))) btn->visible = false;
+        if (redo) {
+            if (role == TBR_Undo || role == TBR_Redo || role == TBR_CameraLock) btn->visible = false;
+            if (role == TBR_Accept || role == TBR_Cancel) btn->visible = true;
+        }
     }
     // Move changes position in the history. Keep the two touch modifiers together beside it.
     if (moveIndex < ToolButtons.size() && shiftIndex < ToolButtons.size()) {
@@ -516,6 +526,11 @@ void SculptToolbarMenu(Viewport3D* vp, int role, int mx, int my) {
 // accion de un boton de la toolbar (la busqueda tolerante + el consumo los hace el
 // ToolbarClick COMPARTIDO de ViewportBase; aca llega solo el ROL del boton pulsado).
 void Viewport3D::ToolbarActionRole(int role){
+    if (SpatialAnimationToolbarAction(this,role)) return;
+    if (TransformRedoOpen(this) && (role == TBR_Accept || role == TBR_Cancel)) {
+        TransformRedoButton(role == TBR_Accept); return;
+    }
+    if (TransformRedoOpen(this)) TransformRedoClose();
     if (InteractionMode == TexturePaint && PaintBarActivate(this, role)) return;
     if (InteractionMode == SculptMode) {
         if (role == TBR_SculptDyntopo) { SculptDyntopo() = !SculptDyntopo(); g_redraw = true; return; }

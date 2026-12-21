@@ -1406,9 +1406,12 @@ void PostRowsPanel(Properties* P) {
         const bool show = g_post.on && W3dPostByCPU();
         if (P->propPostCPU->hidden != !show) { P->propPostCPU->hidden = !show; PropsLayoutDirty(); }
     }
-    if (P->propListPost) { P->propListPost->selectIndex = g_post.active; P->propListPost->FitWindow(); }
+    if (P->propListPost) {
+        if (P->propListPost->hidden == g_post.on) { P->propListPost->hidden = !g_post.on; PropsLayoutDirty(); }
+        if (P->propListPost->selectIndex != g_post.active) { P->propListPost->selectIndex = g_post.active; P->propListPost->FitWindow(); }
+    }
     if (P->propRowPost && !P->propRowPost->buttons.empty()) {
-        VisibleIfChanges(P->propRowPost->buttons[0], g_post.on);
+        VisibleIfChanges(P->propRowPost->buttons[0], false);
     }
     if (P->propRowPostMove && P->propRowPostMove->buttons.size() >= 2) {
         VisibleIfChanges(P->propRowPostMove->buttons[0], g_post.on && n >= 2);
@@ -1451,12 +1454,12 @@ static void ActionAddPickedPost(int type) {
     PostRowsPanel(PropsActive); g_redraw = true;
 }
 static void ActionMenuAddPost() {
-    if (!PropsActive || !PropsActive->propRowPost || PropsActive->propRowPost->buttons.empty()) return;
+    if (!PropsActive || !PropsActive->propListPost || !g_post.on) return;
     if (!MenuAddPost) {
         MenuAddPost = new PopupMenu(); MenuAddPost->action = ActionAddPickedPost;
         for (int t = 0; t < W3dPostTypes; t++) MenuAddPost->Add(T(W3dPostName(t)), t);
     }
-    PropsOpenMenuUnderButton(MenuAddPost, PropsActive->propRowPost->buttons[0]);
+    PropsOpenMenuUnderButton(MenuAddPost, PropsActive->propListPost->sideBtn[3]);
 }
 static void ActionRemovePost() {
     if (g_post.active < 0 || g_post.active >= (int)g_post.effects.size()) return;
@@ -2328,13 +2331,10 @@ void Properties::BuildRenderGroups() {
     // reordenar. Abajo, "Agregar" (como "Nuevo material"). Antes eran dos filas de botones aparte
     propListPost = new PropListMeshParts(T("Effects"));
     propListPost->mode = 15;
-    propListPost->rowsMax  = 3; propListPost->minRows = 3; propListPost->buttonsSide = true;
-    propListPost->minItems = 0;
-    propListPost->opDelete = ActionRemovePost;
-    propListPost->opUpload = ActionPostUpload; propListPost->opLower = ActionPostLower;
+    propListPost->SetCollectionActions(ActionPostUpload, ActionPostLower, ActionRemovePost, ActionMenuAddPost);
     propPost->properties.push_back(propListPost);
     propRowPost = new PropButtonRow();
-    { Button* b = propRowPost->Add(T("Add"), ActionMenuAddPost); if (b) b->dropdown = true; }
+    { Button* b = propRowPost->Add(T("Add"), ActionMenuAddPost); if (b) { b->dropdown = true; b->visible = false; } }
     propPost->properties.push_back(propRowPost);
     propRowPostMove = NULL;
     propPostActive = new PropBool(T("Enabled")); propPostActive->onChange = ActionPostChange;

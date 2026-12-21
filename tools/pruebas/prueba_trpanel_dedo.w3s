@@ -9,9 +9,18 @@ trinfo move
 trtouch orbit
 trinfo closed
 objat Cubo.001 1 0 0 0.001
+# Los botones de la barra siguen disponibles aunque la tarjeta este abierta.
+objmove 1 0 0
+trtouch cancel
+trinfo closed
+objat Cubo.001 1 0 0 0.001
+objmove 1 0 0
+trtouch accept
+trinfo closed
+objat Cubo.001 2 0 0 0.001
 # otra vez, ahora tocando otro viewport
 objmove 0 1 0
 trinfo move
 trtouch other
 trinfo closed
-objat Cubo.001 1 1 0 0.001
+objat Cubo.001 2 1 0 0.001

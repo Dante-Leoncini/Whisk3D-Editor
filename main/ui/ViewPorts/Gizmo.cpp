@@ -1,3 +1,4 @@
+#include "ViewPorts/SpatialAnimation.h"
 #include "edit/NormalEdit.h"
 // ============================================================================
 //  GIZMO DE TRANSFORMACION. Ver Gizmo.h para el contrato. C++03 (compila en Symbian).
@@ -97,6 +98,7 @@ static bool HandleVisible(int handle) {
 }
 static bool GizmoBase(Vector3& c, Vector3 axes[3], Viewport3D* vp) {
     axes[0] = Vector3(1, 0, 0); axes[1] = Vector3(0, 0, 1); axes[2] = Vector3(0, 1, 0);
+    if(SpatialAnimationMode(vp)) return !SpatialAnimationHideGizmo(vp) && SpatialAnimationPivot(vp,c);
     Matrix4 W; bool local = false;
     if (InteractionMode == ObjectMode) {
         if (!ActiveObj || !ActiveObj->select) return false;
@@ -347,16 +349,21 @@ static bool AngleInPlane(Viewport3D* vp, float lx, float ly, float& ang) {
 bool GizmoDragging() { return g_gizmoDrag; }
 extern bool EditXRayVertexOverGizmo(Viewport3D* vp, int mx, int my);
 
-// toque (tactil) SIN arrastre sobre una manija: el gizmo pasa al modo siguiente (en vez de seleccionar lo de abajo)
-bool GizmoTouch(ViewportBase* vb, int mx, int my) {
+// Click o toque sin arrastre sobre una manija: el gizmo pasa al modo siguiente.
+bool GizmoOver(ViewportBase* vb, int mx, int my) {
     if (!g_gizmoOn || !vb || vb->ViewportKind() != 1 || PopUpActive) return false;
-    if (state != editNavigation || ViewNavigates() || GuidedUnClickActive()) return false;
+    if (state != editNavigation || ViewNavigates() || GuidedUnClickActive() || NormalEditActive()) return false;
     Viewport3D* vp = (Viewport3D*)vb;
     if (!vp->showOverlays) return false;
     Vector3 c, axes[3];
     if (!GizmoBase(c, axes, vp)) return false;
     if (GizmoHitMode(vp, c, axes, (float)(mx - vp->x), (float)(my - vp->y)) == GizmoNone) return false;
-    if (EditXRayVertexOverGizmo(vp, mx, my)) return false;
+    if (!SpatialAnimationMode(vp) && EditXRayVertexOverGizmo(vp, mx, my)) return false;
+    return true;
+}
+
+bool GizmoTouch(ViewportBase* vb, int mx, int my) {
+    if (!GizmoOver(vb, mx, my)) return false;
     NextGizmoMode();
     return true;
 }
@@ -372,7 +379,7 @@ bool GizmoDown(ViewportBase* vb, int mx, int my) {
     const float lx = (float)(mx - vp->x), ly = (float)(my - vp->y);
     const int handle = GizmoHitMode(vp, c, axes, lx, ly);
     if (handle == GizmoNone) return false;
-    if (EditXRayVertexOverGizmo(vp, mx, my)) return false;
+    if (!SpatialAnimationMode(vp) && EditXRayVertexOverGizmo(vp, mx, my)) return false;
     // la manija -> la restriccion de siempre (la misma que con el teclado)
     int axis = (GizmoMode() == GizmoModeScale) ? XYZ : ViewAxis;
     if (handle >= GizmoAxisX && handle <= GizmoAxisZ) axis = (handle == GizmoAxisX) ? X : (handle == GizmoAxisY) ? Y : Z;
@@ -381,6 +388,14 @@ bool GizmoDown(ViewportBase* vb, int mx, int my) {
     const int est = (GizmoMode() == GizmoModeRotate) ? rotation : (GizmoMode() == GizmoModeScale) ? EditScale : translation;
     viewPortActive = vp; Viewport3DActive = vp;
     lastMouseX = mx; lastMouseY = my;           // el primer motion mide desde ACA (y ademas arranca en cero)
+    if (SpatialAnimationMode(vp)) {
+        const bool arrow = handle >= GizmoAxisX && handle <= GizmoAxisZ;
+        SpatialAnimationStart(vp,GizmoMode()+1,mx,my,arrow ? handle-GizmoAxisX : -1);
+        if (!SpatialAnimationMoving(vp)) return false;
+        g_gizmoDrag = true; g_gizmoMoved = false; g_gizmoHandle = handle;
+        g_gizmoDownX = mx; g_gizmoDownY = my;
+        return true;
+    }
     if (InteractionMode == ObjectMode) {
         // las mismas operaciones de G / R / S (con su undo)
         if (est == translation) BeginTranslate(); else if (est == rotation) BeginRotate(); else BeginScale();
@@ -433,6 +448,7 @@ bool GizmoDown(ViewportBase* vb, int mx, int my) {
 
 bool GizmoMotion(Viewport3D* vp, int mx, int my) {
     if (!g_gizmoDrag || !vp) return false;
+    if(SpatialAnimationMode(vp)){g_gizmoMoved=true;return SpatialAnimationMotion(vp,mx,my);}
     // hasta pasar el umbral es un CLICK (quieto): si se suelta asi, el gizmo cambia de modo. El MISMO umbral que el
     // toque con el dedo (controls.cpp): al apretar el touchpad o un mouse sensible el puntero se corre unos pixeles
     if (!g_gizmoMoved) {
@@ -496,8 +512,28 @@ bool GizmoMotion(Viewport3D* vp, int mx, int my) {
     return true;
 }
 
+// Una rotacion de la pantalla interrumpe el agarre del dedo, no la edicion.
+bool GizmoSpatialTranslation(Viewport3D* vp, int axis, const Vector3& pivot, int startX, int startY,
+                             int mx, int my, Vector3& delta) {
+    const Vector3 axes[3] = {Vector3(1,0,0),Vector3(0,0,1),Vector3(0,1,0)};
+    const int handle = axis >= 0 ? GizmoAxisX + axis : g_gizmoDrag ? g_gizmoHandle : GizmoCenter;
+    Vector3 start, hit;
+    if (!PointConstraint(vp,handle,pivot,axes,(float)(startX-vp->x),(float)(startY-vp->y),start) ||
+        !PointConstraint(vp,handle,pivot,axes,(float)(mx-vp->x),(float)(my-vp->y),hit)) return false;
+    delta = hit-start;
+    return true;
+}
+void GizmoSuspendSpatialDrag(ViewportBase* vp) {
+    if (vp && vp->ViewportKind() == 1 && viewPortActive == vp) {
+        g_gizmoDrag = false;
+        g_gizmoHandle = GizmoNone;
+        g_gizmoHasP0 = false;
+    }
+    Gizmo2DForgetVp(vp);
+}
 void GizmoRelease(Viewport3D* vp) {
     if (!g_gizmoDrag) return;
+    if(SpatialAnimationMode(vp)){g_gizmoDrag=false;g_gizmoHandle=GizmoNone;SpatialAnimationRelease(vp,!g_gizmoMoved);if(!g_gizmoMoved)NextGizmoMode();return;}
     // CLICK sin arrastrar: no era una operacion -> se descarta (sin paso de undo) y el gizmo pasa al modo siguiente
     // (mover -> rotar -> escalar). Como el toque con el dedo: cuenta solo la quietud, no cuanto se tuvo apretado.
     const bool click = !g_gizmoMoved;

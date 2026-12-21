@@ -1,7 +1,7 @@
 LOCAL_PATH := $(call my-dir)
 MY_PATH := $(LOCAL_PATH)
 # ============================================================================
-#  jni/Android.mk -- Whisk3D para Android 2.3 (API 10) en ARMv6, con ndk-build del NDK r15c y SDL 2.0.7.
+#  jni/Android.mk -- Whisk3D para Android 2.3 (API 10) en ARMv6 y ARMv7-A, con ndk-build del NDK r15c y SDL 2.0.7.
 #  Lo llama build_android_viejo.sh, que pasa SDL_DIR (las fuentes de SDL 2.0.7, fuera del proyecto) y W3D_ROOT (la
 #  raiz del repo). Las fuentes son las del Android de siempre (platform/android/jni/Android.mk): al agregar un .cpp
 #  al Core, hay que sumarlo en los dos.
@@ -111,8 +111,17 @@ LOCAL_CPP_FEATURES := rtti
 LOCAL_ARM_MODE := arm
 # el ARM11 del telefono tiene FPU (VFP): sin esto armeabi hace las cuentas de punto flotante por software.
 # softfp = las mismas llamadas que armeabi (anda con las librerias del sistema)
-LOCAL_CFLAGS := -march=armv6 -mfpu=vfp -mfloat-abi=softfp -fno-exceptions -DW3D_ANDROID_OLD \
+LOCAL_CFLAGS := -fno-exceptions -DW3D_ANDROID_OLD \
                 -DLUA_USE_POSIX -DW3D_ENABLE_AUDIO '-Dl_fseek(f,o,w)=fseek(f,o,w)' '-Dl_ftell(f)=ftell(f)' -Dl_seeknum=long
+ifeq ($(TARGET_ARCH_ABI),armeabi-v7a)
+    # ARMv7-A usa el VFPv3-D16 del NDK. Solo este archivo contiene instrucciones NEON;
+    # las llamadas se habilitan tras consultar cpufeatures (hay ARMv7 sin NEON).
+    LOCAL_CFLAGS += -DW3D_ANDROID_ARMV7
+    LOCAL_SRC_FILES += $(MY_PATH)/w3d_android_neon.cpp.neon
+    LOCAL_STATIC_LIBRARIES := cpufeatures
+else
+    LOCAL_CFLAGS += -march=armv6 -mfpu=vfp -mfloat-abi=softfp
+endif
 LOCAL_CPPFLAGS := -std=c++1z -include $(MY_PATH)/shim/w3d_sdl207.h -DW3D_VERSION=\"$(shell date +%y.%m.%d)\"
 
 LOCAL_SHARED_LIBRARIES := SDL2
@@ -120,3 +129,7 @@ LOCAL_SHARED_LIBRARIES := SDL2
 LOCAL_LDLIBS := -lGLESv2 -llog -landroid -latomic
 
 include $(BUILD_SHARED_LIBRARY)
+
+ifeq ($(TARGET_ARCH_ABI),armeabi-v7a)
+    $(call import-module,android/cpufeatures)
+endif

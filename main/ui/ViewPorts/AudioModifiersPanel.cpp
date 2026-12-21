@@ -280,7 +280,7 @@ void OpenEffects() {
     for (int i = AudioCompressor; i <= AudioFilterCurve; ++i) {
         effectsMenu->Add(T(AudioModifierName((AudioModifierType)i)), i);
     }
-    PropsOpenMenuUnderButton(effectsMenu, rows->add->button);
+    PropsOpenMenuUnderButton(effectsMenu, rows->list->sideBtn[3]);
 }
 
 void ChoosePreset(int preset) {
@@ -427,7 +427,8 @@ void BuildAudioModifiersPanel(Properties& panel) {
     rows.card->visible = false;
     rows.card->open = true;
     rows.list = new AudioStackList(rows);
-    rows.list->SetStackActions(MoveUp, MoveDown, Remove);
+    rows.list->SetCollectionActions(MoveUp, MoveDown, Remove, OpenEffects);
+    rows.list->sideBtn[3]->help = "Add Modifier";
     rows.list->AddExtra("Edit", EditSelected, IconType::modifier, false);
     rows.list->AddExtra("Apply Modifier", Apply, IconType::sound, false);
     rows.list->AddExtra("Duplicate Modifier", Duplicate, IconType::copy, false);
@@ -435,6 +436,7 @@ void BuildAudioModifiersPanel(Properties& panel) {
     rows.card->properties.push_back(rows.list);
     rows.add = AddButton(*rows.card, "Add Modifier", IconType::plus, OpenEffects);
     rows.add->button->dropdown = rows.add->button->caretMenu = true;
+    rows.add->hidden = true;
     rows.enabled = new PropBool(T("Enabled"));
     rows.enabled->onChange = SaveParameters;
     rows.card->properties.push_back(rows.enabled);
@@ -476,6 +478,7 @@ void UpdateAudioModifiersPanel(Properties& panel, Sound* sound, const std::strin
         if (FalloffEditorActive(&rows.effect.equalizer)) falloffEditor->ForgetOwner();
         FinishDrag(rows);
         rows.index = 0;
+        rows.list->scrollRow = 0; rows.list->scrollOffset = 0.0f;
         rows.revision = 0;
         rows.target = sound;
         rows.serial = sound ? sound->serial : 0;

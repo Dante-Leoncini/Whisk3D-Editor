@@ -1,3 +1,4 @@
+#include "ViewPorts/SpatialAnimation.h"
 #include "script/ScriptChannels.h"
 #include "WhiskUI/render/UIOverlay.h"
 #include "objects/Particles.h"
@@ -66,6 +67,7 @@ void InvalidateAnimAndRedraw(){
         if (o->getType()==ObjectType::mesh){ Mesh* m=(Mesh*)o; if (m->skinArmature) m->lastSkinFrame = -999999; }
         for (size_t i=0;i<o->Childrens.size();i++) rec(o->Childrens[i]); } };
     L::rec(SceneCollection);
+    ApplyObjectAnimationPose();
     g_redraw = true;
 }
 
@@ -77,7 +79,7 @@ enum { TL_ROLE_T0 = 300, TL_ROLE_START = 320, TL_ROLE_END = 321, TL_ROLE_ANIM = 
        TL_TB_INTERP0 = 400, TL_TB_HANDLE0 = 420, TL_TB_EASE0 = 440,
        // ...y los de siempre (a la izquierda): deshacer / rehacer y, con el dedo, el Shift y el modo del arrastre
        TL_TB_UNDO = 460, TL_TB_REDO = 461, TL_TB_SHIFT = 462, TL_TB_SELEC = 463, TL_TB_VIEW = 464,
-       TL_TB_TRIM = 465, TL_TB_MOVE = 466, TL_TB_SNAP = 467 };
+       TL_TB_TRIM = 465, TL_TB_MOVE = 466, TL_TB_SNAP = 467, TL_TB_CURVECUT = 468 };
 bool g_tlViewMode = true;   // (Timeline.h) con el dedo, arrastrar mueve la vista; false = caja de seleccion
 static Timeline* g_tlFingerPanel = NULL;
 void TimelineFingerPanel(Timeline* t) { g_tlFingerPanel = t; }
@@ -373,8 +375,7 @@ static bool DopeCollapsed(const std::string& k){ return !k.empty() && g_dopeColl
 // AUTO FRAME (View > Auto frame, PRENDIDO por defecto): al clickear una fila del panel se elige toda su curva y
 // se la ENCUADRA sola, sin tener que apretar numpad '.'. Es lo que se quiere el 99% de las veces: si vas a mirar
 // una curva, la queres ver.
-// Panel del dope sheet a la vista, si/no. En el telefono se come media pantalla y muchas veces solo queres el
-// tiempo. Es lo MISMO que plegar el summary a mano (panelW=0), pero desde el menu y sin tener que buscar la flecha.
+// Panel del dope sheet a la vista, si/no. Ocultarlo desde Vista tambien oculta el resumen flotante.
 static bool g_dopePanelOn = true;
 static bool g_dopeAutoFrame = true;
 // HANDLES A LA VISTA (Vista > Mostrar handles, solo en curvas). Apagado no se dibujan, no se agarran y el encuadre no
@@ -403,6 +404,8 @@ static bool DopeEyeOff(const std::string& k){ return !k.empty() && g_dopeEyeOff.
 // (dueño, propiedad, componente, frame). X, Y y Z son curvas independientes -> "X Location @4" es un keyframe
 // DISTINTO de "Y Location @4": se selecciona, mueve y borra por separado.
 static std::set<std::string> g_dopeRowSel;   // keyRow
+static std::vector<Timeline::DopeRow> g_spatialRows;
+static bool g_spatialSelection = false;
 static std::set<std::string> g_dopeKeySel;   // DopeKeyId(ownerKey, propId, compId, frame)
 // EL AREA PARA AGARRAR un keyframe / un handle (px): generosa con el mouse, mas con el dedo
 static float GrabRadius() {
@@ -423,8 +426,18 @@ static float LineRadius() {
 // keyframe ACTIVO = el ultimo que se clickeo. Es el que edita la tarjeta "Keyframe" del panel de propiedades.
 // Se guarda por IDENTIDAD (curva + frame) y no por puntero: los keyframes viven en un vector que se reordena al
 // moverlos, asi que un puntero quedaria colgado en cuanto tocas algo.
-static std::string g_dopeActOwner; static int g_dopeActProp = -1, g_dopeActComp = -1, g_dopeActFrame = 0;
-static bool g_dopeActHas = false;
+struct ActiveCurveKey {
+    std::string owner;
+    int property, component, frame;
+    bool valid;
+    ActiveCurveKey() : property(-1), component(-1), frame(0), valid(false) {}
+};
+static ActiveCurveKey g_timelineKey, g_spatialKey;
+static std::set<std::string> g_spatialKeys;
+// Propiedades sigue al último editor utilizado. Cada editor conserva su propia selección.
+static ActiveCurveKey& PropertyActiveKey(){ return g_spatialSelection ? g_spatialKey : g_timelineKey; }
+static std::set<std::string>& PropertySelectedKeys(){ return g_spatialSelection ? g_spatialKeys : g_dopeKeySel; }
+
 static std::string DopeKeyId(const std::string& ownerKey, int propId, int compId, int frame){
     char b[48]; snprintf(b,sizeof b,"|p%d|c%d|f%d",propId,compId,frame); return ownerKey + b;
 }
@@ -485,12 +498,12 @@ static void DopeRemapAll(const std::string& prefix, int a, int b, bool insert){
     DopeRemapSet(g_dopeRowSel,    prefix, a, b, insert);   // filas elegidas
     DopeRemapSet(g_dopeCollapsed, prefix, a, b, insert);   // estado de plegado (misma clave)
     DopeRemapSet(g_dopeEyeOff,    prefix, a, b, insert);   // filas con el ojo apagado
-    if (g_dopeActHas){                                     // el keyframe ACTIVO (el de la tarjeta)
+    if (g_timelineKey.valid){                                     // el keyframe ACTIVO (el de la tarjeta)
         int num; std::string rest;
-        if (DopeKeySplit(g_dopeActOwner, prefix, num, rest)){
+        if (DopeKeySplit(g_timelineKey.owner, prefix, num, rest)){
             if (insert){ if (num >= a) num++; }
-            else if (!DopeRunIndex(num, a, b)){ g_dopeActHas = false; g_redraw = true; return; }
-            char nb[24]; snprintf(nb, sizeof nb, "%d", num); g_dopeActOwner = prefix + nb + rest;
+            else if (!DopeRunIndex(num, a, b)){ g_timelineKey.valid = false; g_redraw = true; return; }
+            char nb[24]; snprintf(nb, sizeof nb, "%d", num); g_timelineKey.owner = prefix + nb + rest;
         }
     }
     g_redraw = true;
@@ -503,10 +516,10 @@ void DopeInsertIndexKey(const std::string& prefix, int a){    DopeRemapAll(prefi
 // tarjeta "Keyframe" del panel de propiedades.
 void _DopePickKeyFwd(const std::string& ownerKey, int propId, int compId, int frame){
     g_dopeKeySel.insert(DopeKeyId(ownerKey, propId, compId, frame));
-    g_dopeActOwner = ownerKey; g_dopeActProp = propId; g_dopeActComp = compId;
-    g_dopeActFrame = frame; g_dopeActHas = true;
+    g_timelineKey.owner = ownerKey; g_timelineKey.property = propId; g_timelineKey.component = compId;
+    g_timelineKey.frame = frame; g_timelineKey.valid = true;
 }
-std::string _DopeActiveOwnerFwd(){ return g_dopeActHas ? g_dopeActOwner : std::string("(ninguno)"); }
+std::string _DopeActiveOwnerFwd(){ return g_timelineKey.valid ? g_timelineKey.owner : std::string("(ninguno)"); }
 bool _DopeKeySelHasFwd(const std::string& ownerKey, int propId, int compId, int frame){
     return g_dopeKeySel.count(DopeKeyId(ownerKey, propId, compId, frame)) > 0;
 }
@@ -523,6 +536,11 @@ bool _DopeKeySelHasFwd(const std::string& ownerKey, int propId, int compId, int 
 //        'X' borraba- la curva homonima de una anim que el usuario nunca eligio. Mismo bug, misma
 //        cura (ver el test 'dopeobjanim').
 void DopeReleaseVertexAnim(){
+    if (!g_spatialRows.empty() && g_spatialRows[0].ownerKey.compare(0,8,"objanim:")==0) {
+        g_spatialKeys.clear();
+        g_spatialRows.clear();
+        g_spatialKey.valid = false;
+    }
     static const char* pref[4] = { "objvtx:", "objuv:", "objnrm:", "objanim:" };
     for (int p = 0; p < 4; p++){
         const size_t n = std::string(pref[p]).size();
@@ -532,7 +550,7 @@ void DopeReleaseVertexAnim(){
         for (std::set<std::string>::iterator it = g_dopeRowSel.begin(); it != g_dopeRowSel.end(); ){
             if (it->compare(0, n, pref[p]) == 0) g_dopeRowSel.erase(it++); else ++it;
         }
-        if (g_dopeActHas && g_dopeActOwner.compare(0, n, pref[p]) == 0) g_dopeActHas = false;
+        if (g_timelineKey.valid && g_timelineKey.owner.compare(0, n, pref[p]) == 0) g_timelineKey.valid = false;
     }
     g_redraw = true;
 }
@@ -586,7 +604,8 @@ static keyFrame g_dopeHOrig;          // handles ANTES del transform (absoluto -
 // entrada NUMERICA propia del timeline (acepta matematica: "2", "(3+1)/2", ...)
 static Timeline* g_dopeTransform = NULL;
 struct DopeMovProp { std::string ownerKey; int propId, compId; std::vector<keyFrame> orig; std::vector<int> selFrames;
-                     std::vector<char> still; };   // quieto[k]: orig[k] es un PISADO (ver g_dopeOverwritten): nunca se mueve
+                     int activeFrame; std::vector<char> still;
+                     DopeMovProp() : propId(-1), compId(-1), activeFrame(0) {} };   // quieto[k]: orig[k] es un PISADO (ver g_dopeOverwritten): nunca se mueve
 static std::vector<DopeMovProp> g_dopeMovSnap;
 // LO QUE DUPLICAR Y PEGAR TAPAN AL NACER. La copia nace en un cuadro donde puede haber
 // otro keyframe y enseguida se agarra para moverla. Antes ese keyframe se BORRABA en el acto: al correr la copia ya no
@@ -646,6 +665,11 @@ static bool DopeCovers(const std::string& parent, const std::string& child){
     if (child.size() < parent.size()) return false;
     if (child.compare(0, parent.size(), parent) != 0) return false;
     return child.size() == parent.size() || child[parent.size()] == '/'; // el corte tiene que caer en un separador
+}
+static bool DopeRowCovers(const Timeline::DopeRow& parent, const Timeline::DopeRow& child){
+    if (parent.propId < 0 && parent.compId >= 0)
+        return parent.ownerKey == child.ownerKey && parent.compId == child.propId;
+    return DopeCovers(parent.ownerKey, child.ownerKey);
 }
 // lo expone el test 'dopecubre' (la regla es chica pero su bug era perdida de datos: conviene tenerla fijada)
 bool W3dScriptDopeCovers(const std::string& parent, const std::string& child){ return DopeCovers(parent, child); }
@@ -1016,6 +1040,33 @@ static void DopeChannels(const std::vector<AnimProperty>& props, std::vector<Tim
         out.push_back(r);
     }
 }
+// En Curvas, los canales de transformacion se agrupan por propiedad. Los canales
+// de un grupo plegado siguen disponibles para las operaciones sobre la fila padre.
+static void DopeGroupedChannels(const std::vector<AnimProperty>& props, std::vector<Timeline::DopeRow>& rows,
+        std::vector<Timeline::DopeRow>& ghosts, int level, const std::string& owner, Object* obj = NULL){
+    std::vector<Timeline::DopeRow> channels;
+    DopeChannels(props, channels, level + 1, owner, obj);
+    const char* labels[] = { "Location", "Rotation", "Scale" };
+    const int icons[] = { IconType::move, IconType::rotate, IconType::scale };
+    for (int g=AnimPosition; g<=AnimScale; ++g){
+        Timeline::DopeRow row; row.type = 2; row.level = level; row.ownerKey = owner;
+        row.compId = g; row.name = T(labels[g]); row.icon = icons[g];
+        char suffix[20]; snprintf(suffix, sizeof suffix, "/group%d", g);
+        row.keyExpansion = owner + suffix; row.keyRow = row.keyExpansion;
+        for (size_t i=0; i<channels.size(); ++i) if (channels[i].propId == g) DopeJoin(row.keys, channels[i].keys);
+        if (row.keys.empty()) continue;
+        rows.push_back(row);
+        const bool collapsed = DopeCollapsed(row.keyExpansion);
+        for (size_t i=0; i<channels.size(); ++i) if (channels[i].propId == g){
+            if (collapsed){ channels[i].ghost = true; ghosts.push_back(channels[i]); }
+            else rows.push_back(channels[i]);
+        }
+    }
+    for (size_t i=0; i<channels.size(); ++i) if (channels[i].propId < AnimPosition || channels[i].propId > AnimScale){
+        channels[i].level = level; rows.push_back(channels[i]);
+    }
+}
+
 
 // canales del ARMATURE 2D: los mismos (prop, comp) que el 3D pero con NOMBRES 2D y sin el
 // componente Z (que en 2D no existe): U/V Location, Rotation, X/Y Scale.
@@ -1174,7 +1225,10 @@ void Timeline::BuildDopeRows(){
                         rb.keyExpansion = DopePrefArm() + sb; rb.keyRow = rb.keyExpansion;
                         rb.ownerKey = rb.keyExpansion; rb.propId=-1; rb.compId=-1; rb.keys = u;
                         rows.push_back(rb);
-                        if (!DopeCollapsed(rb.keyExpansion)) DopeChannels(tr->Properties, rows, 2, rb.ownerKey);
+                        if (!DopeCollapsed(rb.keyExpansion)) {
+                            if (mode == TL_MODE_CURVES) DopeGroupedChannels(tr->Properties, rows, ghosts, 2, rb.ownerKey);
+                            else DopeChannels(tr->Properties, rows, 2, rb.ownerKey);
+                        }
                         DopeJoin(rows[iArm].keys, u);
                     }
                 } else { // colapsado: el armature igual marca la union de sus huesos seleccionados
@@ -1287,7 +1341,8 @@ void Timeline::BuildDopeRows(){
                         v.ownerKey = v.keyExpansion; v.propId=AnimVertex; v.compId=2; v.keys = vnrm;
                         rows.push_back(v);
                     }
-                    DopeChannels(an->curves, rows, 1, r.ownerKey, o);
+                    if (mode == TL_MODE_CURVES) DopeGroupedChannels(an->curves, rows, ghosts, 1, r.ownerKey, o);
+                    else DopeChannels(an->curves, rows, 1, r.ownerKey, o);
                 }
             }
         }
@@ -1311,7 +1366,10 @@ void Timeline::BuildDopeRows(){
                 g.keyExpansion = prefEsc + DopeIdOwner(ao.obj) + "/xf"; g.keyRow = g.keyExpansion;
                 g.ownerKey = r.ownerKey; g.propId=-1; g.compId=-1; g.keys = u;
                 rows.push_back(g);
-                if (!DopeCollapsed(g.keyExpansion)) DopeChannels(ao.Properties, rows, 2, r.ownerKey, ao.obj);
+                if (!DopeCollapsed(g.keyExpansion)) {
+                    if (mode == TL_MODE_CURVES) DopeGroupedChannels(ao.Properties, rows, ghosts, 2, r.ownerKey, ao.obj);
+                    else DopeChannels(ao.Properties, rows, 2, r.ownerKey, ao.obj);
+                }
             }
         }
         // ---- LOS SONIDOS seleccionados: su fila lleva la TIRA (la del objeto si esta animado; si no, una propia) ----
@@ -1400,7 +1458,7 @@ void Timeline::BuildDopeRows(){
             const DopeRow& p2 = dopeRows[offRows[j]];
             if (offRows[j] == i) off = true;
             else if (p2.type == 0) off = true;                  // el Summary cubre todo
-            else if (p2.propId < 0 && DopeCovers(p2.ownerKey, d.ownerKey)) off = true;
+            else if (p2.propId < 0 && DopeRowCovers(p2, d)) off = true;
         }
         d.hidden = off;
     }
@@ -1423,8 +1481,7 @@ void Timeline::BuildDopeRows(){
     int limit = width/2; if (limit < IconSizeGS*4) limit = IconSizeGS*4;
     if (panelW > limit) panelW = limit;
     int floor = IconSizeGS*2; if (panelW < floor) panelW = floor;
-    // SUMMARY PLEGADO -> se OCULTA el panel entero (panelW=0): el timeline pasa a ocupar TODO y el texto
-    // "Summary" queda FLOTANDO encima (lo dibuja RenderDopePanel sin fondo).
+    // El resumen plegado y el panel oculto desde Vista dejan todo el ancho para el timeline.
     if (DopeCollapsed("summary") || !g_dopePanelOn) panelW = 0;
     // BARRA DE SCROLL: la del editor (Scrollable, la misma del Outliner) -> hover que la agranda, agarre verde,
     // arrastre y touch, todo por el ruteo generico. Solo en DOPE: en CURVAS el eje vertical es el VALOR, no una
@@ -1586,14 +1643,6 @@ Timeline::Timeline(){
     pfFps   = new PropFloat(T("FPS"));   pfFps->value=&fFpsTL;   pfFps->integer=true;   pfFps->onChange=TL_onFps;
 
     BarCreate(); // [0] = icono/menu de tipo
-    // Vista cambia de editor. Debe entrar incluso si el nombre del clip es largo
-    // o si la barra solo tiene espacio para el selector de viewport y un boton.
-    btnView = new Button("", IconType::monitor);
-    btnView->role = TL_ROLE_VIEW;
-    btnView->dropdown = true;
-    btnView->help = "View";
-    BarButtons.push_back(btnView);
-
     // (el cartelito de AYUDA de cada uno: que hace, al dejar el mouse encima)
     static const char* const kHelpT[8] = { "Jump to Start", "Previous Keyframe", "Previous Frame", "Play Reverse",
                                             "Play", "Next Frame", "Next Keyframe", "Jump to End" };
@@ -1609,6 +1658,11 @@ Timeline::Timeline(){
     btnTime = new Button("", (int)IconType::clock); btnTime->role = TL_ROLE_TIME; btnTime->dropdown = true;
     btnTime->square = true; btnTime->help = "Start / End / FPS";
     BarButtons.push_back(btnTime);
+    btnView = new Button("", IconType::monitor);
+    btnView->role = TL_ROLE_VIEW;
+    btnView->dropdown = true;
+    btnView->help = "View";
+    BarButtons.push_back(btnView);
     btnStart = new Button(std::string(T("Start")) + ":1");   btnStart->role = TL_ROLE_START; btnStart->visible = false; BarButtons.push_back(btnStart);
     btnEnd   = new Button(std::string(T("End")) + ":250");   btnEnd->role   = TL_ROLE_END;   btnEnd->visible = false;   BarButtons.push_back(btnEnd);
     btnFps   = new Button("FPS:30");                          btnFps->role   = TL_ROLE_FPS;   btnFps->visible = false;   BarButtons.push_back(btnFps);
@@ -1661,6 +1715,7 @@ Timeline::Timeline(){
       B::New(ToolButtons, IconType::monitor,   TL_TB_VIEW, "Move the view", false);
       // la TIJERA: corta el sonido elegido en el frame actual (queda en dos: el original y su copia)
       B::New(ToolButtons, IconType::snap, TL_TB_SNAP, "Snap", false);
+      B::New(ToolButtons, IconType::scissors, TL_TB_CURVECUT, "Subdivide", true);
       B::New(ToolButtons, IconType::scissors,    TL_TB_TRIM,  "Cut the sound at the current frame (trim)", true);
       B::New(ToolButtons, IconType::interp_constant, TL_TB_INTERP0 + KfConstant, "Constant", true);
       B::New(ToolButtons, IconType::interp_linear,   TL_TB_INTERP0 + KfLinear,   "Linear", false);
@@ -1923,7 +1978,7 @@ void Timeline::Render(){
                 if (dr.propId >= 0) sel = g_dopeKeySel.count(DopeKeyId(dr.ownerKey, dr.propId, dr.compId, ks[i])) > 0;
                 else if (!g_dopeKeySel.empty())   // (sin nada elegido no hace falta recorrer los canales que cubre)
                     for (size_t c=0;c<dopeRows.size() && !sel;c++){ const DopeRow& cc=dopeRows[c]; if (cc.propId<0) continue;
-                        if (!DopeCovers(dr.ownerKey, cc.ownerKey)) continue;
+                        if (!DopeRowCovers(dr, cc)) continue;
                         sel = g_dopeKeySel.count(DopeKeyId(cc.ownerKey, cc.propId, cc.compId, ks[i])) > 0; }
                 if (sel)                   SetCol(ColorID::accent, 1.0f);
                 else if (dr.type == 3)     SetCol(ColorID::grayUI, 1.0f); // canal: rombo mas apagado
@@ -2132,7 +2187,7 @@ static bool HandleVisible(const AnimProperty* ap, size_t i, bool output){
 // Una fila aporta una CURVA al dibujo? (es un canal Y tiene el ojo prendido). La comparten el render y el
 // contador de costo: cuando cada uno filtraba por su lado, agregar el ojo a uno solo hizo que el contador midiera
 // curvas que el render ya no dibujaba.
-static bool RowIsCurveVisible(const Timeline::DopeRow& d){ return d.propId >= 0 && !d.hidden && !d.ghost; }
+static bool RowIsCurveVisible(const Timeline::DopeRow& d){ return d.propId >= 0 && !d.hidden; }
 
 // Arma el TRAZO de UNA curva en g_curveBuf (coords locales). Devuelve la cantidad de VERTICES.
 // Recorre por TRAMOS, no por pixel: un tramo lineal o constante queda definido por sus extremos y no necesita ni
@@ -2154,8 +2209,13 @@ int Timeline::CurveStroke(const AnimProperty* ap, float w){
       if (hasMods){
           const float step = (pxPerFrame > 0.01f) ? (2.0f * (float)GlobalScale) / pxPerFrame : 1.0f;
           float px_ = (float)x0, py_ = ValueToY(ap->EvalF(fVisL, 0.0f));
-          for (float f = fVisL + step; ; f += step){
-              if (f > fVisR) f = fVisR;
+          size_t key = 0;
+          float f = fVisL;
+          while (f < fVisR) {
+              while (key < n && (float)K[key].frame <= f) ++key;
+              const float next = f + step;
+              f = next > f ? (std::min)(next, fVisR) : fVisR;
+              if (key < n) f = (std::min)(f, (float)K[key].frame);
               const float qx = FrameToX(f), qy = ValueToY(ap->EvalF(f, 0.0f));
               if (!((py_ < yTop && qy < yTop) || (py_ > yBot && qy > yBot))) QuadLine(g_curveBuf, px_, py_, qx, qy, w);
               px_ = qx; py_ = qy;
@@ -2374,6 +2434,15 @@ void Timeline::RenderCurves(){
                 bool output = (side==1);
                 if (!HandleVisible(ap, i, output)) continue;
                 float hx, hy; HandlePos(ap, i, output, hx, hy);
+                if (g_hOn && g_hOwner == d.ownerKey && g_hProp == d.propId && g_hComp == d.compId &&
+                    g_hFrame == kf.frame && g_hOutput == output && !g_hVirtFirst) {
+                    const float px = (float)(g_hVirtX-x), py = (float)(g_hVirtY-y);
+                    if (fabsf(px-hx) + fabsf(py-hy) > 3*GlobalScale) {
+                        gfx::Color4f(col[0], col[1], col[2], 0.55f);
+                        ThinLine(hx,hy,px,py);
+                        Diamond(px,py,2.2f*GlobalScale);
+                    }
+                }
                 gfx::Color4f(col[0], col[1], col[2], 1.0f);
                 ThinLine(kx, ky, hx, hy);                     // brazo
                 SetCol(ColorID::white, 1.0f);
@@ -2388,7 +2457,7 @@ void Timeline::RenderCurves(){
 // Rect del "Summary" FLOTANTE (cuando el panel esta oculto). Lo comparten el RENDER y el CLICK: asi no se
 // pueden desincronizar (era el bug: se dibujaba en un lado y el click se testeaba en otro).
 bool Timeline::DopeRectFloating(int& rx, int& ry, int& rw, int& rh) const {
-    if (dopeRows.empty() || panelW > 0) return false;
+    if (!g_dopePanelOn || !DopeCollapsed("summary") || dopeRows.empty() || panelW > 0) return false;
     rx = 0; ry = stripY;   // DEBAJO de los numeros (como todas las filas)
     rw = marginGS + IconSizeGS + gapGS + UTF8_Length(dopeRows[0].name)*CharacterWidthGS + marginGS;
     rh = rowH;
@@ -2421,7 +2490,7 @@ bool Timeline::PanelInBorder(int lx, int ly) const {
 }
 
 void Timeline::RenderDopePanel(){
-    if (dopeRows.empty()) return;
+    if (!g_dopePanelOn || dopeRows.empty()) return;
     // PANEL OCULTO (Summary plegado): el timeline ocupa TODO y el texto "Summary" queda FLOTANDO encima,
     // sin fondo ni columna. Solo se dibuja la flecha + el nombre de la fila 0.
     { int rx, ry, rw, rh;
@@ -2440,6 +2509,7 @@ void Timeline::RenderDopePanel(){
         gfx::PopMatrix();
         return;
     } }
+    if (panelW <= 0) return;
     // fondo del panel (mas oscuro que la tarjeta) + separador vertical. Arranca en numY: 2 COLUMNAS que empiezan
     // a la misma altura (la 1ra fila, Summary, queda en la banda de los numeros).
     gfx::Disable(gfx::Texture2D); gfx::DisableArray(gfx::TexCoordArray); gfx::Disable(gfx::Blend);
@@ -2545,7 +2615,7 @@ void Timeline::RenderDopePanel(){
 
 // click en el PANEL: sobre la FLECHA pliega/despliega; sobre el resto SELECCIONA la fila (shift = agrega).
 bool Timeline::DopeClickPanel(int mx, int my){
-    if (dopeRows.empty()) return false;
+    if (!g_dopePanelOn || dopeRows.empty()) return false;
     int lx = mx - x, ly = my - y;
     // PANEL OCULTO (Summary plegado): el click sobre el texto FLOTANTE lo vuelve a DESPLEGAR. Usa el MISMO rect
     // que dibuja RenderDopePanel (DopeRectFloating) -> imposible que se desincronicen.
@@ -2554,6 +2624,7 @@ bool Timeline::DopeClickPanel(int mx, int my){
         if (lx >= rx && lx < rx+rw && ly >= ry && ly < ry+rh){ g_dopeCollapsed.erase("summary"); g_redraw = true; return true; }
         return false;
       } }
+    if (panelW <= 0) return false;
     // BORDE del panel: arrastrarlo cambia su ancho (banda de unos px alrededor del separador)
     if (PanelInBorder(lx, ly)){ panelResize = true; g_redraw = true; return true; }
     // BARRA HORIZONTAL del panel: el agarre se arrastra; afuera del agarre, salta ahi
@@ -2603,7 +2674,7 @@ void Timeline::DopeSelRowSelKeys(){
         } else {                                   // fila PADRE (objeto / hueso / Summary): las curvas que cubre
             for (size_t k=0;k<dopeRows.size();k++){
                 const DopeRow& c = dopeRows[k]; if (c.propId < 0) continue;
-                if (!DopeCovers(d.ownerKey, c.ownerKey)) continue;
+                if (!DopeRowCovers(d, c)) continue;
                 for (size_t i=0;i<c.keys.size();i++) g_dopeKeySel.insert(DopeKeyId(c.ownerKey,c.propId,c.compId,c.keys[i]));
             }
         }
@@ -2634,7 +2705,7 @@ bool Timeline::DopeClickStrip(int mx, int my){
         // el summary tiene ownerKey vacio -> cubre todo)
         for (size_t k=0;k<dopeRows.size();k++){
             const DopeRow& c = dopeRows[k]; if (c.propId < 0) continue;
-            if (!DopeCovers(d.ownerKey, c.ownerKey)) continue;
+            if (!DopeRowCovers(d, c)) continue;
             for (size_t i=0;i<c.keys.size();i++) if (c.keys[i]==best) g_dopeKeySel.insert(DopeKeyId(c.ownerKey,c.propId,c.compId,best));
         }
     }
@@ -2726,8 +2797,8 @@ bool Timeline::CurveClickStrip(int mx, int my){
         if (!LShiftPressed) g_dopeKeySel.clear();
         if (LShiftPressed && g_dopeKeySel.count(bId)) g_dopeKeySel.erase(bId); else g_dopeKeySel.insert(bId);
         if (g_dopeKeySel.count(bId)){   // quedo elegido -> es el ACTIVO (el que muestra el panel de propiedades)
-            g_dopeActOwner = bOwner; g_dopeActProp = bProp; g_dopeActComp = bComp; g_dopeActFrame = bFrame;
-            g_dopeActHas = true;
+            g_timelineKey.owner = bOwner; g_timelineKey.property = bProp; g_timelineKey.component = bComp; g_timelineKey.frame = bFrame;
+            g_timelineKey.valid = true;
             // ...y queda listo para ARRASTRARLO: si el mouse se mueve, arranca el 'g' solo (ver event_mouse_motion)
             g_dopeDragPend = true; g_dopeDragX0 = mx; g_dopeDragY0 = my;
         }
@@ -2738,7 +2809,7 @@ bool Timeline::CurveClickStrip(int mx, int my){
       const float fClick = XToFrame((float)lx);
       float bestD = rKey * 1.5f; int bRow = -1; size_t bI = 0;
       for (size_t r=0; r<dopeRows.size(); r++){
-        const DopeRow& d = dopeRows[r]; if (d.propId < 0 || d.hidden || d.ghost || DopeVertexAnimOf(d.ownerKey)) continue;
+        const DopeRow& d = dopeRows[r]; if (d.propId < 0 || d.hidden || DopeVertexAnimOf(d.ownerKey)) continue;
         AnimProperty* ap = DopeResolveProp(d.ownerKey, d.propId, d.compId, false);
         if (!ap || ap->keyframes.size() < 2) continue;
         for (size_t i=0; i+1<ap->keyframes.size(); i++){
@@ -2797,6 +2868,61 @@ static void HandleBake(AnimProperty* ap, size_t i){
     kf.inDF = aDF; kf.inDV = aDV; kf.outDF = bDF; kf.outDV = bDV;
     kf.handleType = HAligned;
 }
+// Entrada y salida son pendientes en unidades del canal por fotograma.
+bool AnimationHasTangent(const AnimProperty& curve, int left) {
+    if (left < 0 || (size_t)(left+1) >= curve.keyframes.size()) return false;
+    const int kind = curve.keyframes.Interp(left);
+    return (kind == KfBezier || kind == KfLinear) && curve.keyframes.Frame(left+1) > curve.keyframes.Frame(left);
+}
+
+static float TangentArm(const AnimProperty& curve, int left, int side, float& dv) {
+    const float span = (float)curve.keyframes.Frame(left+1) - curve.keyframes.Frame(left);
+    if (curve.keyframes.Interp(left) == KfLinear) {
+        const float change = curve.keyframes.Value(left+1)-curve.keyframes.Value(left);
+        dv = (side ? -change : change)/3.0f;
+        return (side ? -span : span)/3.0f;
+    }
+    float df;
+    curve.EffectiveHandle(left+side, side == 0, df, dv);
+    // EvalBezier limita el tiempo de la manija al tramo.
+    return side ? (std::max)(-span,(std::min)(0.0f,df)) : (std::min)(span,(std::max)(0.0f,df));
+}
+
+float AnimationTangentSpeed(const AnimProperty& curve, int left, int side) {
+    float dv;
+    const float df = TangentArm(curve,left,side,dv);
+    return df ? dv/df : 0.0f;
+}
+
+bool AnimationSetTangentSpeed(AnimProperty& curve, int left, int side, float speed) {
+    if (!AnimationHasTangent(curve,left)) return false;
+    float dv;
+    float arm = TangentArm(curve,left,side,dv);
+    if (arm && speed == dv/arm) return false;
+    if (curve.keyframes.Interp(left) == KfLinear) {
+        // Una recta también tiene dos tangentes. Darle manijas conserva el otro extremo.
+        const float df = side ? -arm : arm;
+        const float change = side ? -dv : dv;
+        HandleBake(&curve,left);
+        HandleBake(&curve,left+1);
+        keyFrame& a = curve.keyframes[left];
+        keyFrame& b = curve.keyframes[left+1];
+        a.handleType = b.handleType = HFree;
+        a.outDF = df; a.outDV = change;
+        b.inDF = -df; b.inDV = -change;
+        a.Interpolation = KfBezier;
+    }
+    HandleBake(&curve,left+side);
+    keyFrame& k = curve.keyframes[left+side];
+    k.handleType = HFree;  // modificar un solo lado conserva la tangente del tramo vecino
+    if (!arm) {
+        arm = ((float)curve.keyframes.Frame(left+1)-curve.keyframes.Frame(left))/3.0f;
+        if (side) arm = -arm;
+    }
+    if (side) { k.inDF = arm; k.inDV = speed*arm; }
+    else { k.outDF = arm; k.outDV = speed*arm; }
+    return true;
+}
 // ALIGNED: los dos lados quedan en la misma recta. El que NO se movio conserva su LARGO y solo se da vuelta para
 // seguir la direccion del que si se movio.
 static void HandleAlign(keyFrame& kf, bool movedOutput){
@@ -2841,7 +2967,10 @@ void Timeline::HandleApply(int mx, int my){
     // el handle no cruza al otro lado del keyframe: si lo hiciera, x dejaria de ser monotono y un frame tendria
     // dos valores (la curva se doblaria hacia atras en el tiempo)
     const float minDF = 0.05f;
-    if (g_hOutput){ if (dF <  minDF) dF =  minDF; } else { if (dF > -minDF) dF = -minDF; }
+    if (g_hOutput && i+1 < ap->keyframes.size())
+        dF = (std::min)((float)(ap->keyframes.Frame(i+1)-kf.frame), (std::max)(minDF,dF));
+    else if (!g_hOutput && i > 0)
+        dF = (std::max)((float)(ap->keyframes.Frame(i-1)-kf.frame), (std::min)(-minDF,dF));
     // filas VERTICES/UV: SIN overshoot — el handle queda DENTRO del rectangulo del tramo
     // (estilo "auto clamped": tiempo dentro del tramo, valor entre los dos keys). Es el
     // MISMO clamp del evaluador (VertexAnimClampHandle): lo que agarras es lo que corre,
@@ -2984,6 +3113,7 @@ void Timeline::ToolbarSync(){
             b->tint = NULL; b->textColor = has ? ColorList[(int)ColorID::white] : ColorList[(int)ColorID::grayUI];
             continue;
         }
+        if (r == TL_TB_CURVECUT){ b->visible = mode == TL_MODE_CURVES && hasKeys; b->tint = NULL; b->textColor = NULL; continue; }
         if (r == TL_TB_TRIM){ b->help = "Cut the sound at the current frame (trim)"; b->visible = (PickedStrip() != NULL); b->tint = NULL; b->textColor = NULL; continue; }
         if (r == TL_TB_SHIFT || r == TL_TB_SELEC || r == TL_TB_VIEW){
             b->visible = touch;
@@ -3000,6 +3130,7 @@ void Timeline::ToolbarSync(){
     }
 }
 void Timeline::ToolbarActionRole(int role){
+    SpatialEndSelection();
     g_tlActive = this;
     extern void RebindMaterialMeshPart();
     if (role == TL_TB_UNDO){ UndoUndo(); RebindMaterialMeshPart(); g_redraw = true; return; }
@@ -3013,19 +3144,20 @@ void Timeline::ToolbarActionRole(int role){
     }
     if (role == TL_TB_SNAP){ W3dStripEditorSetSnap(this, !W3dStripEditorSnap(this)); return; }
     if (ToolbarActionTransform2D(this, role)) return;
+    if (role == TL_TB_CURVECUT){ AnimationCurveCut(this); return; }
     if (role == TL_TB_TRIM){ StripCut(); g_redraw = true; return; }
     if (role >= TL_TB_EASE0)          SetEasingSel(role - TL_TB_EASE0);
     else if (role >= TL_TB_HANDLE0)   SetHandleTypeSel(role - TL_TB_HANDLE0);
     else if (role >= TL_TB_INTERP0)   SetInterpolationSel(role - TL_TB_INTERP0);
     g_redraw = true;
 }
-void Timeline::SetHandleTypeSel(int type){
+static void SetHandleTypeSelRows(const std::vector<Timeline::DopeRow>& dopeRows, int type, const std::set<std::string>& selected = g_dopeKeySel){
     UndoKeyframesStart();
     for (size_t r=0;r<dopeRows.size();r++){
-        const DopeRow& d = dopeRows[r]; if (d.propId<0) continue;
+        const Timeline::DopeRow& d = dopeRows[r]; if (d.propId<0) continue;
         AnimProperty* ap = DopeResolveProp(d.ownerKey, d.propId, d.compId); if (!ap) continue;
         for (size_t i=0;i<ap->keyframes.size();i++){
-            if (!g_dopeKeySel.count(DopeKeyId(d.ownerKey,d.propId,d.compId,ap->keyframes[i].frame))) continue;
+            if (!selected.count(DopeKeyId(d.ownerKey,d.propId,d.compId,ap->keyframes[i].frame))) continue;
             if (type == HFree || type == HAligned){
                 float aDF, aDV, bDF, bDV;
                 ap->EffectiveHandle(i, false, aDF, aDV);
@@ -3040,12 +3172,13 @@ void Timeline::SetHandleTypeSel(int type){
     UndoKeyframesConfirm();
     InvalidateAnimAndRedraw();
 }
+void Timeline::SetHandleTypeSel(int type){ SetHandleTypeSelRows(dopeRows, type); }
 
 // menu Interpolation -> a todos los keyframes SELECCIONADOS (define la forma del tramo que SALE de cada uno)
-void Timeline::SetInterpolationSel(int interp){
+static void SetInterpolationSelRows(const std::vector<Timeline::DopeRow>& dopeRows, int interp, const std::set<std::string>& selected = g_dopeKeySel){
     UndoKeyframesStart();
     for (size_t r=0;r<dopeRows.size();r++){
-        const DopeRow& d = dopeRows[r]; if (d.propId<0) continue;
+        const Timeline::DopeRow& d = dopeRows[r]; if (d.propId<0) continue;
         // filas VERTICES/UV: la interpolacion vive en el VertexFrame (no en un AnimProperty).
         // Solo se tocan los frames DE LA CAPA de la fila. (Un frame con ambas capas comparte
         // el ease entre las dos curvas: es UN cuadro.)
@@ -3054,7 +3187,7 @@ void Timeline::SetInterpolationSel(int interp){
             int layer = DopeVertexLayerOf(d.ownerKey);
             for (size_t k=0;k<van->frames.size();k++){
                 if (!VertexFrameInLayer(van->frames[k], layer)) continue;
-                if (g_dopeKeySel.count(DopeKeyId(d.ownerKey,d.propId,d.compId,van->frames[k]->frame)))
+                if (selected.count(DopeKeyId(d.ownerKey,d.propId,d.compId,van->frames[k]->frame)))
                     van->frames[k]->interp = interp;
             }
             continue;
@@ -3064,7 +3197,7 @@ void Timeline::SetInterpolationSel(int interp){
         // la mitad de la forma). Si i+1 se procesara DESPUES, sus handles automaticos (la ultima clave, o una que
         // no venia de easing) pisarian esa entrada y la forma se perdia (con todo elegido, que es lo normal)
         for (size_t i=ap->keyframes.size(); i-- > 0; ){
-            if (!g_dopeKeySel.count(DopeKeyId(d.ownerKey,d.propId,d.compId,ap->keyframes[i].frame))) continue;
+            if (!selected.count(DopeKeyId(d.ownerKey,d.propId,d.compId,ap->keyframes[i].frame))) continue;
             // (de una curva de easing a otra se conserva su easing: Ctrl+E y E son independientes)
             const int old = ap->keyframes[i].Interpolation;
             ap->keyframes[i].Interpolation = KfInterpWith(interp, KfInterpEase(old));
@@ -3076,6 +3209,7 @@ void Timeline::SetInterpolationSel(int interp){
     UndoKeyframesConfirm();
     InvalidateAnimAndRedraw();
 }
+void Timeline::SetInterpolationSel(int interp){ SetInterpolationSelRows(dopeRows, interp); }
 // Ctrl+E: el EASING de los keyframes elegidos. Solo cambia algo en las curvas de easing (Sinusoidal...Elastic): las
 // demas (Constant/Linear/Bezier) no tienen de que lado poner el efecto
 void Timeline::ChangeMode(bool curves){
@@ -3115,16 +3249,16 @@ static void VertexEaseBezier(VertexAnimation& van, size_t k, int layer, int ease
     }
     KfEaseBezierSegment(A, B, 0.0f, 1.0f, ease);
 }
-void Timeline::SetEasingSel(int ease){
+static void SetEasingSelRows(const std::vector<Timeline::DopeRow>& dopeRows, int ease, const std::set<std::string>& selected = g_dopeKeySel){
     UndoKeyframesStart();
     for (size_t r=0;r<dopeRows.size();r++){
-        const DopeRow& d = dopeRows[r]; if (d.propId<0) continue;
+        const Timeline::DopeRow& d = dopeRows[r]; if (d.propId<0) continue;
         VertexAnimation* van = DopeVertexAnimOf(d.ownerKey);
         if (van){
             int layer = DopeVertexLayerOf(d.ownerKey);
             for (size_t k=0;k<van->frames.size();k++){
                 if (!VertexFrameInLayer(van->frames[k], layer)) continue;
-                if (!g_dopeKeySel.count(DopeKeyId(d.ownerKey,d.propId,d.compId,van->frames[k]->frame))) continue;
+                if (!selected.count(DopeKeyId(d.ownerKey,d.propId,d.compId,van->frames[k]->frame))) continue;
                 if (KfIsEasing(van->frames[k]->interp)) van->frames[k]->interp = KfInterpWith(KfInterpBase(van->frames[k]->interp), ease);
                 else if (van->frames[k]->interp == KfBezier) VertexEaseBezier(*van, k, layer, ease);
             }
@@ -3132,7 +3266,7 @@ void Timeline::SetEasingSel(int ease){
         }
         AnimProperty* ap = DopeResolveProp(d.ownerKey, d.propId, d.compId); if (!ap) continue;
         for (size_t i=0;i<ap->keyframes.size();i++){
-            if (!g_dopeKeySel.count(DopeKeyId(d.ownerKey,d.propId,d.compId,ap->keyframes[i].frame))) continue;
+            if (!selected.count(DopeKeyId(d.ownerKey,d.propId,d.compId,ap->keyframes[i].frame))) continue;
             keyFrame& k = ap->keyframes[i];
             if (KfIsEasing(k.Interpolation)) k.Interpolation = KfInterpWith(KfInterpBase(k.Interpolation), ease);
             else KfEaseBezier(*ap, i, ease);   // bezier comun: el ease va en los handles del tramo
@@ -3141,6 +3275,7 @@ void Timeline::SetEasingSel(int ease){
     UndoKeyframesConfirm();
     InvalidateAnimAndRedraw();
 }
+void Timeline::SetEasingSel(int ease){ SetEasingSelRows(dopeRows, ease); }
 
 void Timeline::DopeHover(int mx, int my){
     int lx = mx - x, ly = my - y, h = -1;
@@ -3170,7 +3305,7 @@ void Timeline::DopeRowsNav(std::vector<int>& out) const {
         for (size_t p=0;p<dopeRows.size();p++){
             const DopeRow& q = dopeRows[p];
             if (q.propId >= 0 || q.ghost || !g_dopeRowSel.count(q.keyRow)) continue;
-            if (q.type == 0 || DopeCovers(q.ownerKey, d.ownerKey)) { out.push_back((int)r); break; }
+            if (q.type == 0 || DopeRowCovers(q, d)) { out.push_back((int)r); break; }
         }
     }
     if (!out.empty()) return;              // hay curvas elegidas: se trabaja sobre ESAS
@@ -3202,8 +3337,8 @@ void Timeline::DopeSelFrame(int f, bool on){
             if (d.keys[k] != f) continue;
             std::string id = DopeKeyId(d.ownerKey, d.propId, d.compId, f);
             if (on){ g_dopeKeySel.insert(id);
-                     g_dopeActOwner=d.ownerKey; g_dopeActProp=d.propId; g_dopeActComp=d.compId;
-                     g_dopeActFrame=f; g_dopeActHas=true; }
+                     g_timelineKey.owner=d.ownerKey; g_timelineKey.property=d.propId; g_timelineKey.component=d.compId;
+                     g_timelineKey.frame=f; g_timelineKey.valid=true; }
             else g_dopeKeySel.erase(id);
         }
     }
@@ -3215,7 +3350,7 @@ bool Timeline::DopeSelAdvance(int step, bool extend){
     std::vector<int> fr; DopeFramesNav(fr);
     if (fr.empty()) return false;
     // el frame de partida: el activo, o el primero elegido, o el mas cercano al frame actual
-    int act = g_dopeActHas ? g_dopeActFrame : CurrentFrame;
+    int act = g_timelineKey.valid ? g_timelineKey.frame : CurrentFrame;
     int idx = -1;
     for (size_t i=0;i<fr.size();i++) if (fr[i]==act){ idx=(int)i; break; }
     if (idx < 0){ // no esta en la lista: arrancar del mas cercano
@@ -3234,7 +3369,7 @@ bool Timeline::DopeSelAdvance(int step, bool extend){
     g_redraw = true; return true;
 }
 bool Timeline::DopeSelAllNav(){  DopeSelectAll(); return true; }
-bool Timeline::DopeSelNothingNav(){  DopeSelectNone(); g_dopeActHas = false; return true; }
+bool Timeline::DopeSelNothingNav(){  DopeSelectNone(); g_timelineKey.valid = false; return true; }
 
 void Timeline::DopeSelectAll(){
     g_dopeKeySel.clear();
@@ -3312,7 +3447,7 @@ void Timeline::DopeDeleteSelection(){
                 for (int p=0;p<3;p++) for (int c=0;c<3;c++){
                     AnimProperty* ap = DopeResolveProp(d.ownerKey, pid[p], cid[c]); if (ap) ap->keyframes.clear(); }
                 for (size_t k=0;k<dopeRows.size();k++){ const DopeRow& c=dopeRows[k]; if (c.propId<0) continue;
-                    if (!DopeCovers(d.ownerKey, c.ownerKey)) continue;
+                    if (!DopeRowCovers(d, c)) continue;
                     AnimProperty* ap = DopeResolveProp(c.ownerKey, c.propId, c.compId); if (ap) ap->keyframes.clear(); }
             }
         }
@@ -3574,7 +3709,7 @@ struct DopePivAccum {
                     hasAct(false), actF(0.0f), actV(0.0f) {}
     void Add(int f, float v){ if (f<mn) mn=f; if (f>mx) mx=f; if (v<vmn) vmn=v; if (v>vmx) vmx=v; sf+=f; sv+=v; n++; }
     void Active(const std::string& owner, int prop, int comp, int f, float v){
-        if (g_dopeActHas && g_dopeActOwner==owner && g_dopeActProp==prop && g_dopeActComp==comp && g_dopeActFrame==f){
+        if (g_timelineKey.valid && g_timelineKey.owner==owner && g_timelineKey.property==prop && g_timelineKey.component==comp && g_timelineKey.frame==f){
             hasAct = true; actF = (float)f; actV = v; } }
 };
 static void DopePivResolve(const DopePivAccum& a, float& pf, float& pv){
@@ -3619,6 +3754,7 @@ void Timeline::DopeMoveStart(int modeT){  // DOPE_MOV ('g') / DOPE_ESC ('s') / D
         DopeMovProp mp; mp.ownerKey=d.ownerKey; mp.propId=d.propId; mp.compId=d.compId; mp.orig=ap->keyframes;
         for (size_t k=0;k<ap->keyframes.size();k++)
             if (g_dopeKeySel.count(DopeKeyId(d.ownerKey,d.propId,d.compId,ap->keyframes[k].frame))) mp.selFrames.push_back(ap->keyframes[k].frame);
+        mp.activeFrame = g_timelineKey.frame;
         mp.still.assign(mp.orig.size(), 0);
         for (size_t i=0;i<g_dopeOverwritten.size();i++){ const DopeMovProp& pz = g_dopeOverwritten[i];
             if (pz.ownerKey!=mp.ownerKey || pz.propId!=mp.propId || pz.compId!=mp.compId) continue;
@@ -3764,6 +3900,7 @@ void Timeline::DopeXformApply(){
         AnimProperty* ap = DopeResolveProp(mp.ownerKey, mp.propId, mp.compId); if (!ap) continue;
         // 1) los MOVIDOS: frame nuevo desde el ORIGINAL (absoluto -> sin drift al arrastrar)
         std::vector<keyFrame> moved; std::set<int> busy;
+        int activeFrame = mp.activeFrame;
         for (size_t k=0;k<mp.orig.size();k++){
             if (!DopeMovSel(mp, k)) continue;
             float f0 = (float)mp.orig[k].frame, v0 = mp.orig[k].value;
@@ -3786,6 +3923,7 @@ void Timeline::DopeXformApply(){
                 if (curves && axisY) vn = v0 + g_dopeMovValV;
             }
             keyFrame kf = mp.orig[k]; kf.frame = (int)floorf(fn + 0.5f);                    // frames ENTEROS
+            if (mp.orig[k].frame == mp.activeFrame) activeFrame = kf.frame;
             if (curves) kf.value = vn;                            // el VALOR es continuo: no se redondea
             // ESCALAR tambien escala los HANDLES (los que se guardan: los calculados se recalculan solos): escalar en
             // Y a cero aplana la curva entera, handles incluidos. El brazo no cruza al otro lado del keyframe.
@@ -3810,15 +3948,8 @@ void Timeline::DopeXformApply(){
             ap->keyframes.push_back(moved[k]);
             newSel.insert(DopeKeyId(mp.ownerKey, mp.propId, mp.compId, moved[k].frame));
         }
-        // el keyframe ACTIVO se identifica por (curva, frame): si es uno de los que se movio, hay que seguirlo o
-        // la tarjeta "Keyframe" del panel de propiedades desaparece apenas lo arrastras.
-        if (g_dopeActHas && g_dopeActOwner==mp.ownerKey && g_dopeActProp==mp.propId && g_dopeActComp==mp.compId){
-            for (size_t k=0;k<mp.selFrames.size();k++){
-                if (mp.selFrames[k] != g_dopeActFrame) continue;
-                // el que salio de ESE frame original quedo en movidos[k] (mismo orden que selFrames)
-                if (k < moved.size()) g_dopeActFrame = moved[k].frame;
-                break;
-            }
+        if (g_timelineKey.valid && g_timelineKey.owner == mp.ownerKey && g_timelineKey.property == mp.propId && g_timelineKey.component == mp.compId) {
+            g_timelineKey.frame = activeFrame;
         }
         ap->SortKeyFrames();
     }
@@ -4278,30 +4409,34 @@ bool DopeNavKey(int dir){
 // ---- KEYFRAME ACTIVO: lo lee/escribe la tarjeta "Keyframe" del panel de propiedades ----
 // Se devuelve la curva VIVA y el indice. El indice se resuelve por FRAME cada vez (no se cachea): el vector de
 // keyframes se reordena en cuanto moves algo, asi que guardar un indice o un puntero seria colgarse.
+static const std::vector<Timeline::DopeRow>& DopeSelectionRows(){
+    return g_spatialSelection ? g_spatialRows : g_tlActive->dopeRows;
+}
 AnimProperty* DopeActiveKeyframe(int* idx, bool edit){
-    if (!g_dopeActHas || !g_tlActive) return NULL;
+    ActiveCurveKey& active = PropertyActiveKey();
+    if (!active.valid || (!g_tlActive && !g_spatialSelection)) return NULL;
     // tiene que seguir SELECCIONADO y existir; si no, la tarjeta se va
-    if (!g_dopeKeySel.count(DopeKeyId(g_dopeActOwner, g_dopeActProp, g_dopeActComp, g_dopeActFrame))){
-        g_dopeActHas = false; return NULL;
+    if (!PropertySelectedKeys().count(DopeKeyId(active.owner, active.property, active.component, active.frame))){
+        active.valid = false; return NULL;
     }
-    AnimProperty* ap = DopeResolveProp(g_dopeActOwner, g_dopeActProp, g_dopeActComp, edit);
-    if (!ap){ g_dopeActHas = false; return NULL; }
+    AnimProperty* ap = DopeResolveProp(active.owner, active.property, active.component, edit);
+    if (!ap){ active.valid = false; return NULL; }
     for (size_t k=0;k<ap->keyframes.size();k++)
-        if (ap->keyframes[k].frame == g_dopeActFrame){ if (idx) *idx = (int)k; return ap; }
-    g_dopeActHas = false; return NULL;
+        if (ap->keyframes[k].frame == active.frame){ if (idx) *idx = (int)k; return ap; }
+    active.valid = false; return NULL;
 }
 // ---- SELECCION MULTIPLE para el panel de propiedades (tarjetas Curva y Keyframes) ----
 // las curvas con algun keyframe elegido (las filas de vertices no: no son curvas). El orden es el del panel.
 int DopeCurvesPicked(std::vector<AnimProperty*>& curves, std::vector<std::string>* names, bool edit){
     curves.clear(); if (names) names->clear();
-    if (!g_tlActive || g_dopeKeySel.empty()) return 0;
-    const std::vector<Timeline::DopeRow>& rows = g_tlActive->dopeRows;
+    if ((!g_tlActive && !g_spatialSelection) || PropertySelectedKeys().empty()) return 0;
+    const std::vector<Timeline::DopeRow>& rows = DopeSelectionRows();
     for (size_t r=0;r<rows.size();r++){
         const Timeline::DopeRow& d = rows[r]; if (d.propId < 0 || DopeVertexAnimOf(d.ownerKey)) continue;
         AnimProperty* ap = DopeResolveProp(d.ownerKey, d.propId, d.compId, edit); if (!ap) continue;
         bool sel = false;
         for (size_t i=0;i<ap->keyframes.size() && !sel;i++)
-            sel = g_dopeKeySel.count(DopeKeyId(d.ownerKey, d.propId, d.compId, ap->keyframes.Frame(i))) > 0;
+            sel = PropertySelectedKeys().count(DopeKeyId(d.ownerKey, d.propId, d.compId, ap->keyframes.Frame(i))) > 0;
         if (!sel || std::find(curves.begin(), curves.end(), ap) != curves.end()) continue;
         curves.push_back(ap); if (names) names->push_back(d.name);
     }
@@ -4312,7 +4447,7 @@ int DopeKeysPicked(std::vector<AnimProperty*>& curves, std::vector<int>& idx, bo
     curves.clear(); idx.clear();
     std::vector<AnimProperty*> cs; DopeCurvesPicked(cs, NULL, edit);
     if (cs.empty()) return 0;
-    const std::vector<Timeline::DopeRow>& rows = g_tlActive->dopeRows;
+    const std::vector<Timeline::DopeRow>& rows = DopeSelectionRows();
     for (size_t r=0;r<rows.size();r++){
         const Timeline::DopeRow& d = rows[r]; if (d.propId < 0 || DopeVertexAnimOf(d.ownerKey)) continue;
         AnimProperty* ap = DopeResolveProp(d.ownerKey, d.propId, d.compId, edit); if (!ap) continue;
@@ -4320,14 +4455,14 @@ int DopeKeysPicked(std::vector<AnimProperty*>& curves, std::vector<int>& idx, bo
         bool already = false; for (size_t q=0;q<curves.size() && !already;q++) already = (curves[q] == ap);
         if (already) continue;   // (la misma curva en dos filas: una vez)
         for (size_t i=0;i<ap->keyframes.size();i++)
-            if (g_dopeKeySel.count(DopeKeyId(d.ownerKey, d.propId, d.compId, ap->keyframes.Frame(i)))){ curves.push_back(ap); idx.push_back((int)i); }
+            if (PropertySelectedKeys().count(DopeKeyId(d.ownerKey, d.propId, d.compId, ap->keyframes.Frame(i)))){ curves.push_back(ap); idx.push_back((int)i); }
     }
     return (int)idx.size();
 }
 // ---- EDITAR LA SELECCION desde el panel de propiedades (un solo paso de undo cada uno) ----
 // el valor tipeado en la tarjeta Keyframes va a TODOS los keyframes elegidos
 void DopeKeysSetValue(float v){
-    if (!g_tlActive) return;
+    if ((!g_tlActive && !g_spatialSelection)) return;
     std::vector<AnimProperty*> cs; std::vector<int> ix;
     if (!DopeKeysPicked(cs, ix, true)) return;
     UndoKeyframesStart();
@@ -4337,17 +4472,18 @@ void DopeKeysSetValue(float v){
 // el FRAME tipeado: cada keyframe elegido va a ese frame (en su curva gana el que llega, como al arrastrarlo; dos
 // elegidos de la misma curva quedan en uno). La seleccion y el activo los siguen.
 void DopeKeysSetFrame(int nf){
-    if (!g_tlActive) return;
+    ActiveCurveKey& active = PropertyActiveKey();
+    if ((!g_tlActive && !g_spatialSelection)) return;
     UndoKeyframesStart();
     std::set<AnimProperty*> done;
-    const std::vector<Timeline::DopeRow>& rows = g_tlActive->dopeRows;
+    const std::vector<Timeline::DopeRow>& rows = DopeSelectionRows();
     for (size_t r=0;r<rows.size();r++){
         const Timeline::DopeRow& d = rows[r]; if (d.propId < 0 || DopeVertexAnimOf(d.ownerKey)) continue;
         AnimProperty* ap = DopeResolveProp(d.ownerKey, d.propId, d.compId, true); if (!ap || done.count(ap)) continue;
         std::vector<keyFrame> picked, rest;
         for (size_t i=0;i<ap->keyframes.size();i++){
             const std::string id = DopeKeyId(d.ownerKey, d.propId, d.compId, ap->keyframes[i].frame);
-            if (g_dopeKeySel.count(id)){ picked.push_back(ap->keyframes[i]); g_dopeKeySel.erase(id); }
+            if (PropertySelectedKeys().count(id)){ picked.push_back(ap->keyframes[i]); PropertySelectedKeys().erase(id); }
             else rest.push_back(ap->keyframes[i]);
         }
         if (picked.empty()) continue;
@@ -4358,14 +4494,14 @@ void DopeKeysSetFrame(int nf){
         newValue.push_back(k);
         ap->keyframes = newValue;
         ap->SortKeyFrames();
-        g_dopeKeySel.insert(DopeKeyId(d.ownerKey, d.propId, d.compId, nf));
-        if (g_dopeActHas && g_dopeActOwner==d.ownerKey && g_dopeActProp==d.propId && g_dopeActComp==d.compId) g_dopeActFrame = nf;
+        PropertySelectedKeys().insert(DopeKeyId(d.ownerKey, d.propId, d.compId, nf));
+        if (active.valid && active.owner==d.ownerKey && active.property==d.propId && active.component==d.compId) active.frame = nf;
     }
     UndoKeyframesConfirm(); InvalidateAnimAndRedraw();
 }
 // un HANDLE tipeado (lado 0 = izquierdo / 1 = derecho; eje 0 = X tiempo / 1 = Y valor) en los elegidos que lo guardan
 void DopeKeysSetHandle(int side, int axis, float v){
-    if (!g_tlActive) return;
+    if ((!g_tlActive && !g_spatialSelection)) return;
     std::vector<AnimProperty*> cs; std::vector<int> ix;
     if (!DopeKeysPicked(cs, ix, true)) return;
     UndoKeyframesStart();
@@ -4380,25 +4516,25 @@ void DopeKeysSetHandle(int side, int axis, float v){
 // interpolacion / easing (100+) / tipo de handle de los keyframes elegidos (los del timeline: tambien las filas de
 // vertices)
 void DopeKeysSetInterp(int id){
-    if (!g_tlActive) return;
-    if (id >= 100) g_tlActive->SetEasingSel(id - 100); else g_tlActive->SetInterpolationSel(id);
+    if ((!g_tlActive && !g_spatialSelection)) return;
+    if (id >= 100) SetEasingSelRows(DopeSelectionRows(), id - 100, PropertySelectedKeys()); else SetInterpolationSelRows(DopeSelectionRows(), id, PropertySelectedKeys());
 }
-void DopeKeysSetHandleType(int type){ if (g_tlActive) g_tlActive->SetHandleTypeSel(type); }
+void DopeKeysSetHandleType(int type){ if (g_tlActive || g_spatialSelection) SetHandleTypeSelRows(DopeSelectionRows(), type, PropertySelectedKeys()); }
 // ...y lo mismo para TODOS los keyframes de las curvas elegidas (la tarjeta Curva): la seleccion se amplia a las
 // curvas enteras mientras dura y despues vuelve a ser la de antes
 static void DopeWithWholeCurves(int that, int arg){
-    if (!g_tlActive) return;
-    const std::set<std::string> prev = g_dopeKeySel;
-    const std::vector<Timeline::DopeRow>& rows = g_tlActive->dopeRows;
+    if ((!g_tlActive && !g_spatialSelection)) return;
+    const std::set<std::string> prev = PropertySelectedKeys();
+    const std::vector<Timeline::DopeRow>& rows = DopeSelectionRows();
     std::vector<AnimProperty*> cs; DopeCurvesPicked(cs, NULL, true);
     for (size_t r=0;r<rows.size();r++){
         const Timeline::DopeRow& d = rows[r]; if (d.propId < 0 || DopeVertexAnimOf(d.ownerKey)) continue;
         AnimProperty* ap = DopeResolveProp(d.ownerKey, d.propId, d.compId, true);
         if (!ap || std::find(cs.begin(), cs.end(), ap) == cs.end()) continue;
-        for (size_t i=0;i<ap->keyframes.size();i++) g_dopeKeySel.insert(DopeKeyId(d.ownerKey, d.propId, d.compId, ap->keyframes.Frame(i)));
+        for (size_t i=0;i<ap->keyframes.size();i++) PropertySelectedKeys().insert(DopeKeyId(d.ownerKey, d.propId, d.compId, ap->keyframes.Frame(i)));
     }
     if (that == 0) DopeKeysSetInterp(arg); else DopeKeysSetHandleType(arg);
-    g_dopeKeySel = prev;
+    PropertySelectedKeys() = prev;
 }
 void DopeCurvesSetInterp(int id){ DopeWithWholeCurves(0, id); }
 void DopeCurvesSetHandleType(int type){ DopeWithWholeCurves(1, type); }
@@ -4413,19 +4549,21 @@ AnimProperty* DopeActiveCurve(std::string* name, bool edit){
 }
 // nombre del canal del keyframe activo ("X Location", ...) para el titulo de la tarjeta
 std::string DopeActiveKeyframeChannel(){
-    if (!g_dopeActHas || !g_tlActive) return "";
-    for (size_t r=0;r<g_tlActive->dopeRows.size();r++){
-        const Timeline::DopeRow& d = g_tlActive->dopeRows[r];
-        if (d.propId==g_dopeActProp && d.compId==g_dopeActComp && d.ownerKey==g_dopeActOwner) return d.name;
+    ActiveCurveKey& active = PropertyActiveKey();
+    if (!active.valid || (!g_tlActive && !g_spatialSelection)) return "";
+    for (size_t r=0;r<DopeSelectionRows().size();r++){
+        const Timeline::DopeRow& d = DopeSelectionRows()[r];
+        if (d.propId==active.property && d.compId==active.component && d.ownerKey==active.owner) return d.name;
     }
     return "";
 }
 // el frame del keyframe activo cambio (lo movio la tarjeta): seguirlo, y arrastrar la seleccion con el
 void DopeActiveKeyframeReFrame(int newFrame){
-    if (!g_dopeActHas) return;
-    g_dopeKeySel.erase(DopeKeyId(g_dopeActOwner, g_dopeActProp, g_dopeActComp, g_dopeActFrame));
-    g_dopeActFrame = newFrame;
-    g_dopeKeySel.insert(DopeKeyId(g_dopeActOwner, g_dopeActProp, g_dopeActComp, g_dopeActFrame));
+    ActiveCurveKey& active = PropertyActiveKey();
+    if (!active.valid) return;
+    PropertySelectedKeys().erase(DopeKeyId(active.owner, active.property, active.component, active.frame));
+    active.frame = newFrame;
+    PropertySelectedKeys().insert(DopeKeyId(active.owner, active.property, active.component, active.frame));
 }
 // Cancela el transform de keyframes desde AFUERA. Lo llama el Tab (que cicla de viewport por encima del ruteo a
 // los viewports): irse del timeline con un transform a medio hacer dejaba ViewPortClickDown trabado en true -> el
@@ -4605,6 +4743,65 @@ void W3dStepFrame(int d){
       if (SimActive() && !PlayAnimation && SimStep(d)) { g_redraw = true; return; } }
     SetPlayhead(CurrentFrame + d);
 }
+// Arrancar en CurrentFrame también representa que no hay otra clave en esa dirección.
+static int NearerKeyframe(int best, int frame, int direction) {
+    if (direction > 0 && frame > CurrentFrame && (best == CurrentFrame || frame < best)) return frame;
+    if (direction < 0 && frame < CurrentFrame && (best == CurrentFrame || frame > best)) return frame;
+    return best;
+}
+
+static int TimelineCurveStep(Timeline& timeline, int direction) {
+    int next = CurrentFrame;
+    bool selected = false;
+    if (!g_dopeKeySel.empty()) {
+        for (size_t r = 0; r < timeline.dopeRows.size(); ++r) {
+            const Timeline::DopeRow& row = timeline.dopeRows[r];
+            if (!RowIsCurveVisible(row)) continue;
+            for (size_t k = 0; k < row.keys.size(); ++k) {
+                if (!g_dopeKeySel.count(DopeKeyId(row.ownerKey,row.propId,row.compId,row.keys[k]))) continue;
+                selected = true;
+                for (size_t i = 0; i < row.keys.size(); ++i)
+                    next = NearerKeyframe(next,row.keys[i],direction);
+                break;
+            }
+        }
+    }
+    if (selected) return next;
+    std::vector<int> rows;
+    timeline.DopeRowsNav(rows);
+    for (size_t r = 0; r < rows.size(); ++r) {
+        const std::vector<int>& keys = timeline.dopeRows[rows[r]].keys;
+        for (size_t k = 0; k < keys.size(); ++k) next = NearerKeyframe(next,keys[k],direction);
+    }
+    return next;
+}
+
+void SpatialStepKeyframe(int groups, int direction) {
+    std::vector<SpatialCurveRef> curves;
+    SpatialObjectCurves(ActiveObj,curves);
+    int nearest[3] = {CurrentFrame,CurrentFrame,CurrentFrame};
+    int selectedGroups = 0;
+    for (size_t c = 0; c < curves.size(); ++c) {
+        const SpatialCurveRef& ref = curves[c];
+        const int group = ref.group-AnimPosition;
+        const int bit = 1 << group;
+        if (!(groups & bit)) continue;
+        const AnimProperty* curve = SpatialResolveCurve(ref);
+        if (!curve) continue;
+        for (size_t i = 0; i < curve->keyframes.size(); ++i) {
+            const int frame = curve->keyframes.Frame(i);
+            nearest[group] = NearerKeyframe(nearest[group],frame,direction);
+            if (!(selectedGroups & bit) && !g_spatialKeys.empty() && SpatialKeySelected(ref,frame))
+                selectedGroups |= bit;
+        }
+    }
+    int next = CurrentFrame;
+    for (int g = 0; g < 3; ++g)
+        if ((selectedGroups ? selectedGroups : groups) & (1 << g))
+            next = NearerKeyframe(next,nearest[g],direction);
+    if (next != CurrentFrame) SetPlayhead(next);
+}
+
 void Timeline::StepKeyframe(int d){
     if (mode == W3D_TIMELINE_VIDEO && ActiveAnimKind != 2) {
         const int next = W3dStripEditorAdjacentKeyframe(CurrentFrame, d);
@@ -5025,6 +5222,7 @@ bool Timeline::ClickBarButton(int mx, int my){
 }
 
 void Timeline::button_left(){
+    SpatialEndSelection();
     if (PopUpActive) return;
     g_tlActive = this;   // re-latch (idem ClickBarButton): el timeline clickeado es el que manda
     int lx = lastMx - x, ly = lastMy - y;
@@ -5089,7 +5287,7 @@ bool Timeline::PlayheadIn(int mx, int my) const {
 static void SegmentPoints(const Timeline* t, const AnimProperty* ap, size_t i, std::vector<float>& xy){
     xy.clear();
     const keyFrame& a = ap->keyframes[i-1]; const keyFrame& b = ap->keyframes[i];
-    if (a.Interpolation == KfConstant){   // escalon: meseta + salto
+    if (ap->mods.empty() && a.Interpolation == KfConstant){   // escalon: meseta + salto
         xy.push_back(t->FrameToX((float)a.frame)); xy.push_back(t->ValueToY(a.value));
         xy.push_back(t->FrameToX((float)b.frame)); xy.push_back(t->ValueToY(a.value));
         xy.push_back(t->FrameToX((float)b.frame)); xy.push_back(t->ValueToY(b.value));
@@ -5097,7 +5295,7 @@ static void SegmentPoints(const Timeline* t, const AnimProperty* ap, size_t i, s
     }
     const float ppf = t->pxPerFrame > 0.01f ? t->pxPerFrame : 0.01f;
     float step = (3.0f * (float)GlobalScale) / ppf; if (step <= 0.0f) step = 1.0f;
-    if (a.Interpolation == KfLinear) step = (float)(b.frame - a.frame);
+    if (ap->mods.empty() && a.Interpolation == KfLinear) step = (float)(b.frame - a.frame);
     for (float f = (float)a.frame; ; f += step){
         if (f > (float)b.frame) f = (float)b.frame;
         xy.push_back(t->FrameToX(f)); xy.push_back(t->ValueToY(ap->EvalF(f, 0.0f)));
@@ -5135,8 +5333,8 @@ bool Timeline::CurveSegmentIn(int mx, int my, bool add){
     g_dopeKeySel.insert(DopeKeyId(d.ownerKey, d.propId, d.compId, ap->keyframes[bI-1].frame));
     g_dopeKeySel.insert(DopeKeyId(d.ownerKey, d.propId, d.compId, ap->keyframes[bI].frame));
     // el primero del tramo queda ACTIVO: la tarjeta Keyframe del panel de propiedades muestra esa curva
-    g_dopeActOwner = d.ownerKey; g_dopeActProp = d.propId; g_dopeActComp = d.compId;
-    g_dopeActFrame = ap->keyframes[bI-1].frame; g_dopeActHas = true;
+    g_timelineKey.owner = d.ownerKey; g_timelineKey.property = d.propId; g_timelineKey.component = d.compId;
+    g_timelineKey.frame = ap->keyframes[bI-1].frame; g_timelineKey.valid = true;
     g_redraw = true;
     return true;
 }
@@ -5183,7 +5381,7 @@ void Timeline::BoxApply(int sx0, int sy0, int sx1, int sy1, bool touch, bool add
                 if (!BoxPoint(x0, y0, x1, y1, FrameToX((float)d.keys[k]), ry)) continue;
                 if (d.propId >= 0){ g_dopeKeySel.insert(DopeKeyId(d.ownerKey, d.propId, d.compId, d.keys[k])); continue; }
                 for (size_t c=0; c<dopeRows.size(); c++){ const DopeRow& cc = dopeRows[c]; if (cc.propId < 0) continue;
-                    if (d.type != 0 && !DopeCovers(d.ownerKey, cc.ownerKey)) continue;
+                    if (d.type != 0 && !DopeRowCovers(d, cc)) continue;
                     for (size_t q=0; q<cc.keys.size(); q++) if (cc.keys[q] == d.keys[k])
                         g_dopeKeySel.insert(DopeKeyId(cc.ownerKey, cc.propId, cc.compId, d.keys[k])); }
             }
@@ -5519,6 +5717,7 @@ void Timeline::event_key_up(int key){
     }
 }
 void Timeline::event_key_down(int keyCode, bool repeat){
+    SpatialEndSelection();
     if (PopUpActive || g_activeTextField) return;
     const int k = keyCode;
     if (mode == W3D_TIMELINE_VIDEO) {
@@ -5591,8 +5790,13 @@ void Timeline::event_key_down(int keyCode, bool repeat){
     }
     if (k==W3dK_LEFT)  { StepFrame(-1); return; }
     if (k==W3dK_RIGHT) { StepFrame(+1); return; }
-    if (k==W3dK_UP)    { if (!repeat) StepKeyframe(-1); return; }
-    if (k==W3dK_DOWN)  { if (!repeat) StepKeyframe(+1); return; }
+    if (k==W3dK_UP || k==W3dK_DOWN) {
+        if (!repeat) {
+            if (mode == TL_MODE_CURVES) SetPlayhead(TimelineCurveStep(*this,k==W3dK_UP ? 1 : -1));
+            else StepKeyframe(k==W3dK_UP ? -1 : 1);
+        }
+        return;
+    }
     if (k==W3dK_HOME)  { GotoStart(); return; }
     if (k==W3dK_END)   { GotoEnd(); return; }
 }
@@ -5931,7 +6135,7 @@ static void PanelFocusPick(Timeline* tl){
     g_dopeRowSel.clear();
     if (!d.keyRow.empty()) g_dopeRowSel.insert(d.keyRow);
     tl->DopeSelRowSelKeys();
-    g_dopeActHas = false;
+    g_timelineKey.valid = false;
     // que se vea: el scroll vertical del panel
     const int rh = tl->rowH > 0 ? tl->rowH : 1;
     const int ry = tl->panelFocus * rh + tl->PosY;           // (relativo al comienzo de las filas)
@@ -6031,7 +6235,7 @@ void Timeline::DopeSegmentPick(int row, int i, bool add){
     const int f0 = ap->keyframes[(size_t)i].frame, f1 = ap->keyframes[(size_t)i + 1].frame;
     g_dopeKeySel.insert(DopeKeyId(d.ownerKey, d.propId, d.compId, f0));
     g_dopeKeySel.insert(DopeKeyId(d.ownerKey, d.propId, d.compId, f1));
-    g_dopeActOwner = d.ownerKey; g_dopeActProp = d.propId; g_dopeActComp = d.compId; g_dopeActFrame = f0; g_dopeActHas = true;
+    g_timelineKey.owner = d.ownerKey; g_timelineKey.property = d.propId; g_timelineKey.component = d.compId; g_timelineKey.frame = f0; g_timelineKey.valid = true;
     g_segmentRow = row; g_segmentI = i;
     g_redraw = true;
 }
@@ -6102,7 +6306,7 @@ bool Timeline::StripSelAdvance(int step) {
     int next = (act < 0) ? 0 : act + step;
     if (next < 0) next = n - 1; if (next >= n) next = 0;
     g_stripSelS = ss[(size_t)(next / 3)]; g_stripSelPart = kParts[next % 3];
-    g_dopeKeySel.clear(); g_dopeActHas = false;   // (el 1 agarra la tira, no keyframes)
+    g_dopeKeySel.clear(); g_timelineKey.valid = false;   // (el 1 agarra la tira, no keyframes)
     g_redraw = true;
     return true;
 }
@@ -6177,3 +6381,134 @@ bool Timeline::StripCut() {
     return true;
 }
 
+
+void SpatialObjectCurves(Object* object, std::vector<SpatialCurveRef>& out){
+    out.clear();
+    if (!object || !W3dObjectLive(object) || (ActiveAnimKind != 0 && ActiveAnimKind != 3) || g_animMix) return;
+    std::string owner = DopePrefScene() + DopeIdOwner(object);
+    if (ActiveAnimKind == 3 && object == (Object*)ActiveAnimMesh)
+        owner = "objanim:" + DopeIdOwner(object);
+    const bool ui=UI2D_IsElement2D(object);
+    AnimProperty* rotation2D=ui?DopeResolveProp(owner,AnimElement2D,ElementRotation,false):NULL;
+    const bool hasRotation2D=rotation2D && !rotation2D->keyframes.empty();
+    if(hasRotation2D){ SpatialCurveRef ref;ref.owner=owner;ref.property=AnimElement2D;ref.component=ElementRotation;ref.group=AnimRotation;ref.axis=AnimX;ref.name=T("Rotation");out.push_back(ref); }
+    for (int property = AnimPosition; property <= AnimScale; ++property) {
+        if(property==AnimRotation && hasRotation2D)continue;
+        for (int comp = AnimX; comp <= AnimZ; ++comp) {
+            AnimProperty* ap = DopeResolveProp(owner, property, comp, false);
+            if (!ap || ap->keyframes.empty()) continue;
+            SpatialCurveRef ref;
+            ref.owner = owner; ref.property = ref.group = property; ref.component = ref.axis = comp;
+            ref.name = DopeChannelName(property, comp);
+            out.push_back(ref);
+        }
+    }
+}
+AnimProperty* SpatialResolveCurve(const SpatialCurveRef& ref, bool edit){
+    return DopeResolveProp(ref.owner, ref.property, ref.component, edit);
+}
+bool SpatialKeySelected(const SpatialCurveRef& ref, int frame){
+    return g_spatialKeys.count(DopeKeyId(ref.owner, ref.property, ref.component, frame)) != 0;
+}
+void SpatialClearSelection(){
+    g_spatialKeys.clear(); g_spatialKey.valid = false;
+    g_spatialRows.clear(); g_spatialSelection = true; g_redraw = true;
+}
+void SpatialUseSelection(){ g_spatialSelection = true; }
+void SpatialEndSelection(){ g_spatialSelection = false; }
+void SpatialSelectKeys(const std::vector<SpatialKeyRef>& keys, bool extend, bool toggle){
+    if (!extend) SpatialClearSelection();
+    g_spatialSelection = true;
+    for (size_t i=0; i<keys.size(); ++i){
+        const SpatialKeyRef& k = keys[i]; const SpatialCurveRef& ref = k.curve;
+        const std::string id = DopeKeyId(ref.owner, ref.property, ref.component, k.frame);
+        if (toggle && g_spatialKeys.count(id)) { g_spatialKeys.erase(id); continue; }
+        g_spatialKeys.insert(id);
+        g_spatialKey.owner = ref.owner; g_spatialKey.property = ref.property; g_spatialKey.component = ref.component;
+        g_spatialKey.frame = k.frame; g_spatialKey.valid = true;
+        bool found = false;
+        for (size_t j=0; j<g_spatialRows.size(); ++j){
+            const Timeline::DopeRow& row = g_spatialRows[j];
+            if (row.ownerKey == ref.owner && row.propId == ref.property && row.compId == ref.component) { found = true; break; }
+        }
+        if (!found){ Timeline::DopeRow row; row.ownerKey = ref.owner; row.propId = ref.property; row.compId = ref.component; row.name = ref.name; g_spatialRows.push_back(row); }
+    }
+    g_redraw = true;
+}
+
+// Inserta en la curva base. Los modificadores se siguen evaluando una sola vez.
+// En un tramo Bezier se subdividen los cuatro controles con De Casteljau.
+bool AnimationCurveInsert(AnimProperty& ap, int frame){
+    const W3dKeys& keys = ap.keyframes;
+    size_t i = 0;
+    while (i < keys.size() && keys.Frame(i) < frame) ++i;
+    if (i == 0 || i >= keys.size() || keys.Frame(i) == frame) return false;
+    keyFrame a = keys.Key(i-1), b = keys.Key(i), middle;
+    middle.frame = frame; middle.value = ap.EvalRange((float)frame, 0.0f);
+    middle.Interpolation = a.Interpolation; middle.handleType = HPlane;
+    if (a.Interpolation == KfBezier){
+        float df0,dv0,df1,dv1,df2,dv2,df3,dv3;
+        ap.EffectiveHandle(i-1, false, df0,dv0); ap.EffectiveHandle(i-1, true, df1,dv1);
+        ap.EffectiveHandle(i, false, df2,dv2); ap.EffectiveHandle(i, true, df3,dv3);
+        const float x0=(float)a.frame, x3=(float)b.frame;
+        const Vector3 p0(x0,a.value,0), p1((std::max)(x0,(std::min)(x3,x0+df1)),a.value+dv1,0);
+        const Vector3 p2((std::max)(x0,(std::min)(x3,x3+df2)),b.value+dv2,0), p3(x3,b.value,0);
+        float lo=0, hi=1, t=0.5f;
+        for (int step=0; step<28; ++step){
+            t=(lo+hi)*0.5f; const float u=1-t;
+            const float x=u*u*u*p0.x+3*u*u*t*p1.x+3*u*t*t*p2.x+t*t*t*p3.x;
+            if(x<frame) lo=t; else hi=t;
+        }
+        Vector3 q0=p0+(p1-p0)*t, q1=p1+(p2-p1)*t, q2=p2+(p3-p2)*t;
+        Vector3 r0=q0+(q1-q0)*t, r1=q1+(q2-q1)*t, k=r0+(r1-r0)*t;
+        a.handleType=b.handleType=middle.handleType=HFree;
+        a.inDF=df0; a.inDV=dv0; a.outDF=q0.x-p0.x; a.outDV=q0.y-p0.y;
+        b.outDF=df3; b.outDV=dv3; b.inDF=q2.x-p3.x; b.inDV=q2.y-p3.y;
+        middle.value=k.y; middle.inDF=r0.x-frame; middle.inDV=r0.y-k.y;
+        middle.outDF=r1.x-frame; middle.outDV=r1.y-k.y;
+        ap.keyframes[i-1]=a; ap.keyframes[i]=b;
+    }
+    ap.keyframes.insert(ap.keyframes.begin()+i,middle);
+    return true;
+}
+bool AnimationCurveDoubleClick(Timeline* t, int mx, int my){
+    if (!t || t->mode!=Timeline::TL_MODE_CURVES || t->OnBar(mx,my) || t->OnToolbar(mx,my)) return false;
+    const int lx=mx-t->x, ly=my-t->y;
+    if(lx<t->panelW || ly<t->stripY || ly>=t->height) return false;
+    const float frame=t->XToFrame((float)lx);
+    const int f=(int)floorf(frame+0.5f);
+    float best=GrabRadius(); int row=-1;
+    for(size_t r=0;r<t->dopeRows.size();++r){
+        const Timeline::DopeRow& d=t->dopeRows[r];
+        if(d.propId<0 || d.hidden || DopeVertexAnimOf(d.ownerKey)) continue;
+        AnimProperty* ap=DopeResolveProp(d.ownerKey,d.propId,d.compId,false);
+        if(!ap || ap->keyframes.size()<2 || f<=ap->keyframes.Frame(0) || f>=ap->keyframes.Frame(ap->keyframes.size()-1)) continue;
+        float dist=fabsf(t->ValueToY(ap->EvalF(frame,0))-ly);
+        if(dist<best){best=dist;row=(int)r;}
+    }
+    if(row<0) return false;
+    SpatialEndSelection(); g_tlActive=t;
+    const Timeline::DopeRow d=t->dopeRows[row];
+    AnimProperty* ap=DopeResolveProp(d.ownerKey,d.propId,d.compId,true); if(!ap) return false;
+    UndoKeyframesStart(); bool added=AnimationCurveInsert(*ap,f); UndoKeyframesConfirm();
+    if(added){ g_dopeKeySel.clear(); g_dopeRowSel.clear(); _DopePickKeyFwd(d.ownerKey,d.propId,d.compId,f); InvalidateAnimAndRedraw(); }
+    return added;
+}
+void AnimationCurveCut(Timeline* t){
+    if(!t || t->mode!=Timeline::TL_MODE_CURVES) return;
+    SpatialEndSelection(); g_tlActive=t;
+    std::vector<SpatialKeyRef> inserted;
+    UndoKeyframesStart();
+    for(size_t r=0;r<t->dopeRows.size();++r){
+        const Timeline::DopeRow& d=t->dopeRows[r]; if(d.propId<0 || d.hidden || DopeVertexAnimOf(d.ownerKey)) continue;
+        AnimProperty* ap=DopeResolveProp(d.ownerKey,d.propId,d.compId,true); if(!ap) continue;
+        for(size_t i=ap->keyframes.size();i-- > 1;){
+            int a=ap->keyframes.Frame(i-1), b=ap->keyframes.Frame(i);
+            if(b-a<2 || !g_dopeKeySel.count(DopeKeyId(d.ownerKey,d.propId,d.compId,a)) || !g_dopeKeySel.count(DopeKeyId(d.ownerKey,d.propId,d.compId,b))) continue;
+            int f=a+(b-a)/2;
+            if(AnimationCurveInsert(*ap,f)){ SpatialKeyRef k; k.curve.owner=d.ownerKey; k.curve.property=d.propId; k.curve.component=d.compId; k.frame=f; inserted.push_back(k); }
+        }
+    }
+    UndoKeyframesConfirm();
+    if(!inserted.empty()){g_dopeKeySel.clear();g_dopeRowSel.clear();for(size_t i=0;i<inserted.size();++i) _DopePickKeyFwd(inserted[i].curve.owner,inserted[i].curve.property,inserted[i].curve.component,inserted[i].frame); InvalidateAnimAndRedraw();}
+}

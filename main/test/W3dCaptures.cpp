@@ -487,6 +487,26 @@ namespace {
                 for (size_t j = 0; j < g->properties.size(); j++) {
                     PropertieBase* prop = g->properties[j];
                     const int hRow = prop->Resize(g->width);
+                    if (hRow > 0 && prop->GetType() == PropertyType::List) {
+                        PropListMeshParts* list = static_cast<PropListMeshParts*>(prop);
+                        if (list->buttonsSide) for (int k = 0; k < list->SideCount(); k++) {
+                            Button* button = list->sideBtn[k];
+                            const std::string label = T(button->help.c_str());
+                            if (name != prop->name + " | " + label && !(k == 3 && name == label)) continue;
+                            x = P->x + P->PosX + borderGS * 2 + list->SideButtonX(button->width) + button->width / 2;
+                            y = yRow - GlobalScale + k * (button->height + gapGS) + button->height / 2;
+                            if (out) *out = prop;
+                            return y >= P->y && y < P->y + P->height;
+                        }
+                        if (prop->name == name && list->ListCount() > 0) {
+                            int row = list->selectIndex;
+                            if (row < list->scrollRow || row >= list->scrollRow + list->RowsHeight()) row = list->scrollRow;
+                            x = P->x + P->PosX + borderGS * 2 + list->RowsXOffset() + list->width / 2;
+                            y = yRow + borderGS + (row - list->scrollRow) * (RowHeightGS + gapGS) + RowHeightGS / 2;
+                            if (out) *out = prop;
+                            return y >= P->y && y < P->y + P->height;
+                        }
+                    }
                     if (hRow > 0 && prop->name == name) {
                         const int endValue = xRight - (g->keyBtnCol > 0 ? g->keyBtnCol : 0);
                         x = (x0 + g->colLabel + endValue) / 2; y = yRow + hRow / 2;
@@ -3597,9 +3617,12 @@ bool W3dCapturesCmd(const std::string& cmd, std::istringstream& ss, std::string&
         if (!has) { err = "menuitem: el menu abierto no tiene '" + t + "'"; return false; }
         return true;
     }
-    // 'propclick <fila en ingles>': un click de verdad en el valor de esa fila de Propiedades (una casilla, un boton)
+    // 'propclick <fila en ingles>' o 'propclick <lista> | <boton lateral>'.
     if (cmd == "propclick") {
-        const std::string t = T(Rest(ss).c_str());
+        const std::string query = Rest(ss);
+        const size_t sep = query.find(" | ");
+        const std::string t = sep == std::string::npos ? std::string(T(query.c_str())) :
+            std::string(T(query.substr(0, sep).c_str())) + " | " + T(query.substr(sep + 3).c_str());
         int x = 0, y = 0;
         // si la fila esta pero fuera de la vista, se desplaza Propiedades con la rueda hasta que se vea (como la persona)
         Properties* P = (Properties*)TypeLeaf(rootViewport, 3);
@@ -3620,6 +3643,152 @@ bool W3dCapturesCmd(const std::string& cmd, std::istringstream& ss, std::string&
                 x = P->x + P->PosX + borderGS * 2 + (pb->ColButton() + pb->colExtras) / 2;
         }
         ClickIn(x, y, 1);
+        return true;
+    }
+    // 'listcheck <cantidad> <activo> <lista>': -1 ignora la seleccion (por ejemplo con una lista vacia).
+    if (cmd == "listcheck") {
+        int count, active; ss >> count >> active;
+        const std::string name = T(Rest(ss).c_str());
+        int x = 0, y = 0; PropertieBase* prop = NULL;
+        RowProperties(name, x, y, &prop);
+        if (!prop || prop->GetType() != PropertyType::List) { err = "listcheck: falta '" + name + "'"; return false; }
+        PropListMeshParts* list = static_cast<PropListMeshParts*>(prop);
+        printf("      [listcheck] %s: %d items, activo %d\n", name.c_str(), list->ListCount(), list->selectIndex);
+        if (list->ListCount() != count || (active >= 0 && list->selectIndex != active)) {
+            err = "listcheck: cantidad o seleccion incorrecta"; return false;
+        }
+        return true;
+    }
+    if (cmd == "listrow") {
+        int row; ss >> row;
+        const std::string name = T(Rest(ss).c_str());
+        Properties* panel = (Properties*)TypeLeaf(rootViewport, 3);
+        int x = 0, y = 0, top = 0; PropertieBase* prop = NULL;
+        if (!panel || !RowProperties(name, x, y, &prop) || !prop || prop->GetType() != PropertyType::List) {
+            err = "listrow: falta la lista visible"; return false;
+        }
+        PropListMeshParts* list = static_cast<PropListMeshParts*>(prop);
+        if (row < 0 || row >= list->ListCount() || panel->ListIn(y, &top, NULL, NULL) != list) {
+            err = "listrow: fila incorrecta"; return false;
+        }
+        list->SnapScroll();
+        if (row < list->scrollRow) list->scrollRow = row;
+        if (row >= list->scrollRow + list->RowsHeight()) list->scrollRow = row - list->RowsHeight() + 1;
+        ClickIn(x, top + borderGS + (row - list->scrollRow) * (RowHeightGS + gapGS) + RowHeightGS / 2, 1);
+        Frame();
+        if (list->selectIndex != row) { err = "listrow: no se selecciono la fila"; return false; }
+        return true;
+    }
+    if (cmd == "listscrolltest") {
+        const std::string name = T(Rest(ss).c_str());
+        Properties* panel = (Properties*)TypeLeaf(rootViewport, 3);
+        int x = 0, y = 0; PropertieBase* prop = NULL;
+        if (!panel || !RowProperties(name, x, y, &prop) || !prop || prop->GetType() != PropertyType::List) {
+            err = "listscrolltest: falta la lista visible"; return false;
+        }
+        PropListMeshParts* list = static_cast<PropListMeshParts*>(prop);
+        const int rowH = RowHeightGS + gapGS;
+        if (list->SideCount() != 4 || list->RowsHeight() != 4 || list->ScrollLimit() < rowH) {
+            err = "listscrolltest: se esperaba una lista de cuatro filas con scroll"; return false;
+        }
+        PropertiesTouchScrollEnd(); PropertiesListScrollStop();
+        list->SetScrollPosition(0.0f);
+        RowProperties(name, x, y, NULL);
+        const int dy = rowH / 2;
+        panel->event_finger_scroll(x, y, 0, -dy);
+        if (list->scrollRow != 0 || fabsf(list->scrollOffset - dy) > 0.01f) {
+            err = "listscrolltest: el scroll tactil salto por filas"; return false;
+        }
+        Frame();
+        panel->event_finger_scroll(x, y, 0, rowH * 2);
+        if (!list->Overscrolled() || list->ScrollPosition() >= 0.0f) {
+            err = "listscrolltest: falta el rebote superior"; return false;
+        }
+        Frame();
+        PropertiesTouchScrollEnd();
+        unsigned now = SDL_GetTicks();
+        for (int k = 0; k < 40; ++k) PropertiesListScrollTick(now += 16);
+        if (list->ScrollPosition() != 0.0f) { err = "listscrolltest: no volvio al inicio"; return false; }
+        panel->event_finger_scroll(x, y, 0, -(int)list->ScrollLimit() - rowH * 2);
+        if (!list->Overscrolled() || list->ScrollPosition() <= list->ScrollLimit()) {
+            err = "listscrolltest: falta el rebote inferior"; return false;
+        }
+        Frame();
+        PropertiesTouchScrollEnd();
+        now = SDL_GetTicks();
+        for (int k = 0; k < 40; ++k) PropertiesListScrollTick(now += 16);
+        if (list->ScrollPosition() != list->ScrollLimit()) { err = "listscrolltest: no volvio al final"; return false; }
+        list->SetScrollPosition(0.0f);
+        panel->event_mouse_wheel(-1, x, y);
+        if (list->scrollRow <= 0 || list->scrollOffset != 0.0f) { err = "listscrolltest: fallo la rueda"; return false; }
+        list->heightFixed = true;
+        list->heightPx = 5 * rowH - gapGS;
+        list->rowsMax = list->RowsHeight();
+        extern void PropsLayoutDirty();
+        PropsLayoutDirty(); Frame();
+        if (list->RowsHeight() != 5 || list->SideCount() != 5) { err = "listscrolltest: falta el tacho al ampliar"; return false; }
+        list->SetScrollPosition(0.0f);
+        RowProperties(name, x, y, NULL);
+        int top = 0, track = 0, thumb = 0, at = 0;
+        if (panel->ListIn(y, &top, NULL, NULL) != list || !list->ScrollGeo(&track, &thumb, &at)) {
+            err = "listscrolltest: falta el scrollbar"; return false;
+        }
+        const int sx = panel->x + panel->PosX + borderGS * 2 + gapGS + list->RowsXOffset() + list->ScrollRight() - GlobalScale;
+        const int sy = top + borderGS + at + thumb / 2;
+        Moved(0, 0, sx, sy, x, y); Frame();
+        if (list->sbState != 1) { err = "listscrolltest: falta el hover del scrollbar"; return false; }
+        SendButton(0, SDL_BUTTON_LEFT, true, sx, sy); Frame();
+        const bool pressed = list->sbState == 2;
+        const int dest = sy + track - thumb;
+        Moved(0, SDL_BUTTON_LMASK, sx, dest, sx, sy); Frame();
+        const bool moved = list->scrollRow > 0;
+        SendButton(0, SDL_BUTTON_LEFT, false, sx, dest); Frame();
+        printf("      [list scrollbar] pressed=%d moved=%d state=%d\n", pressed, moved, list->sbState);
+        if (!pressed || !moved || list->sbState != 1) { err = "listscrolltest: fallo el agarre del scrollbar"; return false; }
+        return true;
+    }
+    if (cmd == "panelbounce") {
+        std::string kind; ss >> kind;
+        const int type = kind == "props" ? 3 : kind == "outliner" ? 2 : -1;
+        Frame();
+        ViewportBase* panel = TypeLeaf(rootViewport, type);
+        Scrollable* sc = panel ? panel->AsScrollable() : NULL;
+        if (!sc || !sc->scrollY) { err = "panelbounce: falta un panel con scroll"; return false; }
+        const int amount = (std::min)(3 * (RowHeightGS + gapGS), panel->height / 4);
+        const int x = panel->x + panel->width / 2;
+        for (int end = 0; end < 2; ++end) {
+            const int target = end ? sc->MaxPosY : 0;
+            sc->SnapTouchScroll(); sc->PosY = target;
+            Frame();
+            const int y = panel->y + (end ? panel->height - 2 * (RowHeightGS + gapGS) : panel->BarTopOffset() + RowHeightGS / 2 + borderGS);
+            const int to = y + (end ? -amount : amount);
+            Moved(SDL_TOUCH_MOUSEID, 0, x, y, x, y);
+            SendButton(SDL_TOUCH_MOUSEID, SDL_BUTTON_LEFT, true, x, y);
+            SendFinger(SDL_FINGERDOWN, 1, x, y, x, y);
+            Moved(SDL_TOUCH_MOUSEID, SDL_BUTTON_LMASK, x, to, x, y);
+            SendFinger(SDL_FINGERMOTION, 1, x, to, x, y);
+            printf("      [panelbounce drag] %s at (%d,%d) to %d PosY=%d elastic=%d viewport=(%d,%d %dx%d)\n", kind.c_str(), x, y, to, sc->PosY, sc->touchElastic, panel->x, panel->y, panel->width, panel->height);
+            Frame();
+            const bool bounced = sc->TouchOverscrolled() && (end ? sc->PosY < target : sc->PosY > target);
+            SendButton(SDL_TOUCH_MOUSEID, SDL_BUTTON_LEFT, false, x, to);
+            SendFinger(SDL_FINGERUP, 1, x, to, x, to);
+            extern bool W3dInertiaActive();
+            for (int k = 0; k < 80 && W3dInertiaActive(); ++k) { SDL_Delay(16); ControlsTick(); Frame(); }
+            printf("      [panelbounce] %s: bounced=%d PosY=%d target=%d\n", kind.c_str(), bounced, sc->PosY, target);
+            if (!bounced || sc->PosY != target || sc->TouchOverscrolled()) {
+                err = end ? "panelbounce: fallo el rebote inferior" : "panelbounce: fallo el rebote superior"; return false;
+            }
+        }
+        return true;
+    }
+    if (cmd == "colorlayerdomain") {
+        std::string expected; ss >> expected;
+        Mesh* mesh = ActiveObj && ActiveObj->getType() == ObjectType::mesh ? (Mesh*)ActiveObj : NULL;
+        if (!mesh || mesh->activeColor < 0 || mesh->activeColor >= (int)mesh->colorLayers.size()) {
+            err = "colorlayerdomain: falta la capa de color activa"; return false;
+        }
+        const bool perVertex = mesh->colorLayers[mesh->activeColor]->perVertex;
+        if (expected != (perVertex ? "vertex" : "corner")) { err = "colorlayerdomain: dominio incorrecto"; return false; }
         return true;
     }
     // 'proprightclick <fila en ingles>': un click DERECHO de verdad en esa fila de Propiedades (su menu contextual:
@@ -3939,11 +4108,86 @@ bool W3dCapturesCmd(const std::string& cmd, std::istringstream& ss, std::string&
             SendButton(device, SDL_BUTTON_LEFT, false, x, y);
             if (touch) SendFinger(SDL_FINGERUP, 1, x, y, x, y);
         };
-        tap(false); tap(false);
         Object* selected = ActiveObj;
-        const int centerX = x, centerY = y;
+        const Vector3 position = selected->pos;
+        extern void LayoutSetSelMode(int);
+        extern void LayoutModePick(int);
+        for (bool touch : {false, true}) {
+            auto doubleGizmo = [&]() {
+                Frame();
+                if (!GizmoHandleInScreen(vp, GizmoAxisX, px, py)) return false;
+                x = vp->x + (int)(px + 0.5f); y = vp->y + (int)(py + 0.5f);
+                if (touch) { tap(true); tap(true); }
+                else ClickIn(x, y, 2);
+                return GizmoMode() == GizmoModeMove && ActiveObj == selected && !GizmoDragging();
+            };
+            if (!doubleGizmo() || InteractionMode != EditMode || !g_editMesh) {
+                err = "el doble clic/toque en la manija no entró en edición conservando la herramienta"; return false;
+            }
+            LayoutSetSelMode(SelVertex);
+            Mesh* mesh = static_cast<Mesh*>(g_editMesh);
+            mesh->EnsureEdit();
+            mesh->edit->SelectAll(true);
+            for (int mode : {SelEdge, SelFace, SelVertex}) {
+                if (!doubleGizmo() || InteractionMode != EditMode || EditSelectMode != mode) {
+                    err = "el doble clic/toque en la manija no alternó vértices, bordes y caras"; return false;
+                }
+            }
+            LayoutModePick(ObjectMode);
+        }
+        // La misma operación sobre geometría y sobre el fondo, con las manijas ocultas.
+        g_gizmoOn = false;
+        SDL_Delay(510);
+        for (bool touch : {false, true}) {
+            for (bool background : {false, true}) {
+                Frame();
+                if (!vp->ProjectPoint(selected->GetGlobalPositionBase(), px, py)) {
+                    err = "la malla de prueba no está en la vista"; return false;
+                }
+                x = vp->x + (background ? vp->width / 8 : (int)px);
+                y = vp->y + (background ? vp->height / 3 : (int)py);
+                auto doubleTap = [&]() { if (touch) { tap(true); tap(true); } else ClickIn(x,y,2); };
+                doubleTap();
+                if (InteractionMode != EditMode || ActiveObj != selected || !g_editMesh) {
+                    err = "el doble clic/toque fuera del gizmo no editó la malla activa"; return false;
+                }
+                LayoutSetSelMode(SelVertex);
+                Mesh* mesh = static_cast<Mesh*>(g_editMesh);
+                mesh->EnsureEdit(); mesh->edit->SelectAll(true);
+                for (int mode : {SelEdge, SelFace, SelVertex}) {
+                    doubleTap();
+                    const std::vector<unsigned char>& selection = mode == SelEdge ? mesh->edit->edgeSel :
+                        mode == SelFace ? mesh->edit->faceSel : mesh->edit->vertSel;
+                    if (EditSelectMode != mode || selection.empty() || std::find(selection.begin(), selection.end(), 0) != selection.end()) {
+                        err = "el doble clic/toque fuera del gizmo no convirtió la selección"; return false;
+                    }
+                }
+                LayoutModePick(ObjectMode);
+            }
+        }
+        g_gizmoOn = true;
+        const void* undo = UndoLast();
+        const int nextTools[] = { GizmoModeRotate, GizmoModeScale, GizmoModeMove };
+        for (int tool : nextTools) {
+            SDL_Delay(425); // Tres toques simples independientes.
+            Frame();
+            const int handle = GizmoMode() == GizmoModeRotate ? GizmoFree : GizmoCenter;
+            if (!GizmoHandleInScreen(vp, handle, px, py)) { err = "meshtapmodes: falta el centro del gizmo"; return false; }
+            x = vp->x + (int)(px + 0.5f); y = vp->y + (int)(py + 0.5f);
+            tap(true);
+            if (GizmoMode() != tool || InteractionMode != ObjectMode || ActiveObj != selected ||
+                !selected->select || (selected->pos - position).Length() > 1e-5f || UndoLast() != undo) {
+                err = "el toque del gizmo no cambio inmediatamente de herramienta"; return false;
+            }
+        }
         x = vp->x + vp->width / 8;
         y = vp->y + vp->height / 3;
+        SDL_Delay(510); // Dejar pasar el filtro de eventos de mouse sintetizados tras un toque.
+        tap(false); tap(false);
+        if (InteractionMode != ObjectMode || GizmoMode() != GizmoModeMove) {
+            err = "meshtapmodes: un clic de mouse fuera del gizmo cambio de modo"; return false;
+        }
+        selected->Select();
         tap(true);
         if (!selected || !selected->select) { err = "el primer toque cambió la selección antes de tiempo"; return false; }
         SDL_Delay(425);
@@ -3957,10 +4201,20 @@ bool W3dCapturesCmd(const std::string& cmd, std::istringstream& ss, std::string&
         x += 2;
         tap(true);
         if (ActiveObj != selected) { err = "el doble toque cambió el objeto activo"; return false; }
-        x = centerX; y = centerY;
         if (InteractionMode != EditMode) { err = "el doble toque no entro en edicion"; return false; }
-        extern void LayoutSetSelMode(int);
-        extern void LayoutModePick(int);
+        LayoutSetSelMode(SelVertex);
+        Mesh* mesh = static_cast<Mesh*>(g_editMesh);
+        mesh->EnsureEdit();
+        mesh->edit->SelectAll(true);
+        Frame();
+        if (!GizmoHandleInScreen(vp, GizmoCenter, px, py)) { err = "falta el gizmo de edicion"; return false; }
+        x = vp->x + (int)(px + 0.5f); y = vp->y + (int)(py + 0.5f);
+        tap(true);
+        if (GizmoMode() != GizmoModeRotate || InteractionMode != EditMode || EditSelectMode != SelVertex) {
+            err = "el toque del gizmo en edicion no cambio de herramienta"; return false;
+        }
+        x = vp->x + vp->width / 8;
+        y = vp->y + vp->height / 3;
         for (int normals = 0; normals <= 1; ++normals) {
             if (normals) LayoutModePick(NormalEditModeItem);
             LayoutSetSelMode(SelVertex);

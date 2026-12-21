@@ -17,6 +17,7 @@
 
 window 1280 720
 prefabenemy /tmp/w3d_f7_cr
+layoutdefault
 rootinfo prefabs 1
 
 # --- A) UN objeto. Antes, un paso cualquiera del historial (una instancia de Enemigo) ---
@@ -67,9 +68,16 @@ prefabobj Camara camera 1 index 2
 prefabobj Luz light 1 index 5
 prefabobj Cubo pos 0 0 0 scale 2 2 2 index 0
 prefabpick Cubo Camara Luz
-prefabcreate name Prefab
+menukeyboard 3d
+menuitem Create Prefab
+fail menuitem Unpack Prefab
+menupick Create Prefab
 rootinfo prefabs 3
 prefabinfo Prefab prefab Prefab generated 5 root Prefab
+menukeyboard 3d
+menuitem Unpack Prefab
+fail menuitem Create Prefab
+key Escape
 prefabobj Prefab type prefab index 0 scale 1 1 1
 prefabnode Prefab Camara type camera generated 1
 prefabnode Prefab Luz type light generated 1
@@ -122,3 +130,51 @@ rootinfo prefabs 4
 rootopen Scene
 prefabinfo Enemigo generated 5
 prefabnode Enemigo Esqueleto/Sensor type prefab
+
+# --- E) Hermano seleccionado y descendiente seleccionado: cada subarbol viaja una sola vez.
+# El padre comun combina rotacion con una escala no uniforme de su antecesor.
+add cube
+objname AbueloPrueba
+objscale 2 1 3
+add cube
+objname PadrePrueba
+parent PadrePrueba AbueloPrueba
+selobj PadrePrueba
+objpos 2 0 3
+objrot 45
+objscale 1 2 0.5
+add cube
+objname HermanoA
+parent HermanoA PadrePrueba
+selobj HermanoA
+objpos 1 2 3
+objrot 25
+objscale 0.5 1.5 2
+add cube
+objname HermanoB
+parent HermanoB PadrePrueba
+selobj HermanoB
+objpos -1 1 2
+objrot -30
+objscale 2 1 1
+add cube
+objname NietoPrueba
+parent NietoPrueba HermanoA
+selobj NietoPrueba
+objpos 0 1 0
+prefabpick HermanoA NietoPrueba HermanoB
+prefabcreate name Prefab.001
+prefabinfo Prefab.001 generated 4
+prefabobj Prefab.001 parent PadrePrueba
+prefabnode Prefab.001 HermanoA/NietoPrueba type mesh
+prefabnode Prefab.001 HermanoB type mesh
+undo
+prefabobj HermanoA parent PadrePrueba pos 1 2 3 euler 0 25 0 scale 0.5 1.5 2
+prefabobj HermanoB parent PadrePrueba pos -1 1 2 euler 0 -30 0 scale 2 1 1
+prefabobj NietoPrueba parent HermanoA pos 0 1 0
+redo
+prefabinfo Prefab.001 generated 4
+rootopen Prefab.001 prefab
+prefabobj HermanoA parent Prefab.001 pos 1 2 3 euler 0 25 0 scale 0.5 1.5 2
+prefabobj HermanoB parent Prefab.001 pos -1 1 2 euler 0 -30 0 scale 2 1 1
+prefabobj NietoPrueba parent HermanoA pos 0 1 0

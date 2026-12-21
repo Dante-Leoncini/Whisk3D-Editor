@@ -16,6 +16,7 @@
 //  con el eje ya elegido); moverse la aplica; SOLTAR el mouse o el dedo la confirma.
 //  Sigue la orientacion Global/Local del menu (View/Normal se tratan como Global).
 // ============================================================================
+class Vector3;
 class ViewportBase;
 class Viewport3D;
 
@@ -30,12 +31,16 @@ enum GizmoHandle { GizmoNone = -1, GizmoAxisX = 0, GizmoAxisY, GizmoAxisZ, Gizmo
 enum GizmoModeType { GizmoModeMove = 0, GizmoModeRotate, GizmoModeScale };
 int  GizmoMode();
 void GizmoSetMode(int m);
+bool GizmoOver(ViewportBase* vp, int mx, int my);
 bool GizmoTouch(ViewportBase* vp, int mx, int my);   // toque tactil sin arrastre sobre una manija: cambia de modo. true = consumido
 
 void GizmoRender(Viewport3D* vp);                  // overlay (sin z), con las matrices de la vista cargadas
 bool GizmoDown(ViewportBase* vp, int mx, int my);  // click/tap (coords de PANTALLA) sobre una manija: arranca. true = consumido
 bool GizmoMotion(Viewport3D* vp, int mx, int my);  // arrastre: el punto agarrado sigue al puntero (coords de PANTALLA). true = consumido
 void GizmoRelease(Viewport3D* vp);                 // soltar: confirma la traslacion en curso
+bool GizmoSpatialTranslation(Viewport3D* vp, int axis, const Vector3& pivot, int startX, int startY,
+                             int mx, int my, Vector3& delta);
+void GizmoSuspendSpatialDrag(ViewportBase* vp);
 bool GizmoDragging();                              // hay un arrastre del gizmo en curso
 // harness: donde cae cada manija en pantalla (coords LOCALES del viewport). false = no hay gizmo
 bool GizmoHandleInScreen(Viewport3D* vp, int handle, float& sx, float& sy);

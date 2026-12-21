@@ -6,6 +6,9 @@ O seu script define funções com nomes especiais, e o motor as chama sozinho, n
 |---|---|
 | `start()` | Uma vez, ao dar Play (ou assim que o objeto é criado com `instantiate`). Serve para buscar objetos e preparar variáveis. |
 | `update(dt)` | A cada quadro, enquanto o objeto estiver **visível** e na cena ativa. `dt` são os segundos que passaram desde o quadro anterior (entre 0.001 e 0.1). |
+| `startEditor()` | Executado uma vez ao inicializar o script no editor. Guarde aqui as referências. |
+| `updateEditor(frame)` | Executado quando propriedades expostas ou o quadro do editor mudam. |
+| `updateAnimation(frame)` | Executado após aplicar a animação, no editor e no jogo. Use para atualizar o rig. |
 | `onEnter(other, myHitbox, otherHitbox)` | Quando um hitbox começa a tocar em outro. |
 | `onStay(other, myHitbox, otherHitbox)` | A cada quadro, enquanto continuam se tocando. |
 | `onExit(other, myHitbox, otherHitbox)` | Quando deixam de se tocar (também se um deles é ocultado ou desativado). |

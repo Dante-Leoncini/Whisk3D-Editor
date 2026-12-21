@@ -40,6 +40,7 @@
 #include "undo/Undo.h"
 #include "config/W3dLang.h"
 #include "render/RenderOptions.h"
+#include "render/RayTracer.h"
 #include "variables.h"
 #include "base/W3dInteractionState.h"
 #include "w3dlog.h"
@@ -232,7 +233,7 @@ static void UndoTexMatFree(void* d) {
 }
 // la textura BASE de un material (prendida), con su paso de undo: la usan soltar en el 3D y en Properties
 static void SetInSlot(Material* mat, Texture* tex, int map) {
-    if (!mat || !tex || !mat->MapSlot(map)) return;
+    if (!mat || mat == MaterialDefault || !mat->lib.empty() || !tex || !mat->MapSlot(map)) return;
     Texture*& slot = *mat->MapSlot(map);
     bool& on = map == W3D_MAP_NORMAL ? mat->normalMap : map == W3D_MAP_BASE ? mat->textureOn : mat->mapWithTexture[map];
     UndoTexMat* u = new UndoTexMat();
@@ -468,17 +469,28 @@ bool W3dReleaseResourceIn3D(Viewport3D* vp, int mx, int my, int type, const std:
             const bool newMat = (!mat || mat == MaterialDefault);
             if (that) *that = newMat ? std::string(T("New material with this texture")) : std::string(T("Texture of")) + " " + mat->name;
             if (onlyTest) return true;
-            if (newMat) {
-                extern Material* NewMaterialInMeshPart(Mesh*, int);
-                mat = NewMaterialInMeshPart(t.m, t.part);
-                if (!mat) { if (that) *that = T("The default material can't be edited"); return false; }
-            }
             Texture* tex = W3dLoadedTextureOf(id);
             const bool taken = (tex == NULL);   // (la cargo este gesto: su referencia es temporal)
             if (!tex) tex = TextureTake(id);
             if (!tex) { if (that) *that = T("The texture couldn't be loaded"); return false; }
+            if (newMat) {
+                // Crear y asignar el material solo con una textura valida, en el mismo undo.
+                UndoGroupStart();
+                mat = W3dMaterialCopyWithUndo(NULL, "Material");
+                UndoCaptureMaterial(t.m, t.part);
+                t.m->materialsGroup[(size_t)t.part].material = mat;
+                if (t.m->mesh && t.part < (int)t.m->mesh->parts.size())
+                    W3dMeshResourceChangeMaterial(t.m->mesh, t.part, mat);
+            }
             W3dMaterialSetTexture(mat, tex);   // (la ranura toma la suya)
+            if (newMat) UndoGroupSequentialEnd();
             if (taken) TextureRelease(tex);
+            W3dResourcesViewInvalidate();
+            RTInvalidate();
+            // El drop viene de la biblioteca, no de un boton de Properties.
+            // Los paneles pueden no tener foco y deben mostrar el material nuevo igual.
+            extern void PropsRebindMaterialPanels();
+            PropsRebindMaterialPanels();
             return true;
         }
         case W3D_VIEW_ANIMATIONS: {

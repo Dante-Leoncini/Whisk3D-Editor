@@ -459,8 +459,10 @@ static Material* NewMaterialWithUndo(const std::string& base, const Material* of
     Material* n = FactoryMaterial(new Material(MaterialFreeName(W3dNameNormalize(base, "Material"), NULL)));
     if (of) {
         const std::string name = n->name;
+        const unsigned serial = n->serial;
         *n = *of;                  // (las texturas se COMPARTEN: cada ranura de la copia retiene la suya)
         n->name = name;
+        n->serial = serial;
         n->shaderId=0; n->shaderState=0; n->shaderCPU=NULL;
         TextureRetain(n->texture);
         TextureRetain(n->normalTexture);

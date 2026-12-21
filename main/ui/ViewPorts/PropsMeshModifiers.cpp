@@ -78,9 +78,8 @@ static void ActionMenuAddModifier(){
         MenuAddModifier->Add(T("Scatter"),             ModifierType::Scatter);    // copias de otros objetos sobre la malla
         MenuAddModifier->Add(T("Armature"),            ModifierType::Armature, (int)IconType::armature);
     }
-    if (PropsActive->propRowMod && !PropsActive->propRowMod->buttons.empty()){
-        PropsOpenMenuUnderButton(MenuAddModifier, PropsActive->propRowMod->buttons[0]); // el boton "Add"
-    }
+    if (PropsActive->propListModifiers)
+        PropsOpenMenuUnderButton(MenuAddModifier, PropsActive->propListModifiers->sideBtn[3]);
 }
 static void ActionRemoveModifier(){
     if (!ActiveObj || ActiveObj->getType() != ObjectType::mesh) return;
@@ -842,14 +841,15 @@ void Properties::BuildMeshModifierGroups() {
     propModifiers->valueWidth = 0.30f;
     propListModifiers = new PropListMeshParts(T("Modifiers"));
     propListModifiers->mode = 3;                              // 3 = stack de modificadores (mesh->modifiers)
-    propListModifiers->SetStackActions(ActionModifierUp, ActionModifierDown, ActionRemoveModifier);
+    propListModifiers->SetCollectionActions(ActionModifierUp, ActionModifierDown, ActionRemoveModifier, ActionMenuAddModifier);
+    propListModifiers->sideBtn[3]->help = "Add";
     propListModifiers->opReadOnly = ModifierStackReadOnly;
     propListModifiers->AddExtra("Duplicate Modifier", DuplicateMeshModifier, IconType::copy, false);
     propListModifiers->SetModifierClipboard(CopyMeshModifier, CopyAllMeshModifiers, PasteMeshModifiers, CanPasteMeshModifiers);
     propModifiers->properties.push_back(propListModifiers);
     propRowMod = new PropButtonRow();
     Button* bAddMod = propRowMod->Add(T("Add"), ActionMenuAddModifier, (int)IconType::plus);
-    bAddMod->dropdown = true;
+    bAddMod->dropdown = true; bAddMod->visible = false;
     propModifiers->properties.push_back(propRowMod);
 
     // (lo que genera un PROXY: sus modificadores son de la libreria; se ve solo entonces)
@@ -1359,7 +1359,7 @@ void Properties::UpdateMeshModifierGroups(bool modsTab) {
         const bool roMods = W3dMeshReadOnly(mm, false);
         HiddenIfChanges(propLblModsLib, !roMods);
         if (propRowMod && !propRowMod->buttons.empty()) {
-            VisibleIfChanges(propRowMod->buttons[0], !roMods);
+            VisibleIfChanges(propRowMod->buttons[0], false);
         }
         if (roMods) {
             if (propModifierProps) propModifierProps->visible = false;

@@ -53,6 +53,7 @@
 (unnamed)	(bez nazwy)
 16-bit textures	Tekstury 16-bitowe
 2D Armature Animation	Animacja szkieletu 2D
+Animation Curves	Krzywe animacji
 2D Cursor	Kursor 2D
 2D Editor	Edytor 2D
 2D armature animation: the mesh has no 2D armature	Animacja szkieletu 2D: siatka nie ma szkieletu 2D
@@ -635,6 +636,7 @@ End	Koniec
 End Frame	Klatka końcowa
 End color	Kolor końcowy
 End of frame	Koniec klatki
+End Speed	Prędkość końcowa
 End:%d	Koniec:%d
 Entry	Wejście
 Equal	Równe
@@ -953,6 +955,7 @@ Knife: click = point, Enter = cut, Esc = cancel, Backspace = undo point, Z = cut
 Knife: drag the finger to place the point, "Next point" fixes it, the tick cuts, the monitor moves the view	Nóż: przeciągnij palcem, aby ustawić punkt, "Następny punkt" go utrwala, ptaszek tnie, monitor przesuwa widok
 Knife: enter Edit Mode first	Nóż: najpierw wejdź w Tryb edycji
 Knife: the cut does not cross any face	Nóż: cięcie nie przecina żadnej ściany
+Lock axes	Zablokuj osie
 LOD	LOD
 Lacunarity	Lakunarność
 Landscape only	Tylko poziomo
@@ -1388,6 +1391,8 @@ Per Pixel Shading	Cieniowanie na piksel
 Per Vertex Shading	Cieniowanie na wierzchołek
 Per pixel	Na piksel
 Per vertex	Na wierzchołek
+Convert to Corners	Konwertuj na narożniki
+Convert to Vertices	Konwertuj na wierzchołki
 Per-Corner	Na narożnik
 Per-Vertex	Na wierzchołek
 Per-Vertex uses one color per vertex: the colors of the other face corners are lost when painting. Continue?	Tryb Na wierzchołek używa jednego koloru na wierzchołek: kolory pozostałych narożników ścian przepadną przy malowaniu. Kontynuować?
@@ -1601,6 +1606,7 @@ Routine	Procedura
 Routine loop	Pętla procedury
 Routines	Procedury
 Rows	Wiersze
+Start Speed	Prędkość początkowa
 STL imported successfully!	Zaimportowano STL!
 STL only stores the triangles: the skeleton, animations, UVs and materials will be lost. It will overwrite the file if it already exists. Continue?	STL zapisuje tylko trójkąty: szkielet, animacje, UV i materiały przepadną. Istniejący plik zostanie nadpisany. Kontynuować?
 STL saved successfully!	Zapisano STL!
@@ -2359,3 +2365,5 @@ Telephone	Telefon
 Could not play audio preview	Nie można odtworzyć podglądu dźwięku
 New sound created	Utworzono nowy dźwięk
 Apply as New Sound	Zastosuj jako nowy dźwięk
+Outgoing Speed	Prędkość wyjściowa
+Incoming Speed	Prędkość wejściowa

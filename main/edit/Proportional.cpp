@@ -1,3 +1,4 @@
+#include "ViewPorts/SpatialAnimation.h"
 // ============================================================================
 //  Proportional.cpp - estado, pesos y circulo del PROPORTIONAL EDITING (ver Proportional.h).
 //  La aplicacion a los vertices vive en LayoutInput.cpp (EVWrite) y a los objetos en
@@ -70,6 +71,7 @@ bool ProportionalApplicable() {
 }
 
 void ProportionalReapply() {
+    if(SpatialAnimationReapply(viewPortActive))return;
     if (!g_prop.on) return;
     if (InteractionMode == EditMode && EditXformActive()) ProportionalEditXformUpdate();
     else if (InteractionMode == ObjectMode && state != editNavigation) ProportionalObjectsUpdate();

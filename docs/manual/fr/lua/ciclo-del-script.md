@@ -6,6 +6,9 @@ Votre script définit des fonctions aux noms spéciaux, et le moteur les appelle
 |---|---|
 | `start()` | Une fois, au lancement de Play (ou dès que l'objet est créé avec `instantiate`). Sert à chercher des objets et à préparer des variables. |
 | `update(dt)` | À chaque image, tant que l'objet est **visible** et dans la scène active. `dt` correspond aux secondes écoulées depuis l'image précédente (entre 0.001 et 0.1). |
+| `startEditor()` | Appelé une fois à l’initialisation du script dans l’éditeur. Conservez-y les références. |
+| `updateEditor(frame)` | Appelé lorsque les propriétés exposées ou l’image de l’éditeur changent. |
+| `updateAnimation(frame)` | Appelé après application des valeurs animées, dans l’éditeur et le jeu. |
 | `onEnter(other, myHitbox, otherHitbox)` | Quand une hitbox commence à en toucher une autre. |
 | `onStay(other, myHitbox, otherHitbox)` | À chaque image, tant qu'elles continuent de se toucher. |
 | `onExit(other, myHitbox, otherHitbox)` | Quand elles cessent de se toucher (aussi si l'une est masquée ou désactivée). |

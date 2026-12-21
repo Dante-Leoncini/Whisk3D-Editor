@@ -511,7 +511,7 @@ void OpenAdd() {
         menu->Add(T(TexModName((TextureModifierType)i)), i);
         if (i == TextureGrayscale) menu->Add(T(TexModName(TextureInvertColors)), TextureInvertColors);
     }
-    PropsOpenMenuUnderButton(menu, rows->add->button);
+    PropsOpenMenuUnderButton(menu, rows->list->sideBtn[3]);
 }
 void OpenChoices(PropButton* row, const char* const* names, int count, int current, void (*pick)(int)) {
     static PopupMenu* menu = new PopupMenu();
@@ -978,13 +978,15 @@ void BuildTextureModifierPanel(Properties& panel) {
     rows->card->icon = IconType::texture;
     rows->card->valueWidth = 0.54f;
     rows->list = new TextureStackList(*rows);
-    rows->list->SetStackActions(MoveUp, MoveDown, RemoveModifier);
+    rows->list->SetCollectionActions(MoveUp, MoveDown, RemoveModifier, OpenAdd);
+    rows->list->sideBtn[3]->help = "Add Modifier";
     rows->list->AddExtra("Duplicate Modifier", DuplicateModifier, IconType::copy, false);
     rows->list->AddExtra("Apply Modifier", BakeSelected, IconType::texture, false);
     rows->list->AddExtra("Apply All Modifiers", BakeAll, IconType::texture, false);
     rows->list->SetModifierClipboard(CopyTextureModifier, CopyAllTextureModifiers, PasteTextureModifiers, CanPasteTextureModifiers);
     rows->card->properties.push_back(rows->list);
     rows->add = ButtonRow(*rows, "Add Modifier", OpenAdd, true, IconType::plus);
+    rows->add->hidden = true;
     rows->enabled = Toggle(*rows, "Enabled");
     Number(*rows, Factor, "Factor", 0, 1);
     Number(*rows, Brightness, "Brightness", -1, 1);
@@ -1039,6 +1041,7 @@ void UpdateTextureModifierPanel(Properties& panel, bool visible, const std::stri
         FinishPreview(*rows);
         ReleaseImageTexture(*rows);
         rows->path = id;
+        rows->list->scrollRow = 0; rows->list->scrollOffset = 0.0f;
         rows->graphIndex = -1;
         rows->ramp->dragging = rows->ramp->editing = false;
         rows->index = rows->point = rows->curveChannel = 0;
@@ -1047,8 +1050,8 @@ void UpdateTextureModifierPanel(Properties& panel, bool visible, const std::stri
     const bool has = !stack.empty();
     rows->add->gray = !CurrentTexture(rows);
     rows->index = has ? (std::max)(0, (std::min)(rows->index, (int)stack.size() - 1)) : 0;
-    rows->list->selectIndex = has ? rows->index : -1;
-    rows->list->FitWindow();
+    const int selected = has ? rows->index : -1;
+    if (rows->list->selectIndex != selected) { rows->list->selectIndex = selected; rows->list->FitWindow(); }
     if (has && rows->editBefore.empty()) rows->draft = stack[rows->index];
     rows->enabled->value = has ? &rows->draft.enabled : NULL;
     const bool ramp = has && rows->draft.type == TextureColorRamp;

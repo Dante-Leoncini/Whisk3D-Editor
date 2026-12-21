@@ -191,6 +191,7 @@ void UndoCaptureClipHier(W3dResource* r, W3dClipHier* c);
 //  reglas para no clasificar mal, esta en docs/decisiones.md. Por que es asi (ocho
 //  rondas del mismo bug) esta en docs/decisiones-historia.md.
 // ============================================================================
+void UndoCancelMousePick(const void* step); // descarta únicamente el pick del primer clic de un doble clic
 void UndoCaptureSelection();                   // antes de cambiar la seleccion de OBJETOS
 void UndoCaptureSelectionEdit(Mesh* m);        // antes de cambiar la seleccion de SUB-ELEMENTOS (verts/edges/faces)
 void UndoCaptureMaterial(Mesh* m, int idx);    // antes de cambiar el Material de un mesh part
@@ -235,6 +236,7 @@ void UndoMaterialModCommit();                 // al soltar el mouse: pushea el c
 // activa. Lo usan el editor de curvas y la tarjeta "Keyframe" del panel de propiedades. Si no hubo cambio real,
 // Confirmar descarta el snapshot y no ensucia el stack.
 void UndoKeyframesStart();
+void UndoKeyframesTransformFallback(Object* object, int property, int axis, float value);
 void UndoKeyframesStartArm(Armature* a);   // las curvas del clip activo de ESE esqueleto (auto key de pose)
 void UndoKeyframesConfirm();
 // POSE de un esqueleto (mismo criterio: pendiente hasta confirmar)

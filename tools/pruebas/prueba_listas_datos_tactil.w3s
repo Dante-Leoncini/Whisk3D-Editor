@@ -1,0 +1,174 @@
+# Los controles laterales de las listas, el dominio de color y el teclado al
+# renombrar desde Opciones y el menu contextual.
+window 1200 1800
+scale 2
+layoutdefault
+selobj Cubo
+propstab 2
+tick
+keyboard whisk3d
+propclick Change Material
+menupick New Material
+tick
+listcheck 1 0 Material
+matrt 0.2 0
+propclick Change Material
+menupick Add Layer
+tick
+listcheck 2 0 Material
+matrt 0.8 0
+listrow 1 Material
+matshow roughness 0.2
+listrow 0 Material
+matshow roughness 0.8
+propclick Material | Move Down
+tick
+listcheck 2 1 Material
+matshow roughness 0.8
+propclick Material | Move Up
+tick
+listcheck 2 0 Material
+propclick Change Material
+menupick New Material
+tick
+listcheck 2 0 Material
+matshow roughness 0.5
+listrow 1 Material
+matshow roughness 0.2
+listrow 0 Material
+undo
+tick
+matshow roughness 0.8
+propclick Material | Options
+menuitem Duplicate
+fingertouch item Rename
+keyboardopen qwerty
+keyboardtouch OK
+tick
+wait 600
+propfinger Material
+wait 700
+tick
+finger up
+tick
+menuopen si
+fingertouch item Rename
+keyboardopen qwerty
+keyboardtouch OK
+tick
+wait 600
+proprightclick Material
+menupick Rename
+keyboardopen none
+key Escape
+tick
+propclick Material | Options
+menupick Duplicate
+tick
+listcheck 3 0 Material
+propclick Material | Options
+menupick Delete
+tick
+listcheck 2 0 Material
+propclick New Mesh Part
+tick
+meshparts faces 6 0
+propclick Mesh Parts | Options
+menuitem Rename
+fingertouch item Rename
+keyboardopen qwerty
+keyboardtouch OK
+tick
+wait 600
+propclick Mesh Parts | Options
+menupick Delete
+tick
+meshparts faces 6
+propstab 3
+tick
+listcheck 0 -1 Vertex Groups
+propclick Add Vertex Group
+tick
+listcheck 1 0 Vertex Groups
+proprightclick Vertex Groups
+menupick Duplicate
+tick
+listcheck 2 1 Vertex Groups
+propclick Vertex Groups | Move Up
+tick
+listcheck 2 0 Vertex Groups
+propclick Vertex Groups | Options
+menupick Delete
+tick
+listcheck 1 0 Vertex Groups
+propclick Add UV Group
+tick
+proprightclick UV Groups
+menupick Duplicate
+tick
+listcheck 2 1 UV Groups
+propclick UV Groups | Options
+menupick Delete
+tick
+listcheck 1 0 UV Groups
+propclick Add UV Map
+tick
+proprightclick UV Maps
+menupick Duplicate
+tick
+listcheck 3 2 UV Maps
+propclick UV Maps | Options
+menupick Delete
+tick
+listcheck 2 1 UV Maps
+propclick Color | Options
+menuitem Convert to Vertices
+fail menuitem Convert to Corners
+menupick Convert to Vertices
+confirm si
+tick
+colorlayerdomain vertex
+propclick Color | Options
+menuitem Convert to Corners
+fail menuitem Convert to Vertices
+menupick Convert to Corners
+tick
+colorlayerdomain corner
+propclick Color | Options
+menupick Convert to Vertices
+confirm si
+tick
+colorlayerdomain vertex
+propclick Add Color Layer
+tick
+listcheck 2 1 Color
+colorlayerdomain corner
+propclick Color | Options
+menupick Duplicate
+tick
+listcheck 3 2 Color
+colorlayerdomain corner
+propclick Color | Options
+menupick Delete
+tick
+listcheck 2 1 Color
+
+# La lista tiene mas filas que el minimo: scroll por pixeles, rebote en
+# ambos extremos, rueda y el quinto boton al cambiar el alto.
+propstab 2
+tick
+partnew
+partnew
+partnew
+partnew
+partnew
+partnew
+tick
+listscrolltest Mesh Parts
+propclick Mesh Parts | Delete
+tick
+listcheck 6 -1 Mesh Parts
+
+window 960 600
+tick
+panelbounce props

@@ -40,11 +40,12 @@ layout(push_constant) uniform PC {
     vec4 camArr;    // w = zoom
     vec4 camAdel;   // w = 1 ortografica
     ivec4 dims;     // ancho alto paso samples
-    ivec4 info;     // luces nodos capas-transparentes (0 = no hay) aov
+    ivec4 info;     // luces nodos (capas transparentes: 8 bits | altura de la franja: 24 bits) aov
     vec4 bg;        // w = el radio de la LENTE (m: la profundidad de campo; 0 = agujerito)
     vec4 lente;     // pan x, pan y, la SEMILLA de esta imagen (entera), la distancia ENFOCADA (m)
 } pc;
 
+int CapasTransparentes() { return pc.info.z & 255; }
 uint gRng;
 float Azar() { gRng ^= gRng << 13; gRng ^= gRng >> 17; gRng ^= gRng << 5; return float(gRng & 0xFFFFFFu) / 16777216.0; }
 
@@ -303,7 +304,7 @@ bool gSinSombras = false;
 vec3 VisibilidadConMascara(vec3 o, vec3 d, float tMax, int mascara) {
     if (gSinSombras) return vec3(1.0);
     Hit h;
-    if (pc.info.z == 0) return TrazarM(o, d, 1e-4, tMax, true, h, -1, mascara) ? vec3(0.0) : vec3(1.0);
+    if (CapasTransparentes() == 0) return TrazarM(o, d, 1e-4, tMax, true, h, -1, mascara) ? vec3(0.0) : vec3(1.0);
     if (pc.info.y == 0) return vec3(1.0);
     return VisibilidadUnaPasada(o, d, tMax, mascara);
 }
@@ -528,7 +529,7 @@ vec3 Radiancia(vec3 o0, vec3 d0) {
         vec3 o = pO[sp], d = pD[sp], thr = pT[sp]; int prof = pP[sp];
         float peso = 1.0; float tMin = 1e-4; int excl = -1;
         // (pasadas las capas transparentes que se permiten, lo de atras queda negro)
-        int capas = max(pc.info.z, 1);
+        int capas = max(CapasTransparentes(), 1);
         // (lo TOTALMENTE transparente en ese punto no gasta capa: el pelo son muchas tarjetas; 'vuelta' es el tope)
         int capa = 0;
         for (int vuelta = 0; vuelta < 256 && capa < capas; vuelta++) {
@@ -683,8 +684,10 @@ void main() {
     // la VISTA PREVIA pixelada (un rayo por bloque de 6, 4 y 2 pixeles, como la CPU). El render a archivo, pases enteros
     int blk = (pc.dims.w >> 16) & 15;
     int row0 = (pc.dims.w >> 20) & 0xFFF;
+    int bandRows = int(uint(pc.info.z) >> 8u);
+    int yEnd = bandRows == 0 ? pc.dims.y : min(pc.dims.y, row0 + bandRows);
     ivec2 q = ivec2(gl_GlobalInvocationID.xy) + ivec2(0, row0);
-    if (q.x >= pc.dims.x || q.y >= pc.dims.y) return;
+    if (q.x >= pc.dims.x || q.y >= yEnd) return;
     int i = q.y * pc.dims.x + q.x;
     gRng = uint(q.x * 1973 + q.y * 9277 + pc.dims.z * 26699 + 1) ^ (uint(pc.lente.z) * 2654435761u);
     if (gRng == 0u) gRng = 0x9E3779B9u;
@@ -696,7 +699,7 @@ void main() {
         if ((q.x % blk) != 0 || (q.y % blk) != 0) return;
         vec3 o, d; RayoPixel(float(q.x) + float(blk) * 0.5, float(q.y) + float(blk) * 0.5, o, d);
         uint px = packUnorm4x8(vec4(clamp(Radiancia(o, d), 0.0, 1.0), 1.0));
-        for (int yy = 0; yy < blk && q.y + yy < pc.dims.y; yy++)
+        for (int yy = 0; yy < blk && q.y + yy < yEnd; yy++)
             for (int xx = 0; xx < blk && q.x + xx < pc.dims.x; xx++) img[(q.y + yy) * pc.dims.x + q.x + xx] = px;
         atomicAdd(rayosTotal[0], gRayos);
         return;
@@ -720,7 +723,7 @@ void main() {
         Hit h; bool hay = false; float tMin = 1e-4; int excl = -1;
         for (int capa = 0; capa < 64; capa++) {
             hay = Trazar(o, d, tMin, 1e30, false, h, excl);
-            if (!hay || pc.info.z == 0 || capa + 1 >= pc.info.z || OpacidadEn(h) >= 0.5) break;
+            if (!hay || CapasTransparentes() == 0 || capa + 1 >= CapasTransparentes() || OpacidadEn(h) >= 0.5) break;
             tMin = h.t * (1.0 - 1e-5); excl = h.tri;
         }
         vec3 alb, nrm;

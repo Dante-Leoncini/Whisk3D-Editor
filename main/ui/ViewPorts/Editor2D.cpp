@@ -1,3 +1,4 @@
+#include "ViewPorts/SpatialAnimation.h"
 #include "ViewPorts/Editor2D.h"
 #include "W3dColors.h"
 #include "ViewPorts/LayoutInput.h"
@@ -176,6 +177,8 @@ Editor2D::Editor2D() {
     BarCreate();   // el boton [0] de la barra (menu de tipo/split), como todos los viewports
     // botones de barra, cada uno con su ROL estable (BarRole2D): el dispatch (LayoutClickBar2D)
     // los busca por rol, NO por indice -> agregar/reordenar botones no rompe nada.
+    Button* modeButton = new Button(T("Object"),IconType::object); modeButton->role=BR2D_Mode; modeButton->dropdown=true; BarButtons.push_back(modeButton);
+    SpatialAnimationCreateBar(this);
     const int roles[] = { BR2D_Select, BR2D_Add, BR2D_Object, BR2D_View, BR2D_Overlays, BR2D_Pivot, BR2D_Orientation };
     const int icons[] = { IconType::selection, IconType::plus, IconType::object, IconType::monitor,
                           IconType::visible, IconType::pivotMedian, IconType::move };
@@ -189,6 +192,7 @@ Editor2D::Editor2D() {
     }
 
     ToolbarCreateTransform2D(ToolButtons);
+    SpatialAnimationCreateToolbar(this);
     const int toolRoles[] = { TBR_2DUndo, TBR_2DRedo, TBR_2DHist, TBR_2DHist+1, TBR_2DHist+2,
                               TBR_2DSnap, TBR_2DOrientation, TBR_2DDuplicate, TBR_2DDelete };
     const int toolIcons[] = { IconType::undo, IconType::redo, IconType::move, IconType::rotate, IconType::scale,
@@ -228,6 +232,7 @@ static const char* OrientationLabel2D(int orientation) {
 }
 
 void Editor2D::ToolbarSync(){
+    if(SpatialAnimationToolbarSync(this))return;
     bool canTransform = false;
     if (!xform) {
         for (size_t i = 0; i < ObjSelects.size() && !canTransform; ++i) {
@@ -261,6 +266,7 @@ void Editor2D::ToolbarSync(){
 }
 
 void Editor2D::ToolbarActionRole(int role){
+    if(SpatialAnimationToolbarAction(this,role))return;
     if (role == TBR_2DUndo || role == TBR_2DRedo) {
         if (role == TBR_2DUndo) UndoUndo();
         else UndoRedo();
@@ -367,6 +373,25 @@ void Editor2D::ParamsCanvas(float& cx, float& cy, float& s) const {
     s  = zoom;
 }
 
+void Editor2D::UpdateCanvasMapping() {
+    CanvasSize(&lastCanvasW, &lastCanvasH);
+    // primer render: zoom 1:1 (PIXEL-PERFECT: un px del lienzo = un px de pantalla; la
+    // fuente pixel y los bordes se ven EXACTOS). Solo si el lienzo no entra, el fit.
+    if (!zoomInitialized && lastCanvasH > 0.0f) {
+        int ch = height - BarTopOffset(); if (ch < 1) ch = 1;
+        zoom = 1.0f;
+        if (lastCanvasH > ch * 0.95f || lastCanvasW > width * 0.95f)
+            zoom = ch * 0.8f / lastCanvasH;
+        zoomInitialized = true;
+    }
+    float cx, cy, s;
+    ParamsCanvas(cx, cy, s);
+    lastEsc = s;
+    // esquina superior izquierda del marco en pantalla (el lienzo va de 0,0 a ancho,alto del UI)
+    lastFx = cx - lastCanvasW * 0.5f * s;
+    lastFy = cy - lastCanvasH * 0.5f * s;
+}
+
 void Editor2D::Render() {
     // VISTA DE JUEGO: (re)fijar el override del lienzo ANTES de leer CanvasSize/ParamsCanvas
     // (cada frame: sigue los resize del viewport y los cambios de sameAsRender en caliente)
@@ -388,21 +413,9 @@ void Editor2D::Render() {
     if (gameView)
         gfx::Scissor(x, glY + (height - usefulY - usefulH), width, usefulH);
 
-    float CANVAS_W, CANVAS_H; CanvasSize(&CANVAS_W, &CANVAS_H);
-    // primer render: zoom 1:1 (PIXEL-PERFECT: un px del lienzo = un px de pantalla; la
-    // fuente pixel y los bordes se ven EXACTOS). Solo si el lienzo no entra, el fit.
-    if (!zoomInitialized && CANVAS_H > 0.0f) {
-        int ch = height - BarTopOffset(); if (ch < 1) ch = 1;
-        zoom = 1.0f;
-        if (CANVAS_H > ch * 0.95f || CANVAS_W > width * 0.95f)
-            zoom = ch * 0.8f / CANVAS_H;
-        zoomInitialized = true;
-    }
-    float cx, cy, s;
-    ParamsCanvas(cx, cy, s);
-    // esquina superior izquierda del marco en pantalla (el lienzo va de 0,0 a ancho,alto del UI)
-    const float fx = cx - CANVAS_W * 0.5f * s;
-    const float fy = cy - CANVAS_H * 0.5f * s;
+    UpdateCanvasMapping();
+    const float CANVAS_W = lastCanvasW, CANVAS_H = lastCanvasH;
+    const float fx = lastFx, fy = lastFy, s = lastEsc;
     // el cursor 2D arranca en el centro de la ventana (y sigue su tamano hasta que lo coloques)
     if (!cursorPlaced) { cursor2DX = CANVAS_W * 0.5f; cursor2DY = CANVAS_H * 0.5f; }
 
@@ -469,8 +482,6 @@ void Editor2D::Render() {
       } }
 
     // ---- la INTERFAZ (mismo dibujador que el viewport 3D), sobre el marco del lienzo ----
-    lastFx = fx; lastFy = fy; lastEsc = s;          // para pasar pantalla<->canvas en el input
-    lastCanvasW = CANVAS_W; lastCanvasH = CANVAS_H;
     positions.clear();
     // el overflow recorta con scissor absoluto. En VISTA DE JUEGO el recorte de arranque es el
     // rect UTIL (sin la barra), asi un elemento que se sale del lienzo no invade la barra.
@@ -485,7 +496,7 @@ void Editor2D::Render() {
         positions.erase(std::remove_if(positions.begin(), positions.end(), PositionOfMediaStrip), positions.end());
     W3dStripDrawComposite(fx, fy, CANVAS_W * s, CANVAS_H * s, gameView ? NULL : &positions);
 
-    if (publish) PublishGameUI();
+    if (publish) PublishGameMapping();
 
     // estado de lineas de nuevo (el texto deja mezcla premultiplicada y textura prendida)
     gfx::Disable(gfx::Texture2D);
@@ -614,6 +625,7 @@ void Editor2D::Render() {
         W3dDrawCursor2D(fx + cursor2DX * s, fy + cursor2DY * s);
 
     // el GIZMO 2D sobre los elementos elegidos (no en la vista de juego ni jugando: ver Gizmo2DPivot)
+    if (chrome && SpatialAnimationMode(this)) SpatialAnimationRender(this);
     if (chrome) Gizmo2DRender(this);
 
     // Shift+D: las copias recien ahora tienen posicion resuelta -> arrancar el mover
@@ -622,6 +634,9 @@ void Editor2D::Render() {
         StartXform2D(1);
     }
 
+    if(Button* b=BarRoleBtn(BarButtons,BR2D_Mode)){b->text=T(SpatialAnimationMode(this)?"Animation":"Object");b->icon=SpatialAnimationMode(this)?IconType::interp_bezier:IconType::object;}
+    SpatialAnimationBarSync(this, !gameView);
+    for(size_t i=0;i<BarButtons.size();++i){Button* b=BarButtons[i];if(b->role==BR2D_Add||b->role==BR2D_Object||b->role==BR2D_Select||b->role==BR2D_Pivot||b->role==BR2D_Orientation)b->visible=!SpatialAnimationMode(this);}
     // el boton View (el del monitor) se pone VERDE mientras la VISTA DE JUEGO esta
     // activa: sin marco ni guias, sino es facil confundir el modo con "se rompio el zoom"
     { Button* bView = BarRoleBtn(BarButtons, BR2D_View);
@@ -646,7 +661,8 @@ void Editor2D::Render() {
     if (!Textures.empty() && Textures[0]) gfx::BindTexture(Textures[0]->iID);
     // durante un G/R/S propio la barra de menu se vuelve barra de INFO (operacion + eje +
     // delta en px de lienzo), igual que el 3D. El dibujo es el compartido de TransformUI.
-    if (xform) RenderBarInfo(XformTextBar());
+    if (SpatialAnimationMoving(this)) RenderBarInfo(SpatialAnimationText(this));
+    else if (xform) RenderBarInfo(XformTextBar());
     else RenderBar();
     RenderToolbar();   // toolbar inferior compartida (Move/Rotate/Scale; tilde/cruz/X/Y en transform)
     DrawBorders(this); // borde del viewport (verde si es el activo)
@@ -1061,6 +1077,7 @@ void Editor2D::CancelXform2D() {
 // PANTALLA -> se convierte con la escala del encuadre); el lock X/Y filtra en ApplyXform2D.
 // Sin lock aplica en los dos ejes (como el translate libre del 3D). Rotar = grados; escalar = factor.
 void Editor2D::XformNumValue(float v) {
+    if(SpatialAnimationMoving(this)){SpatialAnimationNumeric(this,v);return;}
     if (!xform) return;
     float cx, cy, s; ParamsCanvas(cx, cy, s); if (s <= 0.0f) s = 1.0f;
     if (xform == 1) {
@@ -1076,17 +1093,20 @@ void Editor2D::XformNumValue(float v) {
 // confirmar (Enter / click / tilde): una expresion tipeada INVALIDA no confirma (la barra
 // ya muestra "= ?"). Funnel comun de TODOS los caminos de confirmar del Editor 2D.
 void Editor2D::XformConfirm() {
+    if(SpatialAnimationMoving(this)){float v;if(!NumInputActive()||NumInputValue(v))SpatialAnimationRelease(this,false);return;}
     if (!xform) return;
     if (!TransformUICanConfirm()) { g_redraw = true; return; }
     ConfirmXform2D();
 }
 
 void Editor2D::XformCancel() {
+    if(SpatialAnimationRelease(this,true))return;
     if (xform) CancelXform2D();
 }
 
 // toggle del BLOQUEO de eje (1=X 2=Y): teclas X/Y y botones de la toolbar, UN solo camino.
 void Editor2D::XformToggleAxis(int axis) {
+    if(SpatialAnimationMoving(this)){SpatialAnimationAxis(this,axis-1);return;}
     if (xform != 1 && xform != 3) return;
     xformAxis = (axis == 1) ? ((xformAxis == 1) ? 0 : 1) : ((xformAxis == 2) ? 0 : 2);
     float v;
@@ -1097,6 +1117,7 @@ void Editor2D::XformToggleAxis(int axis) {
 
 // texto de la barra de INFO (formato compartido con el 3D y el UV; valores en px de lienzo)
 std::string Editor2D::XformTextBar() {
+    if(SpatialAnimationMoving(this))return SpatialAnimationText(this);
     float cx, cy, s; ParamsCanvas(cx, cy, s); if (s <= 0.0f) s = 1.0f;
     float dx, dy; MoveDelta(dx, dy);
     float fx = 1.0f, fy = 1.0f;
@@ -1261,6 +1282,7 @@ static void StartResize2D(Editor2D& editor, const ResizeGrip2D& hit) {
 }
 
 bool Editor2D::TouchDrag(int mx, int my, bool begin) {
+    if(SpatialAnimationMode(this)){if(SpatialAnimationDrag(this,mx,my,begin))return true;return begin?Gizmo2DDown(this,mx,my):Gizmo2DOver(this,mx,my);}
     const ResizeGrip2D hit = FindResizeGrip2D(*this, mx, my, true);
     if (!begin) return hit.handle >= 0 || Gizmo2DOver(this, mx, my);
 
@@ -1272,6 +1294,13 @@ bool Editor2D::TouchDrag(int mx, int my, bool begin) {
 }
 
 void Editor2D::TouchTap(int mx, int my) {
+    if (SpatialAnimationMode(this)) {
+        lastMx = mx; lastMy = my;
+        if (SpatialAnimationTap(this, mx, my)) return;
+        if (Gizmo2DDown(this, mx, my)) { Gizmo2DRelease(this); return; }
+        if (!LShiftPressed) SpatialClearSelection();
+        return;
+    }
     lastMx = mx; lastMy = my;
     if (LShiftPressed) { button_left(); return; }
     if (FindResizeGrip2D(*this, mx, my, true).handle < 0 && Gizmo2DDown(this, mx, my)) {
@@ -1355,6 +1384,15 @@ void Editor2DHideSelection(bool show) {
 }
 
 void Editor2D::button_left() {
+    if (SpatialAnimationMode(this)) {
+        if (SpatialAnimationTap(this, lastMx, lastMy)) {
+            SpatialAnimationDrag(this, lastMx, lastMy, true);
+            return;
+        }
+        if (Gizmo2DDown(this, lastMx, lastMy)) return;
+        if (!LShiftPressed) SpatialClearSelection();
+        return;
+    }
     if (xform) { XformConfirm(); return; }       // click = confirmar el transform (con gate numerico)
     float mx = (float)(lastMx - x), my = (float)(lastMy - y);   // coords locales
     if (my < (float)BarTopOffset()) return;                     // la barra no es lienzo
@@ -1483,6 +1521,7 @@ void Editor2D::ApplyDrag(int mx, int my) {
 }
 
 void Editor2D::button_right() {
+    if(SpatialAnimationMode(this)){if(!SpatialAnimationRelease(this,true))SpatialAnimationContextMenu(this,lastMx,lastMy);return;}
     if (xform) { XformCancel(); return; }
     if (!drag && !gameView && Gizmo2DInZone(lastMx - x, lastMy - y)) {
         SelectAt(lastMx, lastMy, true);
@@ -1535,6 +1574,7 @@ void Editor2D::ZoomCenter(int dir) {
 }
 
 void Editor2D::event_mouse_motion(int mx, int my) {
+    if(!Gizmo2DDragging()&&SpatialAnimationMotion(this,mx,my))return;
     if (Gizmo2DDragging()) { Gizmo2DMotion(this, mx, my); lastMx = mx; lastMy = my; return; }   // el gizmo 2D agarrado
     if (drag || xform) {
         extern bool g_cursorIsFinger;
@@ -1618,6 +1658,7 @@ void Editor2D::event_finger_gesture(float zoomDelta, float panDx, float panDy) {
 
 // ================================================================== GIZMO 2D (Gizmo.h)
 bool Editor2D::Gizmo2DPivot(float& lx, float& ly) {
+    if(SpatialAnimationMode(this)){Vector3 p;if(SpatialAnimationHideGizmo(this)||!SpatialAnimationPivot(this,p))return false;lx=p.x*lastEsc+lastFx;ly=p.y*lastEsc+lastFy;return true;}
     if (gameView || drag) return false;
     if (xform) {
         if (!Gizmo2DDragging()) return false;
@@ -1642,18 +1683,20 @@ bool Editor2D::Gizmo2DInZone(float lx, float ly) const {
     return ly >= (float)BarTopOffset() && !const_cast<Editor2D*>(this)->OnToolbar(x + (int)lx, y + (int)ly);
 }
 bool Editor2D::Gizmo2DStart(int mode, int axis) {
+    if(SpatialAnimationMode(this)){SpatialAnimationStart(this,mode+1,lastMx,lastMy,axis-1);return SpatialAnimationMoving(this);}
     StartXform2D(mode + 1);
     if (!xform) return false;
     xformAxis = axis;
     return true;
 }
 void Editor2D::Gizmo2DApply(float dx, float dy, float ang, float f) {
+    if(SpatialAnimationMode(this)){SpatialAnimationApply(this,Vector3(dx/lastEsc,dy/lastEsc,0),Vector3(0,0,1),ang*57.2957795f,f);return;}
     if (!xform) return;
     accumX = dx; accumY = dy; accumAng = ang; accumFactor = f;   // (los acumuladores van en px de pantalla / radianes)
     ApplyXform2D(0, 0);
 }
-void Editor2D::Gizmo2DConfirm() { if (xform) ConfirmXform2D(); }
-void Editor2D::Gizmo2DCancel()  { if (xform) CancelXform2D(); }
+void Editor2D::Gizmo2DConfirm() { if(SpatialAnimationRelease(this,false))return; if (xform) ConfirmXform2D(); }
+void Editor2D::Gizmo2DCancel()  { if(SpatialAnimationRelease(this,true))return; if (xform) CancelXform2D(); }
 
 // 2 DEDOS: paneo + zoom ANCLADO al punto medio de los dedos (lo que esta debajo se queda debajo), proporcional
 bool Editor2D::event_finger_pinch(float cx, float cy, float panDx, float panDy, float sx0, float sy0, float sx1, float sy1){
@@ -1692,10 +1735,16 @@ void Editor2DGameView(Editor2D* ed, bool on) {
 
 // SimJuego alimenta input por este viewport: re-fijar SU override antes del mapeo (ver Editor2D.h)
 void Editor2D::PublishGameUI() {
+    UpdateOverrideCanvas();
+    UpdateCanvasMapping();
+    PublishGameMapping();
+}
+
+void Editor2D::PublishGameMapping() {
     if (lastCanvasW <= 0.0f || lastCanvasH <= 0.0f) return;
     // En el editor el area segura coincide con el lienzo.
     BindsGameRender(lastEsc, lastFx, lastFy, lastFx, lastFy,
-                    lastCanvasW * lastEsc, lastCanvasH * lastEsc, &positions);
+                    lastCanvasW * lastEsc, lastCanvasH * lastEsc);
 }
 
 void Editor2DFeedOverride(ViewportBase* vp) {
@@ -1704,6 +1753,7 @@ void Editor2DFeedOverride(ViewportBase* vp) {
 
 // G = mover, R = rotar; X/Y restringen el eje; ESC cancela, ENTER confirma; flechas = paneo
 void Editor2D::event_key_down(int keyCode, bool repeat) {
+    if(SpatialAnimationKey(this,keyCode,repeat))return;
     (void)repeat;
     if (PopUpActive) return;               // un popup modal abierto tiene prioridad
     if (xform) {                           // dentro de un transform (via los hooks compartidos)
@@ -1740,6 +1790,7 @@ void Editor2D::event_key_down(int keyCode, bool repeat) {
 }
 
 void Editor2D::event_mouse_wheel(float dy, int mx, int my) {
+    if(SpatialAnimationWheel(this,dy))return;
     if (PopUpActive || BarScrollHorizontal(mx, my, (int)(dy * 40))) return;
     if (OnToolbar(mx, my)) { ToolbarScrollBy((int)(dy * 40)); return; } // toolbar de abajo: scroll horizontal
     if (gameView) return;                // navegacion congelada (ver Panear)
@@ -1790,6 +1841,7 @@ void Editor2DZoom1a1(Editor2D* ed) { Editor2DZoomExact(ed, 1); }
 // elementos seleccionados llenen comodos la vista (con iman a los zooms enteros)
 void Editor2DFrameSelection(Editor2D* ed) {
     if (!ed) return;
+    if (SpatialAnimationFocus(ed)) return;
     float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;
     bool has = false;
     for (size_t i = 0; i < ed->positions.size(); i++) {
@@ -1802,13 +1854,15 @@ void Editor2DFrameSelection(Editor2D* ed) {
         has = true;
     }
     if (!has || ed->lastEsc <= 0.0001f) return;
-    // encuadrar es una accion EXPLICITA de vista: sale de la vista de juego (
-    // abandona la vista de camara). Los lastFx/lastEsc del ultimo render siguen siendo los
-    // buenos para leer las posiciones de ESTE frame, asi que se convierte antes de cambiar.
-    Editor2DGameView(ed, false);
     // pantalla -> lienzo (con el estado del ultimo render)
     float cx0 = (x0 - ed->lastFx) / ed->lastEsc, cy0 = (y0 - ed->lastFy) / ed->lastEsc;
     float cx1 = (x1 - ed->lastFx) / ed->lastEsc, cy1 = (y1 - ed->lastFy) / ed->lastEsc;
+    Editor2DFrameBounds(ed, cx0, cy0, cx1, cy1);
+}
+
+void Editor2DFrameBounds(Editor2D* ed, float cx0, float cy0, float cx1, float cy1) {
+    // Encuadrar es una accion explicita de vista y sale de la vista de juego.
+    Editor2DGameView(ed, false);
     float selW = cx1 - cx0; if (selW < 1.0f) selW = 1.0f;
     float selH = cy1 - cy0; if (selH < 1.0f) selH = 1.0f;
     int top = ed->BarTopOffset();
@@ -1874,9 +1928,10 @@ void Editor2DDeleteSelection() {
 }
 
 void Editor2D::mouse_button_up(int button) {
+    if(Gizmo2DRelease(this)) {ViewPortClickDown=false;g_redraw=true;return;}
+    if(SpatialAnimationReleaseDrag(this,false))return;
     (void)button;
     touchTransform = false;
-    if (Gizmo2DRelease(this)) { ViewPortClickDown = false; g_redraw = true; return; }   // (confirma / modo siguiente)
     const void* previous = UndoLast();
     if (drag) UndoTransformConfirm();
     extern bool g_transformRedoAuto;
@@ -1920,3 +1975,6 @@ void Editor2D::mouse_button_up(int button) {
     ViewPortClickDown = false;
     g_redraw = true;
 }
+
+bool Editor2D::XformInProgress() const{return xform!=0||SpatialAnimationMoving(this);}
+bool Editor2D::NoWrapCursor() const{return SpatialAnimationMoving(this);}

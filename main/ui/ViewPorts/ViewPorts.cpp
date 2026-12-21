@@ -111,6 +111,7 @@ ViewportBase::ViewportBase()
     barScrollManual = 0;
     barCard = NULL;
     barLine = NULL;
+    for (int i = 0; i < 3; ++i) animationAxisLocked[i] = false;
     toolScroll = 0;
     toolFocus = -1;    // (sin foco de teclado en la barra de abajo)    // toolbar compartida (ToolbarBase.cpp): sin scroll ni gesto al nacer
     toolGesture = false;
@@ -913,27 +914,13 @@ int gCacheW = 0, gCacheH = 0, gCacheTexW = 0, gCacheTexH = 0;
 int gCacheFrame = 0;
 unsigned gCacheCurvesGen = 0;
 unsigned int gCacheTex = 0;
-std::vector<unsigned char> gCachePx;
-#if (defined(__linux__) && !defined(__ANDROID__)) || defined(__APPLE__) || defined(_WIN64)
-#define W3D_TIMELINE_VIEW_SNAPSHOT 1
-unsigned gTimelineViewTexture = 0;
-int gTimelineViewWidth = 0, gTimelineViewHeight = 0;
-bool gTimelineViewValid = false, gTimelineVisible = false;
-
-bool HasTimelineViewport(const ViewportBase* node) {
-    if (!node) return false;
-    if (node->isLeaf()) return node->ViewportKind() == 5;
-    if (node->ContainerKind() == 1) {
-        const ViewportRow* row = static_cast<const ViewportRow*>(node);
-        return HasTimelineViewport(row->childA) || HasTimelineViewport(row->childB);
-    }
-    if (node->ContainerKind() == 2) {
-        const ViewportColumn* column = static_cast<const ViewportColumn*>(node);
-        return HasTimelineViewport(column->childA) || HasTimelineViewport(column->childB);
-    }
-    return false;
-}
+#if defined(__ANDROID__) || defined(__linux__) || defined(_WIN64) || defined(__APPLE__) || defined(__EMSCRIPTEN__)
+bool gCacheGpuCopy = true;
+#else
+// Los backends sin copia directa fiable conservan la lectura de pixeles.
+bool gCacheGpuCopy = false;
 #endif
+std::vector<unsigned char> gCachePx;
 int PowerOfTwo(int v) { int p = 1; while (p < v) p <<= 1; return p; }
 // lo que tambien cambia la pantalla mientras se navega: ahi se dibuja todo
 bool CacheQuiet() {
@@ -961,7 +948,11 @@ static void CacheRect(int x, int y, int rw, int rh, int h) {
     if (rw <= 0 || rh <= 0) return;
     // (las filas de la lectura van de abajo para arriba: la de arriba de la pantalla es la ultima de la imagen)
     const float u0 = (float)x / (float)gCacheTexW, u1 = (float)(x + rw) / (float)gCacheTexW;
-    const float v0 = (float)(h - y) / (float)gCacheTexH, v1 = (float)(h - y - rh) / (float)gCacheTexH;
+    float v0 = (float)(h - y) / (float)gCacheTexH, v1 = (float)(h - y - rh) / (float)gCacheTexH;
+    if (gCacheGpuCopy && w3dEngine::CopyScreenFlipped()) {
+        v0 = (float)y / (float)gCacheTexH;
+        v1 = (float)(y + rh) / (float)gCacheTexH;
+    }
     const GLshort v[8] = { (GLshort)x, (GLshort)y, (GLshort)(x + rw), (GLshort)y,
                            (GLshort)x, (GLshort)(y + rh), (GLshort)(x + rw), (GLshort)(y + rh) };
     const GLfloat uv[8] = { u0, v0, u1, v0, u0, v1, u1, v1 };
@@ -969,13 +960,8 @@ static void CacheRect(int x, int y, int rw, int rh, int h) {
 }
 
 bool W3dViewCacheBegin(ViewportBase* root, int w, int h) {
-#ifdef W3D_TIMELINE_VIEW_SNAPSHOT
-    gTimelineVisible = !g_pureGame && HasTimelineViewport(root);
-    if (!gTimelineVisible || w != gTimelineViewWidth || h != gTimelineViewHeight) gTimelineViewValid = false;
-    if (gTimelineVisible && W3dTimelineScrubbing()) return false;
-#endif
     if (gCacheOff || !gCacheValid || !gCacheNav || gCacheChanged || !gCacheTex || w != gCacheW || h != gCacheH ||
-        CurrentFrame != gCacheFrame || g_animCurvesGen != gCacheCurvesGen ||
+        CurrentFrame != gCacheFrame || g_animCurvesGen != gCacheCurvesGen || W3dTimelineScrubbing() ||
         !CacheQuiet())
         return false;
     namespace gfx = w3dEngine;
@@ -1010,39 +996,6 @@ bool W3dViewCacheBegin(ViewportBase* root, int w, int h) {
     return true;
 }
 
-bool W3dDrawLastTimelineViewport(const ViewportBase& vp, int screenHeight) {
-#ifdef W3D_TIMELINE_VIEW_SNAPSHOT
-    if (!gTimelineVisible || !gTimelineViewValid || !W3dTimelineScrubbing() || vp.width <= 0 || vp.height <= 0 ||
-        vp.x < 0 || vp.y < 0 || vp.x + vp.width > gTimelineViewWidth || vp.y + vp.height > screenHeight) return false;
-    namespace gfx = w3dEngine;
-    gfx::Viewport(vp.x, screenHeight - vp.y - vp.height, vp.width, vp.height);
-    gfx::Disable(gfx::ScissorTest);
-    gfx::MatrixMode(gfx::Projection); gfx::PushMatrix(); gfx::LoadIdentity();
-    gfx::Ortho(0, vp.width, vp.height, 0, -1, 1);
-    gfx::MatrixMode(gfx::ModelView); gfx::PushMatrix(); gfx::LoadIdentity();
-    gfx::Disable(gfx::DepthTest); gfx::Disable(gfx::Lighting); gfx::Disable(gfx::Fog); gfx::Disable(gfx::CullFace);
-    gfx::Disable(gfx::Blend); gfx::Enable(gfx::Texture2D);
-    gfx::EnableArray(gfx::VertexArray); gfx::EnableArray(gfx::TexCoordArray);
-    gfx::DisableArray(gfx::NormalArray); gfx::DisableArray(gfx::ColorArray);
-    gfx::Color4f(1, 1, 1, 1);
-    gfx::BindTexture(gTimelineViewTexture);
-    const float u0 = vp.x / (float)gTimelineViewWidth, u1 = (vp.x + vp.width) / (float)gTimelineViewWidth;
-    float v0 = (screenHeight - vp.y) / (float)gTimelineViewHeight;
-    float v1 = (screenHeight - vp.y - vp.height) / (float)gTimelineViewHeight;
-    if (gfx::CopyScreenFlipped()) { v0 = 1 - v0; v1 = 1 - v1; }
-    const GLshort verts[] = { 0, 0, (GLshort)vp.width, 0, 0, (GLshort)vp.height, (GLshort)vp.width, (GLshort)vp.height };
-    const GLfloat uv[] = { u0, v0, u1, v0, u0, v1, u1, v1 };
-    W3dDrawStrip4(verts, uv);
-    gfx::BindTexture(0);
-    gfx::MatrixMode(gfx::Projection); gfx::PopMatrix();
-    gfx::MatrixMode(gfx::ModelView); gfx::PopMatrix();
-    return true;
-#else
-    (void)vp; (void)screenHeight;
-    return false;
-#endif
-}
-
 void W3dViewCacheRender3D(ViewportBase* node) {
     if (!node) return;
     if (!node->isLeaf()) {
@@ -1061,40 +1014,42 @@ void W3dViewCacheRender3D(ViewportBase* node) {
 // guarda la pantalla de ahora (los paneles) en la textura
 static void CacheSave(int w, int h) {
     namespace gfx = w3dEngine;
-    gCachePx.resize((size_t)w * h * 4);
-    gfx::ReadPixelsRGBA(0, 0, w, h, &gCachePx[0]);
-    // (una lectura toda negra: esta GPU no deja leer la pantalla asi. Se apaga para la sesion: los paneles negros
-    //  mientras se navega serian peores que dibujarlos)
-    bool any = false;
-    for (size_t i = 0; i < gCachePx.size() && !any; i += 4) any = (gCachePx[i] | gCachePx[i + 1] | gCachePx[i + 2]) != 0;
-    if (!any) { gCacheOff = true; w3dLogfW("[paneles] la pantalla se lee negra: se dibujan enteros al navegar"); return; }
-    // (potencias de dos: GLES 1.1 -el N95- no tiene otras; la imagen ocupa la esquina)
     const int tw = PowerOfTwo(w), th = PowerOfTwo(h);
-    if (!gCacheTex || tw != gCacheTexW || th != gCacheTexH) {
-        if (gCacheTex) gfx::DeleteTexture(gCacheTex);
-        std::vector<unsigned char> empty((size_t)tw * th * 4, 0);
-        gCacheTex = gfx::UploadRGBA(&empty[0], tw, th, false, false, false, false);
-        gCacheTexW = tw; gCacheTexH = th;
+    if (gCacheGpuCopy) {
+        // Copiar framebuffer -> textura en la GPU evita sincronizar y descargar toda
+        // la pantalla a RAM, una pausa especialmente costosa en GPUs moviles.
+        if (!gCacheTex || tw != gCacheTexW || th != gCacheTexH) {
+            gCacheTex = gfx::ReserveScreen(gCacheTex, tw, th);
+            gCacheTexW = tw; gCacheTexH = th;
+        }
+        if (gCacheTex) gfx::CopyScreen(gCacheTex, 0, 0, w, h);
+        gfx::BindTexture(0);
+        if (!gCacheTex || gfx::ErrorGL()) {
+            if (gCacheTex) gfx::DeleteTexture(gCacheTex);
+            gCacheTex = 0;
+            gCacheGpuCopy = false;
+            return;
+        }
+    } else {
+        gCachePx.resize((size_t)w * h * 4);
+        gfx::ReadPixelsRGBA(0, 0, w, h, &gCachePx[0]);
+        // Una lectura negra indica que el backend no puede capturar la pantalla.
+        bool any = false;
+        for (size_t i = 0; i < gCachePx.size() && !any; i += 4) any = (gCachePx[i] | gCachePx[i + 1] | gCachePx[i + 2]) != 0;
+        if (!any) { gCacheOff = true; w3dLogfW("[paneles] la pantalla se lee negra: se dibujan enteros al navegar"); return; }
+        if (!gCacheTex || tw != gCacheTexW || th != gCacheTexH) {
+            if (gCacheTex) gfx::DeleteTexture(gCacheTex);
+            std::vector<unsigned char> empty((size_t)tw * th * 4, 0);
+            gCacheTex = gfx::UploadRGBA(&empty[0], tw, th, false, false, false, false);
+            gCacheTexW = tw; gCacheTexH = th;
+        }
+        if (!gCacheTex || !gfx::UpdateRGBA(gCacheTex, 0, 0, w, h, &gCachePx[0], false)) return;
     }
-    if (gCacheTex && gfx::UpdateRGBA(gCacheTex, 0, 0, w, h, &gCachePx[0], false)) {
-        gCacheValid = true; gCacheW = w; gCacheH = h;
-        gCacheFrame = CurrentFrame; gCacheCurvesGen = g_animCurvesGen;
-    }
+    gCacheValid = true; gCacheW = w; gCacheH = h;
+    gCacheFrame = CurrentFrame; gCacheCurvesGen = g_animCurvesGen;
 }
 
 void W3dViewCacheEnd(int w, int h, bool only3D) {
-#ifdef W3D_TIMELINE_VIEW_SNAPSHOT
-    if (gTimelineVisible && !W3dTimelineScrubbing() && w > 0 && h > 0) {
-        if (!gTimelineViewTexture || w != gTimelineViewWidth || h != gTimelineViewHeight) {
-            gTimelineViewTexture = w3dEngine::ReserveScreen(gTimelineViewTexture, w, h);
-            gTimelineViewWidth = w; gTimelineViewHeight = h;
-        }
-        if (gTimelineViewTexture) {
-            w3dEngine::CopyScreen(gTimelineViewTexture, 0, 0, w, h);
-            gTimelineViewValid = true;
-        }
-    }
-#endif
     if (!only3D) {
         // un cuadro entero: si arranco una navegacion se guarda (la imagen de los paneles para los cuadros que siguen);
         // si no, la guardada ya no vale

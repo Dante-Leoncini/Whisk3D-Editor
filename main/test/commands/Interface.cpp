@@ -4,9 +4,11 @@
 #include <filesystem>
 #include "w3dFilesystem.h"
 #include "W3dLang.h"
+#include <algorithm>
 #include <cmath>
 #include "objects/Objects.h"
 #include "objects/Mesh.h"
+#include "objects/Textures.h"
 #include "ViewPorts/PopUp/TransformRedoPanel.h"
 #include "ViewPorts/PopUp/HomePopup.h"
 #include "render/RenderOptions.h"
@@ -765,6 +767,10 @@ bool ScriptInterfaceCmd(const std::string& cmd, std::istringstream& ss, std::str
         printf("      [viewicon] timeline: texto='%s' icono=%d -> %s\n", bv->text.c_str(), bv->icon,
                (bv->text.empty() && bv->icon == (int)IconType::monitor) ? "monitor sin texto OK" : "MAL");
         if (!(bv->text.empty() && bv->icon == (int)IconType::monitor)) ok = false;
+        const std::vector<Button*>::iterator time = std::find(tl->BarButtons.begin(), tl->BarButtons.end(), tl->btnTime);
+        if (time == tl->BarButtons.end() || time + 1 == tl->BarButtons.end() || *(time + 1) != bv) {
+            err = "viewicon: Vista no esta a la derecha del reloj"; delete tl; return false;
+        }
 
         // ---- la REGLA: sin texto -> el menu lleva titulo ----
         tl->OpenMenuView(0, 0);   // el abridor REAL del boton (el hit-test necesita posiciones, que las pone Render)
@@ -1321,6 +1327,34 @@ bool ScriptInterfaceCmd(const std::string& cmd, std::istringstream& ss, std::str
     if (cmd == "trpanel") { std::string v; ss >> v; extern bool g_transformRedoAuto; g_transformRedoAuto = (v != "off" && v != "0"); return true; }
     if (cmd == "trset") { int c = 0; float v = 0; ss >> c >> v; if (!TransformRedoSet(c, v)) { err = "trset: el panel no esta abierto"; return false; } return true; }
     if (cmd == "trbutton") { int a = 1; ss >> a; TransformRedoButton(a != 0); return true; }
+    // ---- trpanelatlas : la tarjeta plegada y desplegada usan su atlas aunque el render anterior haya dejado otra textura.
+    if (cmd == "trpanelatlas") {
+        extern TransformRedoPanel* TransformRedoCurrentPanel();
+        TransformRedoPanel* tp = TransformRedoCurrentPanel();
+        if (!tp || Textures.size() < 2 || !rootViewport) { err = "trpanelatlas: falta el panel o las texturas"; return false; }
+        const bool wasOpen = tp->group->open;
+        const int side = IconSizeGS;
+        std::vector<unsigned char> reference(side * side * 4), actual(reference.size());
+        bool ok = true;
+        for (int open = 0; open < 2; ++open) {
+            tp->group->open = open != 0;
+            rootViewport->Render();
+            w3dEngine::BindTexture(Textures[0]->iID);
+            tp->Render();
+            const int x = tp->x + borderGS, y = W3dScreenHeight - tp->y - borderGS - side;
+            w3dEngine::ReadPixelsRGBA(x, y, side, side, &reference[0]);
+            rootViewport->Render();
+            w3dEngine::BindTexture(Textures[1]->iID);
+            tp->Render();
+            w3dEngine::ReadPixelsRGBA(x, y, side, side, &actual[0]);
+            const bool same = reference == actual;
+            printf("      [trpanelatlas] %s: %s\n", open ? "desplegada" : "plegada", same ? "OK" : "MAL");
+            if (!same) ok = false;
+        }
+        tp->group->open = wasOpen;
+        if (!ok) { err = "trpanelatlas: la flecha depende de la textura anterior"; return false; }
+        return true;
+    }
     // ---- trpanelscroll : el panel de la ultima transformacion en una pantalla BAJA (se achica MenuScreenH): se ve a la
     //      mitad del alto, un arrastre vertical lo desplaza sin tocar las opciones, un toque sigue siendo un click, las
     //      flechas llevan la fila elegida a la vista, y Esc / Supr cierran ACEPTANDO (el cambio queda) ----
@@ -1375,6 +1409,7 @@ bool ScriptInterfaceCmd(const std::string& cmd, std::istringstream& ss, std::str
         if (!ol || !SceneCollection || SceneCollection->Childrens.empty()) { err = "outscrollend: sin outliner / escena"; return false; }
         rootViewport->Render();
         for (int i = 0; i < 400; i++) ol->event_finger_scroll(ol->x + 10, ol->y + 40, 0, -40);   // dedo hacia arriba = bajar
+        for (int i = 0; i < 40 && ol->TickTouchBounce(16.0f); i++) {} // soltar el dedo
         rootViewport->Render();
         Object* last = SceneCollection->Childrens.back();
         while (last->expanded && !last->Childrens.empty()) last = last->Childrens.back();

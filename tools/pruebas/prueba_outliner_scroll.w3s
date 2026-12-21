@@ -29,6 +29,7 @@ add cube
 add cube
 add cube
 add cube
+panelbounce outliner
 outscrollend
 # con las rutinas y el constructor ocultos (menu del ojo) tambien llega al final
 outshow 0 0

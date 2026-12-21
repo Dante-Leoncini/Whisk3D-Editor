@@ -53,6 +53,7 @@
 (unnamed)	(sans nom)
 16-bit textures	Textures 16 bits
 2D Armature Animation	Animation d'armature 2D
+Animation Curves	Courbes d’animation
 2D Cursor	Curseur 2D
 2D Editor	Éditeur 2D
 2D armature animation: the mesh has no 2D armature	Animation d'armature 2D : le maillage n'a pas d'armature 2D
@@ -635,6 +636,7 @@ End	Fin
 End Frame	Image de fin
 End color	Couleur finale
 End of frame	Fin de l'image
+End Speed	Vitesse finale
 End:%d	Fin:%d
 Entry	Entrée
 Equal	Égal
@@ -953,6 +955,7 @@ Knife: click = point, Enter = cut, Esc = cancel, Backspace = undo point, Z = cut
 Knife: drag the finger to place the point, "Next point" fixes it, the tick cuts, the monitor moves the view	Couteau : glissez le doigt pour placer le point, « Point suivant » le fixe, la coche coupe, le moniteur déplace la vue
 Knife: enter Edit Mode first	Couteau : entrez d'abord en Mode Édition
 Knife: the cut does not cross any face	Couteau : la coupe ne traverse aucune face
+Lock axes	Verrouiller les axes
 LOD	LOD
 Lacunarity	Lacunarité
 Landscape only	Paysage seulement
@@ -1388,6 +1391,8 @@ Per Pixel Shading	Ombrage par pixel
 Per Vertex Shading	Ombrage par sommet
 Per pixel	Par pixel
 Per vertex	Par sommet
+Convert to Corners	Convertir en coins
+Convert to Vertices	Convertir en sommets
 Per-Corner	Par coin
 Per-Vertex	Par sommet
 Per-Vertex uses one color per vertex: the colors of the other face corners are lost when painting. Continue?	"Par sommet" utilise une couleur par sommet : les couleurs des autres coins de face sont perdues en peignant. Continuer ?
@@ -1601,6 +1606,7 @@ Routine	Routine
 Routine loop	Boucle de routine
 Routines	Routines
 Rows	Lignes
+Start Speed	Vitesse initiale
 STL imported successfully!	STL importé !
 STL only stores the triangles: the skeleton, animations, UVs and materials will be lost. It will overwrite the file if it already exists. Continue?	STL ne stocke que les triangles : le squelette, les animations, les UV et les matériaux seront perdus. Le fichier sera écrasé s'il existe. Continuer ?
 STL saved successfully!	STL enregistré !
@@ -2359,3 +2365,5 @@ Telephone	Téléphone
 Could not play audio preview	Impossible de lire l’aperçu audio
 New sound created	Nouveau son créé
 Apply as New Sound	Appliquer comme nouveau son
+Outgoing Speed	Vitesse de sortie
+Incoming Speed	Vitesse d’entrée

@@ -1,3 +1,4 @@
+#include "ViewPorts/TransformUI.h"
 #include "Helpers.h"
 #include "ViewPorts/PopUp/ShortcutsPopup.h"
 #include "WhiskUI/widgets/PopupMenu.h"
@@ -18,6 +19,7 @@
 #include "ViewPorts/Timeline.h"
 #include "ViewPorts/Properties.h"
 #include "ViewPorts/ViewPort3D.h"
+#include "ViewPorts/SpatialAnimation.h"
 #include "ViewPorts/UVEditor.h"
 #include "ViewPorts/PopUp/PopUpBase.h"
 #include "ViewPorts/Gizmo.h"
@@ -348,6 +350,9 @@ bool ScriptInputCmd(const std::string& cmd, std::istringstream& ss, std::string&
     }
     if (cmd == "menufinger") {
         extern void InputUserSDL3(SDL_Event&); extern void LayoutMenuTouchTick(unsigned);
+        extern bool LayoutMenuTouchStart(int, int, bool);
+        extern void LayoutMenuTouchMove(int, int);
+        extern void LayoutMenuTouchRelease(int, int);
         bool ok = true;
         #define MD_SHOW(cond, that) do { const bool _c = (cond); printf("      [menudedo] %-72s %s\n", that, _c ? "OK" : "MAL"); if (!_c) ok = false; } while (0)
         struct EV {
@@ -404,6 +409,13 @@ bool ScriptInputCmd(const std::string& cmd, std::istringstream& ss, std::string&
           EV::Picked() = -1; p->Open(0, 100, MenuScreenW, MenuScreenH); OpenMenu = p;
           MenuScreenW = p->width + 4 * GlobalScale;   // (el submenu no entra ni a la derecha ni a la izquierda)
           const int x = p->x + p->width * 2 / 3, y = EV::RowY(p, 1);
+          MD_SHOW(LayoutMenuTouchStart(x, y, true), "la pulsacion larga captura el toque que abrio el menu");
+          MD_SHOW(p->selectIndex == -1 && !sub->open, "el dedo que abrio el menu no abre el submenu debajo");
+          LayoutMenuTouchMove(x, EV::RowY(p, 2));
+          LayoutMenuTouchTick(1000u);
+          LayoutMenuTouchRelease(x, EV::RowY(p, 2));
+          MD_SHOW(EV::Picked() == -1 && p->open && p->selectIndex == -1 && !sub->open,
+                  "al levantar el dedo original, incluso tras moverlo, queda abierto el menu sin elegir");
           EV::SendButton(SDL_MOUSEBUTTONDOWN, x, y);
           const bool onTop = sub->open && sub->Contains(x, y);
           EV::SendButton(SDL_MOUSEBUTTONUP, x, y);
@@ -693,12 +705,15 @@ bool ScriptInputCmd(const std::string& cmd, std::istringstream& ss, std::string&
         const int cx = vp->x + vp->width / 2, cy = vp->y + vp->height / 2;           // el cubo (en el centro de la vista)
         const int fx = vp->x + vp->width / 8, fy = vp->y + vp->height * 2 / 3;       // fondo vacio
         struct D { static void SendFinger(int id, int phase, int x, int y, int w, int h) { TouchGetFinger(id, phase, x, y, w, h); } };
-        // (1) TAP en el fondo: deselecciona. TAP en el cubo: lo selecciona (el pick es al LEVANTAR, como en Android)
+        // (1) TAP en el fondo: deselecciona. TAP en el cubo: lo selecciona al vencer la espera del doble tap.
+        extern void ControlsTick();
         D::SendFinger(0, FingerDown, fx, fy, ww, hh); D::SendFinger(0, FingerUp, fx, fy, ww, hh);
+        SDL_Delay(450); ControlsTick();
         const bool empty = ObjSelects.empty();
         D::SendFinger(0, FingerDown, cx, cy, ww, hh);
         const bool noInElDown = ObjSelects.empty();   // (en el down todavia no: puede ser una orbita)
         D::SendFinger(0, FingerUp, cx, cy, ww, hh);
+        SDL_Delay(450); ControlsTick();
         Object* cube = ActiveObj;   // (el que eligio el tap: hay mas de un cubo en el origen)
         const bool picked = (cube && ObjSelects.size() == 1);
         { const bool good = empty && noInElDown && picked;
@@ -774,6 +789,37 @@ bool ScriptInputCmd(const std::string& cmd, std::istringstream& ss, std::string&
         { const bool framed = (vp->pivot - cube->pos).Length() < 1e-3f;
           const bool good = oneNo && framed;
           printf("      [tap2test] doble tap de 2 dedos: con uno solo no encuadra=%s, con el doble el pivote va al cubo=%s (pivote %.2f,%.2f,%.2f) -> %s\n", oneNo ? "si" : "no", framed ? "si" : "no", vp->pivot.x, vp->pivot.y, vp->pivot.z, good ? "OK" : "MAL"); if (!good) ok = false; }
+        // Eventos completos, incluido el mouse sintetizado por el primer dedo. Los dos
+        // toques pueden caer en zonas distintas de la vista, con las manijas apagadas.
+        const bool gizmoWasOn = g_gizmoOn;
+        g_gizmoOn = false;
+        for (bool edit : {false, true}) {
+            Vector3 target = cube->GetGlobalPositionBase();
+            if (edit) {
+                LayoutModePick(EditMode);
+                extern void LayoutSetSelMode(int);
+                LayoutSetSelMode(SelVertex);
+                Mesh* mesh = static_cast<Mesh*>(cube);
+                mesh->EnsureEdit();
+                mesh->edit->ToggleVert(0, true);
+                const GLfloat* p = &mesh->edit->pos[0];
+                target = mesh->LocalToWorld(Vector3(p[0], p[1], p[2]));
+            }
+            vp->pivot = far;
+            for (int tap = 0; tap < 2; ++tap) {
+                const int x = vp->x + (tap == 0 ? vp->width / 6 : vp->width * 3 / 4);
+                const int y = vp->y + (tap == 0 ? vp->height / 3 : vp->height * 2 / 3);
+                w3dEngine::TouchGetFinger(0, w3dEngine::FingerDown, x, y, ww, hh);
+                w3dEngine::TouchGetFinger(1, w3dEngine::FingerDown, x + 12, y, ww, hh);
+                w3dEngine::TouchGetFinger(1, w3dEngine::FingerUp, x + 12, y, ww, hh);
+                w3dEngine::TouchGetFinger(0, w3dEngine::FingerUp, x, y, ww, hh);
+                if ((vp->pivot - (tap == 0 ? far : target)).Length() > 1e-3f || ActiveObj != cube) {
+                    err = "tap2test: el doble toque fuera del gizmo no encuadró la selección correcta"; return false;
+                }
+            }
+            if (edit) LayoutModePick(ObjectMode);
+        }
+        g_gizmoOn = gizmoWasOn;
         // (2) dos gestos de 2 dedos que se MUEVEN (pinch): no encuadra
         vp->pivot = far;
         for (int rep = 0; rep < 2; rep++) {
@@ -794,6 +840,78 @@ bool ScriptInputCmd(const std::string& cmd, std::istringstream& ss, std::string&
         }
         { const bool still = (vp->pivot - far).Length() < 1e-4f;
           printf("      [tap2test] dos taps separados por 650 ms: no encuadra=%s -> %s\n", still ? "si" : "no", still ? "OK" : "MAL"); if (!still) ok = false; }
+        // (4) En Curvas de animacion el mismo gesto encuadra el tramo elegido, no el objeto en el frame actual.
+        SDL_Delay(550);
+        PlayAnimation = false;
+        ActiveAnimKind = 0;
+        InteractionMode = ObjectMode;
+        DeselectAll(); cube->Select(); ActiveObj = cube;
+        CurrentFrame = 1; cube->pos = Vector3(-4, 0, 0); InsertKeyframeObject(KfChannelAxis(KfChannelLoc, AnimX));
+        CurrentFrame = 11; cube->pos.x = 2; InsertKeyframeObject(KfChannelAxis(KfChannelLoc, AnimX));
+        CurrentFrame = 21; cube->pos.x = 10; InsertKeyframeObject(KfChannelAxis(KfChannelLoc, AnimX));
+        std::vector<SpatialCurveRef> refs;
+        SpatialObjectCurves(cube, refs);
+        if (refs.size() != 1) {err = "tap2test: falta curva de posicion X"; return false;}
+        Object* other = NewMesh(MeshType(MeshType::cube), NULL, false);
+        DeselectAll(); other->Select(); ActiveObj = other;
+        CurrentFrame = 1; other->pos = Vector3(0, 8, 0); InsertKeyframeObject(KfChannelAxis(KfChannelLoc, AnimX));
+        CurrentFrame = 21; other->pos.x = 4; InsertKeyframeObject(KfChannelAxis(KfChannelLoc, AnimX));
+        DeselectAll();
+        if (SpatialAnimationCanEdit(vp)) {err = "tap2test: modo curvas sin objeto elegido";return false;}
+        other->Select(); cube->Select(); ActiveObj = cube;
+        SpatialAnimationSetMode(vp, true);
+        vp->FocusObject();
+        if ((vp->pivot-Vector3(3,0,0)).Length()>1e-3f) {err="tap2test: se mezclaron las curvas de otro objeto";return false;}
+        const AnimProperty* curve = SpatialResolveCurve(refs[0]);
+        float sx, sy;
+        if (!curve || !vp->ProjectPoint(Vector3(curve->Eval(6,0),0,0),sx,sy)) {err="tap2test: tramo fuera de pantalla";return false;}
+        ViewportTap3D(vp, vp->x+(int)(sx+0.5f), vp->y+(int)(sy+0.5f), false);
+        if (!SpatialKeySelected(refs[0],1) || !SpatialKeySelected(refs[0],11) || SpatialKeySelected(refs[0],21)) {
+            err="tap2test: un toque no selecciono el tramo";return false;
+        }
+        vp->pivot = far;
+        for (int rep = 0; rep < 2; ++rep) {
+            T2::SendFinger(SDL_FINGERDOWN, 1, fx, fy); T2::SendFinger(SDL_FINGERDOWN, 2, fx + 0.05f, fy);
+            T2::SendFinger(SDL_FINGERUP, 1, fx, fy);   T2::SendFinger(SDL_FINGERUP, 2, fx + 0.05f, fy);
+            if (rep == 0) { oneNo = (vp->pivot - far).Length() < 1e-4f; SDL_Delay(80); }
+        }
+        const bool framedCurve = (vp->pivot - Vector3(-1, 0, 0)).Length() < 1e-3f;
+        const bool keptKeys = SpatialKeySelected(refs[0], 1) && SpatialKeySelected(refs[0], 11) && !SpatialKeySelected(refs[0], 21);
+        if (!oneNo || !framedCurve || !keptKeys) {
+            printf("      [tap2test] tramo elegido: pivote %.2f %.2f %.2f, seleccion %s\n", vp->pivot.x, vp->pivot.y, vp->pivot.z, keptKeys ? "OK" : "MAL");
+            err = "tap2test: no encuadro la curva elegida"; return false;
+        }
+        if (!vp->ProjectPoint(Vector3(2,0,0),sx,sy)) {err="tap2test: keyframe fuera de pantalla";return false;}
+        ViewportTap3D(vp,vp->x+(int)(sx+0.5f),vp->y+(int)(sy+0.5f),false);
+        if (!SpatialKeySelected(refs[0],11) || SpatialKeySelected(refs[0],1)) {err="tap2test: el tramo le quito prioridad al keyframe";return false;}
+        SpatialClearSelection();
+        vp->FocusObject();
+        if ((vp->pivot - Vector3(3, 0, 0)).Length() > 1e-3f) {err = "tap2test: no encuadro la curva completa"; return false;}
+        ViewportTap3D(vp, vp->x + vp->width/8, vp->y + vp->height*2/3, false);
+        if (ActiveObj != cube || !cube->select || !other->select) {err="tap2test: un toque fuera de las curvas cambio los objetos";return false;}
+        // El rastro alterna claro/oscuro por frame y sigue dibujado cuando la animacion se reproduce.
+        PlayAnimation = true;
+        vp->Render();
+        w3dEngine::Finish();
+        curve = SpatialResolveCurve(refs[0]);
+        bool stripe[2] = {false, false};
+        for (int i = 0; i < 2; ++i) {
+            float ax, ay, bx, by;
+            const int f = 5 + i;
+            if (!vp->ProjectPoint(Vector3(curve->Eval(f,0),0,0),ax,ay) ||
+                !vp->ProjectPoint(Vector3(curve->Eval(f+1,0),0,0),bx,by)) continue;
+            const int px = vp->x + (int)((ax+bx)*0.5f+0.5f), py = vp->y + (int)((ay+by)*0.5f+0.5f);
+            unsigned char pixels[3*3*4];
+            w3dEngine::ReadPixelsRGBA(px-1,W3dScreenHeight-py-2,3,3,pixels);
+            const int expectedR = i == 0 ? 242 : 78, expectedB = i == 0 ? 255 : 82;
+            for (size_t p = 0; p < sizeof pixels; p += 4)
+                if (abs((int)pixels[p]-expectedR)<12 && abs((int)pixels[p+1]-expectedR)<12 && abs((int)pixels[p+2]-expectedB)<12)
+                    stripe[i] = true;
+        }
+        PlayAnimation = false;
+        if (!stripe[0] || !stripe[1]) {err="tap2test: el rastro alternado no se ve durante Play";return false;}
+        SpatialAnimationSetMode(vp, false);
+        printf("      [tap2test] doble tap de 2 dedos encuadra el tramo y conserva los keyframes; sin seleccion encuadra toda la curva\n");
         if (!ok) { err = "tap2test: ver los MAL de arriba"; return false; }
         return true;
     }
@@ -1363,6 +1481,18 @@ bool ScriptInputCmd(const std::string& cmd, std::istringstream& ss, std::string&
             printf("      [trtactil] la vista giro %.4f\n", d);
             TRT_SHOW(TransformRedoType() < 0, "arrastrar el dedo en la Vista 3D acepta el panel");
             TRT_SHOW(d > 1e-3f, "...y el PRIMER toque ya orbita (no se pierde)");
+        } else if (that == "cancel" || that == "accept") {
+            Viewport3D* v3 = (Viewport3D*)VK::Find(rootViewport,1);
+            if (!v3 || !ActiveObj) { err="trtouch: sin vista u objeto activo";return false; }
+            v3->ToolbarUpdate();
+            Button* btn = BarRoleBtn(v3->ToolButtons,that == "cancel" ? TBR_Cancel : TBR_Accept);
+            if (!btn || !btn->visible || !v3->ToolbarVisible()) { err="trtouch: falta el boton";return false; }
+            int mx=btn->sx+btn->width/2, my=btn->sy+btn->height/2;
+            if(PopUpActive->Contains(mx,my)){err="trtouch: la tarjeta tapa la barra";return false;}
+            Touch::Down(mx,my);
+            TRT_SHOW(TransformRedoOpen(v3),"apoyar el dedo sobre la barra conserva la tarjeta");
+            Touch::Up(mx,my);
+            TRT_SHOW(!TransformRedoOpen(v3),"soltar ejecuta aceptar/cancelar");
         } else if (that == "other") {
             ViewportBase* other = VK::Find(rootViewport, 2);   // el outliner
             if (!other) other = VK::Find(rootViewport, 3);
@@ -1372,7 +1502,7 @@ bool ScriptInputCmd(const std::string& cmd, std::istringstream& ss, std::string&
             TRT_SHOW(TransformRedoType() < 0, "un toque en otro viewport acepta el panel");
             TRT_SHOW(viewPortActive == other, "...y el toque es de ESE viewport");
             Touch::Up(x0, y0);
-        } else { err = "trtouch: uso: trtouch orbitar|otro"; return false; }
+        } else { err = "trtouch: uso: trtouch orbit|other|accept|cancel"; return false; }
         #undef TRT_SHOW
         if (!ok) { err = "trtouch: el primer toque con el panel abierto no hace lo que se toco"; return false; }
         return true;
@@ -1556,6 +1686,7 @@ bool ScriptInputCmd(const std::string& cmd, std::istringstream& ss, std::string&
         EV::SendButton(SDL_MOUSEBUTTONDOWN, X0, Y0, SDL_TOUCH_MOUSEID); EV::SendButton(SDL_MOUSEBUTTONUP, X0, Y0, SDL_TOUCH_MOUSEID);
         printf("      [gizmomodos] toque -> modo=%d (mover=0)\n", GizmoMode());
         if (GizmoMode() != GizmoModeMove) ok = false;
+        SDL_Delay(510); // Dejar pasar el filtro de eventos de mouse sintetizados tras un toque.
         // (5) un click "torpe" con el mouse (como con el touchpad): el puntero se corre unos pixeles y queda apretado
         //     medio segundo. Sigue siendo un click: modo siguiente, sin mover nada ni dejar paso de undo
         rootViewport->Render();

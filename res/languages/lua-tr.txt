@@ -21,6 +21,7 @@ captureMouse	captureMouse(bool)	Fareyle etrafa bakmak için yakalanmış fare (b
 captureScreen	captureScreen(name [, withHud]) -> path	Bu karenin 3D görüntüsünü (sahne bittiğinde; withHud ile HUD'dan sonra) bir dokuya kopyalar. Yol ("pantalla:"), setTexture için, bir materyal için ya da bir rutinin "Bind texture" adımı için kullanılır.
 captureUV	captureUV(name) -> u0, v0, u1, v1	Yakalanan dokunun, görüntüyü doğru yönde veren kısmı, setUVRect için (kopya henüz yapılmadıysa nil: kare çizilirken yapılır).
 changeScene	changeScene(name [, restart])	Karenin sonunda başka bir sahneye (menü, 2. seviye...) geçer.
+children	children(obj [, recursive]) -> { obj, ... }	Doğrudan çocukları veya recursive=true ile tüm alt nesneleri döndürür.
 clockMs	clockMs() -> ms	Bir şeyin ne kadar sürdüğünü ölçmek için milisaniye.
 colGround	colGround(mesh, x, y, z)	Bir örgünün üçgenlerine karşı çarpışma (zemine basma, duvarlardan geçmeme).
 collide	collide(a, b) -> bool	İki 2D öğenin ekranda üst üste binip binmediği.
@@ -39,6 +40,8 @@ emit	emit(obj [, n])	Bir parçacık patlaması ya da bir yayıcıyı açma/kapam
 error	error(msg)	Günlüğe bilgi, uyarı ya da hata mesajları yazar. error script'i durdurmaz.
 fade	fade(obj, objetivo, paso)	Saydamlık ve yumuşak geçişler.
 find	find(name [, root]) -> obj | nil	Outliner'da bir nesneyi adıyla arar (ya da yalnızca root içinde).
+findAll	findAll(name [, root]) -> { obj, ... }	Alt ağaçtaki bu ada sahip tüm nesneleri döndürür.
+findPath	findPath(path [, root]) -> obj | nil	Nesneyi root veya sahneye göre eğik çizgilerle ayrılmış tam hiyerarşi yoluyla bulur.
 finger	finger([n]) -> x, y, active	Çoklu dokunma: n numaralı parmak (1'den 4'e).
 getColor	getColor(light) -> r, g, b	Bir ışığın rengi.
 getConfig	getConfig(clave [, def]) -> text	Oyun seçeneklerini okuma ve yazma (rekor, ses düzeyi...).
@@ -54,6 +57,7 @@ getGlobalRotationY	getGlobalRotationY(obj)	Tek eksendeki dünya dönüşü, dere
 getGlobalRotationZ	getGlobalRotationZ(obj)	Tek eksendeki dünya dönüşü, derece cinsinden.
 getLens	getLens(cam) -> fov, near, far	Görüş açısı ve kırpma mesafeleri.
 getLocalPosition	getLocalPosition(obj) -> x, y, z	Üst nesneye göre yerel konum.
+getMaterial	getMaterial(mat, prop)	Bir malzemenin sayıları ve onay kutuları: ior, transmission, alphaTest, roughness, metallic, alpha, emissionStrength, lineWidth; kutular lighting, indirectLight, vertexColor, filtering, repeat, reflection, lines, culling, ssr (true/false). Zaman çizelgesinin canlandırdıklarıyla aynı.
 getMemory	getMemory(name, i)	Belleklere yazma ve onlardan okuma (dizin 0'dan 255'e gider).
 getName	getName(obj) -> text	Nesnenin adı.
 getPosition	getPosition(obj) -> x, y, z	Üst nesneye göre yerel konum.
@@ -151,6 +155,7 @@ setEmitting	setEmitting(obj, bool)	Bir parçacık patlaması ya da bir yayıcıy
 setEnergy	setEnergy(light, e)	Parlaklığı, 0'dan 1'e (titremesi ya da yavaş yavaş sönmesi için).
 setFog	setFog(obj, density [, r, g, b, inicio, fin])	Sisi okuma ve değiştirme.
 setLens	setLens(cam [, fov, near, far])	Görüş açısı ve kırpma mesafeleri.
+setMaterial	setMaterial(mat, prop, değer)	Bir malzemenin sayıları ve onay kutuları: ior, transmission, alphaTest, roughness, metallic, alpha, emissionStrength, lineWidth; kutular lighting, indirectLight, vertexColor, filtering, repeat, reflection, lines, culling, ssr (true/false). Zaman çizelgesinin canlandırdıklarıyla aynı.
 setMemories	setMemories(name, i, v1, v2, ...)	Belleklere yazma ve onlardan okuma (dizin 0'dan 255'e gider).
 setMemory	setMemory(name, i, v)	Belleklere yazma ve onlardan okuma (dizin 0'dan 255'e gider).
 setOpacity	setOpacity(obj, 0..1)	Saydamlık ve yumuşak geçişler.
@@ -179,6 +184,7 @@ showHitboxes	showHitboxes(bool)	Hata ayıklamak için hitbox'ları çizer.
 sound	sound("sounds/x.wav" [, vol, pitch, loop, pan]) -> h	Bir ses çalar; bir tanımlayıcı döndürür.
 soundObject	soundObject(obj) -> t	Bir Ses nesnesini okur / değiştirir: file (kaynak), active, volume, pitch, reverb, pan, start, clipStart, clipEnd, loop, positional, radius, range (okurken duration, playing da).
 start	start()	Bir kez, Oynat'a basıldığında (ya da nesne instantiate ile oluşturulur oluşturulmaz). Nesneleri bulmak ve değişkenleri hazırlamak için kullanılır.
+startEditor	startEditor()	Editörde betik başlatıldığında bir kez çağrılır. Nesne referanslarını burada saklayın.
 step	step(name, ...)	Bir çizim adımı yürütür; yalnızca bir rutinin "Lua çağır" adımının çağırdığı bir fonksiyonun içinde geçerlidir.
 stick	stick(["left"|"right"] [, gamepad]) -> x, y	Kumandanın analog çubuğu, -1'den 1'e (yukarı -1'dir).
 stopScene	stopScene()	Tüm sahnenin animasyonları.
@@ -198,6 +204,8 @@ unixTime	unixTime() -> seconds, ms	Sistem saati, Unix zamanı olarak: 1/1/1970 U
 unixTimeMs	unixTimeMs() -> ms	Aynı Unix zamanı tek bir sayı olarak: milisaniye (tam sayı) ya da ondalıklı saniye. Ölçmek bir çıkarmadır: t = unixTimeSec() - baslangic. 64 bit Lua ile tam doğrudur (Dreamcast hariç tüm platformlar; orada unixTime()).
 unixTimeSec	unixTimeSec() -> seconds	Aynı Unix zamanı tek bir sayı olarak: milisaniye (tam sayı) ya da ondalıklı saniye. Ölçmek bir çıkarmadır: t = unixTimeSec() - baslangic. 64 bit Lua ile tam doğrudur (Dreamcast hariç tüm platformlar; orada unixTime()).
 update	update(dt)	Her karede, nesne görünür olduğu ve etkin sahnede bulunduğu sürece. dt, önceki kareden bu yana geçen saniyedir (0.001 ile 0.1 arasında).
+updateAnimation	updateAnimation(frame)	Animasyon değerleri uygulandıktan sonra editörde ve oyunda çağrılır.
+updateEditor	updateEditor(frame)	Açık özellikler veya editör karesi değiştiğinde çağrılır.
 vertexCount	vertexCount(m)	Köşeleri tek tek okuma ve taşıma.
 vertexGroup	vertexGroup(m, "grupo") -> {índices}	Bir grubun köşeleri (yalnızca bir kez, start içinde çağır).
 vertexPos	vertexPos(m, i)	Köşeleri tek tek okuma ve taşıma.

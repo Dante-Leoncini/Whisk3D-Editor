@@ -1000,7 +1000,7 @@ void Outliner::FindMouseOver(int mx, int my){
 
 // TOUCH: arrastrar 1 dedo sobre el CONTENIDO = scroll (v/h). La barra la maneja el gesto lockeado.
 bool Outliner::event_finger_scroll(int px, int py, int dx, int dy){
-    ScrollByTouch(dx, dy);
+    ScrollByTouch(dx, dy, true);
     return true;
 }
 

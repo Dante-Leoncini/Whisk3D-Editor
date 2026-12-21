@@ -148,7 +148,6 @@ class Viewport3D : public ViewportBase, public WithBorder {
         // con UI "igual que el render"): el input lo re-fija antes de mapear, como el
         // Editor2D en vista de juego (coherencia con varios viewports).
         bool hudOverride;
-        std::vector<UI2DPos> hudPositions;
         bool showOverlays;
         // SOLO LA ESCENA: Render dibuja el 3D sin el chrome del area (barra, menus, pincel, caja de seleccion) ni el
         // mapa de oclusion de la pintura. Para mostrar la vista en otra pantalla (la de arriba de la 3DS)
@@ -301,6 +300,13 @@ class Viewport3D : public ViewportBase, public WithBorder {
         // "rotar desde la vista" (trackball) para el angulo del mouse al pivot.
         // outW (opcional): el divisor de perspectiva del punto (profundidad eye-space en perspectiva, 1.0 en
         // ortografica). Sirve para interpolar dentro de un triangulo de forma PERSPECTIVE-CORRECT (bary/outW).
+        bool XformInProgress() const W3D_OVERRIDE;
+        bool NoWrapCursor() const W3D_OVERRIDE;
+        void XformNumValue(float value) W3D_OVERRIDE;
+        void XformConfirm() W3D_OVERRIDE;
+        void XformCancel() W3D_OVERRIDE;
+        void XformToggleAxis(int axis) W3D_OVERRIDE;
+        std::string XformTextBar() W3D_OVERRIDE;
         bool ProjectPoint(const Vector3& p, float& sx, float& sy, float* outW = 0);
         // LA LENTE con la que se dibuja este viewport, para las cuentas en CPU (proyectar, rayo desde un pixel,
         // tamanio del gizmo). Mirando por la camara es la de la CAMARA: su pos/rot/fov/orto, el aspecto de la
@@ -324,7 +330,8 @@ class Viewport3D : public ViewportBase, public WithBorder {
         void Render3Dcursor();
         void RenderUI();
         void DrawHUDGame();   // la interfaz 2D del juego sobre la pantalla del juego (RenderUI o en su lugar del arbol)
-        void PublishGameUI() const;
+        void UpdateHUDMapping(bool ownsCanvas);
+        void PublishGameUI();
         // la PANTALLA DIVIDIDA de un juego (setVistas(2)): la escena una vez por mitad, cada una con su camara, y el
         // HUD una vez encima. false = no corresponde (se dibuja como siempre)
         bool RenderSplit();

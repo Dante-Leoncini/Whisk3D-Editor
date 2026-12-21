@@ -165,7 +165,7 @@ void OpenAddMenu() {
     addMenu->Clear();
     addMenu->title = T("Add Modifier");
     for (int i = 0; i < VideoEffectCount; ++i) addMenu->Add(T(W3dVideoEffectName(i)), i);
-    PropsOpenMenuUnderButton(addMenu, rows->add->button);
+    PropsOpenMenuUnderButton(addMenu, rows->list->sideBtn[3]);
 }
 
 void ToggleEffect() {
@@ -441,12 +441,14 @@ void BuildVideoModifiersPanel(Properties& panel) {
     r.card->open = true;
     r.card->reserveKeyBtn = true;
     r.list = new VideoStackList(r);
-    r.list->SetStackActions(MoveUp, MoveDown, RemoveEffect);
+    r.list->SetCollectionActions(MoveUp, MoveDown, RemoveEffect, OpenAddMenu);
+    r.list->sideBtn[3]->help = "Add Modifier";
     r.list->AddExtra("Duplicate Modifier", DuplicateEffect, IconType::copy, false);
     r.list->SetModifierClipboard(CopyEffect, CopyAllEffects, PasteEffects, CanPasteVideoModifiers);
     r.card->properties.push_back(r.list);
     r.add = new PropButton(T("Add Modifier"), IconType::plus);
     r.add->action = OpenAddMenu;
+    r.add->hidden = true;
     r.card->properties.push_back(r.add);
     r.enabled = new PropBool(T("Enabled"));
     r.enabled->onChange = ToggleEffect;
@@ -523,8 +525,8 @@ void UpdateVideoModifiersPanel(Properties& panel, bool visible) {
         r.draft = *mod;
     }
     UpdateMediaColorPanel(r.mapping, r.video, r.index);
-    r.list->selectIndex = mod ? r.index : -1;
-    r.list->FitWindow();
+    const int selected = mod ? r.index : -1;
+    if (changedObject || r.list->selectIndex != selected) { r.list->selectIndex = selected; r.list->FitWindow(); }
     const bool shader = mod && mod->type == VideoShader;
     const bool hasAmount = mod && mod->type != VideoFlipX && mod->type != VideoFlipY && (!shader || !mod->shader.empty());
     const bool mask = mod && mod->type == VideoMask;

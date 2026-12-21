@@ -6,6 +6,9 @@ Script'in özel adlara sahip fonksiyonlar tanımlar ve motor bunları tam zaman�
 |---|---|
 | `start()` | Bir kez, Oynat'a basıldığında (ya da nesne `instantiate` ile oluşturulur oluşturulmaz). Nesneleri bulmak ve değişkenleri hazırlamak için kullanılır. |
 | `update(dt)` | Her karede, nesne **görünür** olduğu ve etkin sahnede bulunduğu sürece. `dt`, önceki kareden bu yana geçen saniyedir (0.001 ile 0.1 arasında). |
+| `startEditor()` | Editörde betik başlatıldığında bir kez çağrılır. Nesne referanslarını burada saklayın. |
+| `updateEditor(frame)` | Açık özellikler veya editör karesi değiştiğinde çağrılır. |
+| `updateAnimation(frame)` | Animasyon değerleri uygulandıktan sonra editörde ve oyunda çağrılır. |
 | `onEnter(other, myHitbox, otherHitbox)` | Bir hitbox başka birine dokunmaya başladığında. |
 | `onStay(other, myHitbox, otherHitbox)` | Birbirlerine dokunmaya devam ettikleri sürece her karede. |
 | `onExit(other, myHitbox, otherHitbox)` | Birbirlerine dokunmayı bıraktıklarında (biri gizlenirse ya da devre dışı bırakılırsa da). |

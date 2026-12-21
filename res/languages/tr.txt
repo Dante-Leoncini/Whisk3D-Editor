@@ -53,6 +53,7 @@
 (unnamed)	(adsız)
 16-bit textures	16 bit dokular
 2D Armature Animation	2D İskelet Animasyonu
+Animation Curves	Animasyon eğrileri
 2D Cursor	2D İmleç
 2D Editor	2D Düzenleyici
 2D armature animation: the mesh has no 2D armature	2D iskelet animasyonu: örgünün 2D iskeleti yok
@@ -635,6 +636,7 @@ End	Son
 End Frame	Bitiş karesi
 End color	Bitiş rengi
 End of frame	Kare sonu
+End Speed	Bitiş hızı
 End:%d	Son:%d
 Entry	Giriş
 Equal	Eşit
@@ -953,6 +955,7 @@ Knife: click = point, Enter = cut, Esc = cancel, Backspace = undo point, Z = cut
 Knife: drag the finger to place the point, "Next point" fixes it, the tick cuts, the monitor moves the view	Bıçak: noktayı yerleştirmek için parmağınızı sürükleyin, "Sonraki nokta" sabitler, onay işareti keser, monitör görünümü taşır
 Knife: enter Edit Mode first	Bıçak: önce Düzenleme Moduna girin
 Knife: the cut does not cross any face	Bıçak: kesim hiçbir yüzeyi geçmiyor
+Lock axes	Eksenleri kilitle
 LOD	LOD
 Lacunarity	Boşluklılık
 Landscape only	Yalnızca yatay
@@ -1388,6 +1391,8 @@ Per Pixel Shading	Piksel Başına Gölgeleme
 Per Vertex Shading	Köşe Başına Gölgeleme
 Per pixel	Piksel başına
 Per vertex	Köşe başına
+Convert to Corners	Yüz köşelerine dönüştür
+Convert to Vertices	Köşelere dönüştür
 Per-Corner	Yüz Köşesi Başına
 Per-Vertex	Köşe Başına
 Per-Vertex uses one color per vertex: the colors of the other face corners are lost when painting. Continue?	Köşe Başına, köşe başına tek renk kullanır: diğer yüz köşelerinin renkleri boyarken kaybolur. Devam edilsin mi?
@@ -1601,6 +1606,7 @@ Routine	Rutin
 Routine loop	Rutin döngüsü
 Routines	Rutinler
 Rows	Satırlar
+Start Speed	Başlangıç hızı
 STL imported successfully!	STL içe aktarıldı!
 STL only stores the triangles: the skeleton, animations, UVs and materials will be lost. It will overwrite the file if it already exists. Continue?	STL yalnızca üçgenleri saklar: iskelet, animasyonlar, UV'ler ve malzemeler kaybolur. Dosya varsa üzerine yazılır. Devam edilsin mi?
 STL saved successfully!	STL kaydedildi!
@@ -2359,3 +2365,5 @@ Telephone	Telefon
 Could not play audio preview	Ses önizlemesi oynatılamadı
 New sound created	Yeni ses oluşturuldu
 Apply as New Sound	Yeni Ses Olarak Uygula
+Outgoing Speed	Çıkış hızı
+Incoming Speed	Giriş hızı

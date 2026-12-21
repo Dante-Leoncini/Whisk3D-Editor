@@ -249,7 +249,11 @@ outview scene
 fail outcontext Sensor scene
 outcontext Cubo scene
 fail menuitem Edit Prefab
+menuitem Create Prefab
+fail menuitem Unpack Prefab
 outcontext Enemigo scene
+menuitem Unpack Prefab
+fail menuitem Create Prefab
 menupick Edit Prefab
 rootinfo active Enemigo type prefab
 rootopen Scene

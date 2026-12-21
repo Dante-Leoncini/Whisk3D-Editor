@@ -53,6 +53,7 @@
 (unnamed)	(ohne Namen)
 16-bit textures	16-Bit-Texturen
 2D Armature Animation	2D-Armatur-Animation
+Animation Curves	Animationskurven
 2D Cursor	2D-Cursor
 2D Editor	2D-Editor
 2D armature animation: the mesh has no 2D armature	2D-Armatur-Animation: das Mesh hat keine 2D-Armatur
@@ -635,6 +636,7 @@ End	Ende
 End Frame	Endframe
 End color	Endfarbe
 End of frame	Frame-Ende
+End Speed	Endgeschwindigkeit
 End:%d	Ende:%d
 Entry	Eintrag
 Equal	Gleich
@@ -953,6 +955,7 @@ Knife: click = point, Enter = cut, Esc = cancel, Backspace = undo point, Z = cut
 Knife: drag the finger to place the point, "Next point" fixes it, the tick cuts, the monitor moves the view	Messer: Finger ziehen, um den Punkt zu setzen, "Nächster Punkt" fixiert ihn, der Haken schneidet, der Monitor bewegt die Ansicht
 Knife: enter Edit Mode first	Messer: erst in den Bearbeitungsmodus wechseln
 Knife: the cut does not cross any face	Messer: der Schnitt kreuzt keine Fläche
+Lock axes	Achsen sperren
 LOD	LOD
 Lacunarity	Lakunarität
 Landscape only	Nur Querformat
@@ -1388,6 +1391,8 @@ Per Pixel Shading	Per-Pixel-Shading
 Per Vertex Shading	Per-Vertex-Shading
 Per pixel	Pro Pixel
 Per vertex	Pro Vertex
+Convert to Corners	In Ecken umwandeln
+Convert to Vertices	In Vertices umwandeln
 Per-Corner	Pro Ecke
 Per-Vertex	Pro Vertex
 Per-Vertex uses one color per vertex: the colors of the other face corners are lost when painting. Continue?	"Pro Vertex" nutzt eine Farbe pro Vertex: die Farben der übrigen Flächenecken gehen beim Malen verloren. Fortfahren?
@@ -1601,6 +1606,7 @@ Routine	Routine
 Routine loop	Routinen-Schleife
 Routines	Routinen
 Rows	Zeilen
+Start Speed	Startgeschwindigkeit
 STL imported successfully!	STL importiert!
 STL only stores the triangles: the skeleton, animations, UVs and materials will be lost. It will overwrite the file if it already exists. Continue?	STL speichert nur die Dreiecke: Skelett, Animationen, UVs und Materialien gehen verloren. Eine vorhandene Datei wird überschrieben. Fortfahren?
 STL saved successfully!	STL gespeichert!
@@ -2359,3 +2365,5 @@ Telephone	Telefon
 Could not play audio preview	Audiovorschau konnte nicht wiedergegeben werden
 New sound created	Neuer Ton erstellt
 Apply as New Sound	Als neuen Ton anwenden
+Outgoing Speed	Ausgangsgeschwindigkeit
+Incoming Speed	Eingangsgeschwindigkeit

@@ -203,6 +203,21 @@ bool ScriptRenderCmd(const std::string& cmd, std::istringstream& ss, std::string
         RTInvalidate();
         return true;
     }
+    if (cmd == "rtgpubands") {
+        if (!RTGpuAvailable()) { printf("      [rtfranjas] sin GPU: se saltea\n"); return true; }
+        extern Viewport3D* Viewport3DActive;
+        if (rootViewport) rootViewport->Render();
+        int changed = 0;
+        unsigned long long full = 0, bands = 0;
+        if (!Viewport3DActive || !RTHarnessGpuBands(Viewport3DActive, changed, full, bands)) {
+            err = "rtgpubands: no se pudo comparar el render GPU"; return false;
+        }
+        printf("      [rtfranjas] pixeles distintos=%d, rayos imagen completa=%llu, franjas=%llu\n", changed, full, bands);
+        if (changed || full != bands) {
+            err = "rtgpubands: franjas superpuestas en la acumulacion"; return false;
+        }
+        return true;
+    }
     if (cmd == "rtongpu") {
         std::string esp; ss >> esp;
         const bool in = RTHarnessInGpu();

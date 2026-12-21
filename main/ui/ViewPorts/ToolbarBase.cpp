@@ -26,6 +26,7 @@
 #include "edit/Proportional.h"           // la fila tambien es la BARRA DE INFLUENCIA del proportional editing
 #include "edit/BrushEngine.h"            // el TAMAÑO del pincel Pixel (va en la celda del radio) y el lapiz
 #include "ViewPorts/PaintBar.h"          // PaintBarPixelSizeOn: cuando la celda del radio es el tamaño del pixel
+#include "ViewPorts/SpatialAnimation.h"
 #include <stdio.h>
 #include <cstdlib>                       // abs (umbral tap/arrastre)
 
@@ -227,6 +228,13 @@ static float gBBRadiusPx = 40.0f;
 static float gBBValuePct = 100.0f;
 static PropFloat* gBBpfRadius = NULL;
 static PropFloat* gBBpfValue  = NULL;
+static ViewportBase* gBBTimingVp = NULL;
+static bool gBBTimingGesture = false;
+static float gBBTimingValue[2] = {1,1};
+static float gBBTimingAtDown = 1.0f;
+static PropFloat* gBBpfTiming[2] = {NULL,NULL};
+static void BBApplyTimingIn(){ SpatialAnimationTimingSet(gBBTimingVp,0,gBBTimingValue[0]); }
+static void BBApplyTimingOut(){ SpatialAnimationTimingSet(gBBTimingVp,1,gBBTimingValue[1]); }
 
 // ---- BARRA DE INFLUENCIA del proportional editing: la misma fila, cuando no hay pincel (PropBarVisible).
 // Una sola barra a todo el ancho con el radio, que se arrastra RELATIVO (no tiene tope). Solo esta
@@ -248,6 +256,19 @@ static void BBApplyValue(){ BrushGet().force  = gBBValuePct*0.01f;  g_redraw = t
 
 // el PropFloat de la barra 'idx', creado al vuelo y con el espejo YA sincronizado con el pincel
 static PropFloat* BBprop(int idx){
+    ViewportBase* vp = gBBvp ? gBBvp : gBBFocusVp;
+    if (idx >= 0 && idx < 2 && SpatialAnimationTimingVisible(vp)) {
+        gBBTimingVp=vp;
+        if (!gBBpfTiming[idx]) {
+            PropFloat* p=new PropFloat(T(SpatialAnimationTimingLabel(vp,idx)));
+            p->value=&gBBTimingValue[idx];
+            p->onChange=idx==0?BBApplyTimingIn:BBApplyTimingOut;
+            gBBpfTiming[idx]=p;
+        }
+        gBBpfTiming[idx]->name=T(SpatialAnimationTimingLabel(vp,idx));
+        gBBTimingValue[idx]=SpatialAnimationTimingValue(vp,idx);
+        return gBBpfTiming[idx];
+    }
     if (idx == 0 && BBPixelMode(gBBvp)){
         if (!gBBpfPixel){
             gBBpfPixel = new PropFloat(T("Pixel size"), "px");
@@ -289,7 +310,7 @@ static int BBHeightToolbar(const ViewportBase* vp){
 }
 
 int ViewportBase::BrushBarHeight() const {
-    return (BrushBarVisible() || PropBarVisible()) ? BarHeight() : 0;
+    return (BrushBarVisible() || PropBarVisible() || SpatialAnimationTimingVisible(this)) ? BarHeight() : 0;
 }
 
 // las dos celdas: mitad y mitad, con el mismo gap de la toolbar como margen y separacion
@@ -298,6 +319,7 @@ static bool BBSculpt(const ViewportBase* vp) {
 }
 
 static bool BBBlendOn(const ViewportBase* vp) {
+    if (SpatialAnimationTimingVisible(vp)) return false;
     return BBSculpt(vp) || PaintBarBlendOn(vp);
 }
 
@@ -314,6 +336,23 @@ static void BBCells(const ViewportBase* vp, int& cx0, int& cx1, int& cw){
     cx1 = cx0 + cw + gapGS;
 }
 
+// Las dos velocidades de un keyframe se leen entrada/salida. Si solo hay
+// un tramo adyacente, su control ocupa toda la fila.
+static bool BBTimingCell(const ViewportBase* vp, int side, int& cx, int& cw) {
+    const int mask = SpatialAnimationTimingMask(vp);
+    if (side < 0 || side > 1 || !(mask & (1 << side))) return false;
+    cx = vp->x + gapGS;
+    if (mask == 3) {
+        cw = (std::max)(1, (vp->width - gapGS * 3) / 2);
+        const int column = SpatialAnimationTimingKeyMode(vp) ? 1 - side : side;
+        cx += column * (cw + gapGS);
+    } else cw = (std::max)(1, vp->width - gapGS * 2);
+    return true;
+}
+static int BBTimingFirst(const ViewportBase* vp) {
+    int mask = SpatialAnimationTimingMask(vp);
+    return (mask == 2 || (mask == 3 && SpatialAnimationTimingKeyMode(vp))) ? 1 : 0;
+}
 bool ViewportBase::OnBrushBar(int px, int py) const {
     int h = BrushBarHeight();
     if (h <= 0) return false;
@@ -341,6 +380,7 @@ bool ViewportBase::BrushBarClick(int mx, int my){
     // habia una edicion numerica abierta (esta barra u otro campo): tocar afuera la CONFIRMA,
     // igual que en el panel de propiedades. Sino quedaba un campo a medio tipear invisible.
     if (NumEditActive()) NumEditCommit();
+    gBBTimingGesture=SpatialAnimationTimingVisible(this);
     int cx0, cx1, cw; BBCells(this, cx0, cx1, cw);
     const int blendX = cx1 + cw + gapGS;
     if (BBBlendOn(this) && mx >= blendX) {
@@ -350,6 +390,14 @@ bool ViewportBase::BrushBarClick(int mx, int my){
     }
     gBBvp    = this;
     gBBidx   = (mx < cx1) ? 0 : 1;   // el gap del medio cae del lado del radio: da igual, no hay valor ahi
+    if (gBBTimingGesture) {
+        gBBidx = BBTimingFirst(this);
+        int cellX, cellW;
+        if (SpatialAnimationTimingMask(this) == 3 &&
+            BBTimingCell(this, 1 - gBBidx, cellX, cellW) && mx >= cellX)
+            gBBidx = 1 - gBBidx;
+        gBBTimingAtDown = SpatialAnimationTimingValue(this, gBBidx);
+    }
     gBBdownX = mx; gBBdownY = my;
     gBBRadius0 = BBPixelMode(this) ? (float)BrushPixelSize() : BrushGet().radiusPx;
     gBBMoved = false;
@@ -367,6 +415,8 @@ bool BrushBarDragActive(){ return gBBvp != NULL; }
 // el viewport que se estaba arrastrando se DESTRUYO (se cerro el panel / cambio el layout en medio
 // del gesto): olvidarlo sin pasar por el camino de "tap" (no hay barra a la que abrirle el teclado).
 void BrushBarForgetViewport(ViewportBase* vp){
+    if (gBBTimingVp == vp) gBBTimingVp=NULL;
+    if (gBBvp == vp && gBBTimingGesture) { SpatialAnimationTimingEnd(vp,true);gBBTimingGesture=false; }
     if (gBBvp == vp){ gBBvp = NULL; gBBidx = -1; gBBMoved = false; }
     if (gBBFocusVp == vp) BrushBarReleaseFocus();
 }
@@ -380,8 +430,12 @@ void BrushBarDragMove(int mx, int my){
         if (BrushPen().active || ToolbarUsesTouch()) threshold *= 2;
         if (abs(mx - gBBdownX) < threshold && abs(my - gBBdownY) < threshold) return; // todavia puede ser un tap
         gBBMoved = true;
+        if (gBBTimingGesture) SpatialAnimationTimingBegin(gBBvp);
     }
-    if (gBBidx == 2){   // radio del proportional editing: RELATIVO (1% del radio por pixel), sin tope
+    if (gBBTimingGesture) {
+        const float delta = (float)(mx - gBBdownX) / (100.0f * GlobalScale);
+        SpatialAnimationTimingSet(gBBvp, gBBidx, gBBTimingAtDown + delta);
+    } else if (gBBidx == 2){   // radio del proportional editing: RELATIVO (1% del radio por pixel), sin tope
         ProportionalRadiusSet(gBBRadius0 * (1.0f + (float)(mx - gBBdownX) / (100.0f * GlobalScale)));
         ProportionalReapply();
     } else if (gBBidx == 0 && BBPixelMode(gBBvp)){   // el TAMAÑO del pincel Pixel: un texel mas cada 10 px
@@ -401,6 +455,7 @@ void BrushBarDragMove(int mx, int my){
 
 void BrushBarDragRelease(){
     if (!gBBvp) return;
+    if (gBBTimingGesture && gBBMoved) SpatialAnimationTimingEnd(gBBvp);
     if (!gBBMoved && gBBidx != 2){   // (la barra de influencia solo se arrastra: el transform ya usa el teclado)
         // TAP / click simple: edicion numerica EXACTA. En PC alcanza el campo inline (el teclado
         // fisico entra por g_activeTextField); en tactil hace falta ademas el teclado en pantalla.
@@ -411,6 +466,7 @@ void BrushBarDragRelease(){
         }
     }
     gBBvp = NULL; gBBidx = -1; gBBMoved = false;
+    gBBTimingGesture=false;
     g_redraw = true;
 }
 
@@ -422,7 +478,7 @@ void BrushBarReleaseFocus(){ gBBFocusVp = NULL; gBBFocus = -1; gBBedit = false; 
 bool BrushBarHasFocus(const ViewportBase* vp) { return vp && gBBFocusVp == vp && gBBFocus >= 0; }
 
 bool BrushBarEditFocused(ViewportBase* vp) {
-    if (!BrushBarHasFocus(vp) || !vp->BrushBarVisible()) return false;
+    if (!BrushBarHasFocus(vp) || !(vp->BrushBarVisible() || SpatialAnimationTimingVisible(vp))) return false;
     if (gBBFocus == 2 && BBBlendOn(vp)) {
         int cx0, cx1, cw;
         BBCells(vp, cx0, cx1, cw);
@@ -439,12 +495,16 @@ bool BrushBarEditFocused(ViewportBase* vp) {
 }
 
 bool BrushBarKey(ViewportBase* vp, int key){
-    if (!vp || !(vp->BrushBarVisible() || vp->PropBarVisible())) return false;
+    if (!vp || !(vp->BrushBarVisible() || vp->PropBarVisible() || SpatialAnimationTimingVisible(vp))) return false;
     if (gBBFocusVp != vp) BrushBarReleaseFocus();
+    const int timingMask = SpatialAnimationTimingMask(vp);
+    if (timingMask && gBBFocus >= 0 && !(timingMask & (1 << gBBFocus))) gBBFocus = -1;
     switch (key){
         case LayoutKey::Up:
         case LayoutKey::Down:
-            if (BBBlendOn(vp)) {
+            if (timingMask) {
+                gBBFocus = gBBFocus < 0 || timingMask != 3 ? BBTimingFirst(vp) : 1 - gBBFocus;
+            } else if (BBBlendOn(vp)) {
                 const int step = key == LayoutKey::Up ? 2 : 1;
                 gBBFocus = gBBFocus < 0 ? 0 : (gBBFocus + step) % 3;
             } else gBBFocus = (gBBFocus <= 0) ? (gBBFocus < 0 ? 0 : 1) : 0;
@@ -453,7 +513,7 @@ bool BrushBarKey(ViewportBase* vp, int key){
             g_redraw = true;
             return true;
         case LayoutKey::Enter:
-            if (gBBFocus < 0) gBBFocus = 0;   // OK sin foco: entra a la primera
+            if (gBBFocus < 0) gBBFocus = timingMask ? BBTimingFirst(vp) : 0;   // OK sin foco: entra a la primera
             else if (gBBFocus == 2 && BBBlendOn(vp)) return BrushBarEditFocused(vp);
             else gBBedit = !gBBedit;
             gBBFocusVp = vp;
@@ -463,6 +523,10 @@ bool BrushBarKey(ViewportBase* vp, int key){
         case LayoutKey::Right: {
             if (gBBFocus < 0 || !gBBedit) return false; // sin OK previo las flechas son del viewport
             int dir = (key == LayoutKey::Right) ? +1 : -1;
+            if (SpatialAnimationTimingVisible(vp)) {
+                SpatialAnimationTimingSet(vp,gBBFocus,SpatialAnimationTimingValue(vp,gBBFocus)+dir*0.05f);
+                return true;
+            }
             if (BBModeProp(vp)){ ProportionalRadiusScale(dir > 0 ? 1.1f : 1.0f / 1.1f); ProportionalReapply(); g_redraw = true; return true; }
             if (gBBFocus == 0 && BBPixelMode(vp)){   // el tamaño del pincel Pixel: de a un texel
                 int n = BrushPixelSize() + dir; if (n < 1) n = 1; if (n > 64) n = 64; BrushPixelSize() = n; g_redraw = true; return true;
@@ -526,6 +590,9 @@ static void BBrenderCell(Card* card, int cx, int cw, int h, float frac,
 
 void ViewportBase::RenderBrushBar(){
     int h = BrushBarHeight();
+    const bool timing=SpatialAnimationTimingVisible(this);
+    if (!timing && gBBTimingVp==this && g_propFloatEditing &&
+        (g_propFloatEditing==gBBpfTiming[0]||g_propFloatEditing==gBBpfTiming[1])) NumEditCancel();
     if (h <= 0 || !barCard) {
         // la fila dejo de estar (se salio del modo pintura, o el editor no la muestra): si quedaba
         // una edicion numerica DE ESTAS BARRAS abierta, cerrarla. Sino el campo -- ya invisible --
@@ -535,6 +602,20 @@ void ViewportBase::RenderBrushBar(){
         return;
     }
     int yLocal = height - BBHeightToolbar(this) - h;   // local al viewport (la toolbar queda abajo)
+    if (timing) {
+        w3dEngine::PushMatrix();w3dEngine::Translatef(0,(GLfloat)yLocal,0);
+        SetColorID(ColorID::gray,barAlpha);barCard->Resize(width,h);barCard->RenderObject(false);
+        for(int side=0;side<2;++side){
+            int cx,cw;
+            if (!BBTimingCell(this,side,cx,cw)) continue;
+            const float v=SpatialAnimationTimingValue(this,side);
+            char num[32];snprintf(num,sizeof(num)," %.4g",v);
+            const std::string label=std::string(T(SpatialAnimationTimingLabel(this,side)))+num;
+            const TextField* edit=(gBBTimingVp==this&&gBBpfTiming[side]&&g_propFloatEditing==gBBpfTiming[side])?&gBBpfTiming[side]->field:NULL;
+            BBrenderCell(barCard,cx-x,cw,h,-1.0f,label,BrushBarHasFocus(this)&&gBBFocus==side,edit,barAlpha);
+        }
+        w3dEngine::PopMatrix();return;
+    }
     if (BBModeProp(this)){   // BARRA DE INFLUENCIA del proportional editing: una sola barra a todo el ancho
         int sx, sw; BBCellProp(this, sx, sw);
         char num[48]; sprintf(num, "%.2f", g_prop.radius);
@@ -646,6 +727,12 @@ bool BrushBarCellCenter(ViewportBase* vp, int idx, int& cx, int& cy) {
     int cx0, cx1, cw; BBCells(vp, cx0, cx1, cw);
     const int h = vp->BrushBarHeight();
     const int yTop = vp->y + vp->height - BBHeightToolbar(vp) - h;
+    if (SpatialAnimationTimingVisible(vp)) {
+        int cell;
+        if (!BBTimingCell(vp,idx,cell,cw)) return false;
+        cx = cell + cw/2; cy = yTop + h/2;
+        return true;
+    }
     const int cell = idx == 0 ? cx0 : (idx == 2 && BBBlendOn(vp) ? cx1 + cw + gapGS : cx1);
     cx = cell + cw / 2; cy = yTop + h / 2;
     return true;

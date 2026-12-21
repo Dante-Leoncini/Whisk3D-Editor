@@ -1,3 +1,4 @@
+#include "ViewPorts/Pick3D.h"
 #include "edit/NormalEdit.h"
 #ifdef W3D_MCP
 #include <typeinfo>  // typeid: el tipo del paso, para la grabadora de pasos (solo PC)
@@ -739,16 +740,21 @@ public:
     void UnlinkDetached(Object* deleted) { if ((Object*)m == deleted) m = NULL; }
 private:
     Mesh* m; int idx; Material* saved;
+    std::vector<Material*> savedLayers;
 public:
     MaterialUndo(Mesh* M, int i) : m(M), idx(i),
-        saved((M && i >= 0 && i < (int)M->materialsGroup.size()) ? M->materialsGroup[i].material : NULL) {}
+        saved((M && i >= 0 && i < (int)M->materialsGroup.size()) ? M->materialsGroup[i].material : NULL) {
+        if (m && idx >= 0 && idx < (int)m->materialsGroup.size()) savedLayers = m->materialsGroup[idx].layersMat;
+    }
     void Apply() {
         if (m && idx >= 0 && idx < (int)m->materialsGroup.size()) {
-            Material* cur = m->materialsGroup[idx].material;
-            m->materialsGroup[idx].material = saved; saved = cur;
-            // el material es dato de la MALLA: si es un recurso compartido vuelve en todos sus objetos
-            if (m->mesh && idx < (int)m->mesh->parts.size())
-                W3dMeshResourceChangeMaterial(m->mesh, idx, m->materialsGroup[idx].material);
+            MaterialGroup& group = m->materialsGroup[idx];
+            Material* cur = group.material;
+            group.material = saved; saved = cur;
+            group.layersMat.swap(savedLayers);
+            // La base pertenece al recurso compartido; las capas de encima pertenecen al objeto.
+            if (cur != group.material && m->mesh && idx < (int)m->mesh->parts.size())
+                W3dMeshResourceChangeMaterial(m->mesh, idx, group.material);
         }
     }
     // 'idx' es (c): POSICION en Mesh::materialsGroup (la lista de los mesh parts). Hoy esa
@@ -1055,7 +1061,7 @@ class MaterialModUndo : public UndoCmd {
     // b[10], o sea FUERA del arreglo, pisando el miembro de al lado (rmode), y Differs() comparaba
     // el bool basura de cb[10] (daba "cambio" un material que no cambio). GCC lo cantaba con
     // -Waggressive-loop-optimizations. Si se agrega un flag: sumarlo en Leer/Escribir y aca.
-    static const int NFLAGS = 16;
+    static const int NFLAGS = 17;
     Material* mat;
     bool b[NFLAGS]; int rmode; float shin; // rmode = reflectMode (era el bool chromeEquirect, ahora int de 3 modos)
     float glinea;                          // thicknessLine (px): viaja con el flag lineas
@@ -1064,16 +1070,16 @@ class MaterialModUndo : public UndoCmd {
     // LOS MAPAS: numero / textura y la capa UV de cada uno, sus numeros (rugosidad, metalico, alfa) y el IOR
     // (+ la fuerza de la emision: su fila de la tarjeta)
     // (+ la fuerza de la emision: su fila de la tarjeta, y la transmision, que ahora es un mapa como el IOR)
-    struct Maps { bool ct[W3D_MAPS]; int uv[W3D_MAPS]; float rug, met, alpha, ior, trans; float emK;
+    struct Maps { bool ct[W3D_MAPS]; int uv[W3D_MAPS]; float rug, met, alpha, ior, trans; float emK, snap;
         void Read(const Material* m) { for (int k = 0; k < W3D_MAPS; k++) { ct[k] = m->mapWithTexture[k]; uv[k] = m->uvMap[k]; }
                                        rug = m->rtRoughness; met = m->rtMetallic; alpha = m->diffuse[3]; ior = m->ior;
-                                       trans = m->transmission; emK = m->emissionStrength; }
+                                       trans = m->transmission; emK = m->emissionStrength; snap = m->psxSnap; }
         void Write(Material* m) const { for (int k = 0; k < W3D_MAPS; k++) { m->mapWithTexture[k] = ct[k]; m->uvMap[k] = uv[k]; }
                                            m->rtRoughness = rug; m->rtMetallic = met; m->diffuse[3] = alpha; m->ior = ior;
-                                           m->transmission = trans; m->emissionStrength = emK; }
+                                           m->transmission = trans; m->emissionStrength = emK; m->psxSnap = snap; }
         bool Equal(const Maps& o) const { for (int k = 0; k < W3D_MAPS; k++) if (ct[k] != o.ct[k] || uv[k] != o.uv[k]) return false;
                                            return rug == o.rug && met == o.met && alpha == o.alpha && ior == o.ior && trans == o.trans &&
-                                                  emK == o.emK; } };
+                                                  emK == o.emK && snap == o.snap; } };
     Maps maps;
     // LAS CAPAS DE TEXTURA (borrar, agregar, subir/bajar, la mezcla, la UV, el factor, prendida, la luz horneada): una copia
     // de la lista con su PROPIA referencia de cada textura (asi no se libera mientras el paso exista). Aplicar
@@ -1093,7 +1099,7 @@ class MaterialModUndo : public UndoCmd {
         bo[4]=s->lighting; bo[5]=s->repeat; bo[6]=s->uv8bit; bo[7]=s->culling;
         bo[8]=s->depth_test; bo[9]=s->chrome; bo[10]=s->lines; bo[11]=s->perPixel;
         bo[12]=s->lightIndirect; bo[13]=s->ssr;
-        bo[14]=s->fastShader; bo[15]=s->shaderOn;
+        bo[14]=s->fastShader; bo[15]=s->shaderOn; bo[16]=s->psxShader;
         rm=s->reflectMode; sh=s->shininess; gl=s->thicknessLine; ac=s->alphaTest; mb=s->mixB;
     }
     static void Write(Material* s, const bool* bo, int rm, float sh, float gl, float ac, float mb) {
@@ -1101,7 +1107,7 @@ class MaterialModUndo : public UndoCmd {
         s->lighting=bo[4]; s->repeat=bo[5]; s->uv8bit=bo[6]; s->culling=bo[7];
         s->depth_test=bo[8]; s->chrome=bo[9]; s->lines=bo[10]; s->perPixel=bo[11];
         s->lightIndirect=bo[12]; s->ssr=bo[13];
-        s->fastShader=bo[14]; s->shaderOn=bo[15];
+        s->fastShader=bo[14]; s->shaderOn=bo[15]; s->psxShader=bo[16];
         s->reflectMode=rm; s->shininess=sh; s->thicknessLine=gl; s->alphaTest=ac; s->mixB=mb;
     }
 public:
@@ -2935,6 +2941,10 @@ static int KFFind(const std::vector<KFCurve>& c, const KFId& id){
 class KeyframesUndo : public UndoCmd {
     struct KFSaved { KFId id; W3dKeys kf; int ca, cd; std::vector<KfModifier> mods; KFSaved() : ca(0), cd(0) {} };   // (una curva compacta se guarda compacta; ca/cd = Repetir; mods = su pila de modificadores)
     std::vector<KFSaved> snap;
+    Object* fallbackObject;
+    unsigned fallbackSerial;
+    int fallbackMask, fallbackProperty;
+    Vector3 fallback;
     KFList lid;                 // de QUE lista de curvas salio el snapshot
     // snapshot de los FRAMES de vertices de la anim de objeto activa (kind 3). Se guarda
     // como BLOB binario (VertexAnimSerialize): es una copia por valor autocontenida, sin
@@ -2951,7 +2961,14 @@ class KeyframesUndo : public UndoCmd {
 public:
     // arm != NULL: el clip ACTIVO de ese esqueleto aunque el timeline muestre otra cosa (el auto key de pose
     // escribe ahi siempre)
-    KeyframesUndo(Armature* arm = NULL){
+    void SaveTransformFallback(Object* object,int property,int axis,float value) {
+        fallbackProperty = property;
+        fallbackObject = object;
+        fallbackSerial = object->serial;
+        fallbackMask |= 1 << axis;
+        fallback[axis] = value;
+    }
+    KeyframesUndo(Armature* arm = NULL) : fallbackObject(NULL), fallbackSerial(0), fallbackMask(0) {
         KFActiveIdentity(lid);
         if (arm){ lid = KFList(); lid.kind = 1; lid.arm = arm; lid.idx = arm->activeAnim; }
         std::vector<KFCurve> c; KFResolve(lid, c, false);   // capturar solo lee
@@ -3012,6 +3029,23 @@ public:
             g.mods.swap(c[k].ap->mods);
             snap.push_back(g);
         }
+        // Al deshacer la primera clave de un eje, vuelve su posición sin animación.
+        if (fallbackMask && ObjectInScene(fallbackObject) && fallbackObject->serial == fallbackSerial) {
+            for (size_t i = 0; i < c.size(); ++i) {
+                const KFId& id = c[i].id;
+                if ((lid.kind == 3 ? (Object*)lid.mesh : id.obj) != fallbackObject ||
+                    id.prop != fallbackProperty || id.comp < 0 || id.comp > 2) continue;
+                if (!(fallbackMask & (1 << id.comp)) || !c[i].c->empty()) continue;
+                if (fallbackProperty == AnimRotation) {
+                    Vector3 angles = fallbackObject->rotEuler;
+                    angles[id.comp] = fallback[id.comp];
+                    fallbackObject->SetRotEuler(angles);
+                } else {
+                    Vector3& values = fallbackProperty == AnimScale ? fallbackObject->scale : fallbackObject->pos;
+                    values[id.comp] = fallback[id.comp];
+                }
+            }
+        }
         // la pose cacheada del rig que TOCAMOS (no la del que este activo) tiene que re-evaluarse
         if (lid.kind == 1 && lid.arm){ lid.arm->lastPoseFrame = -999999; lid.arm->poseDirty = true; lid.arm->poseSerial++;
                                        InvalidateArmatureSkin(lid.arm); }
@@ -3032,6 +3066,8 @@ public:
                 EvalVertexAnim(*v, v->target, (float)CurrentFrame); // que el viewport muestre YA la pose restaurada
                 v->target->skinGeomVersion++;                       // re-subir el VBO (sino queda congelado)
             } }
+        W3dAnimCurvesInvalidate();
+        ApplyObjectAnimationPose();
     }
     // (c) lid.idx: POSICION en LA lista de su kind (ver KFList). Es el UNICO miembro posicional:
     //     el snapshot ya no es paralelo (cada entrada lleva su KFId) y el blob de vertices va por
@@ -3052,6 +3088,9 @@ public:
 };
 static KeyframesUndo* g_pendingKeys = NULL;
 void UndoKeyframesStart(){ delete g_pendingKeys; g_pendingKeys = new KeyframesUndo(); }
+void UndoKeyframesTransformFallback(Object* object, int property, int axis, float value){
+    if (g_pendingKeys) g_pendingKeys->SaveTransformFallback(object,property,axis,value);
+}
 void UndoKeyframesStartArm(Armature* a){ delete g_pendingKeys; g_pendingKeys = new KeyframesUndo(a); }
 void UndoKeyframesConfirm(){
     if (!g_pendingKeys) return;
@@ -3974,6 +4013,7 @@ extern void RedoMeshPanelClose();    // RedoMeshPanel.cpp: el panel redo (Add/No
 void (*g_undoChangeHook)() = NULL;   // el panel de la ultima operacion (TransformRedoPanel) se cierra con Ctrl+Z / Ctrl+Y
 const void* UndoLast() { return g_undo.empty() ? NULL : (const void*)g_undo.back(); }
 void UndoUndo() {
+    if (LoopCutActive()) { LoopCutCancel(); return; }
     extern bool W3dStripCancelPendingEdit();
     if (W3dStripCancelPendingEdit()) return;
     // el modo mover de la biblioteca a medias: este Ctrl+Z solo lo cancela (ProjectResources.h)
@@ -3989,6 +4029,7 @@ void UndoUndo() {
     W3dResourcesCheckPurged();   // un material purgado de vuelta en una malla: vuelve con su textura
 }
 void UndoRedo() {
+    if (LoopCutActive()) { LoopCutCancel(); return; }
     extern bool W3dStripCancelPendingEdit();
     if (W3dStripCancelPendingEdit()) return;
     if (W3dViewRecBeforeUndo()) return;   // (idem el Ctrl+Y)
@@ -4076,6 +4117,15 @@ void UndoCaptureRenames(const std::vector<W3dRenameDest>& destinations) {
     }
     if (cmd->IsEmpty()) { delete cmd; return; }
     Push(cmd);
+}
+void UndoCancelMousePick(const void* step) {
+    if (!step || UndoLast() != step) return;
+    UndoCmd* pick = g_undo.back();
+    if (!dynamic_cast<SelectUndo*>(pick) && !dynamic_cast<SelectEditUndo*>(pick)) return;
+    if (!ActivateStepRoot(pick)) return;
+    g_undo.pop_back();
+    pick->Apply();
+    delete pick;
 }
 void UndoCaptureSelection()                  { Push(new SelectUndo()); }
 void UndoCaptureSelectionEdit(Mesh* m)       { if (m) Push(new SelectEditUndo(m)); }

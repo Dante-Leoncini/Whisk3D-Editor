@@ -1,0 +1,2 @@
+# La propiedad booleana de un rig se previsualiza al editarla y al recorrer la animación.
+editorrig ../../examples/rig_ojos.lua

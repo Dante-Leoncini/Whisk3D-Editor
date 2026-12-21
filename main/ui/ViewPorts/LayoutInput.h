@@ -25,7 +25,7 @@ class Mesh;       // para la firma de MergeVertsEdit (Mesh* + Vector3&)
 // ============================================================================
 //  SNAP (imantado): al mover/rotar/escalar, la seleccion se "pega" a la geometria bajo el cursor. Objeto y edicion.
 // ============================================================================
-enum { SNAP_VERTEX=0, SNAP_EDGE, SNAP_FACE, SNAP_EDGECENTER, SNAP_FACECENTER };   // Snap Target
+enum { SNAP_VERTEX=0, SNAP_EDGE, SNAP_FACE, SNAP_EDGECENTER, SNAP_FACECENTER, SNAP_ORIGIN, SNAP_KEYFRAME };   // Snap Target
 enum { SNAP_CLOSEST=0, SNAP_CENTER, SNAP_MEDIAN, SNAP_ACTIVE };                   // Snap Base
 struct SnapCfg {
     bool enabled;                          // ON/OFF (Shift+Tab). Boton verde si ON.
@@ -169,7 +169,9 @@ void InsertKeyframeContext(int channels, bool fromUV = false);
 // abre el desplegable de canales en el cursor. En vertices/UV NO abre nada: inserta de una.
 void LayoutMenuInsertKeyframe(int mx, int my, bool fromUV = false);
 // pone/saca el submenu de canales al item 'idxItem' de un menu segun el contexto (ver arriba)
-class PopupMenu; void LayoutSyncInsertKeySubmenu(PopupMenu* menu, int idxItem, bool fromUV = false);
+class PopupMenu;
+PopupMenu* LayoutInsertKeyMenu(bool fromUV = false);
+void LayoutSyncInsertKeySubmenu(PopupMenu* menu, int idxItem, bool fromUV = false);
 void LayoutMaximize();    // maximiza/restaura el viewport activo a pantalla completa (toggle, no destructivo)
 bool LayoutIsMaximized(); // hay un viewport en fullscreen?
 void LayoutResetMaximized(); // limpiar el flag de maximizado (al abrir proyecto: el arbol es nuevo)

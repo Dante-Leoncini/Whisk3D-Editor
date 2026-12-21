@@ -2,7 +2,7 @@
 #define TRANSFORMREDOPANEL_H
 // ============================================================================
 //  TransformRedoPanel.h - "Ajustar la ultima operacion" del viewport 3D. Despues de mover / rotar / escalar (con el
-//  teclado, el gizmo o el tilde) aparece abajo a la izquierda del viewport, EN LUGAR de la barra de herramientas:
+//  teclado, el gizmo o el tilde) aparece abajo a la izquierda del viewport, encima de la barra de herramientas:
 //    - lo que se hizo: Mover X/Y/Z, Rotar angulo (+ eje), Escalar X/Y/Z; todo editable
 //    - la orientacion (Global / Local) y la edicion proporcional (prendida, curva, tamano, solo conectados)
 //    - abajo: Cancelar (deshace el cambio) | Aceptar. Un click afuera tambien acepta; Esc o Supr tambien (OK sobre un
@@ -12,12 +12,14 @@
 // ============================================================================
 #include "PopUpBase.h"
 #include "WhiskUI/Propieties/GroupPropertie.h"
-class Viewport3D; class Card;
+class Viewport3D; class ViewportBase; class Card; class Vector3;
 
 // Viewport3D::Aceptar: ANTES de confirmar lee lo que se hizo (hace falta el snapshot); DESPUES abre el panel
 void TransformRedoCapture(Viewport3D* vp);
 void TransformRedoAfterConfirm();
-bool TransformRedoOpen(const Viewport3D* vp);
+bool TransformRedoOpen(const ViewportBase* vp);
+void TransformRedoCaptureSpatial(ViewportBase* vp, int mode, int axis, const Vector3& delta,
+                                 const Vector3& rotationAxis, float angle, float scale);
 bool TransformRedoReapplying();           // re-haciendo la operacion (Aceptar no vuelve a capturar)
 void TransformRedoClose();
 extern bool g_transformRedoAuto;          // false = no se abre solo (el harness: las pruebas viejas no lo esperan)
