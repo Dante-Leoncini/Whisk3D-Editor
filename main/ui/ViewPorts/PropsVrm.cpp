@@ -571,6 +571,173 @@ void UpdateHumanoid(PropsVrmRows& r, Armature* a, bool v0) {
     if (r.humStatus->field.text != status) r.humStatus->field.SetText(status);
 }
 
+// ---- tarjeta NODE CONSTRAINT (VRM 1.0) ----
+const char* const kConsKinds[3] = { "roll", "aim", "rotation" };
+enum ConsMenu { CM_PICK, CM_ADD, CM_SRC, CM_KIND, CM_AXIS };
+PopupMenu* gConsMenu = NULL;
+int gConsMode = CM_PICK;
+std::vector<std::string> gConsItems;   // lo que ofrece el menu abierto
+std::string gConsBone;                 // hueso cuya restriccion se esta editando
+
+int ConsFind(const W3dVrmData& d, const std::string& bone) {
+    for (size_t i = 0; i < d.constraints.size(); i++) if (d.constraints[i].bone == bone) return (int)i;
+    return -1;
+}
+// eje valido para cada tipo (rotation no lleva)
+const char* ConsAxes(const std::string& kind) {
+    if (kind == "roll") return "X|Y|Z";
+    if (kind == "aim") return "PositiveX|NegativeX|PositiveY|NegativeY|PositiveZ|NegativeZ";
+    return "";
+}
+void PickedCons(int id) {
+    Armature* a = ActiveArm();
+    if (!a || !PropsActive || id < 0 || id >= (int)gConsItems.size()) return;
+    PropsVrmRows& r = PropsActive->vrm;
+    const std::string v = gConsItems[(size_t)id];
+    W3dVrmData d;
+    W3dVrmTake(a, d);
+    if (gConsMode == CM_PICK) { r.consSel = id; g_redraw = true; return; }
+    if (gConsMode == CM_ADD) {
+        if (ConsFind(d, v) >= 0) return;
+        W3dVrmConstraint c; c.bone = v; c.kind = "rotation";
+        // fuente inicial: el padre (o el primer otro hueso). Sin fuente la restriccion no se guarda
+        for (size_t i = 0; i < a->bones.size(); i++)
+            if (a->bones[i].name == v && a->bones[i].parent >= 0) c.source = a->bones[(size_t)a->bones[i].parent].name;
+        for (size_t i = 0; i < a->bones.size() && c.source.empty(); i++)
+            if (a->bones[i].name != v) c.source = a->bones[i].name;
+        if (c.source.empty()) return;
+        if (d.spec == 0) d.spec = 2;
+        d.constraints.push_back(c);
+        r.consSel = (int)d.constraints.size() - 1;
+    } else {
+        const int i = ConsFind(d, gConsBone);
+        if (i < 0) return;
+        W3dVrmConstraint& c = d.constraints[(size_t)i];
+        if (gConsMode == CM_SRC) c.source = v;
+        else if (gConsMode == CM_AXIS) c.axis = v;
+        else if (c.kind != v) {
+            c.kind = v;
+            const std::vector<std::string> axes = Split(ConsAxes(v), '|');
+            c.axis = axes.empty() ? std::string() : axes[0];
+        }
+    }
+    W3dVrmPut(a, d);
+    g_redraw = true;
+}
+void OpenCons() {
+    Armature* a = ActiveArm();
+    if (!a || !PropsActive) return;
+    PropsVrmRows& r = PropsActive->vrm;
+    PropButton* b = NULL;
+    PropButton* const rows[5] = { r.consPick, r.consAdd, r.consSrc, r.consKind, r.consAxis };
+    for (int i = 0; i < 5; i++) if (rows[i] == PropButton::running) { gConsMode = i; b = rows[i]; }
+    if (!b) return;
+    W3dVrmData d;
+    W3dVrmTake(a, d);
+    gConsBone = r.consBone;
+    const int sel = ConsFind(d, gConsBone);
+    std::string now;
+    gConsItems.clear();
+    if (gConsMode == CM_PICK) {
+        for (size_t i = 0; i < d.constraints.size(); i++) gConsItems.push_back(d.constraints[i].bone);
+        now = gConsBone;
+    } else if (gConsMode == CM_ADD) {
+        for (size_t i = 0; i < a->bones.size(); i++)
+            if (ConsFind(d, a->bones[i].name) < 0) gConsItems.push_back(a->bones[i].name);
+    } else if (sel < 0) return;
+    else if (gConsMode == CM_SRC) {
+        for (size_t i = 0; i < a->bones.size(); i++)
+            if (a->bones[i].name != gConsBone) gConsItems.push_back(a->bones[i].name);
+        now = d.constraints[(size_t)sel].source;
+    } else if (gConsMode == CM_KIND) {
+        for (int i = 0; i < 3; i++) gConsItems.push_back(kConsKinds[i]);
+        now = d.constraints[(size_t)sel].kind;
+    } else {
+        gConsItems = Split(ConsAxes(d.constraints[(size_t)sel].kind), '|');
+        now = d.constraints[(size_t)sel].axis;
+    }
+    if (gConsItems.empty()) return;
+    if (!gConsMenu) { gConsMenu = new PopupMenu(); gConsMenu->action = PickedCons; }
+    gConsMenu->Clear();
+    for (int k = 0; k < (int)gConsItems.size(); k++)
+        gConsMenu->Add(gConsItems[(size_t)k], k, (int)IconType::list)->green = (gConsItems[(size_t)k] == now);
+    PropsOpenMenuUnderButton(gConsMenu, b->button);
+}
+void RemoveCons() {
+    Armature* a = ActiveArm();
+    if (!a || !PropsActive) return;
+    W3dVrmData d;
+    W3dVrmTake(a, d);
+    const int i = ConsFind(d, PropsActive->vrm.consBone);
+    if (i < 0) return;
+    d.constraints.erase(d.constraints.begin() + i);
+    W3dVrmPut(a, d);
+    g_redraw = true;
+}
+
+void BuildCons(Properties* p) {
+    PropsVrmRows& r = p->vrm;
+    r.cons = new GroupPropertie(T("VRM Node Constraint"));
+    r.cons->open = false;
+    r.consPick = FpButton(T("Constraint"), OpenCons);
+    r.consAdd = new PropButton(T("Add constraint"));
+    r.consAdd->action = OpenCons;
+    r.consSrc = FpButton(T("Source bone"), OpenCons);
+    r.consKind = FpButton(T("Type"), OpenCons);
+    r.consAxis = FpButton(T("Axis"), OpenCons);
+    r.consWeight = new PropFloat(T("Weight"), "");
+    r.consWeight->SetRange(0.0f, 1.0f);
+    r.consWeight->fineStep = 0.01f;
+    r.consWeight->thickStep = 0.1f;
+    r.consDel = new PropButton(T("Remove constraint"));
+    r.consDel->action = RemoveCons;
+    r.cons->properties.push_back(r.consPick);
+    r.cons->properties.push_back(r.consSrc);
+    r.cons->properties.push_back(r.consKind);
+    r.cons->properties.push_back(r.consAxis);
+    r.cons->properties.push_back(r.consWeight);
+    r.cons->properties.push_back(r.consAdd);
+    r.cons->properties.push_back(r.consDel);
+    r.weight = r.weightShown = 1.0f;
+    r.consSel = 0;
+    r.consLayout = -1;
+    p->GroupProperties.push_back(r.cons);
+}
+
+void UpdateCons(PropsVrmRows& r, Armature* a, bool v0, bool rebound) {
+    r.cons->visible = (a != NULL) && !v0;
+    if (rebound) { r.consSel = 0; r.consBone.clear(); }
+    if (!a || v0) return;
+    W3dVrmData d;
+    W3dVrmTake(a, d);
+    // el peso: solo si lo mostrado es de ESTA restriccion
+    const int shown = ConsFind(d, r.consBone);
+    if (!rebound && shown >= 0 && r.consWeight->value && r.weight != r.weightShown) {
+        d.constraints[(size_t)shown].weight = r.weight;
+        r.weightShown = r.weight;
+        W3dVrmPut(a, d);
+        g_redraw = true;
+    }
+    const int n = (int)d.constraints.size();
+    if (r.consSel >= n) r.consSel = n - 1;
+    if (r.consSel < 0) r.consSel = 0;
+    const W3dVrmConstraint* c = n ? &d.constraints[(size_t)r.consSel] : NULL;
+    r.consBone = c ? c->bone : std::string();
+    const bool axis = c && c->kind != "rotation";
+    r.consPick->hidden = r.consSrc->hidden = r.consKind->hidden = r.consDel->hidden = !c;
+    r.consAxis->hidden = !axis;
+    r.consWeight->value = c ? &r.weight : NULL;
+    if (c) {
+        r.consPick->button->text = c->bone;
+        r.consSrc->button->text = c->source;
+        r.consKind->button->text = c->kind;
+        r.consAxis->button->text = c->axis;
+        r.weight = r.weightShown = c->weight;
+    }
+    const int layout = (c ? 1 : 0) + (axis ? 2 : 0);
+    if (layout != r.consLayout) { r.consLayout = layout; PropsLayoutDirty(); g_redraw = true; }
+}
+
 } // namespace
 
 void PropsVrmBuild(Properties* p) {
@@ -608,6 +775,7 @@ void PropsVrmBuild(Properties* p) {
     BuildLook(p);
     BuildFirstPerson(p);
     BuildHumanoid(p);
+    BuildCons(p);
 }
 
 void PropsVrmUpdate(Properties* p, bool visible) {
@@ -630,6 +798,7 @@ void PropsVrmUpdate(Properties* p, bool visible) {
     UpdateLook(r, a, rebound);
     UpdateFirstPerson(r, a, v0);
     UpdateHumanoid(r, a, v0);
+    UpdateCons(r, a, v0, rebound);
 
     for (int i = 0; i < N; i++) {
         const Field& f = kFields[i];

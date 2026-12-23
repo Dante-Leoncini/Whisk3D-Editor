@@ -106,6 +106,18 @@ struct PropsVrmRows {
     PropButton* humAuto;
     PropButton* humClear;
     PropButton* humRow[HUM_N];
+    // tarjeta Node Constraint (solo 1.0): se edita UNA restriccion a la vez
+    GroupPropertie* cons;
+    PropButton* consPick;
+    PropButton* consAdd;
+    PropButton* consDel;
+    PropButton* consSrc;
+    PropButton* consKind;
+    PropButton* consAxis;
+    PropFloat* consWeight;
+    float weight, weightShown;
+    int consSel, consLayout;
+    std::string consBone;    // hueso de la restriccion mostrada
     PropsVrmRows() : card(NULL), look(NULL), first(NULL) {}
 };
 // lleva el panel ACTIVO a la pestania "ARMATURE 2D" (tab 6, huesos 2D del mesh). La llama el editor
