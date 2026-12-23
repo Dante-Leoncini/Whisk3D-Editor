@@ -1184,7 +1184,60 @@ static Mesh* VrmMeshOfNode(int node, const std::map<int, Object*>& nodeToObj) {
     if (it == nodeToObj.end() || !it->second || it->second->getType() != ObjectType::mesh) return NULL;
     return (Mesh*)it->second;
 }
-static void VrmAddExpr1(const JVal* jo, bool isPreset, const std::map<int, Object*>& nodeToObj, W3dVrmData& d) {
+static void VrmReadFloatArray(const JVal* ja, std::vector<float>& out) {
+    if (!ja || ja->t != JVal::ARR) return;
+    for (size_t i = 0; i < ja->size(); i++) out.push_back((float)ja->arr[i].numOr(0));
+}
+static std::string VrmMatNameAt(const std::vector<Material*>& mats, int mi) {
+    if (mi < 0 || mi >= (int)mats.size() || !mats[(size_t)mi]) return "";
+    return mats[(size_t)mi]->name;
+}
+static int VrmGltfMatIndex(const JVal* jmats, const std::string& name) {
+    if (!jmats || jmats->t != JVal::ARR || name.empty()) return -1;
+    for (size_t i = 0; i < jmats->size(); i++)
+        if (jmats->arr[i].getS("name", "mat") == name) return (int)i;
+    return -1;
+}
+static void VrmReadExpr1Body(const JVal& je, const std::vector<Material*>& mats, W3dVrmExpr& ex) {
+    if (je.t != JVal::OBJ) return;
+    ex.isBinary = je.getB("isBinary", false);
+    ex.overrideBlink = je.getS("overrideBlink", "");
+    ex.overrideLookAt = je.getS("overrideLookAt", "");
+    ex.overrideMouth = je.getS("overrideMouth", "");
+    const JVal* cb = je.find("materialColorBinds");
+    if (cb && cb->t == JVal::ARR) for (size_t k = 0; k < cb->size(); k++) {
+        const JVal& b = cb->arr[k]; if (b.t != JVal::OBJ) continue;
+        W3dVrmColorBind w; w.materialIndex = b.getI("material", -1);
+        w.material = VrmMatNameAt(mats, w.materialIndex);
+        if (w.material.empty()) continue;
+        w.type = b.getS("type", "");
+        if (w.type.empty()) continue;
+        VrmReadFloatArray(b.find("targetValue"), w.target);
+        ex.colorBinds.push_back(w);
+    }
+    const JVal* tb = je.find("textureTransformBinds");
+    if (tb && tb->t == JVal::ARR) for (size_t k = 0; k < tb->size(); k++) {
+        const JVal& b = tb->arr[k]; if (b.t != JVal::OBJ) continue;
+        W3dVrmTexBind w; w.materialIndex = b.getI("material", -1);
+        w.material = VrmMatNameAt(mats, w.materialIndex);
+        if (w.material.empty()) continue;
+        float sx = 1.0f, sy = 1.0f, ox = 0.0f, oy = 0.0f;
+        const JVal* sc = b.find("scale");
+        if (sc && sc->t == JVal::ARR) {
+            if (sc->size() > 0) sx = (float)sc->arr[0].numOr(1.0);
+            if (sc->size() > 1) sy = (float)sc->arr[1].numOr(1.0);
+        }
+        const JVal* of = b.find("offset");
+        if (of && of->t == JVal::ARR) {
+            if (of->size() > 0) ox = (float)of->arr[0].numOr(0.0);
+            if (of->size() > 1) oy = (float)of->arr[1].numOr(0.0);
+        }
+        w.target.push_back(sx); w.target.push_back(sy); w.target.push_back(ox); w.target.push_back(oy);
+        ex.texBinds.push_back(w);
+    }
+}
+static void VrmAddExpr1(const JVal* jo, bool isPreset, const std::map<int, Object*>& nodeToObj,
+                        const std::vector<Material*>& mats, W3dVrmData& d) {
     if (!jo || jo->t != JVal::OBJ) return;
     for (size_t i = 0; i < jo->members.size(); i++) {
         W3dVrmExpr ex; ex.name = jo->members[i].first; ex.preset = ex.name; ex.isPreset = isPreset;
@@ -1199,7 +1252,36 @@ static void VrmAddExpr1(const JVal* jo, bool isPreset, const std::map<int, Objec
             w.shapeIndex = idx; w.weight = (float)b.getN("weight", 1.0);
             ex.binds.push_back(w);
         }
+        VrmReadExpr1Body(je, mats, ex);
         d.exprs.push_back(ex);
+    }
+}
+static void VrmReadExpr0Materials(const JVal& g, const JVal* jmats, const std::vector<Material*>& mats, W3dVrmExpr& ex) {
+    const JVal* mv = g.find("materialValues");
+    if (!mv || mv->t != JVal::ARR) return;
+    for (size_t k = 0; k < mv->size(); k++) {
+        const JVal& v = mv->arr[k]; if (v.t != JVal::OBJ) continue;
+        const std::string prop = v.getS("propertyName", "");
+        if (prop.empty()) continue;
+        const std::string materialName = v.getS("materialName", "");
+        std::vector<float> target; VrmReadFloatArray(v.find("targetValue"), target);
+        int mi = VrmGltfMatIndex(jmats, materialName);
+        std::string resolved = VrmMatNameAt(mats, mi);
+        if (resolved.empty() && !materialName.empty()) {
+            for (size_t q = 0; q < mats.size(); q++)
+                if (mats[q] && mats[q]->name == materialName) { resolved = mats[q]->name; mi = (int)q; break; }
+        }
+        if (resolved.empty()) continue;
+        const std::string type = W3dVrmColorPropToType(prop);
+        if (!type.empty() || !W3dVrmTexPropIsUV(prop)) {
+            W3dVrmColorBind w; w.material = resolved; w.materialIndex = mi;
+            w.type = type; w.prop = prop; w.target = target;
+            ex.colorBinds.push_back(w);
+        } else {
+            W3dVrmTexBind w; w.material = resolved; w.materialIndex = mi;
+            w.prop = prop; w.target = target;
+            ex.texBinds.push_back(w);
+        }
     }
 }
 // una curva de mirada: 1.0 = {inputMaxValue, outputScale}; 0.x = {xRange, yRange, curve}
@@ -1219,7 +1301,8 @@ static void VrmAddMeshAnno(Mesh* m, const std::string& type, W3dVrmData& d) {
 static void ImportVrmData(const GltfDoc& doc, const std::vector<Armature*>& arms,
                           const std::vector< std::map<int, int> >& jointsOfSkin,
                           const std::vector<Mesh*>& meshOfGltf,
-                          const std::map<int, Object*>& nodeToObj) {
+                          const std::map<int, Object*>& nodeToObj,
+                          const std::vector<Material*>& mats) {
     const JVal* exts = doc.root.find("extensions");
     const JVal* v1 = exts ? exts->find("VRMC_vrm") : NULL;
     const JVal* vrm0 = exts ? exts->find("VRM") : NULL;
@@ -1380,6 +1463,7 @@ static void ImportVrmData(const GltfDoc& doc, const std::vector<Armature*>& arms
         VrmAddMeshAnno(VrmMeshOfNode(ma1->arr[i].getI("node", -1), nodeToObj), ma1->arr[i].getS("type", "auto"), d);
     // ---- expresiones ----
     if (vrm0) {
+        const JVal* jmats = doc.arr("materials");
         const JVal* bsm = vrm0->find("blendShapeMaster");
         const JVal* gs = bsm ? bsm->find("blendShapeGroups") : NULL;
         if (gs && gs->t == JVal::ARR) for (size_t i = 0; i < gs->size(); i++) {
@@ -1398,13 +1482,14 @@ static void ImportVrmData(const GltfDoc& doc, const std::vector<Armature*>& arms
                 w.shapeIndex = idx; w.weight = (float)(bs->arr[k].getN("weight", 100.0) / 100.0);
                 ex.binds.push_back(w);
             }
+            VrmReadExpr0Materials(gs->arr[i], jmats, mats, ex);
             d.exprs.push_back(ex);
         }
     }
     if (v1) {
         const JVal* ex = v1->find("expressions");
-        if (ex) { VrmAddExpr1(ex->find("preset"), true, nodeToObj, d);
-                  VrmAddExpr1(ex->find("custom"), false, nodeToObj, d); }
+        if (ex) { VrmAddExpr1(ex->find("preset"), true, nodeToObj, mats, d);
+                  VrmAddExpr1(ex->find("custom"), false, nodeToObj, mats, d); }
     }
     if (!W3dVrmEmpty(d)) W3dVrmPut(target, d);
     w3dLogf("ImportGLTF: VRM humanoides=%d expresiones=%d meta0=%d meta1=%d miniatura=%d", (int)d.human.size(), (int)d.exprs.size(),
@@ -2278,7 +2363,7 @@ bool ImportGLTF(const std::string& filepath) {
         imported++;
     }
 
-    ImportVrmData(doc, arms, jointsOfSkin, meshOfGltf, nodeToObj);   // humanoide/expresiones/meta del VRM
+    ImportVrmData(doc, arms, jointsOfSkin, meshOfGltf, nodeToObj, mats);   // humanoide/expresiones/meta del VRM
 
     // ---- animaciones de OBJETO ----
     //  Blender exporta UNA animacion glTF por ACCION (la de la camara, la de cada tecla de un piano...) y en el archivo

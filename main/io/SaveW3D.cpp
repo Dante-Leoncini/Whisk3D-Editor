@@ -1686,6 +1686,9 @@ static void WriteVrmData(std::string& s, const W3dVrmData& d, int ind) {
             if (!e.preset.empty()) { if (!first) s += ", "; s += "\"preset\": "; JEsc(s, e.preset); first = false; }
             if (e.isPreset) { if (!first) s += ", "; s += "\"p1\": true"; first = false; }
             if (e.isBinary) { if (!first) s += ", "; s += "\"binary\": true"; first = false; }
+            if (!e.overrideBlink.empty()) { if (!first) s += ", "; s += "\"ovBlink\": "; JEsc(s, e.overrideBlink); first = false; }
+            if (!e.overrideLookAt.empty()) { if (!first) s += ", "; s += "\"ovLookAt\": "; JEsc(s, e.overrideLookAt); first = false; }
+            if (!e.overrideMouth.empty()) { if (!first) s += ", "; s += "\"ovMouth\": "; JEsc(s, e.overrideMouth); first = false; }
             if (!first) s += ", ";
             s += "\"binds\": [";
             for (size_t k = 0; k < e.binds.size(); k++) {
@@ -1697,7 +1700,37 @@ static void WriteVrmData(std::string& s, const W3dVrmData& d, int ind) {
                 if (b.weight != 1.0f) { s += ", \"w\": "; JNumD(s, b.weight); }
                 s += " }";
             }
-            s += "] }";
+            s += "]";
+            if (!e.colorBinds.empty()) {
+                s += ", \"cb\": [";
+                for (size_t k = 0; k < e.colorBinds.size(); k++) {
+                    const W3dVrmColorBind& c = e.colorBinds[k];
+                    if (k) s += ", ";
+                    s += "{ \"m\": "; JEsc(s, c.material);
+                    s += ", \"mi\": "; JInt(s, c.materialIndex);
+                    if (!c.type.empty()) { s += ", \"type\": "; JEsc(s, c.type); }
+                    if (!c.prop.empty()) { s += ", \"prop\": "; JEsc(s, c.prop); }
+                    s += ", \"t\": [";
+                    for (size_t q = 0; q < c.target.size(); q++) { if (q) s += ", "; JNumD(s, c.target[q]); }
+                    s += "] }";
+                }
+                s += "]";
+            }
+            if (!e.texBinds.empty()) {
+                s += ", \"tb\": [";
+                for (size_t k = 0; k < e.texBinds.size(); k++) {
+                    const W3dVrmTexBind& c = e.texBinds[k];
+                    if (k) s += ", ";
+                    s += "{ \"m\": "; JEsc(s, c.material);
+                    s += ", \"mi\": "; JInt(s, c.materialIndex);
+                    if (!c.prop.empty()) { s += ", \"prop\": "; JEsc(s, c.prop); }
+                    s += ", \"t\": [";
+                    for (size_t q = 0; q < c.target.size(); q++) { if (q) s += ", "; JNumD(s, c.target[q]); }
+                    s += "] }";
+                }
+                s += "]";
+            }
+            s += " }";
         }
         s += "]";
     }

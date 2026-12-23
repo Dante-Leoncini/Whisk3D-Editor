@@ -443,7 +443,87 @@ const char* Vrm0PresetFrom1(const std::string& p1) {   // 1.0 -> presetName de 0
     if (p1 == "neutral") return "neutral";
     return "unknown";
 }
-std::string VrmExprs0Json(const W3dVrmData* vd, const std::vector< std::pair<int, Mesh*> >& meshIds) {
+int VrmFindMat(const std::string& name, int fallback, const std::vector<Material*>& mats) {
+    if (!name.empty()) {
+        for (size_t i = 0; i < mats.size(); i++)
+            if (mats[i] && mats[i]->name == name) return (int)i;
+    }
+    if (fallback >= 0 && fallback < (int)mats.size() && mats[fallback]) return fallback;
+    return -1;
+}
+std::string VrmFloatList(const std::vector<float>& v) {
+    std::string s = "[";
+    for (size_t i = 0; i < v.size(); i++) { if (i) s += ","; s += Ftos(v[i]); }
+    s += "]";
+    return s;
+}
+std::string VrmMatValues0(const W3dVrmExpr& e, const std::vector<Material*>& mats) {
+    std::string out;
+    for (size_t k = 0; k < e.colorBinds.size(); k++) {
+        const W3dVrmColorBind& b = e.colorBinds[k];
+        const int mi = VrmFindMat(b.material, b.materialIndex, mats);
+        if (mi < 0) continue;
+        std::string prop = b.prop;
+        if (prop.empty()) prop = W3dVrmColorTypeToProp(b.type);
+        if (prop.empty()) continue;
+        if (!out.empty()) out += ",";
+        out += "{\"materialName\":\"" + Jesc(mats[mi]->name) + "\",\"propertyName\":\"" + Jesc(prop) +
+               "\",\"targetValue\":" + VrmFloatList(b.target) + "}";
+    }
+    for (size_t k = 0; k < e.texBinds.size(); k++) {
+        const W3dVrmTexBind& b = e.texBinds[k];
+        const int mi = VrmFindMat(b.material, b.materialIndex, mats);
+        if (mi < 0) continue;
+        const std::string prop = b.prop.empty() ? std::string("_MainTex_ST") : b.prop;
+        if (!out.empty()) out += ",";
+        out += "{\"materialName\":\"" + Jesc(mats[mi]->name) + "\",\"propertyName\":\"" + Jesc(prop) +
+               "\",\"targetValue\":" + VrmFloatList(b.target) + "}";
+    }
+    return out;
+}
+std::string VrmColorBinds1(const W3dVrmExpr& e, const std::vector<Material*>& mats) {
+    std::string out;
+    for (size_t k = 0; k < e.colorBinds.size(); k++) {
+        const W3dVrmColorBind& b = e.colorBinds[k];
+        const int mi = VrmFindMat(b.material, b.materialIndex, mats);
+        if (mi < 0) continue;
+        std::string type = b.type;
+        if (type.empty()) type = W3dVrmColorPropToType(b.prop);
+        if (type.empty()) continue;
+        float tv[4] = { 0, 0, 0, 1 };
+        for (int q = 0; q < 4 && q < (int)b.target.size(); q++) tv[q] = b.target[(size_t)q];
+        if (!out.empty()) out += ",";
+        out += "{\"material\":" + Itos((long)mi) + ",\"type\":\"" + Jesc(type) + "\",\"targetValue\":[" +
+               Ftos(tv[0]) + "," + Ftos(tv[1]) + "," + Ftos(tv[2]) + "," + Ftos(tv[3]) + "]}";
+    }
+    return out;
+}
+std::string VrmTexBinds1(const W3dVrmExpr& e, const std::vector<Material*>& mats) {
+    std::string out;
+    std::set<int> used;
+    // el bind de textura principal de 0.x es _MainTex_ST; el resto solo si el material no tiene uno mejor
+    for (int pass = 0; pass < 2; pass++) {
+        for (size_t k = 0; k < e.texBinds.size(); k++) {
+            const W3dVrmTexBind& b = e.texBinds[k];
+            const bool preferred = b.prop.empty() || b.prop == "_MainTex_ST";
+            if ((pass == 0) != preferred) continue;
+            const int mi = VrmFindMat(b.material, b.materialIndex, mats);
+            if (mi < 0 || used.count(mi)) continue;
+            float sx = 1.0f, sy = 1.0f, ox = 0.0f, oy = 0.0f;
+            if (b.target.size() > 0) sx = b.target[0];
+            if (b.target.size() > 1) sy = b.target[1];
+            if (b.target.size() > 2) ox = b.target[2];
+            if (b.target.size() > 3) oy = b.target[3];
+            used.insert(mi);
+            if (!out.empty()) out += ",";
+            out += "{\"material\":" + Itos((long)mi) + ",\"scale\":[" + Ftos(sx) + "," + Ftos(sy) +
+                   "],\"offset\":[" + Ftos(ox) + "," + Ftos(oy) + "]}";
+        }
+    }
+    return out;
+}
+std::string VrmExprs0Json(const W3dVrmData* vd, const std::vector< std::pair<int, Mesh*> >& meshIds,
+                          const std::vector<Material*>& mats) {
     std::map<std::string, size_t> pos;
     for (size_t i = 0; i < meshIds.size(); i++) if (!pos.count(meshIds[i].second->name)) pos[meshIds[i].second->name] = i;
     std::string groups;
@@ -465,12 +545,14 @@ std::string VrmExprs0Json(const W3dVrmData* vd, const std::vector< std::pair<int
         if (vd->spec == 2) preset = e.isPreset ? Vrm0PresetFrom1(e.preset.empty() ? e.name : e.preset) : std::string("unknown");
         else preset = e.preset.empty() ? std::string("unknown") : e.preset;
         groups += "{\"name\":\"" + Jesc(e.name.empty() ? preset : e.name) + "\",\"presetName\":\"" + Jesc(preset) +
-                  "\",\"binds\":[" + bs + "],\"materialValues\":[]}";
+                  "\",\"binds\":[" + bs + "],\"materialValues\":[" + VrmMatValues0(e, mats) + "]";
+        if (e.isBinary) groups += ",\"isBinary\":true";
+        groups += "}";
     }
     return groups;
 }
 void VrmExprs1Json(const W3dVrmData* vd, const std::vector< std::pair<int, Mesh*> >& meshIds, const std::vector<int>& meshNodes,
-                   std::string& pre, std::string& cus) {
+                   const std::vector<Material*>& mats, std::string& pre, std::string& cus) {
     std::map<std::string, size_t> pos;
     for (size_t i = 0; i < meshIds.size(); i++) if (!pos.count(meshIds[i].second->name)) pos[meshIds[i].second->name] = i;
     std::set<std::string> usedPre, usedCus;
@@ -499,9 +581,19 @@ void VrmExprs1Json(const W3dVrmData* vd, const std::vector< std::pair<int, Mesh*
         std::string uniq = key; int n = 2;
         while (used.count(uniq)) { char b[32]; snprintf(b, sizeof(b), "_%d", n++); uniq = key + b; }
         used.insert(uniq);
+        std::string obj = "{\"morphTargetBinds\":[" + bs + "]";
+        const std::string cb = VrmColorBinds1(e, mats);
+        const std::string tb = VrmTexBinds1(e, mats);
+        if (!cb.empty()) obj += ",\"materialColorBinds\":[" + cb + "]";
+        if (!tb.empty()) obj += ",\"textureTransformBinds\":[" + tb + "]";
+        if (e.isBinary) obj += ",\"isBinary\":true";
+        if (!e.overrideBlink.empty()) obj += ",\"overrideBlink\":\"" + Jesc(e.overrideBlink) + "\"";
+        if (!e.overrideLookAt.empty()) obj += ",\"overrideLookAt\":\"" + Jesc(e.overrideLookAt) + "\"";
+        if (!e.overrideMouth.empty()) obj += ",\"overrideMouth\":\"" + Jesc(e.overrideMouth) + "\"";
+        obj += "}";
         std::string& out = asPreset ? pre : cus;
         if (!out.empty()) out += ",";
-        out += "\"" + Jesc(uniq) + "\":{\"morphTargetBinds\":[" + bs + "]}";
+        out += "\"" + Jesc(uniq) + "\":" + obj;
     }
 }
 
@@ -539,8 +631,8 @@ static std::string VrmMeshAnnoJson(const W3dVrmData* vd, const std::vector< std:
 
 // devuelve el objeto JSON de la extension VRM; 'missing' lista los huesos humanoides obligatorios que no se encontraron
 std::string BuildVrmJson(Armature* arm, int nBones, const std::vector< std::pair<int, Mesh*> >& meshIds, size_t nMats,
-                         const std::string& title, std::vector<std::string>& missing, const std::vector<std::string>* matProps = NULL,
-                         int thumbTexture = -1) {
+                         const std::vector<Material*>& mats, const std::string& title, std::vector<std::string>& missing,
+                         const std::vector<std::string>* matProps = NULL, int thumbTexture = -1) {
     std::map<std::string, int> human;
     const W3dVrmData* vd = W3dVrmOf(arm);
     VrmHumanMapSaved(vd, arm, nBones, human, missing);
@@ -571,7 +663,7 @@ std::string BuildVrmJson(Armature* arm, int nBones, const std::vector< std::pair
     // expresiones: las ORIGINALES del VRM (binds incluidos) o, si el modelo no trae datos, una por NOMBRE de shape key
     std::string groups;
     if (vd && vd->fromVrm) {
-        groups = VrmExprs0Json(vd, meshIds);
+        groups = VrmExprs0Json(vd, meshIds, mats);
     } else {
     std::vector<std::string> names; std::map<std::string, std::vector< std::pair<int, int> > > binds;
     for (size_t mi = 0; mi < meshIds.size(); mi++) for (size_t k = 0; k < meshIds[mi].second->shapeKeys.size(); k++) {
@@ -662,7 +754,8 @@ const char* Vrm1Preset(const std::string& p0) {   // preset de 0.x -> nombre de 
 }
 // devuelve las dos extensiones ("VRMC_vrm" y, si hay springs/colliders, "VRMC_springBone") como texto JSON "\"k\":{...},\"k2\":{...}"
 std::string BuildVrm1Json(Armature* arm, int nBones, const std::vector< std::pair<int, Mesh*> >& meshIds, const std::vector<int>& meshNodes,
-                          const std::string& title, std::vector<std::string>& missing, std::string& usedList, int thumbImage = -1) {
+                          const std::vector<Material*>& mats, const std::string& title, std::vector<std::string>& missing,
+                          std::string& usedList, int thumbImage = -1) {
     std::map<std::string, int> human; const W3dVrmData* vd = W3dVrmOf(arm); VrmHumanMapSaved(vd, arm, nBones, human, missing);
     std::string hb;
     for (std::map<std::string, int>::const_iterator it = human.begin(); it != human.end(); ++it) { if (!hb.empty()) hb += ","; hb += "\"" + it->first + "\":{\"node\":" + Itos(it->second) + "}"; }
@@ -683,7 +776,7 @@ std::string BuildVrm1Json(Armature* arm, int nBones, const std::vector< std::pai
     // expresiones: las ORIGINALES del VRM o, sin datos, una por NOMBRE de shape key
     std::string pre, cus;
     if (vd && vd->fromVrm) {
-        VrmExprs1Json(vd, meshIds, meshNodes, pre, cus);
+        VrmExprs1Json(vd, meshIds, meshNodes, mats, pre, cus);
     } else {
     std::vector<std::string> names; std::map<std::string, std::vector< std::pair<int, int> > > binds;
     for (size_t mi = 0; mi < meshIds.size(); mi++) for (size_t k = 0; k < meshIds[mi].second->shapeKeys.size(); k++) {
@@ -1435,13 +1528,13 @@ bool ExportGLTF(const std::string& filepath, bool selectedOnly, bool binary) {
     std::vector<std::string> vrmMissing;
     if (g_w3dExportVrm && binary && arm && nBones > 0) {
         std::string title = BaseName(filepath); size_t dot = title.find_last_of('.'); if (dot != std::string::npos) title = title.substr(0, dot);
-        if (g_w3dVrm1) { std::string used; std::string ex = BuildVrm1Json(arm, nBones, vrmMeshIds, vrmMeshNodes, title, vrmMissing, used, vrmThumbImg);
+        if (g_w3dVrm1) { std::string used; std::string ex = BuildVrm1Json(arm, nBones, vrmMeshIds, vrmMeshNodes, mats, title, vrmMissing, used, vrmThumbImg);
             usedExt.push_back(used); rootExt.push_back(ex);
             if (mtAny) { usedExt.push_back("\"VRMC_materials_mtoon\""); usedExt.push_back("\"KHR_materials_unlit\""); }
             if (ncAny) usedExt.push_back("\"VRMC_node_constraint\"");
         } else {
             usedExt.push_back("\"VRM\"");
-            rootExt.push_back("\"VRM\":" + BuildVrmJson(arm, nBones, vrmMeshIds, matsJson.size(), title, vrmMissing, &mtoonProps0, vrmThumbTex));
+            rootExt.push_back("\"VRM\":" + BuildVrmJson(arm, nBones, vrmMeshIds, matsJson.size(), mats, title, vrmMissing, &mtoonProps0, vrmThumbTex));
         }
         if (!vrmMissing.empty()) { std::string l; for (size_t i = 0; i < vrmMissing.size(); i++) l += (i ? ", " : "") + vrmMissing[i];
             w3dLogfE("ExportVRM: faltan huesos humanoides: %s", l.c_str()); }
