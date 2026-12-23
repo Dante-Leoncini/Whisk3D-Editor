@@ -118,7 +118,61 @@ struct PropsVrmRows {
     float weight, weightShown;
     int consSel, consLayout;
     std::string consBone;    // hueso de la restriccion mostrada
-    PropsVrmRows() : card(NULL), look(NULL), first(NULL) {}
+    // tarjeta Expressions: lista + campos + sublistas de binds morph/color/textura
+    GroupPropertie* expr;
+    PropButton* exprPick;
+    PropButtonRow* exprRow;
+    PropText* exprName;
+    PropText* exprStatus;
+    PropButton* exprPreset;
+    PropBool* exprBinary;
+    PropButton* exprOvBlink;
+    PropButton* exprOvLook;
+    PropButton* exprOvMouth;
+    // morph target binds
+    PropButton* morphPick;
+    PropButtonRow* morphRow;
+    PropButton* morphMesh;
+    PropButton* morphShape;
+    PropFloat* morphWeight;
+    // material color binds
+    PropButton* colorPick;
+    PropButtonRow* colorRow;
+    PropButton* colorMat;
+    PropButton* colorType;
+    PropFloat* colorTarget[4];
+    // texture transform binds
+    PropButton* texPick;
+    PropButtonRow* texRow;
+    PropButton* texMat;
+    PropButton* texProp;
+    PropFloat* texTarget[4];
+    int exprSel, morphSel, colorSel, texSel;
+    int boundExpr;           // expresion a la que pertenecen los selects de binds
+    int exprLayout, morphLayout, colorLayout, texLayout;
+    bool exprBinaryShown;
+    std::string exprNameShown;
+    float morphWeightShown;
+    float colorTargetShown[4];
+    int colorNShown;
+    float texTargetShown[4];
+    int texNShown;
+    PropsVrmRows()
+        : card(NULL), look(NULL), first(NULL), expr(NULL),
+          exprPick(NULL), exprRow(NULL), exprName(NULL), exprStatus(NULL), exprPreset(NULL), exprBinary(NULL),
+          exprOvBlink(NULL), exprOvLook(NULL), exprOvMouth(NULL),
+          morphPick(NULL), morphRow(NULL), morphMesh(NULL), morphShape(NULL), morphWeight(NULL),
+          colorPick(NULL), colorRow(NULL), colorMat(NULL), colorType(NULL),
+          texPick(NULL), texRow(NULL), texMat(NULL), texProp(NULL),
+          exprSel(-1), morphSel(-1), colorSel(-1), texSel(-1), boundExpr(-1),
+          exprLayout(-1), morphLayout(-1), colorLayout(-1), texLayout(-1),
+          exprBinaryShown(false), morphWeightShown(0), colorNShown(4), texNShown(4)
+    {
+        for (int i = 0; i < 4; i++) {
+            colorTarget[i] = NULL; colorTargetShown[i] = 0;
+            texTarget[i] = NULL; texTargetShown[i] = 0;
+        }
+    }
 };
 // lleva el panel ACTIVO a la pestania "ARMATURE 2D" (tab 6, huesos 2D del mesh). La llama el editor
 // UV al ENTRAR a la edicion de huesos (Tab, menu Add > Armature 2D, selector de Modo): El panel del rig 2D tiene una pestania dedicada. No-op sin panel activo (headless) o si el tab no corresponde.

@@ -1,14 +1,18 @@
 // ============================================================================
 //  PropsVrm.cpp — la pestania "VRM" del panel de propiedades (solo armatures).
-//  Una tarjeta plegable por parte del avatar. Por ahora: METADATOS.
+//  Una tarjeta plegable por parte del avatar: METADATOS, LOOK AT, FIRST PERSON,
+//  HUMANOIDE, EXPRESIONES y NODE CONSTRAINT.
 //  Los datos viven en la tabla lateral W3dVrmData: solo se escribe al EDITAR.
-// ============================================================================
 #include "ViewPorts/Properties.h"
 #include "ViewPorts/PropertiesInternal.h"
+#include "ViewPorts/Notifications.h"
 #include "objects/Armature.h"
+#include "objects/Materials.h"
 #include "animation/W3dVrm.h"
 #include "WhiskUI/widgets/PopupMenu.h"
 #include "W3dLang.h"
+#include <algorithm>
+#include <set>
 #include <cstdio>
 
 // la autodeteccion vive en importers/export_gltf.cpp
@@ -738,6 +742,925 @@ void UpdateCons(PropsVrmRows& r, Armature* a, bool v0, bool rebound) {
     if (layout != r.consLayout) { r.consLayout = layout; PropsLayoutDirty(); g_redraw = true; }
 }
 
+// ---- tarjeta EXPRESSIONS ----
+// Lista de expresiones (presets y custom) y edicion de sus binds morph/color/textura,
+// sobre W3dVrmData::exprs. Los nombres y la lista de presets siguen al plugin de Blender;
+// Whisk3D no aplica la preview en runtime, asi que la tarjeta edita los datos que el
+// exportador vuelve a escribir.
+
+static const char* const kExprPresets1[] = {
+    "happy", "angry", "sad", "relaxed", "surprised", "neutral",
+    "aa", "ih", "ou", "ee", "oh", "blink", "blinkLeft", "blinkRight",
+    "lookUp", "lookDown", "lookLeft", "lookRight"
+};
+static const char* const kExprPresets0[] = {
+    "neutral", "joy", "angry", "sorrow", "fun", "a", "i", "u", "e", "o",
+    "blink", "blink_l", "blink_r", "lookup", "lookdown", "lookleft", "lookright", "unknown"
+};
+static const char* const kExprOverrides[] = { "none", "block", "blend" };
+static const char* const kExprColorTypes1[] = {
+    "color", "emissionColor", "shadeColor", "matcapColor", "rimColor", "outlineColor"
+};
+static const char* const kExprColorProps0[] = {
+    "_Color", "_EmissionColor", "_ShadeColor", "_MatCapColor", "_RimColor", "_OutlineColor"
+};
+static const char* const kExprTexProps0[] = {
+    "_MainTex_ST", "_MainTex_ST_S", "_MainTex_ST_T"
+};
+const int kExprPresetCustom = 1000000;
+
+enum ExprMenuMode {
+    EM_EXPR, EM_PRESET, EM_OV_BLINK, EM_OV_LOOK, EM_OV_MOUTH,
+    EM_MORPH, EM_COLOR, EM_TEX,
+    EM_MORPH_MESH, EM_MORPH_SHAPE,
+    EM_COLOR_MAT, EM_COLOR_TYPE,
+    EM_TEX_MAT, EM_TEX_PROP
+};
+
+PopupMenu* gExprMenu = NULL;
+std::vector<std::string> gExprItems;
+int gExprMenuMode = -1;
+
+static W3dVrmExpr* ExprCur(W3dVrmData& d, PropsVrmRows& r) {
+    if (r.exprSel < 0 || r.exprSel >= (int)d.exprs.size()) return NULL;
+    return &d.exprs[(size_t)r.exprSel];
+}
+static W3dVrmBind* MorphCur(W3dVrmData& d, PropsVrmRows& r) {
+    W3dVrmExpr* e = ExprCur(d, r);
+    if (!e || r.morphSel < 0 || r.morphSel >= (int)e->binds.size()) return NULL;
+    return &e->binds[(size_t)r.morphSel];
+}
+static W3dVrmColorBind* ColorCur(W3dVrmData& d, PropsVrmRows& r) {
+    W3dVrmExpr* e = ExprCur(d, r);
+    if (!e || r.colorSel < 0 || r.colorSel >= (int)e->colorBinds.size()) return NULL;
+    return &e->colorBinds[(size_t)r.colorSel];
+}
+static W3dVrmTexBind* TexCur(W3dVrmData& d, PropsVrmRows& r) {
+    W3dVrmExpr* e = ExprCur(d, r);
+    if (!e || r.texSel < 0 || r.texSel >= (int)e->texBinds.size()) return NULL;
+    return &e->texBinds[(size_t)r.texSel];
+}
+
+static void CollectMeshes(Object* node, std::vector<Mesh*>& out) {
+    if (!node) return;
+    for (size_t i = 0; i < node->Childrens.size(); i++) {
+        Object* c = node->Childrens[i];
+        if (c->getType() == ObjectType::mesh) out.push_back((Mesh*)c);
+        CollectMeshes(c, out);
+    }
+}
+static std::vector<Mesh*> ShapeMeshes() {
+    std::vector<Mesh*> all, out;
+    CollectMeshes(SceneCollection, all);
+    for (size_t i = 0; i < all.size(); i++)
+        if (all[i] && !all[i]->shapeKeys.empty()) out.push_back(all[i]);
+    return out;
+}
+static Mesh* FindMeshByName(const std::string& name) {
+    if (name.empty()) return NULL;
+    std::vector<Mesh*> all;
+    CollectMeshes(SceneCollection, all);
+    for (size_t i = 0; i < all.size(); i++)
+        if (all[i] && all[i]->name == name) return all[i];
+    return NULL;
+}
+static int FindMaterialIndex(const std::string& name) {
+    for (size_t i = 0; i < Materials.size(); i++)
+        if (Materials[i] && Materials[i]->name == name) return (int)i;
+    return -1;
+}
+static Material* FirstMaterial() {
+    for (size_t i = 0; i < Materials.size(); i++) if (Materials[i]) return Materials[i];
+    return NULL;
+}
+static std::string FloatStr(float v) {
+    char b[40];
+    snprintf(b, sizeof(b), "%g", (double)v);
+    return std::string(b);
+}
+static std::string TargetStr(const std::vector<float>& t) {
+    std::string s;
+    for (size_t i = 0; i < t.size(); i++) {
+        if (i) s += ",";
+        s += FloatStr(t[i]);
+    }
+    return s;
+}
+static std::string ExprLabel(const W3dVrmData& d, int i) {
+    if (i < 0 || i >= (int)d.exprs.size()) return std::string(T("(none)"));
+    const W3dVrmExpr& e = d.exprs[(size_t)i];
+    if (!e.name.empty()) return e.name;
+    return e.preset.empty() ? std::string(T("Expression")) : e.preset;
+}
+static std::string MorphBindLabel(const W3dVrmExpr& e, int idx) {
+    if (idx < 0 || idx >= (int)e.binds.size()) return std::string(T("(none)"));
+    const W3dVrmBind& b = e.binds[(size_t)idx];
+    std::string s = b.mesh;
+    s += " :: ";
+    s += b.shape.empty() ? std::string("#") + FloatStr((float)b.shapeIndex) : b.shape;
+    s += " (";
+    s += FloatStr(b.weight);
+    s += ")";
+    return s;
+}
+static std::string ColorBindLabel(const W3dVrmData& d, const W3dVrmExpr& e, int idx) {
+    if (idx < 0 || idx >= (int)e.colorBinds.size()) return std::string(T("(none)"));
+    const W3dVrmColorBind& b = e.colorBinds[(size_t)idx];
+    std::string key = d.spec == 2 ? b.type : b.prop;
+    if (key.empty()) key = b.type.empty() ? b.prop : b.type;
+    std::string s = b.material;
+    if (!key.empty()) s += " ";
+    s += key;
+    s += " [";
+    s += TargetStr(b.target);
+    s += "]";
+    return s;
+}
+static std::string TexBindLabel(const W3dVrmData& d, const W3dVrmExpr& e, int idx) {
+    if (idx < 0 || idx >= (int)e.texBinds.size()) return std::string(T("(none)"));
+    const W3dVrmTexBind& b = e.texBinds[(size_t)idx];
+    std::string s = b.material;
+    if (d.spec == 1 && !b.prop.empty()) { s += " "; s += b.prop; }
+    s += " [";
+    s += TargetStr(b.target);
+    s += "]";
+    return s;
+}
+static std::string UniqueExprName(W3dVrmData& d, const std::string& base) {
+    std::set<std::string> used;
+    for (size_t i = 0; i < d.exprs.size(); i++) used.insert(d.exprs[i].name);
+    if (!used.count(base)) return base;
+    for (int n = 2;; n++) {
+        char b[64];
+        snprintf(b, sizeof(b), "%s_%d", base.c_str(), n);
+        std::string s = b;
+        if (!used.count(s)) return s;
+    }
+}
+static void ResetBindSels(PropsVrmRows& r, int exprSel) {
+    r.morphSel = -1;
+    r.colorSel = -1;
+    r.texSel = -1;
+    r.boundExpr = exprSel;
+}
+static void CommitExprName(Armature* a, PropsVrmRows& r, const std::string& name) {
+    W3dVrmData d;
+    W3dVrmTake(a, d);
+    if (r.exprSel < 0 || r.exprSel >= (int)d.exprs.size()) return;
+    d.exprs[(size_t)r.exprSel].name = name;
+    W3dVrmPut(a, d);
+    g_redraw = true;
+}
+
+static void ActionExprBinary() {
+    if (!PropsActive) return;
+    PropsVrmRows& r = PropsActive->vrm;
+    Armature* a = ActiveArm();
+    if (!a) return;
+    W3dVrmData d;
+    W3dVrmTake(a, d);
+    if (r.exprSel < 0 || r.exprSel >= (int)d.exprs.size()) return;
+    d.exprs[(size_t)r.exprSel].isBinary = r.exprBinaryShown;
+    W3dVrmPut(a, d);
+    g_redraw = true;
+}
+static void ActionMorphWeight() {
+    if (!PropsActive) return;
+    PropsVrmRows& r = PropsActive->vrm;
+    Armature* a = ActiveArm();
+    if (!a) return;
+    W3dVrmData d;
+    W3dVrmTake(a, d);
+    W3dVrmBind* b = MorphCur(d, r);
+    if (!b || !r.morphWeight || !r.morphWeight->value) return;
+    b->weight = *r.morphWeight->value;
+    W3dVrmPut(a, d);
+    g_redraw = true;
+}
+static void ActionMorphAdd() {
+    if (!PropsActive) return;
+    PropsVrmRows& r = PropsActive->vrm;
+    Armature* a = ActiveArm();
+    if (!a) return;
+    W3dVrmData d;
+    W3dVrmTake(a, d);
+    W3dVrmExpr* e = ExprCur(d, r);
+    if (!e) return;
+    std::vector<Mesh*> ms = ShapeMeshes();
+    if (ms.empty()) { Notify(std::string(T("No mesh with shape keys")), true); return; }
+    W3dVrmBind b;
+    b.mesh = ms[0]->name;
+    b.shape = ms[0]->shapeKeys[0].name;
+    b.shapeIndex = 0;
+    b.weight = 1.0f;
+    e->binds.push_back(b);
+    r.morphSel = (int)e->binds.size() - 1;
+    W3dVrmPut(a, d);
+    g_redraw = true;
+}
+static void ActionMorphRemove() {
+    if (!PropsActive) return;
+    PropsVrmRows& r = PropsActive->vrm;
+    Armature* a = ActiveArm();
+    if (!a) return;
+    W3dVrmData d;
+    W3dVrmTake(a, d);
+    W3dVrmExpr* e = ExprCur(d, r);
+    if (!e || r.morphSel < 0 || r.morphSel >= (int)e->binds.size()) return;
+    e->binds.erase(e->binds.begin() + r.morphSel);
+    r.morphSel = e->binds.empty() ? -1 : (r.morphSel < (int)e->binds.size() ? r.morphSel : (int)e->binds.size() - 1);
+    W3dVrmPut(a, d);
+    g_redraw = true;
+}
+static void ActionMorphMove(int dir) {
+    if (!PropsActive) return;
+    PropsVrmRows& r = PropsActive->vrm;
+    Armature* a = ActiveArm();
+    if (!a) return;
+    W3dVrmData d;
+    W3dVrmTake(a, d);
+    W3dVrmExpr* e = ExprCur(d, r);
+    if (!e) return;
+    int n = (int)e->binds.size();
+    if (r.morphSel < 0 || r.morphSel >= n) return;
+    int j = r.morphSel + dir;
+    if (j < 0 || j >= n) return;
+    std::swap(e->binds[(size_t)r.morphSel], e->binds[(size_t)j]);
+    W3dVrmPut(a, d);
+    g_redraw = true;
+}
+static void ActionColorAdd() {
+    if (!PropsActive) return;
+    PropsVrmRows& r = PropsActive->vrm;
+    Armature* a = ActiveArm();
+    if (!a) return;
+    W3dVrmData d;
+    W3dVrmTake(a, d);
+    W3dVrmExpr* e = ExprCur(d, r);
+    if (!e) return;
+    Material* m = FirstMaterial();
+    if (!m) { Notify(std::string(T("No material")), true); return; }
+    W3dVrmColorBind b;
+    b.material = m->name;
+    b.materialIndex = FindMaterialIndex(m->name);
+    if (d.spec == 2) {
+        b.type = "color";
+        b.prop.clear();
+    } else {
+        b.prop = "_Color";
+        b.type = W3dVrmColorPropToType("_Color");
+    }
+    b.target.push_back(1.0f); b.target.push_back(1.0f);
+    b.target.push_back(1.0f); b.target.push_back(1.0f);
+    e->colorBinds.push_back(b);
+    r.colorSel = (int)e->colorBinds.size() - 1;
+    W3dVrmPut(a, d);
+    g_redraw = true;
+}
+static void ActionColorRemove() {
+    if (!PropsActive) return;
+    PropsVrmRows& r = PropsActive->vrm;
+    Armature* a = ActiveArm();
+    if (!a) return;
+    W3dVrmData d;
+    W3dVrmTake(a, d);
+    W3dVrmExpr* e = ExprCur(d, r);
+    if (!e || r.colorSel < 0 || r.colorSel >= (int)e->colorBinds.size()) return;
+    e->colorBinds.erase(e->colorBinds.begin() + r.colorSel);
+    r.colorSel = e->colorBinds.empty() ? -1 : (r.colorSel < (int)e->colorBinds.size() ? r.colorSel : (int)e->colorBinds.size() - 1);
+    W3dVrmPut(a, d);
+    g_redraw = true;
+}
+static void ActionColorMove(int dir) {
+    if (!PropsActive) return;
+    PropsVrmRows& r = PropsActive->vrm;
+    Armature* a = ActiveArm();
+    if (!a) return;
+    W3dVrmData d;
+    W3dVrmTake(a, d);
+    W3dVrmExpr* e = ExprCur(d, r);
+    if (!e) return;
+    int n = (int)e->colorBinds.size();
+    if (r.colorSel < 0 || r.colorSel >= n) return;
+    int j = r.colorSel + dir;
+    if (j < 0 || j >= n) return;
+    std::swap(e->colorBinds[(size_t)r.colorSel], e->colorBinds[(size_t)j]);
+    W3dVrmPut(a, d);
+    g_redraw = true;
+}
+static void ActionTexAdd() {
+    if (!PropsActive) return;
+    PropsVrmRows& r = PropsActive->vrm;
+    Armature* a = ActiveArm();
+    if (!a) return;
+    W3dVrmData d;
+    W3dVrmTake(a, d);
+    W3dVrmExpr* e = ExprCur(d, r);
+    if (!e) return;
+    Material* m = FirstMaterial();
+    if (!m) { Notify(std::string(T("No material")), true); return; }
+    W3dVrmTexBind b;
+    b.material = m->name;
+    b.materialIndex = FindMaterialIndex(m->name);
+    if (d.spec == 1) b.prop = "_MainTex_ST";
+    else b.prop.clear();
+    b.target.push_back(1.0f); b.target.push_back(1.0f);
+    b.target.push_back(0.0f); b.target.push_back(0.0f);
+    e->texBinds.push_back(b);
+    r.texSel = (int)e->texBinds.size() - 1;
+    W3dVrmPut(a, d);
+    g_redraw = true;
+}
+static void ActionTexRemove() {
+    if (!PropsActive) return;
+    PropsVrmRows& r = PropsActive->vrm;
+    Armature* a = ActiveArm();
+    if (!a) return;
+    W3dVrmData d;
+    W3dVrmTake(a, d);
+    W3dVrmExpr* e = ExprCur(d, r);
+    if (!e || r.texSel < 0 || r.texSel >= (int)e->texBinds.size()) return;
+    e->texBinds.erase(e->texBinds.begin() + r.texSel);
+    r.texSel = e->texBinds.empty() ? -1 : (r.texSel < (int)e->texBinds.size() ? r.texSel : (int)e->texBinds.size() - 1);
+    W3dVrmPut(a, d);
+    g_redraw = true;
+}
+static void ActionTexMove(int dir) {
+    if (!PropsActive) return;
+    PropsVrmRows& r = PropsActive->vrm;
+    Armature* a = ActiveArm();
+    if (!a) return;
+    W3dVrmData d;
+    W3dVrmTake(a, d);
+    W3dVrmExpr* e = ExprCur(d, r);
+    if (!e) return;
+    int n = (int)e->texBinds.size();
+    if (r.texSel < 0 || r.texSel >= n) return;
+    int j = r.texSel + dir;
+    if (j < 0 || j >= n) return;
+    std::swap(e->texBinds[(size_t)r.texSel], e->texBinds[(size_t)j]);
+    W3dVrmPut(a, d);
+    g_redraw = true;
+}
+static void ActionExprAdd() {
+    if (!PropsActive) return;
+    PropsVrmRows& r = PropsActive->vrm;
+    Armature* a = ActiveArm();
+    if (!a) return;
+    W3dVrmData d;
+    W3dVrmTake(a, d);
+    W3dVrmExpr e;
+    e.name = UniqueExprName(d, std::string(T("Expression")));
+    e.preset.clear();
+    e.isPreset = false;
+    e.isBinary = false;
+    d.exprs.push_back(e);
+    r.exprSel = (int)d.exprs.size() - 1;
+    ResetBindSels(r, r.exprSel);
+    W3dVrmPut(a, d);
+    g_redraw = true;
+}
+static void ActionExprRemove() {
+    if (!PropsActive) return;
+    PropsVrmRows& r = PropsActive->vrm;
+    Armature* a = ActiveArm();
+    if (!a) return;
+    W3dVrmData d;
+    W3dVrmTake(a, d);
+    if (r.exprSel < 0 || r.exprSel >= (int)d.exprs.size()) return;
+    d.exprs.erase(d.exprs.begin() + r.exprSel);
+    if (d.exprs.empty()) r.exprSel = -1;
+    else r.exprSel = r.exprSel < (int)d.exprs.size() ? r.exprSel : (int)d.exprs.size() - 1;
+    ResetBindSels(r, r.exprSel);
+    W3dVrmPut(a, d);
+    g_redraw = true;
+}
+static void ActionExprMove(int dir) {
+    if (!PropsActive) return;
+    PropsVrmRows& r = PropsActive->vrm;
+    Armature* a = ActiveArm();
+    if (!a) return;
+    W3dVrmData d;
+    W3dVrmTake(a, d);
+    int n = (int)d.exprs.size();
+    if (r.exprSel < 0 || r.exprSel >= n) return;
+    int j = r.exprSel + dir;
+    if (j < 0 || j >= n) return;
+    std::swap(d.exprs[(size_t)r.exprSel], d.exprs[(size_t)j]);
+    W3dVrmPut(a, d);
+    g_redraw = true;
+}
+static void PickedExprMenu(int id) {
+    if (!PropsActive) return;
+    PropsVrmRows& r = PropsActive->vrm;
+    Armature* a = ActiveArm();
+    if (!a) return;
+    W3dVrmData d;
+    W3dVrmTake(a, d);
+    switch (gExprMenuMode) {
+        case EM_EXPR:
+            if (id >= 0 && id < (int)d.exprs.size()) {
+                r.exprSel = id;
+                ResetBindSels(r, id);
+            }
+            break;
+        case EM_PRESET: {
+            W3dVrmExpr* e = ExprCur(d, r);
+            if (!e) break;
+            if (d.spec == 1) {
+                if (id >= 0 && id < (int)(sizeof(kExprPresets0) / sizeof(kExprPresets0[0])))
+                    e->preset = kExprPresets0[id];
+            } else {
+                if (id == kExprPresetCustom) {
+                    e->isPreset = false;
+                    e->preset.clear();
+                } else if (id >= 0 && id < (int)(sizeof(kExprPresets1) / sizeof(kExprPresets1[0]))) {
+                    e->isPreset = true;
+                    e->preset = kExprPresets1[id];
+                    e->name = e->preset;
+                }
+            }
+            break;
+        }
+        case EM_OV_BLINK:
+            if (r.exprSel >= 0 && r.exprSel < (int)d.exprs.size())
+                d.exprs[(size_t)r.exprSel].overrideBlink = (id == 0 ? "none" : (id == 1 ? "block" : "blend"));
+            break;
+        case EM_OV_LOOK:
+            if (r.exprSel >= 0 && r.exprSel < (int)d.exprs.size())
+                d.exprs[(size_t)r.exprSel].overrideLookAt = (id == 0 ? "none" : (id == 1 ? "block" : "blend"));
+            break;
+        case EM_OV_MOUTH:
+            if (r.exprSel >= 0 && r.exprSel < (int)d.exprs.size())
+                d.exprs[(size_t)r.exprSel].overrideMouth = (id == 0 ? "none" : (id == 1 ? "block" : "blend"));
+            break;
+        case EM_MORPH:
+            if (r.exprSel >= 0 && r.exprSel < (int)d.exprs.size()) {
+                W3dVrmExpr* e = &d.exprs[(size_t)r.exprSel];
+                r.morphSel = (id >= 0 && id < (int)e->binds.size()) ? id : -1;
+            }
+            break;
+        case EM_COLOR:
+            if (r.exprSel >= 0 && r.exprSel < (int)d.exprs.size()) {
+                W3dVrmExpr* e = &d.exprs[(size_t)r.exprSel];
+                r.colorSel = (id >= 0 && id < (int)e->colorBinds.size()) ? id : -1;
+            }
+            break;
+        case EM_TEX:
+            if (r.exprSel >= 0 && r.exprSel < (int)d.exprs.size()) {
+                W3dVrmExpr* e = &d.exprs[(size_t)r.exprSel];
+                r.texSel = (id >= 0 && id < (int)e->texBinds.size()) ? id : -1;
+            }
+            break;
+        case EM_MORPH_MESH: {
+            W3dVrmBind* b = MorphCur(d, r);
+            if (!b || id < 0 || id >= (int)gExprItems.size()) break;
+            Mesh* m = FindMeshByName(gExprItems[(size_t)id]);
+            if (!m || m->shapeKeys.empty()) break;
+            int keep = -1;
+            for (size_t k = 0; k < m->shapeKeys.size(); k++)
+                if (m->shapeKeys[k].name == b->shape) { keep = (int)k; break; }
+            if (keep < 0) keep = 0;
+            b->mesh = m->name;
+            b->shape = m->shapeKeys[(size_t)keep].name;
+            b->shapeIndex = keep;
+            break;
+        }
+        case EM_MORPH_SHAPE: {
+            W3dVrmBind* b = MorphCur(d, r);
+            if (!b || id < 0) break;
+            Mesh* m = FindMeshByName(b->mesh);
+            if (!m || id >= (int)m->shapeKeys.size()) break;
+            b->shape = m->shapeKeys[(size_t)id].name;
+            b->shapeIndex = id;
+            break;
+        }
+        case EM_COLOR_MAT: {
+            W3dVrmColorBind* b = ColorCur(d, r);
+            if (!b || id < 0 || id >= (int)gExprItems.size()) break;
+            b->material = gExprItems[(size_t)id];
+            b->materialIndex = FindMaterialIndex(b->material);
+            break;
+        }
+        case EM_COLOR_TYPE: {
+            W3dVrmColorBind* b = ColorCur(d, r);
+            if (!b) break;
+            if (d.spec == 1) {
+                if (id >= 0 && id < (int)(sizeof(kExprColorProps0) / sizeof(kExprColorProps0[0]))) {
+                    b->prop = kExprColorProps0[id];
+                    b->type = W3dVrmColorPropToType(b->prop);
+                }
+            } else {
+                if (id >= 0 && id < (int)(sizeof(kExprColorTypes1) / sizeof(kExprColorTypes1[0]))) {
+                    b->type = kExprColorTypes1[id];
+                    b->prop.clear();
+                }
+            }
+            break;
+        }
+        case EM_TEX_MAT: {
+            W3dVrmTexBind* b = TexCur(d, r);
+            if (!b || id < 0 || id >= (int)gExprItems.size()) break;
+            b->material = gExprItems[(size_t)id];
+            b->materialIndex = FindMaterialIndex(b->material);
+            break;
+        }
+        case EM_TEX_PROP: {
+            W3dVrmTexBind* b = TexCur(d, r);
+            if (!b || d.spec != 1) break;
+            if (id >= 0 && id < (int)(sizeof(kExprTexProps0) / sizeof(kExprTexProps0[0])))
+                b->prop = kExprTexProps0[id];
+            break;
+        }
+        default:
+            break;
+    }
+    W3dVrmPut(a, d);
+    g_redraw = true;
+}
+
+static void OpenExprMenu() {
+    if (!PropsActive) return;
+    PropsVrmRows& r = PropsActive->vrm;
+    Button* b = NULL;
+    if (PropButton::running) b = PropButton::running->button;
+    if (!b) return;
+    Armature* a = ActiveArm();
+    if (!a) return;
+    int mode = -1;
+    if (b == r.exprPick->button) mode = EM_EXPR;
+    else if (b == r.exprPreset->button) mode = EM_PRESET;
+    else if (b == r.exprOvBlink->button) mode = EM_OV_BLINK;
+    else if (b == r.exprOvLook->button) mode = EM_OV_LOOK;
+    else if (b == r.exprOvMouth->button) mode = EM_OV_MOUTH;
+    else if (b == r.morphPick->button) mode = EM_MORPH;
+    else if (b == r.colorPick->button) mode = EM_COLOR;
+    else if (b == r.texPick->button) mode = EM_TEX;
+    else if (b == r.morphMesh->button) mode = EM_MORPH_MESH;
+    else if (b == r.morphShape->button) mode = EM_MORPH_SHAPE;
+    else if (b == r.colorMat->button) mode = EM_COLOR_MAT;
+    else if (b == r.colorType->button) mode = EM_COLOR_TYPE;
+    else if (b == r.texMat->button) mode = EM_TEX_MAT;
+    else if (b == r.texProp->button) mode = EM_TEX_PROP;
+    if (mode < 0) return;
+    W3dVrmData d;
+    W3dVrmTake(a, d);
+    W3dVrmExpr* e = ExprCur(d, r);
+    gExprMenuMode = mode;
+    gExprItems.clear();
+    if (!gExprMenu) {
+        gExprMenu = new PopupMenu();
+        gExprMenu->action = PickedExprMenu;
+    }
+    gExprMenu->Clear();
+    if (mode == EM_EXPR) {
+        if (!e) { gExprMenu->Add(T("(no expressions)"), -1, (int)IconType::list); }
+        else for (int i = 0; i < (int)d.exprs.size(); i++)
+            gExprMenu->Add(ExprLabel(d, i), i, (int)IconType::list)->green = (i == r.exprSel);
+    } else if (mode == EM_PRESET) {
+        if (!e) { gExprMenu->Add(T("(no expression)"), -1, (int)IconType::list); }
+        else if (d.spec == 1) {
+            for (int i = 0; i < (int)(sizeof(kExprPresets0) / sizeof(kExprPresets0[0])); i++)
+                gExprMenu->Add(kExprPresets0[i], i, (int)IconType::list)->green = (e->preset == kExprPresets0[i]);
+        } else {
+            for (int i = 0; i < (int)(sizeof(kExprPresets1) / sizeof(kExprPresets1[0])); i++)
+                gExprMenu->Add(kExprPresets1[i], i, (int)IconType::list)->green = (e->isPreset && e->preset == kExprPresets1[i]);
+            gExprMenu->Add(T("(custom)"), kExprPresetCustom, (int)IconType::list)->green = !e->isPreset;
+        }
+    } else if (mode == EM_OV_BLINK || mode == EM_OV_LOOK || mode == EM_OV_MOUTH) {
+        if (!e) {
+            gExprMenu->Add(T("(no expression)"), -1, (int)IconType::list);
+        } else {
+            std::string ov = mode == EM_OV_BLINK ? e->overrideBlink : (mode == EM_OV_LOOK ? e->overrideLookAt : e->overrideMouth);
+            for (int i = 0; i < 3; i++)
+                gExprMenu->Add(kExprOverrides[i], i, (int)IconType::list)->green = (ov == kExprOverrides[i]);
+        }
+    } else if (mode == EM_MORPH) {
+        if (!e || e->binds.empty()) gExprMenu->Add(T("(no morph binds)"), -1, (int)IconType::list);
+        else for (int i = 0; i < (int)e->binds.size(); i++)
+            gExprMenu->Add(MorphBindLabel(*e, i), i, (int)IconType::list)->green = (i == r.morphSel);
+    } else if (mode == EM_COLOR) {
+        if (!e || e->colorBinds.empty()) gExprMenu->Add(T("(no color binds)"), -1, (int)IconType::list);
+        else for (int i = 0; i < (int)e->colorBinds.size(); i++)
+            gExprMenu->Add(ColorBindLabel(d, *e, i), i, (int)IconType::list)->green = (i == r.colorSel);
+    } else if (mode == EM_TEX) {
+        if (!e || e->texBinds.empty()) gExprMenu->Add(T("(no texture binds)"), -1, (int)IconType::list);
+        else for (int i = 0; i < (int)e->texBinds.size(); i++)
+            gExprMenu->Add(TexBindLabel(d, *e, i), i, (int)IconType::list)->green = (i == r.texSel);
+    } else if (mode == EM_MORPH_MESH || mode == EM_MORPH_SHAPE) {
+        W3dVrmBind* b = MorphCur(d, r);
+        if (!b) { gExprMenu->Add(T("(no morph bind)"), -1, (int)IconType::list); }
+        else if (mode == EM_MORPH_MESH) {
+            std::vector<Mesh*> ms = ShapeMeshes();
+            gExprItems.clear();
+            for (size_t i = 0; i < ms.size(); i++) gExprItems.push_back(ms[i]->name);
+            if (gExprItems.empty()) gExprMenu->Add(T("(no mesh with shape keys)"), -1, (int)IconType::list);
+            else for (int i = 0; i < (int)gExprItems.size(); i++)
+                gExprMenu->Add(gExprItems[i], i, (int)IconType::list)->green = (gExprItems[i] == b->mesh);
+        } else {
+            Mesh* m = FindMeshByName(b->mesh);
+            if (!m) gExprMenu->Add(T("(mesh missing)"), -1, (int)IconType::list);
+            else for (size_t i = 0; i < m->shapeKeys.size(); i++)
+                gExprMenu->Add(m->shapeKeys[i].name, (int)i, (int)IconType::list)->green = (i == (size_t)b->shapeIndex);
+        }
+    } else if (mode == EM_COLOR_MAT || mode == EM_TEX_MAT) {
+        W3dVrmColorBind* cb = mode == EM_COLOR_MAT ? ColorCur(d, r) : NULL;
+        W3dVrmTexBind* tb = mode == EM_TEX_MAT ? TexCur(d, r) : NULL;
+        const std::string now = cb ? cb->material : (tb ? tb->material : std::string());
+        gExprItems.clear();
+        for (size_t i = 0; i < Materials.size(); i++)
+            if (Materials[i]) gExprItems.push_back(Materials[i]->name);
+        if (gExprItems.empty()) gExprMenu->Add(T("(no material)"), -1, (int)IconType::list);
+        else for (int i = 0; i < (int)gExprItems.size(); i++)
+            gExprMenu->Add(gExprItems[i], i, (int)IconType::list)->green = (gExprItems[i] == now);
+    } else if (mode == EM_COLOR_TYPE) {
+        W3dVrmColorBind* b = ColorCur(d, r);
+        if (!b) gExprMenu->Add(T("(no color bind)"), -1, (int)IconType::list);
+        else if (d.spec == 1) {
+            std::string now = b->prop.empty() ? b->type : b->prop;
+            for (int i = 0; i < (int)(sizeof(kExprColorProps0) / sizeof(kExprColorProps0[0])); i++)
+                gExprMenu->Add(kExprColorProps0[i], i, (int)IconType::list)->green = (now == kExprColorProps0[i]);
+        } else {
+            for (int i = 0; i < (int)(sizeof(kExprColorTypes1) / sizeof(kExprColorTypes1[0])); i++)
+                gExprMenu->Add(kExprColorTypes1[i], i, (int)IconType::list)->green = (b->type == kExprColorTypes1[i]);
+        }
+    } else if (mode == EM_TEX_PROP) {
+        W3dVrmTexBind* b = TexCur(d, r);
+        if (!b) gExprMenu->Add(T("(no texture bind)"), -1, (int)IconType::list);
+        else {
+            std::string now = b->prop;
+            for (int i = 0; i < (int)(sizeof(kExprTexProps0) / sizeof(kExprTexProps0[0])); i++) {
+                gExprItems.push_back(kExprTexProps0[i]);
+                gExprMenu->Add(kExprTexProps0[i], i, (int)IconType::list)->green = (now == kExprTexProps0[i]);
+            }
+        }
+    }
+    PropsOpenMenuUnderButton(gExprMenu, b);
+}
+
+static void ActionExprMoveUp() { ActionExprMove(-1); }
+static void ActionExprMoveDown() { ActionExprMove(1); }
+static void ActionMorphMoveUp() { ActionMorphMove(-1); }
+static void ActionMorphMoveDown() { ActionMorphMove(1); }
+static void ActionColorMoveUp() { ActionColorMove(-1); }
+static void ActionColorMoveDown() { ActionColorMove(1); }
+static void ActionTexMoveUp() { ActionTexMove(-1); }
+static void ActionTexMoveDown() { ActionTexMove(1); }
+
+static void SetRowEnabled(PropButtonRow* row, bool add, bool del, bool up, bool down) {
+    if (!row) return;
+    if (row->buttons.size() > 0) row->buttons[0]->visible = add;
+    if (row->buttons.size() > 1) row->buttons[1]->visible = del;
+    if (row->buttons.size() > 2) row->buttons[2]->visible = up;
+    if (row->buttons.size() > 3) row->buttons[3]->visible = down;
+}
+
+static void BuildExpressions(Properties* p) {
+    PropsVrmRows& r = p->vrm;
+    r.expr = new GroupPropertie(T("VRM Expressions"));
+    r.expr->open = false;
+    r.exprPick = FpButton(T("Expression"), OpenExprMenu);
+    r.expr->properties.push_back(r.exprPick);
+    r.exprRow = new PropButtonRow();
+    r.exprRow->Add(T("Add"), ActionExprAdd);
+    r.exprRow->Add(T("Remove"), ActionExprRemove);
+    r.exprRow->Add(T("Move up"), ActionExprMoveUp);
+    r.exprRow->Add(T("Move down"), ActionExprMoveDown);
+    r.expr->properties.push_back(r.exprRow);
+    r.exprName = new PropText(T("Name"), "");
+    r.expr->properties.push_back(r.exprName);
+    r.exprPreset = FpButton(T("Preset"), OpenExprMenu);
+    r.expr->properties.push_back(r.exprPreset);
+    r.exprBinary = new PropBool(T("Binary"));
+    r.exprBinary->onChange = ActionExprBinary;
+    r.expr->properties.push_back(r.exprBinary);
+    r.exprOvBlink = FpButton(T("Blink override"), OpenExprMenu);
+    r.expr->properties.push_back(r.exprOvBlink);
+    r.exprOvLook = FpButton(T("Look at override"), OpenExprMenu);
+    r.expr->properties.push_back(r.exprOvLook);
+    r.exprOvMouth = FpButton(T("Mouth override"), OpenExprMenu);
+    r.expr->properties.push_back(r.exprOvMouth);
+    r.exprStatus = new PropText(T("Expressions"), "");
+    r.exprStatus->onClick = PropsLayoutDirty;   // solo lectura
+    r.expr->properties.push_back(r.exprStatus);
+
+    r.morphPick = FpButton(T("Morph bind"), OpenExprMenu);
+    r.expr->properties.push_back(r.morphPick);
+    r.morphRow = new PropButtonRow();
+    r.morphRow->Add(T("Add"), ActionMorphAdd);
+    r.morphRow->Add(T("Remove"), ActionMorphRemove);
+    r.morphRow->Add(T("Move up"), ActionMorphMoveUp);
+    r.morphRow->Add(T("Move down"), ActionMorphMoveDown);
+    r.expr->properties.push_back(r.morphRow);
+    r.morphMesh = FpButton(T("Mesh"), OpenExprMenu);
+    r.expr->properties.push_back(r.morphMesh);
+    r.morphShape = FpButton(T("Shape key"), OpenExprMenu);
+    r.expr->properties.push_back(r.morphShape);
+    r.morphWeight = new PropFloat(T("Weight"), "");
+    r.morphWeight->SetRange(0.0f, 1.0f);
+    r.morphWeight->fineStep = 0.01f;
+    r.morphWeight->thickStep = 0.1f;
+    r.morphWeight->onChange = ActionMorphWeight;
+    r.expr->properties.push_back(r.morphWeight);
+
+    r.colorPick = FpButton(T("Color bind"), OpenExprMenu);
+    r.expr->properties.push_back(r.colorPick);
+    r.colorRow = new PropButtonRow();
+    r.colorRow->Add(T("Add"), ActionColorAdd);
+    r.colorRow->Add(T("Remove"), ActionColorRemove);
+    r.colorRow->Add(T("Move up"), ActionColorMoveUp);
+    r.colorRow->Add(T("Move down"), ActionColorMoveDown);
+    r.expr->properties.push_back(r.colorRow);
+    r.colorMat = FpButton(T("Material"), OpenExprMenu);
+    r.expr->properties.push_back(r.colorMat);
+    r.colorType = FpButton(T("Type / property"), OpenExprMenu);
+    r.expr->properties.push_back(r.colorType);
+    const char* colorLabels[4] = { "R", "G", "B", "A" };
+    for (int i = 0; i < 4; i++) {
+        r.colorTarget[i] = new PropFloat(colorLabels[i], "");
+        r.expr->properties.push_back(r.colorTarget[i]);
+    }
+
+    r.texPick = FpButton(T("Texture bind"), OpenExprMenu);
+    r.expr->properties.push_back(r.texPick);
+    r.texRow = new PropButtonRow();
+    r.texRow->Add(T("Add"), ActionTexAdd);
+    r.texRow->Add(T("Remove"), ActionTexRemove);
+    r.texRow->Add(T("Move up"), ActionTexMoveUp);
+    r.texRow->Add(T("Move down"), ActionTexMoveDown);
+    r.expr->properties.push_back(r.texRow);
+    r.texMat = FpButton(T("Material"), OpenExprMenu);
+    r.expr->properties.push_back(r.texMat);
+    r.texProp = FpButton(T("Property"), OpenExprMenu);
+    r.expr->properties.push_back(r.texProp);
+    const char* texLabels[4] = { "Value 1", "Value 2", "Value 3", "Value 4" };
+    for (int i = 0; i < 4; i++) {
+        r.texTarget[i] = new PropFloat(texLabels[i], "");
+        r.expr->properties.push_back(r.texTarget[i]);
+    }
+
+    p->GroupProperties.push_back(r.expr);
+}
+
+static void UpdateExpressions(PropsVrmRows& r, Armature* a, bool rebound) {
+    r.expr->visible = (a != NULL);
+    if (!a) return;
+    W3dVrmData d;
+    W3dVrmTake(a, d);
+    const bool v0 = (d.spec == 1);
+    if (rebound) {
+        r.exprSel = -1;
+        r.morphSel = r.colorSel = r.texSel = -1;
+        r.boundExpr = -1;
+        r.exprLayout = -1;
+    }
+    if (d.exprs.empty()) r.exprSel = -1;
+    else if (r.exprSel < 0 || r.exprSel >= (int)d.exprs.size()) r.exprSel = 0;
+    if (r.boundExpr != r.exprSel) {
+        r.morphSel = r.colorSel = r.texSel = -1;
+        r.boundExpr = r.exprSel;
+    }
+    W3dVrmExpr* e = ExprCur(d, r);
+    if (e) {
+        if (r.morphSel < 0 || r.morphSel >= (int)e->binds.size()) r.morphSel = e->binds.empty() ? -1 : 0;
+        if (r.colorSel < 0 || r.colorSel >= (int)e->colorBinds.size()) r.colorSel = e->colorBinds.empty() ? -1 : 0;
+        if (r.texSel < 0 || r.texSel >= (int)e->texBinds.size()) r.texSel = e->texBinds.empty() ? -1 : 0;
+    } else {
+        r.morphSel = r.colorSel = r.texSel = -1;
+    }
+    const bool hasExpr = (e != NULL);
+    const bool hasMorph = hasExpr && r.morphSel >= 0 && r.morphSel < (int)e->binds.size();
+    const bool hasColor = hasExpr && r.colorSel >= 0 && r.colorSel < (int)e->colorBinds.size();
+    const bool hasTex = hasExpr && r.texSel >= 0 && r.texSel < (int)e->texBinds.size();
+    const bool canMorph = hasExpr && !ShapeMeshes().empty();
+    const bool canColor = hasExpr && !Materials.empty();
+    const bool canTex = hasExpr && !Materials.empty();
+
+    r.exprPick->hidden = !hasExpr;
+    r.exprPick->button->text = hasExpr ? ExprLabel(d, r.exprSel) : std::string(T("(none)"));
+    r.exprName->hidden = !hasExpr;
+    if (hasExpr) {
+        if (TextFieldLive(&r.exprName->field)) {
+            if (r.exprName->field.text != r.exprNameShown) {
+                r.exprNameShown = r.exprName->field.text;
+                CommitExprName(a, r, r.exprNameShown);
+            }
+        } else {
+            if (r.exprName->field.text != e->name) { r.exprName->field.SetText(e->name); g_redraw = true; }
+            r.exprNameShown = e->name;
+        }
+    }
+    std::string presetLabel;
+    if (hasExpr)
+        presetLabel = v0 ? (e->preset.empty() ? std::string(T("unknown")) : e->preset)
+                         : (e->isPreset ? (e->preset.empty() ? e->name : e->preset) : std::string(T("(custom)")));
+    r.exprPreset->hidden = !hasExpr;
+    r.exprPreset->button->text = presetLabel;
+    r.exprBinary->value = hasExpr ? &r.exprBinaryShown : NULL;
+    if (hasExpr && r.exprBinaryShown != e->isBinary) r.exprBinaryShown = e->isBinary;
+    r.exprOvBlink->hidden = !hasExpr || v0;
+    r.exprOvLook->hidden = !hasExpr || v0;
+    r.exprOvMouth->hidden = !hasExpr || v0;
+    if (hasExpr && !v0) {
+        r.exprOvBlink->button->text = e->overrideBlink.empty() ? std::string(T("none")) : e->overrideBlink;
+        r.exprOvLook->button->text = e->overrideLookAt.empty() ? std::string(T("none")) : e->overrideLookAt;
+        r.exprOvMouth->button->text = e->overrideMouth.empty() ? std::string(T("none")) : e->overrideMouth;
+    }
+
+    char status[192];
+    snprintf(status, sizeof(status), "%d expr | %d morph | %d color | %d tex",
+             (int)d.exprs.size(),
+             e ? (int)e->binds.size() : 0,
+             e ? (int)e->colorBinds.size() : 0,
+             e ? (int)e->texBinds.size() : 0);
+    if (r.exprStatus->field.text != status) { r.exprStatus->field.SetText(status); g_redraw = true; }
+
+    if (hasMorph) r.morphPick->button->text = MorphBindLabel(*e, r.morphSel);
+    else if (hasExpr) r.morphPick->button->text = e->binds.empty() ? std::string(T("(no morph binds)")) : std::string(T("(none)"));
+    else r.morphPick->button->text = std::string(T("(none)"));
+    r.morphPick->hidden = !hasMorph;
+    r.morphMesh->hidden = !hasMorph;
+    r.morphShape->hidden = !hasMorph;
+    r.morphWeight->value = hasMorph ? &r.morphWeightShown : NULL;
+    if (hasMorph) {
+        const W3dVrmBind& b = e->binds[(size_t)r.morphSel];
+        r.morphMesh->button->text = b.mesh.empty() ? std::string(T("(none)")) : b.mesh;
+        Mesh* m = FindMeshByName(b.mesh);
+        if (m && b.shapeIndex >= 0 && b.shapeIndex < (int)m->shapeKeys.size())
+            r.morphShape->button->text = m->shapeKeys[(size_t)b.shapeIndex].name;
+        else
+            r.morphShape->button->text = b.shape.empty() ? std::string(T("(none)")) : b.shape;
+        r.morphWeight->value = &r.morphWeightShown;
+        r.morphWeightShown = b.weight;
+    } else {
+        r.morphWeight->value = NULL;
+    }
+    SetRowEnabled(r.exprRow, true, hasExpr, hasExpr && r.exprSel > 0, hasExpr && r.exprSel < (int)d.exprs.size() - 1);
+    SetRowEnabled(r.morphRow, canMorph, hasMorph, hasMorph && r.morphSel > 0,
+                  hasMorph && e && r.morphSel < (int)e->binds.size() - 1);
+
+    if (hasColor) r.colorPick->button->text = ColorBindLabel(d, *e, r.colorSel);
+    else if (hasExpr) r.colorPick->button->text = e->colorBinds.empty() ? std::string(T("(no color binds)")) : std::string(T("(none)"));
+    else r.colorPick->button->text = std::string(T("(none)"));
+    r.colorPick->hidden = !hasColor;
+    r.colorMat->hidden = !hasColor;
+    r.colorType->hidden = !hasColor;
+    if (hasColor) {
+        const W3dVrmColorBind& b = e->colorBinds[(size_t)r.colorSel];
+        r.colorMat->button->text = b.material.empty() ? std::string(T("(none)")) : b.material;
+        std::string key = v0 ? (b.prop.empty() ? b.type : b.prop) : (b.type.empty() ? b.prop : b.type);
+        r.colorType->button->text = key.empty() ? std::string(T("(none)")) : key;
+        int n = (int)b.target.size();
+        if (n < 1) n = 1;
+        if (n > 4) n = 4;
+        r.colorNShown = n;
+        for (int i = 0; i < 4; i++) {
+            const bool show = (i < n);
+            r.colorTarget[i]->value = show ? &r.colorTargetShown[i] : NULL;
+            if (show) r.colorTargetShown[i] = b.target[(size_t)i];
+        }
+    } else {
+        for (int i = 0; i < 4; i++) { r.colorTarget[i]->value = NULL; }
+    }
+    SetRowEnabled(r.colorRow, canColor, hasColor, hasColor && r.colorSel > 0,
+                  hasColor && e && r.colorSel < (int)e->colorBinds.size() - 1);
+
+    if (hasTex) r.texPick->button->text = TexBindLabel(d, *e, r.texSel);
+    else if (hasExpr) r.texPick->button->text = e->texBinds.empty() ? std::string(T("(no texture binds)")) : std::string(T("(none)"));
+    else r.texPick->button->text = std::string(T("(none)"));
+    r.texPick->hidden = !hasTex;
+    r.texMat->hidden = !hasTex;
+    r.texProp->hidden = !hasTex || d.spec != 1;
+    if (hasTex) {
+        const W3dVrmTexBind& b = e->texBinds[(size_t)r.texSel];
+        r.texMat->button->text = b.material.empty() ? std::string(T("(none)")) : b.material;
+        r.texProp->button->text = v0 ? (b.prop.empty() ? std::string(T("_MainTex_ST")) : b.prop)
+                                    : std::string(T("(1.0)"));
+        int n = (int)b.target.size();
+        if (n < 1) n = 1;
+        if (n > 4) n = 4;
+        r.texNShown = n;
+        for (int i = 0; i < 4; i++) {
+            const bool show = (i < n);
+            r.texTarget[i]->value = show ? &r.texTargetShown[i] : NULL;
+            if (show) r.texTargetShown[i] = b.target[(size_t)i];
+        }
+        const char* labels0[4] = { "Value 1", "Value 2", "Value 3", "Value 4" };
+        const char* labels1[4] = { "Scale X", "Scale Y", "Offset X", "Offset Y" };
+        const char* (*labels)[4] = v0 ? &labels0 : &labels1;
+        for (int i = 0; i < 4; i++)
+            if (r.texTarget[i]->name != (*labels)[i]) r.texTarget[i]->name = (*labels)[i];
+    } else {
+        for (int i = 0; i < 4; i++) r.texTarget[i]->value = NULL;
+    }
+    SetRowEnabled(r.texRow, canTex, hasTex, hasTex && r.texSel > 0,
+                  hasTex && e && r.texSel < (int)e->texBinds.size() - 1);
+
+    const int layout = (hasExpr ? 1 : 0) | (hasMorph ? 2 : 0) | (hasColor ? 4 : 0) | (hasTex ? 8 : 0) |
+                       (v0 ? 16 : 0) | (canMorph ? 32 : 0) | (canColor ? 64 : 0) | (canTex ? 128 : 0);
+    if (layout != r.exprLayout) { r.exprLayout = layout; PropsLayoutDirty(); g_redraw = true; }
+}
+
 } // namespace
 
 void PropsVrmBuild(Properties* p) {
@@ -775,6 +1698,7 @@ void PropsVrmBuild(Properties* p) {
     BuildLook(p);
     BuildFirstPerson(p);
     BuildHumanoid(p);
+    BuildExpressions(p);
     BuildCons(p);
 }
 
@@ -798,6 +1722,7 @@ void PropsVrmUpdate(Properties* p, bool visible) {
     UpdateLook(r, a, rebound);
     UpdateFirstPerson(r, a, v0);
     UpdateHumanoid(r, a, v0);
+    UpdateExpressions(r, a, rebound);
     UpdateCons(r, a, v0, rebound);
 
     for (int i = 0; i < N; i++) {
