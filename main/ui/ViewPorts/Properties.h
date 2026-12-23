@@ -91,7 +91,15 @@ struct PropsVrmRows {
     PropFloat* lookNum[LOOK_N];
     float num[LOOK_N], numShown[LOOK_N];
     bool lookVal, lookShown;
-    PropsVrmRows() : card(NULL), look(NULL) {}
+    // tarjeta First Person: hueso cabeza (solo 0.x) + una fila por malla del armature
+    enum { FP_MAX = 32 };
+    GroupPropertie* first;
+    PropButton* fpBoneRow;
+    PropButton* fpRow[FP_MAX];
+    PropText* fpMore;              // aviso: mallas que no entran
+    std::string fpMesh[FP_MAX];    // nombre de la malla de cada fila
+    int fpLayout;
+    PropsVrmRows() : card(NULL), look(NULL), first(NULL) {}
 };
 // lleva el panel ACTIVO a la pestania "ARMATURE 2D" (tab 6, huesos 2D del mesh). La llama el editor
 // UV al ENTRAR a la edicion de huesos (Tab, menu Add > Armature 2D, selector de Modo): El panel del rig 2D tiene una pestania dedicada. No-op sin panel activo (headless) o si el tab no corresponde.

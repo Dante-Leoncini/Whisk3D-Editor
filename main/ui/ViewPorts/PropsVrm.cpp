@@ -9,6 +9,7 @@
 #include "animation/W3dVrm.h"
 #include "WhiskUI/widgets/PopupMenu.h"
 #include "W3dLang.h"
+#include <cstdio>
 
 namespace {
 
@@ -280,6 +281,134 @@ void UpdateLook(PropsVrmRows& r, Armature* a, bool rebound) {
     }
 }
 
+// ---- tarjeta FIRST PERSON ----
+PopupMenu* gFpBoneMenu = NULL;
+PopupMenu* gFpMeshMenu = NULL;
+std::string gFpPicking;   // malla cuyo menu esta abierto
+
+const char* const kFpTypes[4] = { "auto", "both", "thirdPersonOnly", "firstPersonOnly" };
+const char* const kFpNames[4] = { "Auto", "Both", "Third person only", "First person only" };
+
+// las mallas skinneadas a este armature (las mismas que exporta el glTF)
+void SkinnedMeshes(Object* o, const Armature* a, std::vector<std::string>& out) {
+    if (!o) return;
+    for (size_t i = 0; i < o->Childrens.size(); i++) {
+        Object* c = o->Childrens[i];
+        if (c->getType() == ObjectType::mesh && ((Mesh*)c)->skinArmature == a) out.push_back(c->name);
+        SkinnedMeshes(c, a, out);
+    }
+}
+int FpType(const W3dVrmData* d, const std::string& mesh) {
+    if (d) for (size_t i = 0; i < d->fpMeshes.size(); i++)
+        if (d->fpMeshes[i].mesh == mesh)
+            for (int k = 0; k < 4; k++) if (d->fpMeshes[i].type == kFpTypes[k]) return k;
+    return 0;
+}
+void PickedFpMesh(int id) {
+    Armature* a = ActiveArm();
+    if (!a || id < 0 || id > 3 || gFpPicking.empty()) return;
+    W3dVrmData d;
+    W3dVrmTake(a, d);
+    if (d.spec == 0) d.spec = 2;
+    size_t i = 0;
+    while (i < d.fpMeshes.size() && d.fpMeshes[i].mesh != gFpPicking) i++;
+    if (i == d.fpMeshes.size()) { W3dVrmMeshAnno n; n.mesh = gFpPicking; d.fpMeshes.push_back(n); }
+    d.fpMeshes[i].type = kFpTypes[id];
+    W3dVrmPut(a, d);
+    g_redraw = true;
+}
+void OpenFpMesh() {
+    Armature* a = ActiveArm();
+    if (!a || !PropsActive) return;
+    PropsVrmRows& r = PropsActive->vrm;
+    for (int i = 0; i < PropsVrmRows::FP_MAX; i++) {
+        if (r.fpRow[i] != PropButton::running) continue;
+        gFpPicking = r.fpMesh[i];
+        if (!gFpMeshMenu) { gFpMeshMenu = new PopupMenu(); gFpMeshMenu->action = PickedFpMesh; }
+        gFpMeshMenu->Clear();
+        const int now = FpType(W3dVrmOf(a), gFpPicking);
+        for (int k = 0; k < 4; k++) gFpMeshMenu->Add(T(kFpNames[k]), k, (int)IconType::list)->green = (k == now);
+        PropsOpenMenuUnderButton(gFpMeshMenu, r.fpRow[i]->button);
+        return;
+    }
+}
+// id 0 = la cabeza del humanoide; 1.. = hueso id-1
+void PickedFpBone(int id) {
+    Armature* a = ActiveArm();
+    if (!a || id < 0 || id > (int)a->bones.size()) return;
+    W3dVrmData d;
+    W3dVrmTake(a, d);
+    d.fpBone = id ? a->bones[(size_t)(id - 1)].name : std::string();
+    W3dVrmPut(a, d);
+    g_redraw = true;
+}
+void OpenFpBone() {
+    Armature* a = ActiveArm();
+    if (!a || !PropsActive) return;
+    const W3dVrmData* d = W3dVrmOf(a);
+    const std::string now = d ? d->fpBone : std::string();
+    if (!gFpBoneMenu) { gFpBoneMenu = new PopupMenu(); gFpBoneMenu->action = PickedFpBone; }
+    gFpBoneMenu->Clear();
+    gFpBoneMenu->Add(T("(head)"), 0, (int)IconType::list)->green = now.empty();
+    for (int i = 0; i < (int)a->bones.size(); i++)
+        gFpBoneMenu->Add(a->bones[(size_t)i].name, i + 1, (int)IconType::armature)->green = (a->bones[(size_t)i].name == now);
+    PropsOpenMenuUnderButton(gFpBoneMenu, PropsActive->vrm.fpBoneRow->button);
+}
+
+PropButton* FpButton(const std::string& label, void (*action)()) {
+    PropButton* b = new PropButton(label);
+    b->withLabel = true;
+    b->inColumn = true;
+    b->button->dropdown = true;
+    b->action = action;
+    return b;
+}
+
+void BuildFirstPerson(Properties* p) {
+    PropsVrmRows& r = p->vrm;
+    r.first = new GroupPropertie(T("VRM First Person"));
+    r.first->open = false;
+    r.fpBoneRow = FpButton(T("Head bone"), OpenFpBone);
+    r.first->properties.push_back(r.fpBoneRow);
+    for (int i = 0; i < PropsVrmRows::FP_MAX; i++) {
+        r.fpRow[i] = FpButton("", OpenFpMesh);
+        r.first->properties.push_back(r.fpRow[i]);
+    }
+    r.fpMore = new PropText(T("Not shown"), "");
+    r.fpMore->onClick = PropsLayoutDirty;   // solo lectura
+    r.first->properties.push_back(r.fpMore);
+    r.fpLayout = -1;
+    p->GroupProperties.push_back(r.first);
+}
+
+void UpdateFirstPerson(PropsVrmRows& r, Armature* a, bool v0) {
+    r.first->visible = (a != NULL);
+    std::vector<std::string> meshes;
+    if (a) SkinnedMeshes(SceneCollection, a, meshes);
+    const W3dVrmData* d = a ? W3dVrmOf(a) : NULL;
+    const int total = (int)meshes.size();
+
+    r.fpBoneRow->hidden = !(a && v0);
+    if (a && v0) r.fpBoneRow->button->text = (d && !d->fpBone.empty()) ? d->fpBone : std::string(T("(head)"));
+    for (int i = 0; i < PropsVrmRows::FP_MAX; i++) {
+        const bool on = i < total;
+        r.fpRow[i]->hidden = !on;
+        r.fpMesh[i] = on ? meshes[(size_t)i] : std::string();
+        if (!on) continue;
+        r.fpRow[i]->name = meshes[(size_t)i];
+        r.fpRow[i]->button->text = T(kFpNames[FpType(d, meshes[(size_t)i])]);
+    }
+    const int extra = total - PropsVrmRows::FP_MAX;
+    r.fpMore->hidden = (extra <= 0);
+    if (extra > 0) {
+        char b[32];
+        snprintf(b, sizeof(b), "%d", extra);
+        if (r.fpMore->field.text != b) r.fpMore->field.SetText(b);
+    }
+    const int layout = a ? total * 2 + (v0 ? 1 : 0) : -1;
+    if (layout != r.fpLayout) { r.fpLayout = layout; PropsLayoutDirty(); g_redraw = true; }
+}
+
 } // namespace
 
 void PropsVrmBuild(Properties* p) {
@@ -315,6 +444,7 @@ void PropsVrmBuild(Properties* p) {
     r.layout = -1;
     p->GroupProperties.push_back(r.card);
     BuildLook(p);
+    BuildFirstPerson(p);
 }
 
 void PropsVrmUpdate(Properties* p, bool visible) {
@@ -335,6 +465,7 @@ void PropsVrmUpdate(Properties* p, bool visible) {
     if (r.format->field.text != format) r.format->field.SetText(format);
     r.thumb->hidden = !thumb;
     UpdateLook(r, a, rebound);
+    UpdateFirstPerson(r, a, v0);
 
     for (int i = 0; i < N; i++) {
         const Field& f = kFields[i];
