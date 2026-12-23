@@ -189,6 +189,97 @@ void RemoveThumbnail() {
     g_redraw = true;
 }
 
+// ---- tarjeta LOOK AT ----
+PopupMenu* gLookMenu = NULL;
+
+// el dato i de la tarjeta (PropsVrmRows::lookNum). Offset con Z arriba, como la tarjeta Transformar
+float* LookSlot(W3dVrmLookAt& l, int i) {
+    if (i < 3) { static const int axis[3] = { 0, 2, 1 }; return &l.offset[axis[i]]; }
+    W3dVrmRange* r[4] = { &l.hIn, &l.hOut, &l.vDown, &l.vUp };
+    W3dVrmRange* g = r[(i - 3) / 2];
+    return ((i - 3) % 2) ? &g->outputScale : &g->inputMax;
+}
+W3dVrmLookAt LookOf(const Armature* a) {
+    const W3dVrmData* d = a ? W3dVrmOf(a) : NULL;
+    return d ? d->lookAt : W3dVrmLookAt();
+}
+void WriteLook(Armature* a, const W3dVrmLookAt& l) {
+    W3dVrmData d;
+    W3dVrmTake(a, d);
+    if (d.spec == 0) d.spec = 2;
+    d.lookAt = l;
+    W3dVrmPut(a, d);
+    g_redraw = true;
+}
+void PickedLookType(int id) {
+    Armature* a = ActiveArm();
+    if (!a) return;
+    W3dVrmLookAt l = LookOf(a);
+    l.expression = (id == 1);
+    WriteLook(a, l);
+}
+void OpenLookType() {
+    Armature* a = ActiveArm();
+    if (!a || !PropsActive) return;
+    const bool expr = LookOf(a).expression;
+    if (!gLookMenu) { gLookMenu = new PopupMenu(); gLookMenu->action = PickedLookType; }
+    gLookMenu->Clear();
+    gLookMenu->Add(T("Bone"), 0, (int)IconType::list)->green = !expr;
+    gLookMenu->Add(T("Expression"), 1, (int)IconType::list)->green = expr;
+    PropsOpenMenuUnderButton(gLookMenu, PropsActive->vrm.lookType->button);
+}
+
+void BuildLook(Properties* p) {
+    PropsVrmRows& r = p->vrm;
+    r.look = new GroupPropertie(T("VRM Look At"));
+    r.look->open = false;
+    r.lookOn = new PropBool(T("Custom look at"));
+    r.look->properties.push_back(r.lookOn);
+    r.lookType = new PropButton(T("Type"));
+    r.lookType->withLabel = true;
+    r.lookType->inColumn = true;
+    r.lookType->button->dropdown = true;
+    r.lookType->action = OpenLookType;
+    r.look->properties.push_back(r.lookType);
+    static const char* const names[PropsVrmRows::LOOK_N] = {
+        "Eye offset X", "Eye offset Y", "Eye offset Z",
+        "Inner input", "Inner output", "Outer input", "Outer output",
+        "Down input", "Down output", "Up input", "Up output" };
+    for (int i = 0; i < PropsVrmRows::LOOK_N; i++) {
+        r.lookNum[i] = new PropFloat(T(names[i]), i < 3 ? "m" : "");
+        if (i < 3) { r.lookNum[i]->SetRange(-10.0f, 10.0f); r.lookNum[i]->fineStep = 0.005f; r.lookNum[i]->thickStep = 0.05f; }
+        else       { r.lookNum[i]->SetRange(0.0f, 180.0f);  r.lookNum[i]->fineStep = 0.1f;   r.lookNum[i]->thickStep = 1.0f; }
+        r.num[i] = r.numShown[i] = 0.0f;
+        r.look->properties.push_back(r.lookNum[i]);
+    }
+    r.lookVal = r.lookShown = false;
+    p->GroupProperties.push_back(r.look);
+}
+
+// rebound: armature recien cambiado (cargar, nunca escribir)
+void UpdateLook(PropsVrmRows& r, Armature* a, bool rebound) {
+    r.look->visible = (a != NULL);
+    W3dVrmLookAt l = LookOf(a);
+    bool changed = false;
+    if (a && !rebound) {
+        if (r.lookVal != r.lookShown) { l.present = r.lookVal; changed = true; }
+        for (int i = 0; i < PropsVrmRows::LOOK_N; i++)
+            if (l.present && r.lookNum[i]->value && r.num[i] != r.numShown[i]) { *LookSlot(l, i) = r.num[i]; changed = true; }
+    }
+    if (changed) WriteLook(a, l);
+
+    r.lookOn->value = a ? &r.lookVal : NULL;
+    r.lookVal = r.lookShown = l.present;
+    const bool on = a && l.present;
+    if (r.lookType->hidden == on) { PropsLayoutDirty(); g_redraw = true; }
+    r.lookType->hidden = !on;
+    r.lookType->button->text = T(l.expression ? "Expression" : "Bone");
+    for (int i = 0; i < PropsVrmRows::LOOK_N; i++) {
+        r.lookNum[i]->value = on ? &r.num[i] : NULL;
+        r.num[i] = r.numShown[i] = *LookSlot(l, i);
+    }
+}
+
 } // namespace
 
 void PropsVrmBuild(Properties* p) {
@@ -223,6 +314,7 @@ void PropsVrmBuild(Properties* p) {
     r.bound = NULL;
     r.layout = -1;
     p->GroupProperties.push_back(r.card);
+    BuildLook(p);
 }
 
 void PropsVrmUpdate(Properties* p, bool visible) {
@@ -242,6 +334,7 @@ void PropsVrmUpdate(Properties* p, bool visible) {
     const std::string format = v0 ? "VRM 0.x" : "VRM 1.0";
     if (r.format->field.text != format) r.format->field.SetText(format);
     r.thumb->hidden = !thumb;
+    UpdateLook(r, a, rebound);
 
     for (int i = 0; i < N; i++) {
         const Field& f = kFields[i];

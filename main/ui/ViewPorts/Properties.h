@@ -83,7 +83,15 @@ struct PropsVrmRows {
     bool value[MAX], shown[MAX];
     const void* bound;   // armature cargado
     int layout;
-    PropsVrmRows() : card(NULL) {}
+    // tarjeta Look At: 0..2 = offset de los ojos, 3..10 = (entrada, salida) de los 4 rangos
+    enum { LOOK_N = 11 };
+    GroupPropertie* look;
+    PropBool* lookOn;
+    PropButton* lookType;
+    PropFloat* lookNum[LOOK_N];
+    float num[LOOK_N], numShown[LOOK_N];
+    bool lookVal, lookShown;
+    PropsVrmRows() : card(NULL), look(NULL) {}
 };
 // lleva el panel ACTIVO a la pestania "ARMATURE 2D" (tab 6, huesos 2D del mesh). La llama el editor
 // UV al ENTRAR a la edicion de huesos (Tab, menu Add > Armature 2D, selector de Modo): El panel del rig 2D tiene una pestania dedicada. No-op sin panel activo (headless) o si el tab no corresponde.
