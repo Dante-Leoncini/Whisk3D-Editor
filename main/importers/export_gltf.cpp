@@ -502,6 +502,38 @@ void VrmExprs1Json(const W3dVrmData* vd, const std::vector< std::pair<int, Mesh*
     }
 }
 
+// ---- mirada y primera persona (sin datos del archivo salen los valores de siempre) ----
+static std::string VrmRange0Json(const W3dVrmRange& r) {
+    std::string c;
+    for (size_t i = 0; i < r.curve.size(); i++) { if (i) c += ","; c += Ftos(r.curve[i]); }
+    if (c.empty()) c = "0,0,0,1,1,1,1,0";   // la curva lineal de UniVRM
+    return "{\"curve\":[" + c + "],\"xRange\":" + Ftos(r.inputMax) + ",\"yRange\":" + Ftos(r.outputScale) + "}";
+}
+static std::string VrmRange1Json(const W3dVrmRange& r) {
+    return "{\"inputMaxValue\":" + Ftos(r.inputMax) + ",\"outputScale\":" + Ftos(r.outputScale) + "}";
+}
+// meshIds[i] y meshNodes[i] son la misma malla. nodes: true = VRM 1.0 (por nodo), false = 0.x (por malla)
+static std::string VrmMeshAnnoJson(const W3dVrmData* vd, const std::vector< std::pair<int, Mesh*> >& meshIds,
+                                   const std::vector<int>* nodes) {
+    std::string out;
+    if (!vd) return out;
+    for (size_t i = 0; i < meshIds.size(); i++) {
+        if (nodes && i >= nodes->size()) break;
+        for (size_t k = 0; k < vd->fpMeshes.size(); k++) {
+            if (vd->fpMeshes[k].mesh != meshIds[i].second->name) continue;
+            const std::string& t = vd->fpMeshes[k].type;
+            if (!out.empty()) out += ",";
+            if (nodes) out += "{\"node\":" + Itos((*nodes)[i]) + ",\"type\":\"" + Jesc(t) + "\"}";
+            else {
+                const char* f = (t == "both") ? "Both" : (t == "thirdPersonOnly") ? "ThirdPersonOnly" : (t == "firstPersonOnly") ? "FirstPersonOnly" : "Auto";
+                out += "{\"mesh\":" + Itos(meshIds[i].first) + ",\"firstPersonFlag\":\"" + f + "\"}";
+            }
+            break;
+        }
+    }
+    return out;
+}
+
 // devuelve el objeto JSON de la extension VRM; 'missing' lista los huesos humanoides obligatorios que no se encontraron
 std::string BuildVrmJson(Armature* arm, int nBones, const std::vector< std::pair<int, Mesh*> >& meshIds, size_t nMats,
                          const std::string& title, std::vector<std::string>& missing, const std::vector<std::string>* matProps = NULL) {
@@ -520,8 +552,17 @@ std::string BuildVrmJson(Armature* arm, int nBones, const std::vector< std::pair
          ",\"upperArmTwist\":" + Ftos(hp.upperArmTwist) + ",\"lowerArmTwist\":" + Ftos(hp.lowerArmTwist) +
          ",\"upperLegTwist\":" + Ftos(hp.upperLegTwist) + ",\"lowerLegTwist\":" + Ftos(hp.lowerLegTwist) +
          ",\"feetSpacing\":" + Ftos(hp.feetSpacing) + ",\"hasTranslationDoF\":" + (hp.hasTranslationDoF ? "true" : "false") + "}";
-    v += ",\"firstPerson\":{\"firstPersonBone\":" + Itos(human.count("head") ? human["head"] : -1) + ",\"firstPersonBoneOffset\":" + VrmV3(0, 0.06f, 0) +
-         ",\"meshAnnotations\":[],\"lookAtTypeName\":\"Bone\"}";
+    int fpNode = human.count("head") ? human["head"] : -1;
+    if (vd && !vd->fpBone.empty())
+        for (int j = 0; j < nBones; j++) if (arm->bones[j].name == vd->fpBone) { fpNode = j; break; }
+    const bool hasLook = vd && vd->lookAt.present;
+    const float* lo = hasLook ? vd->lookAt.offset : NULL;
+    v += ",\"firstPerson\":{\"firstPersonBone\":" + Itos(fpNode) + ",\"firstPersonBoneOffset\":" + (lo ? VrmV3(lo[0], lo[1], -lo[2]) : VrmV3(0, 0.06f, 0)) +
+         ",\"meshAnnotations\":[" + VrmMeshAnnoJson(vd, meshIds, NULL) + "],\"lookAtTypeName\":\"" + (hasLook && vd->lookAt.expression ? "BlendShape" : "Bone") + "\"";
+    if (hasLook)
+        v += ",\"lookAtHorizontalInner\":" + VrmRange0Json(vd->lookAt.hIn) + ",\"lookAtHorizontalOuter\":" + VrmRange0Json(vd->lookAt.hOut) +
+             ",\"lookAtVerticalDown\":" + VrmRange0Json(vd->lookAt.vDown) + ",\"lookAtVerticalUp\":" + VrmRange0Json(vd->lookAt.vUp);
+    v += "}";
 
     // expresiones: las ORIGINALES del VRM (binds incluidos) o, si el modelo no trae datos, una por NOMBRE de shape key
     std::string groups;
@@ -623,8 +664,17 @@ std::string BuildVrm1Json(Armature* arm, int nBones, const std::vector< std::pai
     for (std::map<std::string, int>::const_iterator it = human.begin(); it != human.end(); ++it) { if (!hb.empty()) hb += ","; hb += "\"" + it->first + "\":{\"node\":" + Itos(it->second) + "}"; }
     std::string v = "\"VRMC_vrm\":{\"specVersion\":\"1.0\",\"meta\":" + VrmMeta1Json(vd, title);
     v += ",\"humanoid\":{\"humanBones\":{" + hb + "}}";
-    v += ",\"firstPerson\":{}";
-    if (human.count("head")) v += ",\"lookAt\":{\"type\":\"bone\",\"offsetFromHeadBone\":[0,0.06,0],\"rangeMapHorizontalInner\":{\"inputMaxValue\":90,\"outputScale\":10},"
+    { const std::string an = VrmMeshAnnoJson(vd, meshIds, &meshNodes);
+      v += an.empty() ? std::string(",\"firstPerson\":{}") : ",\"firstPerson\":{\"meshAnnotations\":[" + an + "]}"; }
+    if (vd && vd->lookAt.present) {
+        const W3dVrmLookAt& l = vd->lookAt;
+        // el offset interno ya esta en el marco local del hueso (ver ImportVrmData): en 1.0 va tal cual, sin mirar el origen
+        const float z = l.offset[2];
+        v += ",\"lookAt\":{\"type\":\"" + std::string(l.expression ? "expression" : "bone") + "\",\"offsetFromHeadBone\":" + VrmV3a(l.offset[0], l.offset[1], z) +
+             ",\"rangeMapHorizontalInner\":" + VrmRange1Json(l.hIn) + ",\"rangeMapHorizontalOuter\":" + VrmRange1Json(l.hOut) +
+             ",\"rangeMapVerticalDown\":" + VrmRange1Json(l.vDown) + ",\"rangeMapVerticalUp\":" + VrmRange1Json(l.vUp) + "}";
+    }
+    else if (human.count("head")) v += ",\"lookAt\":{\"type\":\"bone\",\"offsetFromHeadBone\":[0,0.06,0],\"rangeMapHorizontalInner\":{\"inputMaxValue\":90,\"outputScale\":10},"
         "\"rangeMapHorizontalOuter\":{\"inputMaxValue\":90,\"outputScale\":10},\"rangeMapVerticalDown\":{\"inputMaxValue\":90,\"outputScale\":10},\"rangeMapVerticalUp\":{\"inputMaxValue\":90,\"outputScale\":10}}";
     // expresiones: las ORIGINALES del VRM o, sin datos, una por NOMBRE de shape key
     std::string pre, cus;

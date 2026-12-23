@@ -1613,9 +1613,36 @@ static void WriteVrmMeta(std::string& s, const std::vector<W3dVrmMetaField>& f) 
     }
     s += "}";
 }
+static void WriteVrmRange(std::string& s, const char* key, const W3dVrmRange& r) {
+    s += ", \""; s += key; s += "\": { \"in\": "; JNumD(s, r.inputMax); s += ", \"out\": "; JNumD(s, r.outputScale);
+    if (!r.curve.empty()) {
+        s += ", \"curve\": [";
+        for (size_t i = 0; i < r.curve.size(); i++) { if (i) s += ", "; JNumD(s, r.curve[i]); }
+        s += "]";
+    }
+    s += " }";
+}
 static void WriteVrmData(std::string& s, const W3dVrmData& d, int ind) {
     s += ",\n"; JSang(s, ind); s += "\"vrm\": { \"from\": true";
     if (d.spec != 0) { s += ", \"spec\": "; JInt(s, d.spec); }
+    if (d.lookAt.present) {
+        s += ", \"lookAt\": { \"expr\": "; s += d.lookAt.expression ? "true" : "false";
+        s += ", \"x\": "; JNumD(s, d.lookAt.offset[0]);
+        s += ", \"y\": "; JNumD(s, d.lookAt.offset[1]);
+        s += ", \"z\": "; JNumD(s, d.lookAt.offset[2]);
+        WriteVrmRange(s, "hIn", d.lookAt.hIn); WriteVrmRange(s, "hOut", d.lookAt.hOut);
+        WriteVrmRange(s, "vDown", d.lookAt.vDown); WriteVrmRange(s, "vUp", d.lookAt.vUp);
+        s += " }";
+    }
+    if (!d.fpBone.empty()) { s += ", \"fpBone\": "; JEsc(s, d.fpBone); }
+    if (!d.fpMeshes.empty()) {
+        s += ", \"fpMeshes\": [";
+        for (size_t i = 0; i < d.fpMeshes.size(); i++) {
+            if (i) s += ", ";
+            s += "{ \"mesh\": "; JEsc(s, d.fpMeshes[i].mesh); s += ", \"type\": "; JEsc(s, d.fpMeshes[i].type); s += " }";
+        }
+        s += "]";
+    }
     if (!d.human.empty()) {
         s += ", \"hp\": { \"armStretch\": "; JNumD(s, d.hp.armStretch);
         s += ", \"legStretch\": "; JNumD(s, d.hp.legStretch);

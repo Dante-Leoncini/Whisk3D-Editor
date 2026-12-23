@@ -1168,6 +1168,20 @@ static void VrmAddExpr1(const JVal* jo, bool isPreset, const std::map<int, Objec
         d.exprs.push_back(ex);
     }
 }
+// una curva de mirada: 1.0 = {inputMaxValue, outputScale}; 0.x = {xRange, yRange, curve}
+static void VrmReadRange(const JVal* j, W3dVrmRange& r) {
+    if (!j || j->t != JVal::OBJ) return;
+    r.inputMax = (float)j->getN("inputMaxValue", j->getN("xRange", r.inputMax));
+    r.outputScale = (float)j->getN("outputScale", j->getN("yRange", r.outputScale));
+    const JVal* c = j->find("curve");
+    if (c && c->t == JVal::ARR) for (size_t i = 0; i < c->size(); i++) r.curve.push_back((float)c->arr[i].numOr(0));
+}
+static void VrmAddMeshAnno(Mesh* m, const std::string& type, W3dVrmData& d) {
+    if (!m) return;
+    for (size_t i = 0; i < d.fpMeshes.size(); i++) if (d.fpMeshes[i].mesh == m->name) return;
+    W3dVrmMeshAnno an; an.mesh = m->name; an.type = type;
+    d.fpMeshes.push_back(an);
+}
 static void ImportVrmData(const GltfDoc& doc, const std::vector<Armature*>& arms,
                           const std::vector< std::map<int, int> >& jointsOfSkin,
                           const std::vector<Mesh*>& meshOfGltf,
@@ -1238,6 +1252,55 @@ static void ImportVrmData(const GltfDoc& doc, const std::vector<Armature*>& arms
         VrmReadMeta(v1->find("meta"), d.meta.fields1);
         if (!d.meta.fields1.empty()) W3dVrmMetaCross1To0(d);
     }
+    // ---- mirada y primera persona ----
+    const JVal* fp0 = vrm0 ? vrm0->find("firstPerson") : NULL;
+    if (fp0 && fp0->t == JVal::OBJ) {
+        const int nd = fp0->getI("firstPersonBone", -1);
+        for (size_t si = 0; si < jointsOfSkin.size(); si++) {
+            std::map<int, int>::const_iterator it = jointsOfSkin[si].find(nd);
+            if (it != jointsOfSkin[si].end() && arms[si] == target) { d.fpBone = target->bones[(size_t)it->second].name; break; }
+        }
+        Vector3 o(d.lookAt.offset[0], d.lookAt.offset[1], d.lookAt.offset[2]);
+        VrmVec(fp0->find("firstPersonBoneOffset"), o);
+        d.lookAt.present = true;
+        // CONVENCION INTERNA del offset: el marco local del hueso de Whisk3D (el del glTF de un 0.x: el modelo mira a -Z).
+        // Un 0.x guarda el offset en ejes de Unity (no lo convierte, ver UniVRM MigrateVector3): la Z va al reves.
+        // Importar y exportar 0.x invierten la Z; un 1.0 ya viene en el marco del hueso (el exportador 1.0 envuelve todo en un
+        // nodo raiz girado 180 grados, el marco local no cambia) y pasa tal cual. Asi no hace falta saber el origen (spec)
+        d.lookAt.offset[0] = o.x; d.lookAt.offset[1] = o.y; d.lookAt.offset[2] = -o.z;
+        d.lookAt.expression = fp0->getS("lookAtTypeName", "Bone") == "BlendShape";
+        VrmReadRange(fp0->find("lookAtHorizontalInner"), d.lookAt.hIn);
+        VrmReadRange(fp0->find("lookAtHorizontalOuter"), d.lookAt.hOut);
+        VrmReadRange(fp0->find("lookAtVerticalDown"), d.lookAt.vDown);
+        VrmReadRange(fp0->find("lookAtVerticalUp"), d.lookAt.vUp);
+        const JVal* ma = fp0->find("meshAnnotations");
+        if (ma && ma->t == JVal::ARR) for (size_t i = 0; i < ma->size(); i++) {
+            const int mi = ma->arr[i].getI("mesh", -1);
+            if (mi < 0 || mi >= (int)meshOfGltf.size()) continue;
+            std::string t = ma->arr[i].getS("firstPersonFlag", "Auto");
+            if (t == "Both") t = "both";
+            else if (t == "ThirdPersonOnly") t = "thirdPersonOnly";
+            else if (t == "FirstPersonOnly") t = "firstPersonOnly";
+            else t = "auto";
+            VrmAddMeshAnno(meshOfGltf[(size_t)mi], t, d);
+        }
+    }
+    const JVal* la1 = v1 ? v1->find("lookAt") : NULL;
+    if (la1 && la1->t == JVal::OBJ) {
+        Vector3 o(d.lookAt.offset[0], d.lookAt.offset[1], d.lookAt.offset[2]);
+        VrmVec(la1->find("offsetFromHeadBone"), o);
+        d.lookAt.present = true;
+        d.lookAt.offset[0] = o.x; d.lookAt.offset[1] = o.y; d.lookAt.offset[2] = o.z;
+        d.lookAt.expression = la1->getS("type", "bone") == "expression";
+        VrmReadRange(la1->find("rangeMapHorizontalInner"), d.lookAt.hIn);
+        VrmReadRange(la1->find("rangeMapHorizontalOuter"), d.lookAt.hOut);
+        VrmReadRange(la1->find("rangeMapVerticalDown"), d.lookAt.vDown);
+        VrmReadRange(la1->find("rangeMapVerticalUp"), d.lookAt.vUp);
+    }
+    const JVal* fp1 = v1 ? v1->find("firstPerson") : NULL;
+    const JVal* ma1 = fp1 ? fp1->find("meshAnnotations") : NULL;
+    if (ma1 && ma1->t == JVal::ARR) for (size_t i = 0; i < ma1->size(); i++)
+        VrmAddMeshAnno(VrmMeshOfNode(ma1->arr[i].getI("node", -1), nodeToObj), ma1->arr[i].getS("type", "auto"), d);
     // ---- expresiones ----
     if (vrm0) {
         const JVal* bsm = vrm0->find("blendShapeMaster");
