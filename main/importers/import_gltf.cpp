@@ -1127,12 +1127,46 @@ static void ImportVrmSprings(const GltfDoc& doc, const JVal* nodes, const std::v
 //  VRM suelen ser "0", "1"... y no se pueden deducir del preset. Si el VRM no trae una
 //  seccion, queda vacia y el exportador usa la heuristica de siempre.
 // ---------------------------------------------------------------------------
+// bytes originales y mime de una imagen del glTF (bufferView, data URI o archivo externo)
+static bool VrmImageData(const GltfDoc& doc, int im, std::vector<unsigned char>& bytes, std::string& mime) {
+    bytes.clear();
+    const JVal* jimg = doc.arr("images");
+    if (!jimg || im < 0 || im >= (int)jimg->size()) return false;
+    const JVal& ji = jimg->arr[im];
+    if (ji.t != JVal::OBJ) return false;
+    mime = ji.getS("mimeType", "");
+    const std::string uri = ji.getS("uri", "");
+    if (!uri.empty() && uri.compare(0, 5, "data:") != 0) {
+        if (!w3dFileSystem::ReadFileBytes(doc.dir + UrlDecode(uri), bytes)) return false;
+        if (mime.empty()) {   // extension del archivo
+            std::string low = uri; for (size_t i = 0; i < low.size(); i++) if (low[i] >= 'A' && low[i] <= 'Z') low[i] = (char)(low[i] - 'A' + 'a');
+            if (low.size() >= 5 && low.compare(low.size() - 5, 5, ".jpeg") == 0) mime = "image/jpeg";
+            else if (low.size() >= 4 && low.compare(low.size() - 4, 4, ".jpg") == 0) mime = "image/jpeg";
+            else if (low.size() >= 4 && low.compare(low.size() - 4, 4, ".png") == 0) mime = "image/png";
+        }
+    } else if (!uri.empty()) {   // data:image/png;base64,....
+        const size_t coma = uri.find(',');
+        if (coma == std::string::npos) return false;
+        if (mime.empty()) { const size_t pc = uri.find(';'); if (pc != std::string::npos && pc > 5) mime = uri.substr(5, pc - 5); }
+        b64decode(uri.c_str() + coma + 1, uri.size() - coma - 1, bytes);
+    } else {
+        size_t stride = 0, len = 0;
+        const unsigned char* p = doc.viewPtr(ji.getI("bufferView", -1), stride, len);
+        if (!p || !len) return false;
+        bytes.assign(p, p + len);
+    }
+    if (bytes.empty()) return false;
+    if (bytes.size() >= 8 && bytes[0] == 0x89 && bytes[1] == 'P' && bytes[2] == 'N' && bytes[3] == 'G') mime = "image/png";
+    else if (bytes.size() >= 3 && bytes[0] == 0xff && bytes[1] == 0xd8 && bytes[2] == 0xff) mime = "image/jpeg";
+    if (mime.empty()) mime = "image/png";
+    return true;
+}
 static void VrmReadMeta(const JVal* jm, std::vector<W3dVrmMetaField>& out) {
     if (!jm || jm->t != JVal::OBJ) return;
     for (size_t i = 0; i < jm->members.size(); i++) {
         const std::string& key = jm->members[i].first;
         const JVal& v = jm->members[i].second;
-        // la miniatura es un indice de textura del archivo original: no se conserva en esta etapa
+        // la miniatura es un indice del archivo original: se lee aparte (VrmImageData) y el exportador genera el nuevo indice
         if (key == "texture" || key == "thumbnailImage") continue;
         W3dVrmMetaField f; f.key = key;
         if (v.t == JVal::NUM) { f.type = W3dVrmMetaField::Num; f.num = v.num; }
@@ -1281,6 +1315,20 @@ static void ImportVrmData(const GltfDoc& doc, const std::vector<Armature*>& arms
         VrmReadMeta(v1->find("meta"), d.meta.fields1);
         if (!d.meta.fields1.empty()) W3dVrmMetaCross1To0(d);
     }
+    // ---- miniatura: bytes originales; el indice (texture en 0.x / images en 1.0) se regenera al exportar ----
+    if (v1) {
+        const JVal* m1 = v1->find("meta");
+        const int im = (m1 && m1->t == JVal::OBJ) ? m1->getI("thumbnailImage", -1) : -1;
+        if (im >= 0 && !VrmImageData(doc, im, d.thumbnail, d.thumbnailMime))
+            w3dLogfW("ImportGLTF: VRM thumbnailImage %d no se pudo leer", im);
+    } else if (vrm0) {
+        const JVal* m0 = vrm0->find("meta");
+        const int ti = (m0 && m0->t == JVal::OBJ) ? m0->getI("texture", -1) : -1;
+        const JVal* jtex = doc.arr("textures");
+        const int im = (ti >= 0 && jtex && ti < (int)jtex->size()) ? jtex->arr[ti].getI("source", -1) : -1;
+        if (im >= 0 && !VrmImageData(doc, im, d.thumbnail, d.thumbnailMime))
+            w3dLogfW("ImportGLTF: VRM meta.texture %d (imagen %d) no se pudo leer", ti, im);
+    }
     // ---- mirada y primera persona ----
     const JVal* fp0 = vrm0 ? vrm0->find("firstPerson") : NULL;
     if (fp0 && fp0->t == JVal::OBJ) {
@@ -1359,8 +1407,8 @@ static void ImportVrmData(const GltfDoc& doc, const std::vector<Armature*>& arms
                   VrmAddExpr1(ex->find("custom"), false, nodeToObj, d); }
     }
     if (!W3dVrmEmpty(d)) W3dVrmPut(target, d);
-    w3dLogf("ImportGLTF: VRM humanoides=%d expresiones=%d meta0=%d meta1=%d", (int)d.human.size(), (int)d.exprs.size(),
-            (int)d.meta.fields0.size(), (int)d.meta.fields1.size());
+    w3dLogf("ImportGLTF: VRM humanoides=%d expresiones=%d meta0=%d meta1=%d miniatura=%d", (int)d.human.size(), (int)d.exprs.size(),
+            (int)d.meta.fields0.size(), (int)d.meta.fields1.size(), (int)d.thumbnail.size());
 }
 
 bool ImportGLTF(const std::string& filepath) {

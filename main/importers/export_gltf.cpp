@@ -395,7 +395,7 @@ std::string VrmMetaJson(const std::vector<W3dVrmMetaField>& f) {
     }
     return s + "}";
 }
-std::string VrmMeta0Json(const W3dVrmData* vd, const std::string& title) {
+std::string VrmMeta0Json(const W3dVrmData* vd, const std::string& title, int thumbTexture) {
     std::vector<W3dVrmMetaField> f = vd ? vd->meta.fields0 : std::vector<W3dVrmMetaField>();
     if (!W3dVrmMetaFind(f, "title")) W3dVrmMetaAddStr(f, "title", title);
     if (!W3dVrmMetaFind(f, "version")) W3dVrmMetaAddStr(f, "version", "1.0");
@@ -409,9 +409,10 @@ std::string VrmMeta0Json(const W3dVrmData* vd, const std::string& title) {
     if (!W3dVrmMetaFind(f, "otherPermissionUrl")) W3dVrmMetaAddStr(f, "otherPermissionUrl", "");
     if (!W3dVrmMetaFind(f, "licenseName")) W3dVrmMetaAddStr(f, "licenseName", "Redistribution_Prohibited");
     if (!W3dVrmMetaFind(f, "otherLicenseUrl")) W3dVrmMetaAddStr(f, "otherLicenseUrl", "");
+    if (thumbTexture >= 0) W3dVrmMetaAddNum(f, "texture", thumbTexture);
     return VrmMetaJson(f);
 }
-std::string VrmMeta1Json(const W3dVrmData* vd, const std::string& title) {
+std::string VrmMeta1Json(const W3dVrmData* vd, const std::string& title, int thumbImage) {
     std::vector<W3dVrmMetaField> f = vd ? vd->meta.fields1 : std::vector<W3dVrmMetaField>();
     if (!W3dVrmMetaFind(f, "name")) W3dVrmMetaAddStr(f, "name", title);
     if (!W3dVrmMetaFind(f, "version")) W3dVrmMetaAddStr(f, "version", "1.0");
@@ -424,6 +425,7 @@ std::string VrmMeta1Json(const W3dVrmData* vd, const std::string& title) {
     if (!W3dVrmMetaFind(f, "creditNotation")) W3dVrmMetaAddStr(f, "creditNotation", "required");
     if (!W3dVrmMetaFind(f, "allowRedistribution")) W3dVrmMetaAddBool(f, "allowRedistribution", false);
     if (!W3dVrmMetaFind(f, "modification")) W3dVrmMetaAddStr(f, "modification", "prohibited");
+    if (thumbImage >= 0) W3dVrmMetaAddNum(f, "thumbnailImage", thumbImage);
     return VrmMetaJson(f);
 }
 // (malla, indice de shape key) de un bind, buscando por nombre y cayendo al indice guardado
@@ -537,7 +539,8 @@ static std::string VrmMeshAnnoJson(const W3dVrmData* vd, const std::vector< std:
 
 // devuelve el objeto JSON de la extension VRM; 'missing' lista los huesos humanoides obligatorios que no se encontraron
 std::string BuildVrmJson(Armature* arm, int nBones, const std::vector< std::pair<int, Mesh*> >& meshIds, size_t nMats,
-                         const std::string& title, std::vector<std::string>& missing, const std::vector<std::string>* matProps = NULL) {
+                         const std::string& title, std::vector<std::string>& missing, const std::vector<std::string>* matProps = NULL,
+                         int thumbTexture = -1) {
     std::map<std::string, int> human;
     const W3dVrmData* vd = W3dVrmOf(arm);
     VrmHumanMapSaved(vd, arm, nBones, human, missing);
@@ -547,7 +550,7 @@ std::string BuildVrmJson(Armature* arm, int nBones, const std::vector< std::pair
         hb += "{\"bone\":\"" + it->first + "\",\"node\":" + Itos(it->second) + ",\"useDefaultValues\":true}";
     }
     std::string v = "{\"exporterVersion\":\"Whisk3D\",\"specVersion\":\"0.0\"";
-    v += ",\"meta\":" + VrmMeta0Json(vd, title);
+    v += ",\"meta\":" + VrmMeta0Json(vd, title, thumbTexture);
     const W3dVrmHumanParams hp = (vd && !vd->human.empty()) ? vd->hp : W3dVrmHumanParams();
     v += ",\"humanoid\":{\"humanBones\":[" + hb + "],\"armStretch\":" + Ftos(hp.armStretch) + ",\"legStretch\":" + Ftos(hp.legStretch) +
          ",\"upperArmTwist\":" + Ftos(hp.upperArmTwist) + ",\"lowerArmTwist\":" + Ftos(hp.lowerArmTwist) +
@@ -659,11 +662,11 @@ const char* Vrm1Preset(const std::string& p0) {   // preset de 0.x -> nombre de 
 }
 // devuelve las dos extensiones ("VRMC_vrm" y, si hay springs/colliders, "VRMC_springBone") como texto JSON "\"k\":{...},\"k2\":{...}"
 std::string BuildVrm1Json(Armature* arm, int nBones, const std::vector< std::pair<int, Mesh*> >& meshIds, const std::vector<int>& meshNodes,
-                          const std::string& title, std::vector<std::string>& missing, std::string& usedList) {
+                          const std::string& title, std::vector<std::string>& missing, std::string& usedList, int thumbImage = -1) {
     std::map<std::string, int> human; const W3dVrmData* vd = W3dVrmOf(arm); VrmHumanMapSaved(vd, arm, nBones, human, missing);
     std::string hb;
     for (std::map<std::string, int>::const_iterator it = human.begin(); it != human.end(); ++it) { if (!hb.empty()) hb += ","; hb += "\"" + it->first + "\":{\"node\":" + Itos(it->second) + "}"; }
-    std::string v = "\"VRMC_vrm\":{\"specVersion\":\"1.0\",\"meta\":" + VrmMeta1Json(vd, title);
+    std::string v = "\"VRMC_vrm\":{\"specVersion\":\"1.0\",\"meta\":" + VrmMeta1Json(vd, title, thumbImage);
     v += ",\"humanoid\":{\"humanBones\":{" + hb + "}}";
     { const std::string an = VrmMeshAnnoJson(vd, meshIds, &meshNodes);
       v += an.empty() ? std::string(",\"firstPerson\":{}") : ",\"firstPerson\":{\"meshAnnotations\":[" + an + "]}"; }
@@ -1386,6 +1389,29 @@ bool ExportGLTF(const std::string& filepath, bool selectedOnly, bool binary) {
         sceneNodes.clear(); sceneNodes.push_back(Itos((long)nodesJson.size() - 1));
     }
 
+    // ---- miniatura del VRM: los bytes originales van al buffer como una imagen mas ----
+    int vrmThumbImg = -1, vrmThumbTex = -1;
+    if (g_w3dExportVrm && binary && arm && nBones > 0) {
+        const W3dVrmData* vdt = W3dVrmOf(arm);
+        if (vdt && !vdt->thumbnail.empty()) {
+            std::string mime = vdt->thumbnailMime;
+            if (vdt->thumbnail.size() >= 8 && vdt->thumbnail[0] == 0x89 && vdt->thumbnail[1] == 'P' &&
+                vdt->thumbnail[2] == 'N' && vdt->thumbnail[3] == 'G') mime = "image/png";
+            else if (vdt->thumbnail.size() >= 3 && vdt->thumbnail[0] == 0xff &&
+                     vdt->thumbnail[1] == 0xd8 && vdt->thumbnail[2] == 0xff) mime = "image/jpeg";
+            if (mime != "image/png" && mime != "image/jpeg") mime = "image/png";
+            const int view = buf.addImage(&vdt->thumbnail[0], vdt->thumbnail.size());
+            if (view >= 0) {
+                vrmThumbImg = (int)imgsJson.size();
+                imgsJson.push_back("{\"name\":\"VRM_Thumbnail\",\"bufferView\":" + Itos(view) + ",\"mimeType\":\"" + Jesc(mime) + "\"}");
+                if (!g_w3dVrm1) {   // VRM 0.x: meta.texture es indice del array textures
+                    vrmThumbTex = (int)texsJson.size();
+                    texsJson.push_back("{\"sampler\":0,\"source\":" + Itos((long)vrmThumbImg) + "}");
+                }
+            }
+        }
+    }
+
     // ---- ensamblar el JSON ----
     std::string json = "{\"asset\":{\"version\":\"2.0\",\"generator\":\"Whisk3D\"},\"scene\":0,\"scenes\":[{\"nodes\":[" + JoinArr(sceneNodes) + "]}]";
     json += ",\"nodes\":[" + JoinArr(nodesJson) + "]";
@@ -1401,6 +1427,7 @@ bool ExportGLTF(const std::string& filepath, bool selectedOnly, bool binary) {
     if (!texsJson.empty()) { json += ",\"textures\":[" + JoinArr(texsJson) + "]";
         json += ",\"images\":[" + JoinArr(imgsJson) + "]";
         json += ",\"samplers\":[{\"magFilter\":9729,\"minFilter\":9987,\"wrapS\":10497,\"wrapT\":10497}]"; }
+    else if (!imgsJson.empty()) json += ",\"images\":[" + JoinArr(imgsJson) + "]";
     json += ",\"accessors\":[" + JoinArr(buf.ACCs) + "]";
     json += ",\"bufferViews\":[" + JoinArr(buf.BVs) + "]";
     std::vector<std::string> usedExt, rootExt;
@@ -1408,13 +1435,13 @@ bool ExportGLTF(const std::string& filepath, bool selectedOnly, bool binary) {
     std::vector<std::string> vrmMissing;
     if (g_w3dExportVrm && binary && arm && nBones > 0) {
         std::string title = BaseName(filepath); size_t dot = title.find_last_of('.'); if (dot != std::string::npos) title = title.substr(0, dot);
-        if (g_w3dVrm1) { std::string used; std::string ex = BuildVrm1Json(arm, nBones, vrmMeshIds, vrmMeshNodes, title, vrmMissing, used);
+        if (g_w3dVrm1) { std::string used; std::string ex = BuildVrm1Json(arm, nBones, vrmMeshIds, vrmMeshNodes, title, vrmMissing, used, vrmThumbImg);
             usedExt.push_back(used); rootExt.push_back(ex);
             if (mtAny) { usedExt.push_back("\"VRMC_materials_mtoon\""); usedExt.push_back("\"KHR_materials_unlit\""); }
             if (ncAny) usedExt.push_back("\"VRMC_node_constraint\"");
         } else {
             usedExt.push_back("\"VRM\"");
-            rootExt.push_back("\"VRM\":" + BuildVrmJson(arm, nBones, vrmMeshIds, matsJson.size(), title, vrmMissing, &mtoonProps0));
+            rootExt.push_back("\"VRM\":" + BuildVrmJson(arm, nBones, vrmMeshIds, matsJson.size(), title, vrmMissing, &mtoonProps0, vrmThumbTex));
         }
         if (!vrmMissing.empty()) { std::string l; for (size_t i = 0; i < vrmMissing.size(); i++) l += (i ? ", " : "") + vrmMissing[i];
             w3dLogfE("ExportVRM: faltan huesos humanoides: %s", l.c_str()); }

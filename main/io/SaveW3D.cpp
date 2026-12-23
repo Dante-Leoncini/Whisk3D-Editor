@@ -1671,6 +1671,10 @@ static void WriteVrmData(std::string& s, const W3dVrmData& d, int ind) {
     }
     if (!d.meta.fields0.empty()) { s += ", \"meta0\": "; WriteVrmMeta(s, d.meta.fields0); }
     if (!d.meta.fields1.empty()) { s += ", \"meta1\": "; WriteVrmMeta(s, d.meta.fields1); }
+    if (!d.thumbnail.empty()) {
+        s += ", \"thumbnailMime\": "; JEsc(s, d.thumbnailMime);
+        s += ", \"thumbnail\": \""; s += W3dVrmBase64Encode(d.thumbnail); s += "\"";
+    }
     if (!d.exprs.empty()) {
         s += ", \"exprs\": [";
         for (size_t i = 0; i < d.exprs.size(); i++) {
