@@ -3,6 +3,7 @@
 #include "objects/MeshResource.h" // W3dMeshReleaseEdit: vuelve a quedar pendiente al terminar
 #include "export_gltf.h"
 #include "VrmMToon.h"          // materiales MToon (VRMC_materials_mtoon / materialProperties)
+#include "VrmConstraint.h"      // VRMC_node_constraint (se copia tal cual)
 #include "edit/MeshEdit.h"   // W3dTriangulateFace
 #include "importers/import_obj.h"        // ExtractBaseName
 #include "objects/Mesh.h"
@@ -809,6 +810,7 @@ bool ExportGLTF(const std::string& filepath, bool selectedOnly, bool binary) {
     std::vector< std::pair<int, Mesh*> > vrmMeshIds;   // (indice glTF de la malla, malla): para las expresiones VRM
     const bool mtOut = g_w3dExportVrm && binary;   // MToon solo en un VRM: en un glTF comun los materiales salen como siempre
     bool mtAny = false;                             // hubo algun material MToon (VRM 1.0: va a extensionsUsed)
+    bool ncAny = false;                             // hubo algun VRMC_node_constraint (VRM 1.0: va a extensionsUsed)
 
     // ---- materiales + texturas (unicos, en el orden que aparecen) ----
     std::vector<Material*> mats; std::map<Material*, int> matIdx;
@@ -1018,6 +1020,17 @@ bool ExportGLTF(const std::string& filepath, bool selectedOnly, bool binary) {
                 + "],\"scale\":[" + Ftos(S.x) + "," + Ftos(S.y) + "," + Ftos(S.z) + "]";
             std::string kids; for (int c = 0; c < nBones; c++) if (arm->bones[c].parent == j) { if (!kids.empty()) kids += ","; kids += Itos(c); }
             if (!kids.empty()) n += ",\"children\":[" + kids + "]";
+            // VRMC_node_constraint (solo VRM 1.0): los que trajo el archivo, con el nodo fuente por NOMBRE de hueso
+            if (g_w3dExportVrm && g_w3dVrm1 && binary) {
+                const W3dVrmData* vdc = W3dVrmOf(arm);
+                if (vdc) for (size_t q = 0; q < vdc->constraints.size(); q++) {
+                    if (vdc->constraints[q].bone != b.name) continue;
+                    int srcIdx = -1; for (int c2 = 0; c2 < nBones; c2++) if (arm->bones[c2].name == vdc->constraints[q].source) { srcIdx = c2; break; }
+                    if (srcIdx < 0) break;
+                    n += ",\"extensions\":{\"VRMC_node_constraint\":" + W3dVrmConstraintJson(vdc->constraints[q], srcIdx) + "}";
+                    ncAny = true; break;
+                }
+            }
             n += "}"; nodesJson.push_back(n);
             if (b.parent < 0 && skinRootNode < 0) skinRootNode = j; // primer hueso raiz = skeleton del skin
         }
@@ -1398,6 +1411,7 @@ bool ExportGLTF(const std::string& filepath, bool selectedOnly, bool binary) {
         if (g_w3dVrm1) { std::string used; std::string ex = BuildVrm1Json(arm, nBones, vrmMeshIds, vrmMeshNodes, title, vrmMissing, used);
             usedExt.push_back(used); rootExt.push_back(ex);
             if (mtAny) { usedExt.push_back("\"VRMC_materials_mtoon\""); usedExt.push_back("\"KHR_materials_unlit\""); }
+            if (ncAny) usedExt.push_back("\"VRMC_node_constraint\"");
         } else {
             usedExt.push_back("\"VRM\"");
             rootExt.push_back("\"VRM\":" + BuildVrmJson(arm, nBones, vrmMeshIds, matsJson.size(), title, vrmMissing, &mtoonProps0));

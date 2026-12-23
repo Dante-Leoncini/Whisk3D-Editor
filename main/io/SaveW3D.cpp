@@ -1635,6 +1635,16 @@ static void WriteVrmData(std::string& s, const W3dVrmData& d, int ind) {
         s += " }";
     }
     if (!d.fpBone.empty()) { s += ", \"fpBone\": "; JEsc(s, d.fpBone); }
+    if (!d.constraints.empty()) {   // VRMC_node_constraint
+        s += ", \"constraints\": [";
+        for (size_t i = 0; i < d.constraints.size(); i++) {
+            const W3dVrmConstraint& c = d.constraints[i];
+            if (i) s += ", ";
+            s += "{ \"bone\": "; JEsc(s, c.bone); s += ", \"source\": "; JEsc(s, c.source);
+            s += ", \"kind\": "; JEsc(s, c.kind); s += ", \"axis\": "; JEsc(s, c.axis); s += ", \"w\": "; JNumD(s, c.weight); s += " }";
+        }
+        s += "]";
+    }
     if (!d.fpMeshes.empty()) {
         s += ", \"fpMeshes\": [";
         for (size_t i = 0; i < d.fpMeshes.size(); i++) {

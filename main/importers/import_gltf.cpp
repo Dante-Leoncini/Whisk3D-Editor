@@ -1209,6 +1209,35 @@ static void ImportVrmData(const GltfDoc& doc, const std::vector<Armature*>& arms
     if (!target) return;
 
     W3dVrmData d; d.fromVrm = true; d.spec = v1 ? 2 : 1;
+    // ---- VRMC_node_constraint: copiado tal cual (por NOMBRE de hueso); Whisk3D todavia no lo evalua ----
+    if (v1) {
+        const JVal* nodes = doc.arr("nodes");
+        int skipped = 0;
+        if (nodes) for (size_t ni = 0; ni < nodes->size(); ni++) {
+            const JVal* ne = nodes->arr[ni].find("extensions");
+            const JVal* nc = ne ? ne->find("VRMC_node_constraint") : NULL;
+            const JVal* con = nc ? nc->find("constraint") : NULL;
+            if (!con || con->t != JVal::OBJ) continue;
+            W3dVrmConstraint c;
+            const char* kinds[3] = { "roll", "aim", "rotation" };
+            const JVal* body = NULL;
+            for (int k = 0; k < 3 && !body; k++) { body = con->find(kinds[k]); if (body) c.kind = kinds[k]; }
+            if (!body || body->t != JVal::OBJ) continue;
+            c.weight = (float)body->getN("weight", 1.0);
+            c.axis = c.kind == "roll" ? body->getS("rollAxis", "X") : (c.kind == "aim" ? body->getS("aimAxis", "PositiveY") : std::string());
+            const int srcNode = body->getI("sourceNode", -1);
+            for (size_t si = 0; si < jointsOfSkin.size(); si++) {
+                if (arms[si] != target) continue;
+                std::map<int, int>::const_iterator ja = jointsOfSkin[si].find((int)ni), jb = jointsOfSkin[si].find(srcNode);
+                if (ja != jointsOfSkin[si].end() && jb != jointsOfSkin[si].end()) {
+                    c.bone = target->bones[(size_t)ja->second].name; c.source = target->bones[(size_t)jb->second].name; break;
+                }
+            }
+            if (c.bone.empty() || c.source.empty()) { skipped++; continue; }
+            d.constraints.push_back(c);
+        }
+        if (!d.constraints.empty() || skipped) w3dLogf("ImportGLTF: VRMC_node_constraint: %d copiados, %d descartados (el nodo o su fuente no es un hueso)", (int)d.constraints.size(), skipped);
+    }
     // ---- humanoides: ranura -> hueso (por nombre) ----
     if (hb0 && hb0->t == JVal::ARR) for (size_t i = 0; i < hb0->size(); i++) {
         const std::string slot = hb0->arr[i].getS("bone", "");
