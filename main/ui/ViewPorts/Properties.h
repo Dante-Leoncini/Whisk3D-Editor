@@ -99,6 +99,13 @@ struct PropsVrmRows {
     PropText* fpMore;              // aviso: mallas que no entran
     std::string fpMesh[FP_MAX];    // nombre de la malla de cada fila
     int fpLayout;
+    // tarjetas Humanoid: la general + 5 grupos de ranuras
+    enum { HUM_GROUPS = 5, HUM_N = 55 };
+    GroupPropertie* hum[HUM_GROUPS + 1];
+    PropText* humStatus;
+    PropButton* humAuto;
+    PropButton* humClear;
+    PropButton* humRow[HUM_N];
     PropsVrmRows() : card(NULL), look(NULL), first(NULL) {}
 };
 // lleva el panel ACTIVO a la pestania "ARMATURE 2D" (tab 6, huesos 2D del mesh). La llama el editor

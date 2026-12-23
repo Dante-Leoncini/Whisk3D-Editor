@@ -367,13 +367,22 @@ void VrmCheckMissing(const std::map<std::string, int>& human, std::vector<std::s
         "leftUpperArm","leftLowerArm","leftHand","rightUpperArm","rightLowerArm","rightHand", NULL };
     for (int i = 0; req[i]; i++) if (!human.count(req[i])) missing.push_back(req[i]);
 }
+// los pulgares cambian de nombre: 0.x Proximal/Intermediate = 1.0 Metacarpal/Proximal. spec = origen de los datos
+std::string VrmSlotFor(const std::string& slot, int spec) {
+    const size_t at = slot.find("Thumb");
+    if (at == std::string::npos) return slot;
+    const std::string head = slot.substr(0, at + 5), part = slot.substr(at + 5);
+    if (g_w3dVrm1 && spec == 1) { if (part == "Proximal") return head + "Metacarpal"; if (part == "Intermediate") return head + "Proximal"; }
+    if (!g_w3dVrm1 && spec == 2) { if (part == "Metacarpal") return head + "Proximal"; if (part == "Proximal") return head + "Intermediate"; }
+    return slot;
+}
 void VrmHumanMapSaved(const W3dVrmData* vd, Armature* arm, int nBones, std::map<std::string, int>& human, std::vector<std::string>& missing) {
     if (!vd || vd->human.empty()) { VrmHumanMap(arm, nBones, human, missing); return; }
     std::map<std::string, int> byName;
     for (int j = 0; j < nBones; j++) if (!byName.count(arm->bones[j].name)) byName[arm->bones[j].name] = j;
     for (size_t i = 0; i < vd->human.size(); i++) {
         std::map<std::string, int>::const_iterator it = byName.find(vd->human[i].bone);
-        if (it != byName.end()) human[vd->human[i].slot] = it->second;
+        if (it != byName.end()) human[VrmSlotFor(vd->human[i].slot, vd->spec)] = it->second;
     }
     VrmCheckMissing(human, missing);
 }
@@ -857,6 +866,15 @@ std::string BuildVrm1Json(Armature* arm, int nBones, const std::vector< std::pai
     return v;
 }
 } // namespace
+
+// la misma autodeteccion del exportador, para el boton "Assign automatically" del panel (PropsVrm.cpp)
+void W3dVrmGuessHuman(Armature* arm, std::vector<W3dVrmHumanBone>& out) {
+    std::map<std::string, int> human; std::vector<std::string> missing;
+    VrmHumanMap(arm, (int)arm->bones.size(), human, missing);
+    for (std::map<std::string, int>::const_iterator it = human.begin(); it != human.end(); ++it) {
+        W3dVrmHumanBone h; h.slot = it->first; h.bone = arm->bones[(size_t)it->second].name; out.push_back(h);
+    }
+}
 
 bool ExportVRM1(const std::string& filepath, bool selectedOnly) {
     g_w3dExportVrm = true; g_w3dVrm1 = true; bool ok = ExportGLTF(filepath, selectedOnly, true); g_w3dExportVrm = false; g_w3dVrm1 = false; return ok;

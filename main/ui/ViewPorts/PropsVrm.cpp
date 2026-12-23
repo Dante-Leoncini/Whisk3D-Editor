@@ -11,6 +11,9 @@
 #include "W3dLang.h"
 #include <cstdio>
 
+// la autodeteccion vive en importers/export_gltf.cpp
+void W3dVrmGuessHuman(Armature* arm, std::vector<W3dVrmHumanBone>& out);
+
 namespace {
 
 enum Kind { TEXT, LIST, FLAG, COMBO };
@@ -409,6 +412,165 @@ void UpdateFirstPerson(PropsVrmRows& r, Armature* a, bool v0) {
     if (layout != r.fpLayout) { r.fpLayout = layout; PropsLayoutDirty(); g_redraw = true; }
 }
 
+// ---- tarjetas HUMANOID ----
+// ranuras con sus nombres de VRM 1.0, en el orden de los grupos (0.x solo cambia los pulgares: SlotName)
+#define HUM_FINGERS(s) s "ThumbMetacarpal", s "ThumbProximal", s "ThumbDistal", \
+    s "IndexProximal", s "IndexIntermediate", s "IndexDistal", s "MiddleProximal", s "MiddleIntermediate", s "MiddleDistal", \
+    s "RingProximal", s "RingIntermediate", s "RingDistal", s "LittleProximal", s "LittleIntermediate", s "LittleDistal"
+const char* const kSlots[PropsVrmRows::HUM_N] = {
+    "hips", "spine", "chest", "upperChest", "neck", "head", "leftEye", "rightEye", "jaw",
+    "leftShoulder", "leftUpperArm", "leftLowerArm", "leftHand", "rightShoulder", "rightUpperArm", "rightLowerArm", "rightHand",
+    "leftUpperLeg", "leftLowerLeg", "leftFoot", "leftToes", "rightUpperLeg", "rightLowerLeg", "rightFoot", "rightToes",
+    HUM_FINGERS("left"), HUM_FINGERS("right") };
+const int kHumStart[PropsVrmRows::HUM_GROUPS + 1] = { 0, 9, 17, 25, 40, 55 };
+const char* const kHumTitles[PropsVrmRows::HUM_GROUPS] = {
+    "Humanoid: Torso and head", "Humanoid: Arms", "Humanoid: Legs", "Humanoid: Left fingers", "Humanoid: Right fingers" };
+
+PopupMenu* gHumMenu = NULL;
+std::string gHumPicking;   // ranura cuyo menu esta abierto
+
+std::string SlotName(int i, bool v0) {
+    std::string s = kSlots[i];
+    const size_t at = s.find("Thumb");
+    if (v0 && at != std::string::npos) {
+        const std::string part = s.substr(at + 5);
+        if (part == "Metacarpal") return s.substr(0, at + 5) + "Proximal";
+        if (part == "Proximal") return s.substr(0, at + 5) + "Intermediate";
+    }
+    return s;
+}
+// los que exige cada version (0.x suma chest y neck)
+bool Required(const std::string& s, bool v0) {
+    static const char* const req[] = { "hips", "spine", "head", "leftUpperArm", "leftLowerArm", "leftHand", "rightUpperArm",
+        "rightLowerArm", "rightHand", "leftUpperLeg", "leftLowerLeg", "leftFoot", "rightUpperLeg", "rightLowerLeg", "rightFoot" };
+    for (int i = 0; i < 15; i++) if (s == req[i]) return true;
+    return v0 && (s == "chest" || s == "neck");
+}
+std::string HumBone(const W3dVrmData* d, const std::string& slot) {
+    if (d) for (size_t i = 0; i < d->human.size(); i++) if (d->human[i].slot == slot) return d->human[i].bone;
+    return std::string();
+}
+// completa las ranuras vacias con la autodeteccion, sin repetir huesos ni pisar lo asignado a mano
+void FillHuman(Armature* a, W3dVrmData& d) {
+    std::vector<W3dVrmHumanBone> guess;
+    W3dVrmGuessHuman(a, guess);
+    for (size_t i = 0; i < guess.size(); i++) {
+        bool taken = false;
+        for (size_t k = 0; k < d.human.size(); k++)
+            if (d.human[k].slot == guess[i].slot || d.human[k].bone == guess[i].bone) taken = true;
+        if (!taken) d.human.push_back(guess[i]);
+    }
+}
+void PutHuman(Armature* a, const W3dVrmData& d) {
+    W3dVrmPut(a, d);
+    g_redraw = true;
+}
+// id 0 = sin hueso; 1.. = hueso id-1
+void PickedHum(int id) {
+    Armature* a = ActiveArm();
+    if (!a || gHumPicking.empty() || id < 0 || id > (int)a->bones.size()) return;
+    W3dVrmData d;
+    W3dVrmTake(a, d);
+    if (d.spec == 0) d.spec = 2;
+    // la primera edicion parte de la autodeteccion: con la tabla a medias el exportador ya no adivina
+    if (d.human.empty()) FillHuman(a, d);
+    const std::string bone = id ? a->bones[(size_t)(id - 1)].name : std::string();
+    for (size_t i = d.human.size(); i-- > 0; )   // un hueso va en UNA sola ranura
+        if (d.human[i].slot == gHumPicking || (id && d.human[i].bone == bone)) d.human.erase(d.human.begin() + i);
+    if (id) { W3dVrmHumanBone h; h.slot = gHumPicking; h.bone = bone; d.human.push_back(h); }
+    PutHuman(a, d);
+}
+void OpenHum() {
+    Armature* a = ActiveArm();
+    if (!a || !PropsActive) return;
+    PropsVrmRows& r = PropsActive->vrm;
+    for (int i = 0; i < PropsVrmRows::HUM_N; i++) {
+        if (r.humRow[i] != PropButton::running) continue;
+        gHumPicking = SlotName(i, IsV0(a));
+        const std::string now = HumBone(W3dVrmOf(a), gHumPicking);
+        if (!gHumMenu) { gHumMenu = new PopupMenu(); gHumMenu->action = PickedHum; }
+        gHumMenu->Clear();
+        gHumMenu->Add(T("(none)"), 0, (int)IconType::list)->green = now.empty();
+        for (int k = 0; k < (int)a->bones.size(); k++)
+            gHumMenu->Add(a->bones[(size_t)k].name, k + 1, (int)IconType::armature)->green = (a->bones[(size_t)k].name == now);
+        PropsOpenMenuUnderButton(gHumMenu, r.humRow[i]->button);
+        return;
+    }
+}
+void HumAssign() {
+    Armature* a = ActiveArm();
+    if (!a) return;
+    W3dVrmData d;
+    W3dVrmTake(a, d);
+    if (d.spec == 0) d.spec = 2;
+    FillHuman(a, d);
+    // la heuristica usa nombres 0.x, que en el cuerpo coinciden con 1.0 (no asigna dedos)
+    PutHuman(a, d);
+}
+void HumClear() {
+    Armature* a = ActiveArm();
+    if (!a) return;
+    W3dVrmData d;
+    W3dVrmTake(a, d);
+    d.human.clear();
+    PutHuman(a, d);
+}
+
+void BuildHumanoid(Properties* p) {
+    PropsVrmRows& r = p->vrm;
+    r.hum[0] = new GroupPropertie(T("VRM Humanoid"));
+    r.hum[0]->open = false;
+    r.humStatus = new PropText(T("Required"), "");
+    r.humStatus->onClick = PropsLayoutDirty;   // solo lectura
+    r.hum[0]->properties.push_back(r.humStatus);
+    r.humAuto = new PropButton(T("Assign automatically"));
+    r.humAuto->action = HumAssign;
+    r.hum[0]->properties.push_back(r.humAuto);
+    r.humClear = new PropButton(T("Clear"));
+    r.humClear->action = HumClear;
+    r.hum[0]->properties.push_back(r.humClear);
+    p->GroupProperties.push_back(r.hum[0]);
+    for (int g = 0; g < PropsVrmRows::HUM_GROUPS; g++) {
+        GroupPropertie* card = new GroupPropertie(T(kHumTitles[g]));
+        card->open = false;
+        for (int i = kHumStart[g]; i < kHumStart[g + 1]; i++) {
+            r.humRow[i] = FpButton(kSlots[i], OpenHum);
+            card->properties.push_back(r.humRow[i]);
+        }
+        r.hum[g + 1] = card;
+        p->GroupProperties.push_back(card);
+    }
+}
+
+void UpdateHumanoid(PropsVrmRows& r, Armature* a, bool v0) {
+    for (int g = 0; g <= PropsVrmRows::HUM_GROUPS; g++) r.hum[g]->visible = (a != NULL);
+    if (!a) return;
+    const W3dVrmData* d = W3dVrmOf(a);
+    const bool automatic = !d || d->human.empty();
+    int missing = 0;
+    for (int i = 0; i < PropsVrmRows::HUM_N; i++) {
+        const std::string slot = SlotName(i, v0);
+        const bool required = Required(slot, v0);
+        const std::string bone = HumBone(d, slot);
+        if (bone.empty() && required) missing++;
+        std::string label = slot;
+        if (label.compare(0, 4, "left") == 0) label = "L " + label.substr(4);
+        else if (label.compare(0, 5, "right") == 0) label = "R " + label.substr(5);
+        r.humRow[i]->name = required ? label + " *" : label;
+        r.humRow[i]->button->text = bone.empty() ? std::string(T("(none)")) : bone;
+    }
+    std::string status;
+    if (automatic) status = T("Automatic on export");
+    else if (missing) {
+        char b[16];
+        snprintf(b, sizeof(b), "%d ", missing);
+        status = b;
+        status += T("missing (*)");
+    }
+    else status = T("Complete");
+    if (r.humStatus->field.text != status) r.humStatus->field.SetText(status);
+}
+
 } // namespace
 
 void PropsVrmBuild(Properties* p) {
@@ -445,6 +607,7 @@ void PropsVrmBuild(Properties* p) {
     p->GroupProperties.push_back(r.card);
     BuildLook(p);
     BuildFirstPerson(p);
+    BuildHumanoid(p);
 }
 
 void PropsVrmUpdate(Properties* p, bool visible) {
@@ -466,6 +629,7 @@ void PropsVrmUpdate(Properties* p, bool visible) {
     r.thumb->hidden = !thumb;
     UpdateLook(r, a, rebound);
     UpdateFirstPerson(r, a, v0);
+    UpdateHumanoid(r, a, v0);
 
     for (int i = 0; i < N; i++) {
         const Field& f = kFields[i];
