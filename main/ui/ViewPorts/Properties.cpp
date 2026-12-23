@@ -1218,6 +1218,8 @@ static void PropsCurveUpdate(Properties* p, bool visible) {
 // tarjeta HITBOX (ViewPorts/PropsHitbox.cpp)
 void PropsHitboxBuild(Properties* p);
 void PropsHitboxUpdate(Properties* p, bool visible);
+void PropsVrmBuild(Properties* p);
+void PropsVrmUpdate(Properties* p, bool visible);
 void PropsLightProbeBuild(Properties* p);
 void PropsLightProbeUpdate(Properties* p, bool visible);
 void PropsReflectionProbeBuild(Properties* p);
@@ -9663,6 +9665,7 @@ void Properties::BuildGroups(){
     GroupProperties.push_back(propClip);
     // HITBOX: caja de deteccion (la tarjeta entera vive en PropsHitbox.cpp)
     PropsHitboxBuild(this);
+    PropsVrmBuild(this);
     PropsCurveBuild(this);        // la CURVA: su forma (tubo / cinta), su material, Convert to Mesh
     PropsLightProbeBuild(this);   // LA SONDA DE LUZ (PropsLightProbe.cpp)
     PropsReflectionProbeBuild(this);   // LA SONDA DE REFLEJO (PropsReflectionProbe.cpp)
@@ -13135,6 +13138,10 @@ Properties::Properties() : ViewportBase(), displayedObject(0), displayedTab(-1),
     Tab* tStencil = new Tab("", IconType::texture);
     tStencil->visible = false;
     BarTabs.push_back(tStencil);
+    // pestania 11: "VRM" (solo armatures), tarjetas en PropsVrm.cpp. AL FINAL (ver arriba)
+    Tab* tVrm = new Tab("", IconType::list);
+    tVrm->visible = false;
+    BarTabs.push_back(tVrm);
     // (NO hay pestania "Recurso" aparte: el recurso elegido en la BIBLIOTECA del outliner se
     // ve en la pestania 3, "Malla 3D", en lugar de las tarjetas de la malla del objeto)
 }
@@ -13309,6 +13316,9 @@ void Properties::UpdateTabs(){
     const bool stencilTabOk = (InteractionMode == TexturePaint) || UVEditorPaintingTexture();
     if (BarTabs.size() >= 11) BarTabs[10]->visible = stencilTabOk;
     if (activeTab == 10 && !stencilTabOk) activeTab = ActiveObj ? 1 : 0;
+    const bool vrmTabOk = ActiveObj && ActiveObj->getType() == ObjectType::armature;
+    if (BarTabs.size() >= 12) BarTabs[11]->visible = vrmTabOk;
+    if (activeTab == 11 && !vrmTabOk) activeTab = ActiveObj ? 1 : 0;
     if (activeTab == 2 && !hasTab3) activeTab = 1;
     if (activeTab == 3 && !isMesh && !hasRec) activeTab = 1;
     if (activeTab == 4 && !hasModifiers) activeTab = es2D ? 2 : 1;
@@ -13720,6 +13730,7 @@ void Properties::UpdateTabs(){
                                     (activeTab == 1 && !es2D && !isSound));
     if (propClip)   propClip->visible   = (activeTab == 2 && isRc);
     PropsHitboxUpdate(this, activeTab == 2 && isHb);   // visibilidad + bindeo + textos
+    PropsVrmUpdate(this, activeTab == 11);
     PropsCurveUpdate(this, activeTab == 2 && isCurve);
     PropsLightProbeUpdate(this, activeTab == 2 && isSl);
     PropsReflectionProbeUpdate(this, activeTab == 2 && isSr);

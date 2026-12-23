@@ -69,6 +69,22 @@ struct PropsTexModRows;
 // el panel de propiedades con el que se INTERACTUO por ultima vez: las
 // acciones globales (menus de material/textura, rebind) operan sobre el
 extern Properties* PropsActive;
+
+// filas de la pestania VRM (las arma y bindea PropsVrm.cpp)
+struct PropsVrmRows {
+    enum { MAX = 40 };
+    GroupPropertie* card;
+    PropText* format;
+    PropButton* thumb;
+    PropText* text[MAX];
+    PropBool* flag[MAX];
+    PropButton* combo[MAX];
+    std::string last[MAX];
+    bool value[MAX], shown[MAX];
+    const void* bound;   // armature cargado
+    int layout;
+    PropsVrmRows() : card(NULL) {}
+};
 // lleva el panel ACTIVO a la pestania "ARMATURE 2D" (tab 6, huesos 2D del mesh). La llama el editor
 // UV al ENTRAR a la edicion de huesos (Tab, menu Add > Armature 2D, selector de Modo): El panel del rig 2D tiene una pestania dedicada. No-op sin panel activo (headless) o si el tab no corresponde.
 void PropsGoToArmature2D();
@@ -928,6 +944,7 @@ class Properties : public ViewportBase, public WithBorder, public Scrollable, pu
         // siguen compilando igual.
         std::vector<GroupPropertie*> GroupProperties;
         PropsTexModRows* texModRows;
+        PropsVrmRows vrm;                      // (aca y no en PropertiesRows: tiene std::string y aquel se borra con memset)
         std::vector<PropText*> propRecData;    // los DATOS del tipo, una fila cada uno (Resolucion | 256 x 256), de solo lectura
 
         void BuildGroups(); // arma los grupos (en el constructor)

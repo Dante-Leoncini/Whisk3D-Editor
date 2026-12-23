@@ -1623,7 +1623,7 @@ static void WriteVrmRange(std::string& s, const char* key, const W3dVrmRange& r)
     s += " }";
 }
 static void WriteVrmData(std::string& s, const W3dVrmData& d, int ind) {
-    s += ",\n"; JSang(s, ind); s += "\"vrm\": { \"from\": true";
+    s += ",\n"; JSang(s, ind); s += "\"vrm\": { \"from\": "; s += d.fromVrm ? "true" : "false";
     if (d.spec != 0) { s += ", \"spec\": "; JInt(s, d.spec); }
     if (d.lookAt.present) {
         s += ", \"lookAt\": { \"expr\": "; s += d.lookAt.expression ? "true" : "false";
