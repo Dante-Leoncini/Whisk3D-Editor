@@ -6897,6 +6897,47 @@ static void ActionBoneTransform(){
     InvalidatePoseYSkin(ActiveArm());
     g_redraw = true;
 }
+// ===== SHAPE KEYS (expresiones): un deslizador 0..1 por forma de la malla activa (Mesh::shapeKeys) =====
+static const int SHAPE_ROWS = 64;
+static float g_shapeVal[SHAPE_ROWS];
+static PropFloat* g_pShape[SHAPE_ROWS];
+static PropButton* g_pShapeReset = NULL;
+static GroupPropertie* g_propShapes = NULL;
+static Mesh* g_shapeMesh = NULL;
+static Mesh* ShapeMesh(){
+    return (ActiveObj && ActiveObj->getType() == ObjectType::mesh) ? static_cast<Mesh*>(ActiveObj) : NULL;
+}
+static void ActionShapeWeights(){
+    Mesh* m = ShapeMesh(); if (!m || m != g_shapeMesh) return;
+    for (int k = 0; k < (int)m->shapeKeys.size() && k < SHAPE_ROWS; k++) m->SetShapeWeight(k, g_shapeVal[k]);
+    g_redraw = true;
+}
+static void ActionShapeReset(){
+    Mesh* m = ShapeMesh(); if (!m) return;
+    for (int k = 0; k < (int)m->shapeKeys.size(); k++) m->SetShapeWeight(k, 0.0f);
+    for (int k = 0; k < SHAPE_ROWS; k++) g_shapeVal[k] = 0.0f;
+    g_redraw = true;
+}
+static void SyncShapePanel(bool show){
+    if (!g_propShapes) return;
+    Mesh* m = show ? ShapeMesh() : NULL;
+    const bool vis = m && !m->shapeKeys.empty();
+    g_propShapes->visible = vis;
+    if (!vis) { g_shapeMesh = NULL; return; }
+    const int n = (int)m->shapeKeys.size();
+    for (int k = 0; k < SHAPE_ROWS; k++) {
+        g_pShape[k]->value = (k < n) ? &g_shapeVal[k] : NULL;
+        if (k >= n) continue;
+        const std::string& full = m->shapeKeys[k].name;   // "blendShape1.blink" -> "blink"
+        const size_t dot = full.rfind('.');
+        const std::string label = (dot != std::string::npos && dot + 1 < full.size()) ? full.substr(dot + 1) : full;
+        if (g_pShape[k]->name != label) { g_pShape[k]->name = label; PropertiesLayoutDirty = true; }
+        const float w = (k < (int)m->shapeWeights.size()) ? m->shapeWeights[k] : 0.0f;
+        if (m != g_shapeMesh || g_shapeVal[k] != w) g_shapeVal[k] = w;
+    }
+    if (m != g_shapeMesh) { g_shapeMesh = m; PropertiesLayoutDirty = true; }
+}
+
 // mirrors <- hueso activo (Rebind / cambio de seleccion): los campos muestran la POSE actual del hueso elegido.
 static void SyncFieldsBone(){
     W3dBone* b = ActiveBoneUI();
@@ -8900,6 +8941,20 @@ void Properties::BuildGroups(){
 #endif
 
     GroupProperties.push_back(propMeshParts);
+
+    { g_propShapes = new GroupPropertie(T("Shape Keys"));
+      g_propShapes->icon = (int)IconType::mesh;
+      g_propShapes->visible = false;
+      for (int k = 0; k < SHAPE_ROWS; k++) {
+          PropFloat* f = new PropFloat("Shape"); f->value = NULL; f->onChange = ActionShapeWeights;
+          f->hasRange = true; f->minVal = 0.0f; f->maxVal = 1.0f; f->dragStep = 0.01f;
+          f->slider = true; f->fineStep = 0.02f; f->thickStep = 0.1f; f->defaultValue = 0.0f;   // deslizador: rueda / flecha mantenida / Backspace = 0
+          g_propShapes->properties.push_back(f); g_pShape[k] = f;
+      }
+      g_pShapeReset = new PropButton(T("Reset Shape Keys"), -1); g_pShapeReset->action = ActionShapeReset;
+      g_propShapes->properties.push_back(g_pShapeReset);
+      GroupProperties.push_back(g_propShapes);
+    }
 
     // ===== Tarjeta APARTE "Material". Orden: New Material + Rename Material (las opciones
     // del material), LINEA separadora, y abajo la textura + sus opciones. Los props se guardan en arrays
@@ -13541,6 +13596,7 @@ void Properties::UpdateTabs(){
         propMargin->visible = inRow;
     }
     if (propMeshParts) propMeshParts->visible = (activeTab == 2 && isMesh);
+    SyncShapePanel(activeTab == 2 && isMesh);
     // MESH PARTS de una malla de una LIBRERIA (o de lo que genera un proxy): la lista se ve (elige de que parte se
     // muestra el material), las filas que la editan no. Fuera de eso, las reglas de siempre (Delete y Move con >1)
     if (propMeshParts && propMeshParts->visible && ActiveObj->getType() == ObjectType::mesh) {
