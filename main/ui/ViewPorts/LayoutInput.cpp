@@ -3671,12 +3671,12 @@ static void LayoutActionView(int aId) {
     if (!Viewport3DActive) return;
     switch (aId) {
         case 400: Viewport3DActive->SetViewFromCameraActive(!Viewport3DActive->ViewFromCameraActive); break; // Num 0: vista desde la camara (toggle, igual que la tecla 0; SetViewpoint no tiene caso camera)
-        case 401: Viewport3DActive->SetViewpoint(Viewpoint::top);    break; // Num 7
-        case 402: Viewport3DActive->SetViewpoint(Viewpoint::bottom); break; // Ctrl Num 7
-        case 403: Viewport3DActive->SetViewpoint(Viewpoint::front);  break; // Num 1
-        case 404: Viewport3DActive->SetViewpoint(Viewpoint::back);   break; // Ctrl Num 1
-        case 405: Viewport3DActive->SetViewpoint(Viewpoint::right);  break; // Num 3
-        case 406: Viewport3DActive->SetViewpoint(Viewpoint::left);   break; // Ctrl Num 3
+        case 401: Viewport3DActive->SetFlatView(Viewpoint::top);    break; // Num 7
+        case 402: Viewport3DActive->SetFlatView(Viewpoint::bottom); break; // Ctrl Num 7
+        case 403: Viewport3DActive->SetFlatView(Viewpoint::front);  break; // Num 1
+        case 404: Viewport3DActive->SetFlatView(Viewpoint::back);   break; // Ctrl Num 1
+        case 405: Viewport3DActive->SetFlatView(Viewpoint::right);  break; // Num 3
+        case 406: Viewport3DActive->SetFlatView(Viewpoint::left);   break; // Ctrl Num 3
         case 407: Viewport3DActive->ChangePerspective();            break; // Num 5: alterna perspectiva/ortografica
         // submenu Cameras:
         case 410: SetActiveObjectAsCamera(); break; // Set Active Object as Camera (Ctrl Num 0): SOLO setea la camara activa, NO cambia la vista

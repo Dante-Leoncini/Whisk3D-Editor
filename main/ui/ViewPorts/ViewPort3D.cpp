@@ -5475,7 +5475,26 @@ bool Viewport3D::ClickBarTransform(int mx, int my){
 // El overlay de estadisticas (arriba-derecha: vertices/caras/modgen/ms/fps) vive en ViewPort3D_Stats.cpp
 // junto a su helper W3dCountMeshes. Solo lee globales ya expuestos (profiler, contadores de OpcionesRender).
 
+void Viewport3D::SetFlatView(Viewpoint value) {
+    if (W3dArActive(this)) return;
+    if (flatView && flatWhich == value) { ExitFlatView(); return; }
+    if (!flatView) flatPrevLock = lockOrbit;
+    SetViewpoint(value);
+    orthographic = true;
+    lockOrbit = true;
+    flatView = true;
+    flatWhich = value;
+}
+
+void Viewport3D::ExitFlatView() {
+    if (!flatView) return;
+    flatView = false;
+    lockOrbit = flatPrevLock;
+    orthographic = false;
+}
+
 void Viewport3D::ChangePerspective(){
+    if (flatView) { ExitFlatView(); return; }
     orthographic = !orthographic;
 }
 
@@ -5727,6 +5746,9 @@ void Viewport3D::event_mouse_motion(int mx, int my){
             if (dx != 0.0f || dy != 0.0f) Pan();
         }
         else {
+            // Vista plana (frontal, lateral...): la rueda apretada SALE de la vista plana y orbita normal (como Blender);
+            // Shift + rueda sigue paneando dentro de la vista (rama de arriba). Solo mouse/Alt, no el dedo tactil.
+            if (flatView && (middleMouseDown || g_altNavActive)) ExitFlatView();
             RotateOrbit();
         }
     }
@@ -6130,6 +6152,7 @@ void Viewport3D::SetViewFromCameraActive(bool value){
     camViewZoom = 1.0f; camViewPanX = 0.0f; camViewPanY = 0.0f; // al entrar/salir de vista de camara, resetea la inspeccion
 
     if (value){
+        ExitFlatView();
         /*LastPosX = posX;
         LastPosY = posY;
         LastPosZ = posZ;
@@ -6509,9 +6532,9 @@ void Viewport3D::event_key_down(int keyCode, bool repeat){
                     LayoutMenuSharp(lastMouseX, lastMouseY);
                 break;
             // Numpad (Ctrl = la vista OPUESTA)
-            case W3dK_KP_1: SetViewpoint(LCtrlPressed ? Viewpoint::back : Viewpoint::front); break;
+            case W3dK_KP_1: SetFlatView(LCtrlPressed ? Viewpoint::back : Viewpoint::front); break;
             //case W3dK_KP_2: numpad('2'); break;
-            case W3dK_KP_3: SetViewpoint(LCtrlPressed ? Viewpoint::left : Viewpoint::right); break;
+            case W3dK_KP_3: SetFlatView(LCtrlPressed ? Viewpoint::left : Viewpoint::right); break;
             case W3dK_KP_4: {
                 RollOrbit(-15);
                 break;
@@ -6524,7 +6547,7 @@ void Viewport3D::event_key_down(int keyCode, bool repeat){
                 RollOrbit(15);
                 break;
             }
-            case W3dK_KP_7: SetViewpoint(LCtrlPressed ? Viewpoint::bottom : Viewpoint::top); break;
+            case W3dK_KP_7: SetFlatView(LCtrlPressed ? Viewpoint::bottom : Viewpoint::top); break;
 #ifndef W3D_SYMBIAN   // (herramientas de desarrollo de la PC)
             case W3dK_KP_8: FindVertexAnimation(); break;
             case W3dK_KP_9: open(); break;
@@ -6581,20 +6604,7 @@ void Viewport3D::event_key_down(int keyCode, bool repeat){
                 else if (LAltPressed) DeselectAll();
                 else SelectAllForced();
                 break;
-            // Numpad (Ctrl = la vista OPUESTA)
-            case W3dK_KP_1: {
-                SetViewpoint(LCtrlPressed ? Viewpoint::back : Viewpoint::front);
-                break;
-            }
-            //case W3dK_KP_2: numpad('2'); break;
-            case W3dK_KP_3: {
-                SetViewpoint(LCtrlPressed ? Viewpoint::left : Viewpoint::right);
-                break;
-            }
-            case W3dK_KP_7: {
-                SetViewpoint(LCtrlPressed ? Viewpoint::bottom : Viewpoint::top);
-                break;
-            }
+            // (las vistas 1/3/7 no se repiten: la segunda pulsacion sale de la vista plana)
 #ifndef W3D_SYMBIAN   // (herramientas de desarrollo de la PC)
             case W3dK_KP_8: FindVertexAnimation(); break;
             case W3dK_KP_9: open(); break;
