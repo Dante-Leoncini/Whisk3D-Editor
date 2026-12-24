@@ -671,7 +671,7 @@ std::string BuildVrmJson(Armature* arm, int nBones, const std::vector< std::pair
 
     // expresiones: las ORIGINALES del VRM (binds incluidos) o, si el modelo no trae datos, una por NOMBRE de shape key
     std::string groups;
-    if (vd && vd->fromVrm) {
+    if (vd && (vd->fromVrm || !vd->exprs.empty())) {   // (tambien las creadas en el panel)
         groups = VrmExprs0Json(vd, meshIds, mats);
     } else {
     std::vector<std::string> names; std::map<std::string, std::vector< std::pair<int, int> > > binds;
@@ -784,7 +784,7 @@ std::string BuildVrm1Json(Armature* arm, int nBones, const std::vector< std::pai
         "\"rangeMapHorizontalOuter\":{\"inputMaxValue\":90,\"outputScale\":10},\"rangeMapVerticalDown\":{\"inputMaxValue\":90,\"outputScale\":10},\"rangeMapVerticalUp\":{\"inputMaxValue\":90,\"outputScale\":10}}";
     // expresiones: las ORIGINALES del VRM o, sin datos, una por NOMBRE de shape key
     std::string pre, cus;
-    if (vd && vd->fromVrm) {
+    if (vd && (vd->fromVrm || !vd->exprs.empty())) {
         VrmExprs1Json(vd, meshIds, meshNodes, mats, pre, cus);
     } else {
     std::vector<std::string> names; std::map<std::string, std::vector< std::pair<int, int> > > binds;

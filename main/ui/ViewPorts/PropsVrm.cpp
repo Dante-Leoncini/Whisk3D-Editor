@@ -13,6 +13,7 @@
 #include "W3dLang.h"
 #include <algorithm>
 #include <set>
+#include <map>
 #include <cstdio>
 
 // la autodeteccion vive en importers/export_gltf.cpp
@@ -812,9 +813,15 @@ static void CollectMeshes(Object* node, std::vector<Mesh*>& out) {
 static std::vector<Mesh*> ShapeMeshes() {
     std::vector<Mesh*> all, out;
     CollectMeshes(SceneCollection, all);
-    for (size_t i = 0; i < all.size(); i++)
-        if (all[i] && !all[i]->shapeKeys.empty()) out.push_back(all[i]);
-    return out;
+    const Armature* a = ActiveArm();
+    std::vector<Mesh*> any;
+    for (size_t i = 0; i < all.size(); i++) {
+        if (!all[i] || all[i]->shapeKeys.empty()) continue;
+        any.push_back(all[i]);
+        if (all[i]->skinArmature == a) out.push_back(all[i]);
+    }
+    // primero las del avatar activo; si ninguna esta skinneada a el, todas
+    return out.empty() ? any : out;
 }
 static Mesh* FindMeshByName(const std::string& name) {
     if (name.empty()) return NULL;
@@ -934,6 +941,31 @@ static void ActionMorphWeight() {
     W3dVrmBind* b = MorphCur(d, r);
     if (!b || !r.morphWeight || !r.morphWeight->value) return;
     b->weight = *r.morphWeight->value;
+    W3dVrmPut(a, d);
+    g_redraw = true;
+}
+// color y textura: sin esto el Update pisaba lo tecleado con el valor guardado
+static void ActionColorTarget() {
+    Armature* a = ActiveArm();
+    if (!a || !PropsActive) return;
+    PropsVrmRows& r = PropsActive->vrm;
+    W3dVrmData d;
+    W3dVrmTake(a, d);
+    W3dVrmColorBind* b = ColorCur(d, r);
+    if (!b) return;
+    for (size_t i = 0; i < b->target.size() && i < 4; i++) b->target[i] = r.colorTargetShown[i];
+    W3dVrmPut(a, d);
+    g_redraw = true;
+}
+static void ActionTexTarget() {
+    Armature* a = ActiveArm();
+    if (!a || !PropsActive) return;
+    PropsVrmRows& r = PropsActive->vrm;
+    W3dVrmData d;
+    W3dVrmTake(a, d);
+    W3dVrmTexBind* b = TexCur(d, r);
+    if (!b) return;
+    for (size_t i = 0; i < b->target.size() && i < 4; i++) b->target[i] = r.texTargetShown[i];
     W3dVrmPut(a, d);
     g_redraw = true;
 }
@@ -1110,6 +1142,7 @@ static void ActionExprAdd() {
     W3dVrmData d;
     W3dVrmTake(a, d);
     W3dVrmExpr e;
+    if (d.spec == 0) d.spec = 2;   // armature sin datos VRM: nace 1.0
     e.name = UniqueExprName(d, std::string(T("Expression")));
     e.preset.clear();
     e.isPreset = false;
@@ -1175,6 +1208,10 @@ static void PickedExprMenu(int id) {
                     e->isPreset = false;
                     e->preset.clear();
                 } else if (id >= 0 && id < (int)(sizeof(kExprPresets1) / sizeof(kExprPresets1[0]))) {
+                    bool taken = false;   // dos expresiones con el mismo preset = JSON con claves repetidas
+                    for (size_t i = 0; i < d.exprs.size(); i++)
+                        if ((int)i != r.exprSel && d.exprs[i].isPreset && d.exprs[i].preset == kExprPresets1[id]) taken = true;
+                    if (taken) { Notify(std::string(T("Preset already used")), true); break; }
                     e->isPreset = true;
                     e->preset = kExprPresets1[id];
                     e->name = e->preset;
@@ -1415,6 +1452,49 @@ static void SetRowEnabled(PropButtonRow* row, bool add, bool del, bool up, bool 
     if (row->buttons.size() > 3) row->buttons[3]->visible = down;
 }
 
+// ---- vista previa: aplica los binds morph a las shape keys (color y textura no) ----
+std::map<std::string, std::vector<float> > gPrevWeights;   // malla -> pesos antes de la preview
+
+static void RestorePreview() {
+    for (std::map<std::string, std::vector<float> >::const_iterator it = gPrevWeights.begin(); it != gPrevWeights.end(); ++it) {
+        Mesh* m = FindMeshByName(it->first);
+        if (!m) continue;
+        for (size_t k = 0; k < it->second.size() && k < m->shapeKeys.size(); k++) m->SetShapeWeight((int)k, it->second[k]);
+    }
+    gPrevWeights.clear();
+    g_redraw = true;
+}
+static void ZeroForPreview(Mesh* m) {
+    if (!m || gPrevWeights.count(m->name)) return;
+    std::vector<float>& w = gPrevWeights[m->name];
+    for (size_t k = 0; k < m->shapeKeys.size(); k++) {
+        w.push_back(k < m->shapeWeights.size() ? m->shapeWeights[k] : 0.0f);
+        m->SetShapeWeight((int)k, 0.0f);
+    }
+}
+static void ActionExprPreview() {
+    Armature* a = ActiveArm();
+    if (!a || !PropsActive) return;
+    W3dVrmData d;
+    W3dVrmTake(a, d);
+    W3dVrmExpr* e = ExprCur(d, PropsActive->vrm);
+    if (!e) return;
+    RestorePreview();   // partir siempre del estado original
+    std::vector<Mesh*> ms = ShapeMeshes();
+    for (size_t i = 0; i < ms.size(); i++) ZeroForPreview(ms[i]);
+    for (size_t i = 0; i < e->binds.size(); i++) {
+        const W3dVrmBind& b = e->binds[i];
+        Mesh* m = FindMeshByName(b.mesh);
+        if (!m) continue;
+        ZeroForPreview(m);
+        int sk = b.shapeIndex;
+        for (size_t k = 0; k < m->shapeKeys.size(); k++)
+            if (m->shapeKeys[k].name == b.shape) { sk = (int)k; break; }
+        if (sk >= 0 && sk < (int)m->shapeKeys.size()) m->SetShapeWeight(sk, b.weight);
+    }
+    g_redraw = true;
+}
+
 static void BuildExpressions(Properties* p) {
     PropsVrmRows& r = p->vrm;
     r.expr = new GroupPropertie(T("VRM Expressions"));
@@ -1443,6 +1523,10 @@ static void BuildExpressions(Properties* p) {
     r.exprStatus = new PropText(T("Expressions"), "");
     r.exprStatus->onClick = PropsLayoutDirty;   // solo lectura
     r.expr->properties.push_back(r.exprStatus);
+    PropButtonRow* preview = new PropButtonRow();
+    preview->Add(T("Preview"), ActionExprPreview);
+    preview->Add(T("Restore"), RestorePreview);
+    r.expr->properties.push_back(preview);
 
     r.morphPick = FpButton(T("Morph bind"), OpenExprMenu);
     r.expr->properties.push_back(r.morphPick);
@@ -1478,6 +1562,7 @@ static void BuildExpressions(Properties* p) {
     const char* colorLabels[4] = { "R", "G", "B", "A" };
     for (int i = 0; i < 4; i++) {
         r.colorTarget[i] = new PropFloat(colorLabels[i], "");
+        r.colorTarget[i]->onChange = ActionColorTarget;
         r.expr->properties.push_back(r.colorTarget[i]);
     }
 
@@ -1496,6 +1581,7 @@ static void BuildExpressions(Properties* p) {
     const char* texLabels[4] = { "Value 1", "Value 2", "Value 3", "Value 4" };
     for (int i = 0; i < 4; i++) {
         r.texTarget[i] = new PropFloat(texLabels[i], "");
+        r.texTarget[i]->onChange = ActionTexTarget;
         r.expr->properties.push_back(r.texTarget[i]);
     }
 
@@ -1540,7 +1626,7 @@ static void UpdateExpressions(PropsVrmRows& r, Armature* a, bool rebound) {
     r.exprPick->button->text = hasExpr ? ExprLabel(d, r.exprSel) : std::string(T("(none)"));
     r.exprName->hidden = !hasExpr;
     if (hasExpr) {
-        if (TextFieldLive(&r.exprName->field)) {
+        if (!rebound && TextFieldLive(&r.exprName->field)) {
             if (r.exprName->field.text != r.exprNameShown) {
                 r.exprNameShown = r.exprName->field.text;
                 CommitExprName(a, r, r.exprNameShown);
@@ -1656,7 +1742,7 @@ static void UpdateExpressions(PropsVrmRows& r, Armature* a, bool rebound) {
     SetRowEnabled(r.texRow, canTex, hasTex, hasTex && r.texSel > 0,
                   hasTex && e && r.texSel < (int)e->texBinds.size() - 1);
 
-    const int layout = (hasExpr ? 1 : 0) | (hasMorph ? 2 : 0) | (hasColor ? 4 : 0) | (hasTex ? 8 : 0) |
+    const int layout = (r.colorNShown << 8) | (r.texNShown << 12) | (hasExpr ? 1 : 0) | (hasMorph ? 2 : 0) | (hasColor ? 4 : 0) | (hasTex ? 8 : 0) |
                        (v0 ? 16 : 0) | (canMorph ? 32 : 0) | (canColor ? 64 : 0) | (canTex ? 128 : 0);
     if (layout != r.exprLayout) { r.exprLayout = layout; PropsLayoutDirty(); g_redraw = true; }
 }

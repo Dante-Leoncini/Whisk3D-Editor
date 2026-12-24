@@ -1219,6 +1219,8 @@ static void PropsCurveUpdate(Properties* p, bool visible) {
 void PropsHitboxBuild(Properties* p);
 void PropsHitboxUpdate(Properties* p, bool visible);
 void PropsVrmBuild(Properties* p);
+void PropsShapeKeysBuild(Properties* p);
+void PropsShapeKeysUpdate(Properties* p, bool visible);
 void PropsVrmUpdate(Properties* p, bool visible);
 void PropsLightProbeBuild(Properties* p);
 void PropsLightProbeUpdate(Properties* p, bool visible);
@@ -9666,6 +9668,7 @@ void Properties::BuildGroups(){
     // HITBOX: caja de deteccion (la tarjeta entera vive en PropsHitbox.cpp)
     PropsHitboxBuild(this);
     PropsVrmBuild(this);
+    PropsShapeKeysBuild(this);
     PropsCurveBuild(this);        // la CURVA: su forma (tubo / cinta), su material, Convert to Mesh
     PropsLightProbeBuild(this);   // LA SONDA DE LUZ (PropsLightProbe.cpp)
     PropsReflectionProbeBuild(this);   // LA SONDA DE REFLEJO (PropsReflectionProbe.cpp)
@@ -13683,6 +13686,7 @@ void Properties::UpdateTabs(){
     }
     if (propMeshParts) propMeshParts->visible = (activeTab == 2 && isMesh);
     SyncShapePanel(activeTab == 2 && isMesh);
+    PropsShapeKeysUpdate(this, activeTab == 2 && isMesh);
     // MESH PARTS de una malla de una LIBRERIA (o de lo que genera un proxy): la lista se ve (elige de que parte se
     // muestra el material), las filas que la editan no. Fuera de eso, las reglas de siempre (Delete y Move con >1)
     if (propMeshParts && propMeshParts->visible && ActiveObj->getType() == ObjectType::mesh) {
