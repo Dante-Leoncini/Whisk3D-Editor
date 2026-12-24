@@ -78,7 +78,7 @@ static void PCImportObj() {
 // "Add > Imports > FBX/glTF/GLB": mismo explorador; ImportModelByExtension rutea por extension al importador correcto.
 static void PCImportFbx()  { OpenFileBrowser(T("Import FBX"),  T("Import FBX"),  ".fbx",  ImportModelCallback); }
 static void PCImportGltf() { OpenFileBrowser(T("Import glTF"), T("Import glTF"), ".gltf", ImportModelCallback); }
-static void PCImportGlb()  { OpenFileBrowser(T("Import GLB"),  T("Import GLB"),  ".glb",  ImportModelCallback); }
+static void PCImportGlb()  { OpenFileBrowser(T("Import GLB"),  T("Import GLB"),  ".glb .vrm",  ImportModelCallback); }
 static void PCImportStl()  { OpenFileBrowser(T("Import STL"),  T("Import STL"),  ".stl",  ImportModelCallback); }
 
 // EL CUADRO A LA VENTANA y el vsync: con el backend Vulkan no hay contexto de GL, los hace el (graphics/vulkan/w3dVk.h)

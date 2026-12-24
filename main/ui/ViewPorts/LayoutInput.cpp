@@ -2437,6 +2437,7 @@ static const MenuDef ADD_IMPORTS[] = {
     { "FBX",  AddImportFbx,  NULL, ICON(IconType::mesh) },
     { "glTF", AddImportGltf, NULL, ICON(IconType::mesh) },
     { "GLB",  AddImportGlb,  NULL, ICON(IconType::mesh) },
+    { "VRM",  AddImportGlb,  NULL, ICON(IconType::armature) },   // un .vrm es un GLB con extensiones: mismo importador/explorador (.glb .vrm)
     { "STL",  AddImportStl,  NULL, ICON(IconType::mesh) },
     { "Whisk3D UI", AddImportUI, NULL, ICON(IconType::texture) },
 };
