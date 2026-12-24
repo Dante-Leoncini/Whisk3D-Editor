@@ -1969,6 +1969,8 @@ void InputUserSDL3(SDL_Event &e){
               if (SimActive() && PlayAnimation && vw &&
                   (vw->ViewportKind() == 1 || vw->ViewportKind() == 6)) return; }
             ViewportBase* target = vpWheel ? vpWheel : viewPortActive;
+            { extern bool PropsWheelHorizontal(ViewportBase*, float, int, int);
+              if (e.wheel.x != 0.0f && PropsWheelHorizontal(target, (float)e.wheel.x, wmx, wmy)) return; }   // rueda horizontal = cambiar el numero bajo el cursor
             if (e.wheel.x) {
                 const int delta = (int)(-e.wheel.x * 40);
                 if (target->BarScrollHorizontal(wmx, wmy, delta)) return;

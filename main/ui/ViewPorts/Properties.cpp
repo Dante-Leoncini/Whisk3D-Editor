@@ -1013,7 +1013,12 @@ static void DragPropertyNumber(PropFloat* row, float dx) {
             RotationPropertyChanged();
         }
     } else {
-        row->Set(*row->value + dx * row->dragStep);
+        { // deslizador: el valor acompania al mouse (rango / ancho de la caja por pixel). Shift = fino (x0.1) en todo numero
+          float stepPx = row->dragStep;
+          if (row->slider && row->hasRange && row->sliderPx > 8.0f)
+              stepPx = (row->maxVal - row->minVal) / row->sliderPx;
+          if (LShiftPressed) stepPx *= 0.1f;
+          row->Set(*row->value + dx * stepPx); }
     }
 }
 
@@ -14393,8 +14398,10 @@ bool Properties::KeyHorizontal(int dir, bool repeat) {
         }
         const unsigned int now = PropertyKeyTimeMs();
         const unsigned int held = now - gNumberKeys.started;
-        if (held >= 300 && now - gNumberKeys.stepped >= 65) {
-            const unsigned int speed = held < 600 ? 1 : held < 950 ? 2 : held < 1400 ? 4 : 8;
+        const bool sl = number->slider;   // un deslizador (0..1) se recorre entero en ~1 s manteniendo la flecha
+        if (held >= (sl ? 200u : 300u) && now - gNumberKeys.stepped >= (sl ? 35u : 65u)) {
+            const unsigned int speed = sl ? (held < 400 ? 1 : held < 650 ? 2 : held < 950 ? 4 : 8)
+                                          : (held < 600 ? 1 : held < 950 ? 2 : held < 1400 ? 4 : 8);
             gNumberKeys.stepped = now;
             PropsActive = this;
             StepPropertyNumber(number, dir, speed);
@@ -14487,6 +14494,36 @@ void Properties::mouse_button_up(int button){
     if (!editing) ViewPortClickDown = false;
 }
 
+// RUEDA sobre un numero (estandar de la industria): sobre la CAJA de un deslizador la rueda cambia el valor (Shift = fino);
+// sobre cualquier otro numero, Ctrl+rueda. Afuera de la caja (la etiqueta) la rueda sigue scrolleando el panel. La rueda
+// HORIZONTAL (touchpad / rueda inclinable) cambia siempre el numero bajo el cursor.
+static bool gWheelHoriz = false, gWheelConsumed = false;
+static bool PropsWheelNumber(float notches, int mx, int valueLeftX, bool editingNow){
+    if (notches == 0.0f || !PropHoverGroup || PropHoverRow < 0 || PropHoverRow >= (int)PropHoverGroup->properties.size()) return false;
+    PropertieBase* prop = PropHoverGroup->properties[PropHoverRow];
+    if (prop->GetType() != PropertyType::Float) return false;
+    PropFloat* pf = (PropFloat*)prop;
+    if (!pf->value || pf->mixed || editingNow || g_propFloatEditing) return false;
+    const bool overBox = mx >= valueLeftX;
+    if (!gWheelHoriz && !LCtrlPressed && !(pf->slider && overBox)) return false;
+    float step = pf->fineStep;
+    if (pf->slider && pf->hasRange && pf->maxVal > pf->minVal) step = (pf->maxVal - pf->minVal) / 20.0f;   // 20 pasos de punta a punta
+    if (pf->integer) step = (std::max)(1.0f, floorf(step + 0.5f));
+    if (LShiftPressed && !pf->integer) step *= 0.1f;
+    pf->Set(pf->baseStep() + notches * step);
+    g_redraw = true;
+    return true;
+}
+// (desde controls.cpp: la rueda horizontal solo la quiere Properties) devuelve true si cambio un numero
+bool PropsWheelHorizontal(ViewportBase* vp, float dx, int mx, int my){
+    Properties* p = dynamic_cast<Properties*>(vp);
+    if (!p) return false;
+    gWheelHoriz = true; gWheelConsumed = false;
+    p->event_mouse_wheel(dx, mx, my);
+    gWheelHoriz = false;
+    return gWheelConsumed;
+}
+
 void Properties::event_mouse_wheel(float dy, int mx, int my){
     if (editing) return;
     dy *= 1.5f;
@@ -14499,6 +14536,8 @@ void Properties::event_mouse_wheel(float dy, int mx, int my){
     // Symbian de Enter+flechas). Reusa el hover ya trackeado (PropHoverGroup/Fila).
     static PropListMeshParts* wheelList = NULL;
     static float wheelRemainder = 0.0f;
+    if (PropsWheelNumber(dy / 1.5f, mx, x + PosX + borderGS * 2 + (PropHoverGroup ? PropHoverGroup->colLabel : 0), editing)) { gWheelConsumed = true; return; }
+    if (gWheelHoriz) return;   // (la rueda horizontal que no cae sobre un numero no scrollea nada)
     if (PropListMeshParts* lst = ListIn(my, NULL, NULL, NULL)) {
         {
             int n = lst->ListCount();
@@ -14884,6 +14923,14 @@ void Properties::event_key_down(int keyCode, bool repeat){
         PropHoverRow >= 0 && PropHoverRow < (int)PropHoverGroup->properties.size() && W3dKeyframeToggle) {
         PropertieBase* hp = PropHoverGroup->properties[(size_t)PropHoverRow];
         if (hp && hp->AnimProp() >= 0) { W3dKeyframeToggle(hp->AnimProp(), hp->AnimComp()); g_redraw = true; return; }
+    }
+    // BACKSPACE / SUPR sobre un deslizador (el cursor encima, sin editar): vuelve a su valor por defecto (0 en las expresiones)
+    if (!editing && repeat == 0 && (key == SDLK_BACKSPACE || key == SDLK_DELETE) && PropHoverGroup && PropHoverRow >= 0 &&
+        PropHoverRow < (int)PropHoverGroup->properties.size()) {
+        PropertieBase* hp = PropHoverGroup->properties[(size_t)PropHoverRow];
+        if (hp && hp->GetType() == PropertyType::Float && ((PropFloat*)hp)->slider && ((PropFloat*)hp)->value && !g_propFloatEditing) {
+            PropFloat* pf = (PropFloat*)hp; pf->Set(pf->defaultValue); g_redraw = true; return;
+        }
     }
     if (repeat == 0) {
         switch (key) {
