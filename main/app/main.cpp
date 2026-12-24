@@ -686,7 +686,13 @@ Config loadConfig(const std::string& filename) {
                 }
             }
 #endif
-            else if (key == "graphicsAPI") cfg.graphicsAPI = value;
+            else if (key == "graphicsAPI") {
+                // el nombre lleva espacios ("OpenGL ES 2.0"): el '>> value' de arriba solo trae la primera palabra
+                std::string rest; std::getline(lineStream, rest);
+                std::string full = value + rest;
+                while (!full.empty() && (full[full.size() - 1] == ' ' || full[full.size() - 1] == '\r' || full[full.size() - 1] == '\t')) full.erase(full.size() - 1);
+                cfg.graphicsAPI = full;
+            }
             else if (key == "repoPath") cfg.repoPath = value;   // raiz del repo para Compilar (editor instalado)
             else if (key == "logs") cfg.logs = std::stoi(value);   // nivel de los logs del editor (Ajustes > Logs)
             else if (key == "systemKeyboard" || key == "tecladoSistema") cfg.keyboardSystem = (value == "true" || value == "1");
