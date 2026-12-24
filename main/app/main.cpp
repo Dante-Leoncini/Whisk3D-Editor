@@ -1152,6 +1152,8 @@ static void MainLoopFrame() {
         { extern void W3dVisZonesTick(); W3dVisZonesTick(); }
         // OCLUSION POR NODOS DE RIEL (.w3dnodos): en PLAY el nodo sigue a la camara activa.
         { extern bool W3dOcclusionTick(); if (W3dOcclusionTick()) g_redraw = true; }
+        // SPRING BONES: mientras el pelo/ropa se mueve hay que seguir redibujando; en reposo no cuesta nada
+        { extern bool W3dSpringsTick(); if (W3dSpringsTick()) g_redraw = true; }
     }
     // CLIP DEL ARMATURE 2D en el timeline (kind 4): el rig 2D de la malla sigue al PLAYHEAD. Se evalua
     // DESPUES de UpdateAnimations a proposito: es la REGLA DE PRECEDENCIA del uv. Si la misma malla

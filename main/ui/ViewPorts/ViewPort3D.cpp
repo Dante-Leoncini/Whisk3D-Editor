@@ -1,4 +1,5 @@
 #include "ViewPorts/SpatialAnimation.h"
+#include "animation/W3dSpring.h"
 #include "edit/NormalEdit.h"
 #include "io/StripMedia.h"
 #include "render/ScreenShaderFrame.h"
@@ -3687,6 +3688,60 @@ void Viewport3D::RenderArmaturesOnTop(Object* node){
                 gfx::Color4f(col[0], col[1], col[2], 1.0f);
                 gfx::VertexPointer3f(0, &buf[0]);
                 gfx::DrawLines((int)(buf.size() / 3));
+            }
+            // SPRING BONES (vista previa): el hueso simulado en NARANJA (se ve moverse con el pelo/ropa) y los colliders
+            // (esferas/capsulas que lo frenan) como aros celestes. Solo si el armature tiene tabla de springs.
+            if (const W3dSpringList* sl = W3dSpringListOf(arm)){
+                std::vector<GLfloat> sp, ring;
+                struct Ring { static void Add(std::vector<GLfloat>& r, const Vector3& C, float R){
+                    const int SEG = 20;
+                    for (int ax = 0; ax < 3; ax++) for (int k2 = 0; k2 < SEG; k2++){
+                        const float a0 = 6.2831853f * k2 / SEG, a1 = 6.2831853f * (k2 + 1) / SEG;
+                        const float c0 = cosf(a0) * R, s0 = sinf(a0) * R, c1 = cosf(a1) * R, s1 = sinf(a1) * R;
+                        Vector3 P0, P1;
+                        if (ax == 0){ P0 = Vector3(C.x + c0, C.y + s0, C.z); P1 = Vector3(C.x + c1, C.y + s1, C.z); }
+                        else if (ax == 1){ P0 = Vector3(C.x, C.y + c0, C.z + s0); P1 = Vector3(C.x, C.y + c1, C.z + s1); }
+                        else { P0 = Vector3(C.x + c0, C.y, C.z + s0); P1 = Vector3(C.x + c1, C.y, C.z + s1); }
+                        r.push_back(P0.x); r.push_back(P0.y); r.push_back(P0.z); r.push_back(P1.x); r.push_back(P1.y); r.push_back(P1.z);
+                    } } };
+                for (size_t q = 0; q < sl->size(); q++){
+                    const int bi = W3dSpringBoneIdx(arm, q);
+                    if (bi < 0 || bi >= (int)arm->bones.size()) continue;
+                    const W3dSpringParams& p = (*sl)[q].second;
+                    const W3dBone& b = arm->bones[bi];
+                    // en EDIT MODE el azul muestra el reposo CRUDO (head/tail): el naranja tambien, no la pose simulada
+                    // (que se queda "en otra direccion" mientras se edita el hueso).
+                    const Vector3 SH = editArm ? b.head : b.poseHead, ST = editArm ? b.tail : b.poseTail;
+                    if (p.enabled){
+                        sp.push_back(SH.x); sp.push_back(SH.y); sp.push_back(SH.z);
+                        sp.push_back(ST.x); sp.push_back(ST.y); sp.push_back(ST.z);
+                    }
+                    if (p.colRadius > 0.0f) Ring::Add(ring, SH + (ST - SH) * p.colAt, p.colRadius);
+                }
+                // colliders importados (VRM): offset en el espacio local del hueso -> poseWorld
+                // solo en Pose/Edit Mode y solo los del hueso seleccionado (decenas de aros por todos lados confundian)
+                if (const W3dSpringColList* cl = (poseMode || editArm) ? W3dSpringColsOf(arm) : NULL){
+                    for (size_t q = 0; q < cl->size(); q++){
+                        const int bi = W3dSpringColBoneIdx(arm, q);
+                        if (bi < 0 || bi >= (int)arm->bones.size()) continue;
+                        if (!arm->bones[bi].select && bi != arm->activeBone) continue;
+                        const W3dSpringCol& c = (*cl)[q]; const Matrix4& M = editArm ? arm->bones[bi].bind : arm->bones[bi].poseWorld;
+                        const float sc = sqrtf(M.m[0]*M.m[0] + M.m[1]*M.m[1] + M.m[2]*M.m[2]);
+                        const Vector3 A = M * c.offset; Ring::Add(ring, A, c.radius * sc);
+                        if (c.capsule){
+                            const Vector3 B2 = M * c.tail; Ring::Add(ring, B2, c.radius * sc);
+                            ring.push_back(A.x); ring.push_back(A.y); ring.push_back(A.z); ring.push_back(B2.x); ring.push_back(B2.y); ring.push_back(B2.z);
+                        }
+                    }
+                }
+                if (!sp.empty()){
+                    gfx::Color4f(1.0f, 0.55f, 0.1f, 1.0f); gfx::LineWidth(4.0f);
+                    gfx::VertexPointer3f(0, &sp[0]); gfx::DrawLines((int)(sp.size() / 3));
+                }
+                if (!ring.empty()){
+                    gfx::Color4f(0.3f, 0.85f, 1.0f, 1.0f); gfx::LineWidth(1.5f);
+                    gfx::VertexPointer3f(0, &ring[0]); gfx::DrawLines((int)(ring.size() / 3));
+                }
             }
             // huesos SELECCIONADOS (Pose Mode): VERDE, mas gruesos, encima.
             if (!bufSel.empty()){

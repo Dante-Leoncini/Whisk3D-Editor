@@ -1,3 +1,4 @@
+#include "animation/W3dSpring.h"
 #include "Outliner.h"
 #include "edit/MeshKeyframes.h"
 #include "edit/NormalEdit.h"
@@ -6938,8 +6939,63 @@ static void SyncShapePanel(bool show){
     if (m != g_shapeMesh) { g_shapeMesh = m; PropertiesLayoutDirty = true; }
 }
 
+// ===== SPRING BONES (pelo/ropa): los datos viven en animation/W3dSpring.h (tabla por nombre de hueso). Solo rigs
+// glTF/autorados (skinGltf). Los campos son los de VRM. Filas 0-3 = resorte, 4-5 = collider propio, 6-8 = direccion de la gravedad. =====
+static bool  g_spOn = false;
+static float g_spStiff = 1.0f, g_spDrag = 0.4f, g_spGrav = 0.0f, g_spHit = 0.02f, g_spColR = 0.0f, g_spColAt = 0.0f;
+static float g_spGX = 0.0f, g_spGY = -1.0f, g_spGZ = 0.0f;
+static PropBool*  g_pSpOn = NULL;
+static PropFloat*  g_pSpF[9];
+static PropButton* g_pSpReset = NULL;           // (value=NULL oculta una fila PropFloat; hidden, un boton)
+static PropButton* g_pSpChildren = NULL;
+static float* const g_spVal[9] = { &g_spStiff, &g_spDrag, &g_spGrav, &g_spHit, &g_spColR, &g_spColAt, &g_spGX, &g_spGY, &g_spGZ };
+// DESHACER: los deslizadores disparan onChange sin parar; un paso por gesto (el estado de ANTES, tomado si pasaron >700 ms
+// desde la ultima edicion de este armature). Los springs viajan con el snapshot de huesos (BonesUndo).
+static void SpringUndoStep(Armature* a){
+    static Armature* lastA = NULL; static Uint32 lastT = 0;
+    const Uint32 now = SDL_GetTicks();
+    if (lastA != a || now - lastT > 700) UndoBonesCapture(a);
+    lastA = a; lastT = now;
+}
+static void ActionSpringParams(){
+    Armature* a = ActiveArm();
+    if (!a || a->activeBone < 0 || a->activeBone >= (int)a->bones.size()) return;
+    const std::string& n = a->bones[a->activeBone].name;
+    const bool needed = g_spOn || g_spColR > 0.0f;
+    SpringUndoStep(a);
+    W3dSpringParams* p = W3dSpringGet(a, n, needed);
+    if (!p) return;
+    p->enabled = g_spOn; p->stiffness = g_spStiff; p->drag = g_spDrag; p->gravityPower = g_spGrav;
+    p->hitRadius = g_spHit; p->colRadius = g_spColR; p->colAt = g_spColAt;
+    { Vector3 gd(g_spGX, g_spGY, g_spGZ); if (gd.LengthSq() < 1e-8f) gd = Vector3(0, -1, 0); p->gravityDir = gd.Normalized(); }
+    if (!needed) W3dSpringRemove(a, n);
+    W3dSpringWake(a); a->poseDirty = true; g_redraw = true;
+}
+static void ActionSpringReset(){
+    Armature* a = ActiveArm(); if (!a) return;
+    W3dSpringReset(a); a->poseDirty = true; g_redraw = true;
+}
+// copia los parametros del hueso activo a TODOS sus descendientes (armar un mechon o una falda de una vez)
+static void ActionSpringChildren(){
+    Armature* a = ActiveArm();
+    if (!a || a->activeBone < 0 || a->activeBone >= (int)a->bones.size() || !W3dSpringFind(a, a->bones[a->activeBone].name)) return;
+    UndoBonesCapture(a);
+    const int n = W3dSpringApplyToChildren(a, a->activeBone);
+    a->poseDirty = true; g_redraw = true;
+    char b[96]; snprintf(b, sizeof b, T("Spring settings copied to %d bone(s)"), n); Notify(b, false);
+}
+static void SyncFieldsSpring(){
+    Armature* a = ActiveArm();
+    const W3dSpringParams* p = (a && a->activeBone >= 0 && a->activeBone < (int)a->bones.size())
+                             ? W3dSpringFind(a, a->bones[a->activeBone].name) : NULL;
+    W3dSpringParams d; if (!p) p = &d;
+    g_spOn = p->enabled; g_spStiff = p->stiffness; g_spDrag = p->drag; g_spGrav = p->gravityPower;
+    g_spHit = p->hitRadius; g_spColR = p->colRadius; g_spColAt = p->colAt;
+    g_spGX = p->gravityDir.x; g_spGY = p->gravityDir.y; g_spGZ = p->gravityDir.z;
+}
 // mirrors <- hueso activo (Rebind / cambio de seleccion): los campos muestran la POSE actual del hueso elegido.
 static void SyncFieldsBone(){
+    SyncFieldsSpring();
     W3dBone* b = ActiveBoneUI();
     if (!b) { g_bonePosX=g_bonePosY=g_bonePosZ=0; g_boneRotX=g_boneRotY=g_boneRotZ=0; g_boneSclX=g_boneSclY=g_boneSclZ=1; return; }
     g_bonePosX=b->poseT.x; g_bonePosY=b->poseT.y; g_bonePosZ=b->poseT.z;
@@ -10470,6 +10526,26 @@ void Properties::BuildGroups(){
     { PropFloat* sx=new PropFloat(T("Scale X")); sx->value=&g_boneSclX; sx->onChange=ActionBoneTransform; propArmBones->properties.push_back(sx);
       PropFloat* sy=new PropFloat(T("Scale Y")); sy->value=&g_boneSclY; sy->onChange=ActionBoneTransform; propArmBones->properties.push_back(sy);
       PropFloat* sz=new PropFloat(T("Scale Z")); sz->value=&g_boneSclZ; sz->onChange=ActionBoneTransform; propArmBones->properties.push_back(sz); }
+    { // SPRING BONE: casilla + parametros (VRM). Cada fila se oculta (value=NULL) si no hay hueso activo o el rig no es glTF.
+      g_pSpOn = new PropBool(T("Spring Bone")); g_pSpOn->value = &g_spOn; g_pSpOn->onChange = ActionSpringParams;
+      propArmBones->properties.push_back(g_pSpOn);
+      struct R { const char* n; float* v; float lo, hi, step; };
+      R rr[] = { {"Stiffness", &g_spStiff, 0.0f, 4.0f, 0.01f}, {"Drag", &g_spDrag, 0.0f, 1.0f, 0.005f},
+                 {"Gravity", &g_spGrav, 0.0f, 2.0f, 0.005f}, {"Hit Radius", &g_spHit, 0.0f, 0.5f, 0.001f},
+                 {"Collider Radius", &g_spColR, 0.0f, 1.0f, 0.001f}, {"Collider At", &g_spColAt, 0.0f, 1.0f, 0.01f},
+                 {"Gravity Dir X", &g_spGX, -1.0f, 1.0f, 0.01f}, {"Gravity Dir Y", &g_spGY, -1.0f, 1.0f, 0.01f},
+                 {"Gravity Dir Z", &g_spGZ, -1.0f, 1.0f, 0.01f} };
+      for (size_t q = 0; q < sizeof(rr) / sizeof(rr[0]); q++) {
+          PropFloat* f = new PropFloat(T(rr[q].n)); f->value = rr[q].v; f->onChange = ActionSpringParams;
+          f->hasRange = true; f->minVal = rr[q].lo; f->maxVal = rr[q].hi; f->dragStep = rr[q].step;
+          f->slider = true; f->fineStep = rr[q].step * 2.0f; f->defaultValue = (q == 1) ? 0.4f : (q == 0 ? 1.0f : (q == 3 ? 0.02f : (q == 7 ? -1.0f : 0.0f)));
+          propArmBones->properties.push_back(f); g_pSpF[q] = f;
+      }
+      PropButton* cb = new PropButton(T("Spring: Apply to Children"), -1); cb->action = ActionSpringChildren;
+      propArmBones->properties.push_back(cb); g_pSpChildren = cb;
+      PropButton* rb = new PropButton(T("Reset Springs"), -1); rb->action = ActionSpringReset;
+      propArmBones->properties.push_back(rb); g_pSpReset = rb;
+    }
     GroupProperties.push_back(propArmBones);
 
     // ===== tarjeta "ARMATURE 2D" (huesos 2D del mesh): lista + Name inline + Parent desplegable +
@@ -13712,6 +13788,13 @@ void Properties::UpdateTabs(){
             propBoneConnected->value = withParent ? &g_boneConnected : NULL;
             if (withParent) g_boneConnected = BoneIsConnected(a, a->activeBone);
         }
+        // SPRING BONE: solo con hueso activo en un rig glTF/autorado (el FK que soporta el solver). Los parametros del
+        // resorte aparecen con la casilla prendida; el collider (esfera para que el pelo/ropa no atraviese el cuerpo) siempre.
+        { const bool ok = (b != NULL) && a->skinGltf;
+          if (g_pSpOn) g_pSpOn->value = ok ? &g_spOn : NULL;
+          for (int q = 0; q < 9; q++) if (g_pSpF[q]) g_pSpF[q]->value = (ok && ((q == 4 || q == 5) || g_spOn)) ? g_spVal[q] : NULL;   // el collider propio siempre
+          if (g_pSpChildren) g_pSpChildren->hidden = !(ok && g_spOn);
+          if (g_pSpReset) g_pSpReset->hidden = !ok; }
         // sincronizar los campos SOLO al cambiar de hueso (sino se pisaria lo que el usuario esta tipeando)
         static int lastBoneSync = -999; static Armature* lastArm = NULL;
         if (a->activeBone != lastBoneSync || a != lastArm) {
