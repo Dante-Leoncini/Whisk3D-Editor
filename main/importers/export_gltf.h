@@ -21,4 +21,7 @@ void OrderFacesGLB(const Mesh* m, std::vector<int>& order);
 //   binary=true  -> .glb (contenedor binario con geometría e imágenes en el chunk BIN)
 bool ExportGLTF(const std::string& filepath, bool selectedOnly, bool binary);
 
+// VRM 0.x: GLB + extension VRM (humanoid por nombre de hueso, expresiones = shape keys, springs). Necesita armature.
+bool ExportVRM(const std::string& filepath, bool selectedOnly);
+
 #endif // EXPORT_GLTF_H

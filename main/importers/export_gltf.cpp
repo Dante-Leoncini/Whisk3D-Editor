@@ -2,6 +2,7 @@
 #include "io/W3dMeshBin.h"   // la edicion pendiente de una malla de un recurso (se materializa al exportar)
 #include "objects/MeshResource.h" // W3dMeshReleaseEdit: vuelve a quedar pendiente al terminar
 #include "export_gltf.h"
+#include "VrmMToon.h"          // materiales MToon (VRMC_materials_mtoon / materialProperties)
 #include "edit/MeshEdit.h"   // W3dTriangulateFace
 #include "importers/import_obj.h"        // ExtractBaseName
 #include "objects/Mesh.h"
@@ -23,6 +24,10 @@
 #include "io/TextureModifiers.h"
 #include "io/W3dWeb.h"   // W3dDownloadIfWeb: en el navegador baja el archivo autocontenido
 #include "w3dlog.h"
+#include "animation/W3dSpring.h"   // springs/colliders -> VRM secondaryAnimation
+#include "animation/W3dVrm.h"      // humanoide/expresiones/meta originales del VRM
+#include <cstring>
+#include <set>
 #include <vector>
 #include <string>
 #include <map>
@@ -255,8 +260,473 @@ void OrderFacesGLB(const Mesh* m, std::vector<int>& order) {
 // ============================================================================
 //  ExportGLTF
 // ============================================================================
+// ===================================================================================================
+//  VRM 0.x (formato de VSeeFace, VTube Studio, Warudo, VMagicMirror, etc.). Es el GLB de siempre + la extension
+//  "VRM": humanoid (por NOMBRE de hueso), expresiones (shape keys -> blendShapeGroups), springs y colliders
+//  (secondaryAnimation) y materiales glTF estandar (VRM_USE_GLTFSHADER). Los huesos son los nodos 0..nBones-1.
+//  Supuestos: el modelo mira a -Z como en un VRM 0.x importado; no se exporta MToon (los materiales salen PBR).
+// ===================================================================================================
+bool g_w3dExportVrm = false;
+static bool g_w3dVrm1 = false;   // true = VRM 1.0 (VRMC_vrm + VRMC_springBone), false = VRM 0.x
+bool ExportGLTF(const std::string& filepath, bool selectedOnly, bool binary);
+namespace {
+std::string VrmNorm(const std::string& s) { std::string o; for (size_t i = 0; i < s.size(); i++) if (isalnum((unsigned char)s[i])) o += (char)tolower((unsigned char)s[i]); return o; }
+void VrmTokens(const std::string& raw, std::vector<std::string>& t) {   // "J_Bip_L_UpperArm" -> j bip l upper arm
+    std::string cur;
+    for (size_t i = 0; i < raw.size(); i++) {
+        unsigned char c = (unsigned char)raw[i];
+        if (!isalnum(c)) { if (!cur.empty()) { t.push_back(cur); cur.clear(); } continue; }
+        if (isupper(c) && !cur.empty() && islower((unsigned char)cur[cur.size()-1])) { t.push_back(cur); cur.clear(); }
+        cur += (char)tolower(c);
+    }
+    if (!cur.empty()) t.push_back(cur);
+}
+bool VrmHas(const std::string& s, const char* a) { return s.find(a) != std::string::npos; }
+// nombre de hueso -> ranura humanoide de VRM 0.x ("" = no es un hueso del cuerpo)
+std::string VrmSlot(const std::string& raw) {
+    static const char* ban[] = { "hair","skirt","tail","ear","ears","cloth","sleeve","bust","breast","twin","end","tip","nub","ribbon","cape",
+        "thumb","index","middle","ring","little","pinky","finger","twist","roll","helper","ik","pole","sec","bangs","hat","top", NULL };
+    std::vector<std::string> tk; VrmTokens(raw, tk); int side = 0;
+    for (size_t i = 0; i < tk.size(); i++) {
+        for (int b = 0; ban[b]; b++) if (tk[i] == ban[b]) return "";
+        if (tk[i] == "l" || tk[i] == "left") side = 1; else if (tk[i] == "r" || tk[i] == "right") side = 2;
+    }
+    const std::string n = VrmNorm(raw);
+    if (VrmHas(n, "brow") || VrmHas(n, "lash") || VrmHas(n, "highlight")) return "";
+    std::string part; bool sided = true;
+    if      (VrmHas(n, "hand")) part = "Hand";
+    else if (VrmHas(n, "toe")) part = "Toes";
+    else if (VrmHas(n, "foot")) part = "Foot";
+    else if (VrmHas(n, "lowerarm") || VrmHas(n, "forearm") || VrmHas(n, "lowarm")) part = "LowerArm";
+    else if (VrmHas(n, "shoulder") || VrmHas(n, "clavicle") || VrmHas(n, "collar")) part = "Shoulder";
+    else if (VrmHas(n, "upperarm") || VrmHas(n, "uparm") || VrmHas(n, "arm")) part = "UpperArm";
+    else if (VrmHas(n, "lowerleg") || VrmHas(n, "calf") || VrmHas(n, "shin") || VrmHas(n, "knee") || VrmHas(n, "lowleg")) part = "LowerLeg";
+    else if (VrmHas(n, "upperleg") || VrmHas(n, "thigh") || VrmHas(n, "upleg") || VrmHas(n, "leg")) part = "UpperLeg";
+    else if (VrmHas(n, "eye")) part = "Eye";
+    else { sided = false;
+        if (VrmHas(n, "hips") || VrmHas(n, "pelvis")) return "hips";
+        if (VrmHas(n, "upperchest") || VrmHas(n, "spine2") || VrmHas(n, "spine02")) return "upperChest";
+        if (VrmHas(n, "chest") || VrmHas(n, "spine1") || VrmHas(n, "spine01")) return "chest";
+        if (VrmHas(n, "spine")) return "spine";
+        if (VrmHas(n, "neck")) return "neck";
+        if (VrmHas(n, "head")) return "head";
+        if (VrmHas(n, "jaw")) return "jaw";
+        return "";
+    }
+    if (!sided || side == 0) return "";
+    return std::string(side == 1 ? "left" : "right") + part;
+}
+const char* VrmPreset(const std::string& name) {   // shape key -> expresion estandar de VRM 0.x ("unknown" = propia)
+    const std::string n = VrmNorm(name);
+    #define ENDS(s) (n.size() >= strlen(s) && n.compare(n.size() - strlen(s), strlen(s), s) == 0)
+    if (n == "neutral") return "neutral";
+    if (VrmHas(n, "blink")) { if (VrmHas(n, "left") || ENDS("l")) return "blink_l"; if (VrmHas(n, "right") || ENDS("r")) return "blink_r"; return "blink"; }
+    if (n == "a" || ENDS("phonemea") || ENDS("visaa") || n == "aa") return "a";
+    if (n == "i" || ENDS("phonemei") || ENDS("visih") || n == "ih") return "i";
+    if (n == "u" || ENDS("phonemeu") || ENDS("visou") || n == "ou") return "u";
+    if (n == "e" || ENDS("phonemee") || ENDS("visee")) return "e";
+    if (n == "o" || ENDS("phonemeo") || ENDS("visoh") || n == "oh") return "o";
+    if (VrmHas(n, "happy") || VrmHas(n, "joy")) return "joy";
+    if (VrmHas(n, "angry")) return "angry";
+    if (VrmHas(n, "sad") || VrmHas(n, "sorrow")) return "sorrow";
+    if (n == "fun" || VrmHas(n, "relax")) return "fun";
+    if (n == "lookup") return "lookup"; if (n == "lookdown") return "lookdown"; if (n == "lookleft") return "lookleft"; if (n == "lookright") return "lookright";
+    #undef ENDS
+    return "unknown";
+}
+std::string VrmV3(float x, float y, float z) { return "{\"x\":" + Ftos(x) + ",\"y\":" + Ftos(y) + ",\"z\":" + Ftos(z) + "}"; }
+
+void VrmHumanMap(Armature* arm, int nBones, std::map<std::string, int>& human, std::vector<std::string>& missing) {
+    for (int j = 0; j < nBones; j++) { const std::string s = VrmSlot(arm->bones[j].name); if (!s.empty() && !human.count(s)) human[s] = j; }
+    if (!human.count("hips")) for (int j = 0; j < nBones; j++) if (arm->bones[j].parent < 0) { human["hips"] = j; break; }
+    // ranuras que faltan pero se deducen por la ESTRUCTURA: el hueso entre el muslo y el pie (o el brazo y la mano) es el tramo medio
+    { static const char* sd[2] = { "left", "right" }; static const char* up[2] = { "UpperLeg", "UpperArm" }; static const char* lo[2] = { "LowerLeg", "LowerArm" }; static const char* en[2] = { "Foot", "Hand" };
+      for (int q = 0; q < 2; q++) for (int s2 = 0; s2 < 2; s2++) {
+        const std::string U = std::string(sd[s2]) + up[q], Lw = std::string(sd[s2]) + lo[q], E = std::string(sd[s2]) + en[q];
+        if (human.count(Lw) || !human.count(U) || !human.count(E)) continue;
+        const int mid = arm->bones[human[E]].parent;
+        if (mid >= 0 && mid != human[U]) { int p = arm->bones[mid].parent; if (p == human[U]) human[Lw] = mid; }
+      } }
+    static const char* req[] = { "hips","spine","chest","neck","head","leftUpperLeg","leftLowerLeg","leftFoot","rightUpperLeg","rightLowerLeg","rightFoot",
+        "leftUpperArm","leftLowerArm","leftHand","rightUpperArm","rightLowerArm","rightHand", NULL };
+    for (int i = 0; req[i]; i++) if (!human.count(req[i])) missing.push_back(req[i]);
+    if (!missing.empty()) { std::set<int> used; for (std::map<std::string, int>::const_iterator it = human.begin(); it != human.end(); ++it) used.insert(it->second);
+        std::string l; int n = 0; for (int j = 0; j < nBones && n < 60; j++) if (!used.count(j)) { l += (n ? ", " : "") + arm->bones[j].name; n++; }
+        w3dLogf("ExportVRM: huesos SIN asignar a una ranura humanoide: %s", l.c_str()); }
+
+}
+// ---------------------------------------------------------------------------
+//  DATOS VRM ORIGINALES: cuando el armature trae la tabla
+//  animation/W3dVrm.h se usan SUS ranuras humanoides, SUS expresiones con los binds
+//  originales y SUS metadatos. La heuristica VrmSlot/VrmPreset queda solo como
+//  respaldo para modelos sin datos (creados en Whisk3D o importados antes de v13).
+// ---------------------------------------------------------------------------
+void VrmCheckMissing(const std::map<std::string, int>& human, std::vector<std::string>& missing) {
+    static const char* req[] = { "hips","spine","chest","neck","head","leftUpperLeg","leftLowerLeg","leftFoot","rightUpperLeg","rightLowerLeg","rightFoot",
+        "leftUpperArm","leftLowerArm","leftHand","rightUpperArm","rightLowerArm","rightHand", NULL };
+    for (int i = 0; req[i]; i++) if (!human.count(req[i])) missing.push_back(req[i]);
+}
+void VrmHumanMapSaved(const W3dVrmData* vd, Armature* arm, int nBones, std::map<std::string, int>& human, std::vector<std::string>& missing) {
+    if (!vd || vd->human.empty()) { VrmHumanMap(arm, nBones, human, missing); return; }
+    std::map<std::string, int> byName;
+    for (int j = 0; j < nBones; j++) if (!byName.count(arm->bones[j].name)) byName[arm->bones[j].name] = j;
+    for (size_t i = 0; i < vd->human.size(); i++) {
+        std::map<std::string, int>::const_iterator it = byName.find(vd->human[i].bone);
+        if (it != byName.end()) human[vd->human[i].slot] = it->second;
+    }
+    VrmCheckMissing(human, missing);
+}
+std::string VrmMetaJson(const std::vector<W3dVrmMetaField>& f) {
+    std::string s = "{";
+    bool first = true;
+    for (size_t i = 0; i < f.size(); i++) {
+        if (f[i].key.empty()) continue;
+        if (!first) s += ",";
+        first = false;
+        s += "\"" + Jesc(f[i].key) + "\":";
+        if (f[i].type == W3dVrmMetaField::Num) s += Ftos(f[i].num);
+        else if (f[i].type == W3dVrmMetaField::Bool) s += f[i].b ? "true" : "false";
+        else if (f[i].type == W3dVrmMetaField::List) {
+            s += "[";
+            for (size_t k = 0; k < f[i].list.size(); k++) { if (k) s += ","; s += "\"" + Jesc(f[i].list[k]) + "\""; }
+            s += "]";
+        } else s += "\"" + Jesc(f[i].s) + "\"";
+    }
+    return s + "}";
+}
+std::string VrmMeta0Json(const W3dVrmData* vd, const std::string& title) {
+    std::vector<W3dVrmMetaField> f = vd ? vd->meta.fields0 : std::vector<W3dVrmMetaField>();
+    if (!W3dVrmMetaFind(f, "title")) W3dVrmMetaAddStr(f, "title", title);
+    if (!W3dVrmMetaFind(f, "version")) W3dVrmMetaAddStr(f, "version", "1.0");
+    if (!W3dVrmMetaFind(f, "author")) W3dVrmMetaAddStr(f, "author", "");
+    if (!W3dVrmMetaFind(f, "contactInformation")) W3dVrmMetaAddStr(f, "contactInformation", "");
+    if (!W3dVrmMetaFind(f, "reference")) W3dVrmMetaAddStr(f, "reference", "");
+    if (!W3dVrmMetaFind(f, "allowedUserName")) W3dVrmMetaAddStr(f, "allowedUserName", "OnlyAuthor");
+    if (!W3dVrmMetaFind(f, "violentUssageName")) W3dVrmMetaAddStr(f, "violentUssageName", "Disallow");
+    if (!W3dVrmMetaFind(f, "sexualUssageName")) W3dVrmMetaAddStr(f, "sexualUssageName", "Disallow");
+    if (!W3dVrmMetaFind(f, "commercialUssageName")) W3dVrmMetaAddStr(f, "commercialUssageName", "Disallow");
+    if (!W3dVrmMetaFind(f, "otherPermissionUrl")) W3dVrmMetaAddStr(f, "otherPermissionUrl", "");
+    if (!W3dVrmMetaFind(f, "licenseName")) W3dVrmMetaAddStr(f, "licenseName", "Redistribution_Prohibited");
+    if (!W3dVrmMetaFind(f, "otherLicenseUrl")) W3dVrmMetaAddStr(f, "otherLicenseUrl", "");
+    return VrmMetaJson(f);
+}
+std::string VrmMeta1Json(const W3dVrmData* vd, const std::string& title) {
+    std::vector<W3dVrmMetaField> f = vd ? vd->meta.fields1 : std::vector<W3dVrmMetaField>();
+    if (!W3dVrmMetaFind(f, "name")) W3dVrmMetaAddStr(f, "name", title);
+    if (!W3dVrmMetaFind(f, "version")) W3dVrmMetaAddStr(f, "version", "1.0");
+    if (!W3dVrmMetaFind(f, "authors")) {
+        W3dVrmMetaField a; a.key = "authors"; a.type = W3dVrmMetaField::List; a.list.push_back("Whisk3D"); f.push_back(a);
+    }
+    if (!W3dVrmMetaFind(f, "licenseUrl")) W3dVrmMetaAddStr(f, "licenseUrl", "https://vrm.dev/licenses/1.0/");
+    if (!W3dVrmMetaFind(f, "avatarPermission")) W3dVrmMetaAddStr(f, "avatarPermission", "onlyAuthor");
+    if (!W3dVrmMetaFind(f, "commercialUsage")) W3dVrmMetaAddStr(f, "commercialUsage", "personalNonProfit");
+    if (!W3dVrmMetaFind(f, "creditNotation")) W3dVrmMetaAddStr(f, "creditNotation", "required");
+    if (!W3dVrmMetaFind(f, "allowRedistribution")) W3dVrmMetaAddBool(f, "allowRedistribution", false);
+    if (!W3dVrmMetaFind(f, "modification")) W3dVrmMetaAddStr(f, "modification", "prohibited");
+    return VrmMetaJson(f);
+}
+// (malla, indice de shape key) de un bind, buscando por nombre y cayendo al indice guardado
+int VrmBindShape(const Mesh* m, const W3dVrmBind& b) {
+    for (size_t k = 0; k < m->shapeKeys.size(); k++) if (m->shapeKeys[k].name == b.shape) return (int)k;
+    if (b.shapeIndex >= 0 && b.shapeIndex < (int)m->shapeKeys.size()) return b.shapeIndex;
+    return -1;
+}
+const char* Vrm1Preset(const std::string& p0);   // (definida mas abajo: 0.x -> 1.0)
+const char* Vrm0PresetFrom1(const std::string& p1) {   // 1.0 -> presetName de 0.x
+    if (p1 == "happy") return "joy"; if (p1 == "angry") return "angry"; if (p1 == "sad") return "sorrow"; if (p1 == "relaxed") return "fun";
+    if (p1 == "aa") return "a"; if (p1 == "ih") return "i"; if (p1 == "ou") return "u"; if (p1 == "ee") return "e"; if (p1 == "oh") return "o";
+    if (p1 == "blink") return "blink"; if (p1 == "blinkLeft") return "blink_l"; if (p1 == "blinkRight") return "blink_r";
+    if (p1 == "lookUp") return "lookup"; if (p1 == "lookDown") return "lookdown"; if (p1 == "lookLeft") return "lookleft"; if (p1 == "lookRight") return "lookright";
+    if (p1 == "neutral") return "neutral";
+    return "unknown";
+}
+std::string VrmExprs0Json(const W3dVrmData* vd, const std::vector< std::pair<int, Mesh*> >& meshIds) {
+    std::map<std::string, size_t> pos;
+    for (size_t i = 0; i < meshIds.size(); i++) if (!pos.count(meshIds[i].second->name)) pos[meshIds[i].second->name] = i;
+    std::string groups;
+    for (size_t i = 0; i < vd->exprs.size(); i++) {
+        const W3dVrmExpr& e = vd->exprs[i];
+        std::string bs;
+        for (size_t k = 0; k < e.binds.size(); k++) {
+            const W3dVrmBind& b = e.binds[k];
+            std::map<std::string, size_t>::const_iterator it = pos.find(b.mesh);
+            if (it == pos.end()) continue;
+            Mesh* m = meshIds[it->second].second;
+            const int sk = VrmBindShape(m, b);
+            if (sk < 0) continue;
+            if (!bs.empty()) bs += ",";
+            bs += "{\"mesh\":" + Itos(meshIds[it->second].first) + ",\"index\":" + Itos(sk) + ",\"weight\":" + Ftos(b.weight * 100.0f) + "}";
+        }
+        if (i) groups += ",";
+        std::string preset;
+        if (vd->spec == 2) preset = e.isPreset ? Vrm0PresetFrom1(e.preset.empty() ? e.name : e.preset) : std::string("unknown");
+        else preset = e.preset.empty() ? std::string("unknown") : e.preset;
+        groups += "{\"name\":\"" + Jesc(e.name.empty() ? preset : e.name) + "\",\"presetName\":\"" + Jesc(preset) +
+                  "\",\"binds\":[" + bs + "],\"materialValues\":[]}";
+    }
+    return groups;
+}
+void VrmExprs1Json(const W3dVrmData* vd, const std::vector< std::pair<int, Mesh*> >& meshIds, const std::vector<int>& meshNodes,
+                   std::string& pre, std::string& cus) {
+    std::map<std::string, size_t> pos;
+    for (size_t i = 0; i < meshIds.size(); i++) if (!pos.count(meshIds[i].second->name)) pos[meshIds[i].second->name] = i;
+    std::set<std::string> usedPre, usedCus;
+    for (size_t i = 0; i < vd->exprs.size(); i++) {
+        const W3dVrmExpr& e = vd->exprs[i];
+        std::string bs;
+        for (size_t k = 0; k < e.binds.size(); k++) {
+            const W3dVrmBind& b = e.binds[k];
+            std::map<std::string, size_t>::const_iterator it = pos.find(b.mesh);
+            if (it == pos.end() || it->second >= meshNodes.size()) continue;
+            Mesh* m = meshIds[it->second].second;
+            const int sk = VrmBindShape(m, b);
+            if (sk < 0) continue;
+            if (!bs.empty()) bs += ",";
+            bs += "{\"node\":" + Itos(meshNodes[it->second]) + ",\"index\":" + Itos(sk) + ",\"weight\":" + Ftos(b.weight) + "}";
+        }
+        std::string key = e.isPreset ? (e.preset.empty() ? e.name : e.preset) : e.name;
+        bool asPreset = e.isPreset;
+        if (vd->spec == 1) {   // venia de 0.x: su presetName se traduce al nombre de 1.0
+            const char* p1 = Vrm1Preset(e.preset);
+            if (p1 && *p1) { asPreset = true; key = p1; }
+            else { asPreset = false; key = e.name.empty() ? std::string("Expression") : e.name; }
+        }
+        if (key.empty()) key = "Expression";
+        std::set<std::string>& used = asPreset ? usedPre : usedCus;
+        std::string uniq = key; int n = 2;
+        while (used.count(uniq)) { char b[32]; snprintf(b, sizeof(b), "_%d", n++); uniq = key + b; }
+        used.insert(uniq);
+        std::string& out = asPreset ? pre : cus;
+        if (!out.empty()) out += ",";
+        out += "\"" + Jesc(uniq) + "\":{\"morphTargetBinds\":[" + bs + "]}";
+    }
+}
+
+// devuelve el objeto JSON de la extension VRM; 'missing' lista los huesos humanoides obligatorios que no se encontraron
+std::string BuildVrmJson(Armature* arm, int nBones, const std::vector< std::pair<int, Mesh*> >& meshIds, size_t nMats,
+                         const std::string& title, std::vector<std::string>& missing, const std::vector<std::string>* matProps = NULL) {
+    std::map<std::string, int> human;
+    const W3dVrmData* vd = W3dVrmOf(arm);
+    VrmHumanMapSaved(vd, arm, nBones, human, missing);
+    std::string hb;
+    for (std::map<std::string, int>::const_iterator it = human.begin(); it != human.end(); ++it) {
+        if (!hb.empty()) hb += ",";
+        hb += "{\"bone\":\"" + it->first + "\",\"node\":" + Itos(it->second) + ",\"useDefaultValues\":true}";
+    }
+    std::string v = "{\"exporterVersion\":\"Whisk3D\",\"specVersion\":\"0.0\"";
+    v += ",\"meta\":" + VrmMeta0Json(vd, title);
+    const W3dVrmHumanParams hp = (vd && !vd->human.empty()) ? vd->hp : W3dVrmHumanParams();
+    v += ",\"humanoid\":{\"humanBones\":[" + hb + "],\"armStretch\":" + Ftos(hp.armStretch) + ",\"legStretch\":" + Ftos(hp.legStretch) +
+         ",\"upperArmTwist\":" + Ftos(hp.upperArmTwist) + ",\"lowerArmTwist\":" + Ftos(hp.lowerArmTwist) +
+         ",\"upperLegTwist\":" + Ftos(hp.upperLegTwist) + ",\"lowerLegTwist\":" + Ftos(hp.lowerLegTwist) +
+         ",\"feetSpacing\":" + Ftos(hp.feetSpacing) + ",\"hasTranslationDoF\":" + (hp.hasTranslationDoF ? "true" : "false") + "}";
+    v += ",\"firstPerson\":{\"firstPersonBone\":" + Itos(human.count("head") ? human["head"] : -1) + ",\"firstPersonBoneOffset\":" + VrmV3(0, 0.06f, 0) +
+         ",\"meshAnnotations\":[],\"lookAtTypeName\":\"Bone\"}";
+
+    // expresiones: las ORIGINALES del VRM (binds incluidos) o, si el modelo no trae datos, una por NOMBRE de shape key
+    std::string groups;
+    if (vd && vd->fromVrm) {
+        groups = VrmExprs0Json(vd, meshIds);
+    } else {
+    std::vector<std::string> names; std::map<std::string, std::vector< std::pair<int, int> > > binds;
+    for (size_t mi = 0; mi < meshIds.size(); mi++) for (size_t k = 0; k < meshIds[mi].second->shapeKeys.size(); k++) {
+        const std::string& nm = meshIds[mi].second->shapeKeys[k].name;
+        if (!binds.count(nm)) names.push_back(nm);
+        binds[nm].push_back(std::make_pair(meshIds[mi].first, (int)k));
+    }
+    std::map<std::string, bool> used;
+    for (size_t i = 0; i < names.size(); i++) {
+        std::string preset = VrmPreset(names[i]);
+        if (preset != "unknown" && used[preset]) preset = "unknown";   // un preset solo puede aparecer una vez
+        used[preset] = true;
+        std::string bs; const std::vector< std::pair<int, int> >& b = binds[names[i]];
+        for (size_t q = 0; q < b.size(); q++) { if (q) bs += ","; bs += "{\"mesh\":" + Itos(b[q].first) + ",\"index\":" + Itos(b[q].second) + ",\"weight\":100}"; }
+        if (i) groups += ",";
+        groups += "{\"name\":\"" + Jesc(names[i]) + "\",\"presetName\":\"" + preset + "\",\"binds\":[" + bs + "],\"materialValues\":[]}";
+    }
+    }
+    v += ",\"blendShapeMaster\":{\"blendShapeGroups\":[" + groups + "]}";
+
+    // springs y colliders (VRM 0.x: colliderGroups por NODO + boneGroups por raiz)
+    std::string cgs, bgs;
+    const W3dSpringList* L = W3dSpringListOf(arm); const W3dSpringColList* C = W3dSpringColsOf(arm);
+    std::map<std::string, int> idxOf; for (int j = 0; j < nBones; j++) idxOf[arm->bones[j].name] = j;
+    std::map<int, std::string> colJson; std::map<int, unsigned> colBits; std::map<int, int> cgIndex;
+    if (C) for (size_t c = 0; c < C->size(); c++) {
+        std::map<std::string, int>::const_iterator it = idxOf.find((*C)[c].bone); if (it == idxOf.end()) continue;
+        const W3dSpringCol& sc = (*C)[c]; std::string& js = colJson[it->second]; colBits[it->second] |= sc.groups;
+        const int pts = sc.capsule ? 3 : 1;   // VRM 0.x solo tiene esferas: la capsula se aproxima con 3
+        for (int q = 0; q < pts; q++) {
+            const float t = (pts == 1) ? 0.0f : q * 0.5f;
+            Vector3 o(sc.offset.x + (sc.tail.x - sc.offset.x) * t, sc.offset.y + (sc.tail.y - sc.offset.y) * t, sc.offset.z + (sc.tail.z - sc.offset.z) * t);
+            if (!js.empty()) js += ",";
+            js += "{\"offset\":" + VrmV3(o.x, o.y, o.z) + ",\"radius\":" + Ftos(sc.radius) + "}";
+        }
+    }
+    for (std::map<int, std::string>::const_iterator it = colJson.begin(); it != colJson.end(); ++it) {
+        if (!cgs.empty()) cgs += ",";
+        cgIndex[it->first] = (int)cgIndex.size();
+        cgs += "{\"node\":" + Itos(it->first) + ",\"colliders\":[" + it->second + "]}";
+    }
+    if (L) {
+        std::map<int, const W3dSpringParams*> on;
+        for (size_t k = 0; k < L->size(); k++) { std::map<std::string, int>::const_iterator it = idxOf.find((*L)[k].first); if (it != idxOf.end() && (*L)[k].second.enabled) on[it->second] = &(*L)[k].second; }
+        struct K { static std::string Of(const W3dSpringParams& p) { char b[256]; snprintf(b, sizeof(b), "%.5g|%.5g|%.5g|%.5g|%.5g|%.5g|%.5g|%u", p.stiffness, p.drag, p.gravityPower, p.gravityDir.x, p.gravityDir.y, p.gravityDir.z, p.hitRadius, p.colMask); return b; } };
+        std::vector<std::string> keys; std::map<std::string, std::vector<int> > roots; std::map<std::string, const W3dSpringParams*> sample;
+        for (std::map<int, const W3dSpringParams*>::const_iterator it = on.begin(); it != on.end(); ++it) {
+            const std::string key = K::Of(*it->second); const int par = arm->bones[it->first].parent;
+            if (par >= 0 && on.count(par) && K::Of(*on[par]) == key) continue;   // el padre ya simula este tramo (VRM 0.x simula todo el subarbol)
+            if (!roots.count(key)) { keys.push_back(key); sample[key] = it->second; }
+            roots[key].push_back(it->first);
+        }
+        for (size_t g = 0; g < keys.size(); g++) {
+            const W3dSpringParams& p = *sample[keys[g]]; std::string bl, cl;
+            for (size_t q = 0; q < roots[keys[g]].size(); q++) { if (q) bl += ","; bl += Itos(roots[keys[g]][q]); }
+            for (std::map<int, unsigned>::const_iterator it = colBits.begin(); it != colBits.end(); ++it)
+                if (it->second & p.colMask) { if (!cl.empty()) cl += ","; cl += Itos(cgIndex[it->first]); }
+            if (g) bgs += ",";
+            bgs += "{\"comment\":\"\",\"stiffiness\":" + Ftos(p.stiffness) + ",\"gravityPower\":" + Ftos(p.gravityPower) + ",\"gravityDir\":" +
+                   VrmV3(p.gravityDir.x, p.gravityDir.y, p.gravityDir.z) + ",\"dragForce\":" + Ftos(p.drag) + ",\"center\":-1,\"hitRadius\":" + Ftos(p.hitRadius) +
+                   ",\"bones\":[" + bl + "],\"colliderGroups\":[" + cl + "]}";
+        }
+    }
+    v += ",\"secondaryAnimation\":{\"boneGroups\":[" + bgs + "],\"colliderGroups\":[" + cgs + "]}";
+    std::string mp;
+    for (size_t i = 0; i < nMats; i++) {
+        if (i) mp += ",";
+        if (matProps && i < matProps->size() && !(*matProps)[i].empty()) { mp += (*matProps)[i]; continue; }   // un material MToon
+        mp += "{\"name\":\"Material" + Itos((long)i) + "\",\"renderQueue\":2000,\"shader\":\"VRM_USE_GLTFSHADER\",\"floatProperties\":{},\"vectorProperties\":{},\"textureProperties\":{},\"keywordMap\":{},\"tagMap\":{}}";
+    }
+    v += ",\"materialProperties\":[" + mp + "]}";
+    return v;
+}
+
+// ---------------------------------------------------------------------------------------------------
+//  VRM 1.0: VRMC_vrm (humanoid con nodos, expresiones con morphTargetBinds por NODO) + VRMC_springBone
+//  (colliders esfera/capsula, colliderGroups y springs = cadenas de joints con parametros por joint).
+//  El modelo se envuelve en un nodo raiz girado 180 grados en Y: VRM 1.0 mira a +Z, VRM 0.x (y lo importado) a -Z.
+// ---------------------------------------------------------------------------------------------------
+std::string VrmV3a(float x, float y, float z) { return "[" + Ftos(x) + "," + Ftos(y) + "," + Ftos(z) + "]"; }
+const char* Vrm1Preset(const std::string& p0) {   // preset de 0.x -> nombre de expresion de 1.0 ("" = custom)
+    if (p0 == "joy") return "happy"; if (p0 == "angry") return "angry"; if (p0 == "sorrow") return "sad"; if (p0 == "fun") return "relaxed";
+    if (p0 == "a") return "aa"; if (p0 == "i") return "ih"; if (p0 == "u") return "ou"; if (p0 == "e") return "ee"; if (p0 == "o") return "oh";
+    if (p0 == "blink") return "blink"; if (p0 == "blink_l") return "blinkLeft"; if (p0 == "blink_r") return "blinkRight";
+    if (p0 == "lookup") return "lookUp"; if (p0 == "lookdown") return "lookDown"; if (p0 == "lookleft") return "lookLeft"; if (p0 == "lookright") return "lookRight";
+    if (p0 == "neutral") return "neutral";
+    return "";
+}
+// devuelve las dos extensiones ("VRMC_vrm" y, si hay springs/colliders, "VRMC_springBone") como texto JSON "\"k\":{...},\"k2\":{...}"
+std::string BuildVrm1Json(Armature* arm, int nBones, const std::vector< std::pair<int, Mesh*> >& meshIds, const std::vector<int>& meshNodes,
+                          const std::string& title, std::vector<std::string>& missing, std::string& usedList) {
+    std::map<std::string, int> human; const W3dVrmData* vd = W3dVrmOf(arm); VrmHumanMapSaved(vd, arm, nBones, human, missing);
+    std::string hb;
+    for (std::map<std::string, int>::const_iterator it = human.begin(); it != human.end(); ++it) { if (!hb.empty()) hb += ","; hb += "\"" + it->first + "\":{\"node\":" + Itos(it->second) + "}"; }
+    std::string v = "\"VRMC_vrm\":{\"specVersion\":\"1.0\",\"meta\":" + VrmMeta1Json(vd, title);
+    v += ",\"humanoid\":{\"humanBones\":{" + hb + "}}";
+    v += ",\"firstPerson\":{}";
+    if (human.count("head")) v += ",\"lookAt\":{\"type\":\"bone\",\"offsetFromHeadBone\":[0,0.06,0],\"rangeMapHorizontalInner\":{\"inputMaxValue\":90,\"outputScale\":10},"
+        "\"rangeMapHorizontalOuter\":{\"inputMaxValue\":90,\"outputScale\":10},\"rangeMapVerticalDown\":{\"inputMaxValue\":90,\"outputScale\":10},\"rangeMapVerticalUp\":{\"inputMaxValue\":90,\"outputScale\":10}}";
+    // expresiones: las ORIGINALES del VRM o, sin datos, una por NOMBRE de shape key
+    std::string pre, cus;
+    if (vd && vd->fromVrm) {
+        VrmExprs1Json(vd, meshIds, meshNodes, pre, cus);
+    } else {
+    std::vector<std::string> names; std::map<std::string, std::vector< std::pair<int, int> > > binds;
+    for (size_t mi = 0; mi < meshIds.size(); mi++) for (size_t k = 0; k < meshIds[mi].second->shapeKeys.size(); k++) {
+        const std::string& nm = meshIds[mi].second->shapeKeys[k].name;
+        if (!binds.count(nm)) names.push_back(nm);
+        binds[nm].push_back(std::make_pair((int)mi, (int)k));
+    }
+    std::map<std::string, bool> used;
+    for (size_t i = 0; i < names.size(); i++) {
+        std::string pn = Vrm1Preset(VrmPreset(names[i])); if (!pn.empty() && used[pn]) pn.clear();
+        std::string bs; const std::vector< std::pair<int, int> >& b = binds[names[i]];
+        for (size_t q = 0; q < b.size(); q++) { if (q) bs += ","; bs += "{\"node\":" + Itos(meshNodes[b[q].first]) + ",\"index\":" + Itos(b[q].second) + ",\"weight\":1}"; }
+        if (!pn.empty()) { used[pn] = true; if (!pre.empty()) pre += ","; pre += "\"" + pn + "\":{\"morphTargetBinds\":[" + bs + "]}"; }
+        else { std::string cn = Jesc(names[i]); if (!cus.empty()) cus += ","; cus += "\"" + cn + "\":{\"morphTargetBinds\":[" + bs + "]}"; }
+    }
+    }
+    v += ",\"expressions\":{\"preset\":{" + pre + "}" + (cus.empty() ? std::string() : ",\"custom\":{" + cus + "}") + "}}";
+    usedList = "\"VRMC_vrm\"";
+
+    // springs + colliders
+    const W3dSpringList* L = W3dSpringListOf(arm); const W3dSpringColList* C = W3dSpringColsOf(arm);
+    std::map<std::string, int> idxOf; for (int j = 0; j < nBones; j++) idxOf[arm->bones[j].name] = j;
+    std::string cols, cgs, sps; int nCol = 0; std::map<int, std::vector<int> > colsOfNode; std::map<int, unsigned> colBits; std::map<int, int> cgIndex;
+    if (C) for (size_t c = 0; c < C->size(); c++) {
+        std::map<std::string, int>::const_iterator it = idxOf.find((*C)[c].bone); if (it == idxOf.end()) continue;
+        const W3dSpringCol& sc = (*C)[c];
+        if (nCol) cols += ",";
+        cols += "{\"node\":" + Itos(it->second) + ",\"shape\":{";
+        if (sc.capsule) cols += "\"capsule\":{\"offset\":" + VrmV3a(sc.offset.x, sc.offset.y, sc.offset.z) + ",\"radius\":" + Ftos(sc.radius) + ",\"tail\":" + VrmV3a(sc.tail.x, sc.tail.y, sc.tail.z) + "}";
+        else cols += "\"sphere\":{\"offset\":" + VrmV3a(sc.offset.x, sc.offset.y, sc.offset.z) + ",\"radius\":" + Ftos(sc.radius) + "}";
+        cols += "}}";
+        colsOfNode[it->second].push_back(nCol++); colBits[it->second] |= sc.groups;
+    }
+    for (std::map<int, std::vector<int> >::const_iterator it = colsOfNode.begin(); it != colsOfNode.end(); ++it) {
+        std::string l; for (size_t q = 0; q < it->second.size(); q++) { if (q) l += ","; l += Itos(it->second[q]); }
+        if (!cgs.empty()) cgs += ",";
+        cgIndex[it->first] = (int)cgIndex.size();
+        cgs += "{\"name\":\"" + Jesc(arm->bones[it->first].name) + "\",\"colliders\":[" + l + "]}";
+    }
+    if (L) {
+        std::map<int, const W3dSpringParams*> on;
+        for (size_t k = 0; k < L->size(); k++) { std::map<std::string, int>::const_iterator it = idxOf.find((*L)[k].first); if (it != idxOf.end() && (*L)[k].second.enabled) on[it->second] = &(*L)[k].second; }
+        std::map<int, std::vector<int> > kids; for (int j = 0; j < nBones; j++) if (arm->bones[j].parent >= 0) kids[arm->bones[j].parent].push_back(j);
+        int nSp = 0;
+        for (std::map<int, const W3dSpringParams*>::const_iterator it = on.begin(); it != on.end(); ++it) {
+            const int par = arm->bones[it->first].parent;
+            // inicio de cadena: el padre no simula, o el padre se ramifica (esta rama es otra spring)
+            if (par >= 0 && on.count(par)) { int cnt = 0; const std::vector<int>& ks = kids[par]; for (size_t q = 0; q < ks.size(); q++) if (on.count(ks[q])) cnt++; if (cnt == 1) continue; }
+            std::vector<int> chain; int cur = it->first; unsigned mask = 0;
+            for (int guard = 0; guard < nBones; guard++) {
+                chain.push_back(cur); mask |= on[cur]->colMask;
+                const std::vector<int>& ks = kids[cur]; int nx = -1, cnt = 0;
+                for (size_t q = 0; q < ks.size(); q++) if (on.count(ks[q])) { nx = ks[q]; cnt++; }
+                if (cnt != 1) break;
+                cur = nx;
+            }
+            // joint final: el primer hijo del ultimo (la punta de la cadena); sin hijos, el ultimo queda como esta
+            { const std::vector<int>& ks = kids[chain.back()]; if (!ks.empty() && !on.count(ks[0])) chain.push_back(ks[0]); }
+            std::string js;
+            for (size_t q = 0; q < chain.size(); q++) {
+                const W3dSpringParams* p = on.count(chain[q]) ? on[chain[q]] : on[chain[q > 0 ? q - 1 : 0]];
+                if (q) js += ",";
+                js += "{\"node\":" + Itos(chain[q]) + ",\"hitRadius\":" + Ftos(p->hitRadius) + ",\"stiffness\":" + Ftos(p->stiffness) + ",\"gravityPower\":" + Ftos(p->gravityPower) +
+                      ",\"gravityDir\":" + VrmV3a(p->gravityDir.x, p->gravityDir.y, p->gravityDir.z) + ",\"dragForce\":" + Ftos(p->drag) + "}";
+            }
+            std::string cl; for (std::map<int, unsigned>::const_iterator ci = colBits.begin(); ci != colBits.end(); ++ci)
+                if (ci->second & mask) { if (!cl.empty()) cl += ","; cl += Itos(cgIndex[ci->first]); }
+            if (nSp++) sps += ",";
+            sps += "{\"name\":\"" + Jesc(arm->bones[chain[0]].name) + "\",\"joints\":[" + js + "]" + (cl.empty() ? std::string() : ",\"colliderGroups\":[" + cl + "]") + "}";
+        }
+    }
+    if (!sps.empty() || !cols.empty()) {
+        v += ",\"VRMC_springBone\":{\"specVersion\":\"1.0\"";
+        if (!cols.empty()) v += ",\"colliders\":[" + cols + "],\"colliderGroups\":[" + cgs + "]";
+        v += ",\"springs\":[" + sps + "]}";
+        usedList += ",\"VRMC_springBone\"";
+    }
+    return v;
+}
+} // namespace
+
+bool ExportVRM1(const std::string& filepath, bool selectedOnly) {
+    g_w3dExportVrm = true; g_w3dVrm1 = true; bool ok = ExportGLTF(filepath, selectedOnly, true); g_w3dExportVrm = false; g_w3dVrm1 = false; return ok;
+}
+bool ExportVRM(const std::string& filepath, bool selectedOnly) {
+    g_w3dExportVrm = true; bool ok = ExportGLTF(filepath, selectedOnly, true); g_w3dExportVrm = false; return ok;
+}
+
 bool ExportGLTF(const std::string& filepath, bool selectedOnly, bool binary) {
     std::vector<Mesh*> meshes; CollectMeshes(SceneCollection, selectedOnly, meshes);
+    if (g_w3dExportVrm) {
+        // VRM = el personaje entero: las mallas con esqueleto, elijas la malla o el esqueleto (o nada). El cubo de la escena no va.
+        std::vector<Mesh*> all, pick; CollectMeshes(SceneCollection, false, all);
+        for (size_t i = 0; i < all.size(); i++) if (all[i]->skinArmature && (!selectedOnly || all[i]->select || ((Object*)all[i]->skinArmature)->select)) pick.push_back(all[i]);
+        if (pick.empty()) for (size_t i = 0; i < all.size(); i++) if (all[i]->skinArmature) pick.push_back(all[i]);
+        if (!pick.empty()) meshes = pick;
+    }
     if (meshes.empty()) { w3dLogfE("ExportGLTF: no hay meshes"); Notify(T("glTF: nothing to export"), true); return false; }
     // las mallas de un RECURSO compartido tienen la edicion (las caras) PENDIENTE: el export
     // emite por caras, asi que se leen antes (objects/MeshResource.h) y, al terminar, las que se
@@ -285,6 +755,10 @@ bool ExportGLTF(const std::string& filepath, bool selectedOnly, bool binary) {
 
     Bufb buf;
     std::vector<std::string> nodesJson, meshesJson, animsJson, matsJson, texsJson, imgsJson;
+    std::vector<int> vrmMeshNodes;   // nodo glTF de cada malla de vrmMeshIds (VRM 1.0 enlaza expresiones por nodo)
+    std::vector< std::pair<int, Mesh*> > vrmMeshIds;   // (indice glTF de la malla, malla): para las expresiones VRM
+    const bool mtOut = g_w3dExportVrm && binary;   // MToon solo en un VRM: en un glTF comun los materiales salen como siempre
+    bool mtAny = false;                             // hubo algun material MToon (VRM 1.0: va a extensionsUsed)
 
     // ---- materiales + texturas (unicos, en el orden que aparecen) ----
     std::vector<Material*> mats; std::map<Material*, int> matIdx;
@@ -302,6 +776,10 @@ bool ExportGLTF(const std::string& filepath, bool selectedOnly, bool binary) {
             CollectExportTexture(mat->textureB, texs, texIdx);
             for (int k = W3D_MAP_EMISSION; k < W3D_MAPS; k++)
                 CollectExportTexture(mat->mapTex[k], texs, texIdx);
+            // las texturas del shader MToon (sombra, matcap, borde de luz, emision)
+            if (mtOut) { W3dMToon mtp; Texture* mtex[4] = { NULL, NULL, NULL, NULL };
+                if (W3dMToonRead(mat, mtp, mtex)) for (int q = 0; q < 4; q++)
+                    if (mtex[q] && !texIdx.count(mtex[q])) { texIdx[mtex[q]] = (int)texs.size(); texs.push_back(mtex[q]); } }
         }
     }
     // Cada imagen forma parte del buffer del modelo, incluso en glTF de texto.
@@ -328,10 +806,17 @@ bool ExportGLTF(const std::string& filepath, bool selectedOnly, bool binary) {
     }
     std::map<std::pair<Texture*, Texture*>, int> packedMaps;
     bool usesEmissiveStrength = false;
+    std::vector<std::string> mtoonProps0;   // VRM 0.x: materialProperties de los materiales MToon ("" = uno comun)
     for (size_t i = 0; i < mats.size(); i++) {
         Material* mat = mats[i];
+        std::vector<std::string> matExt;   // extensiones del material (emissive strength / MToon)
+        // MToon: el glTF lleva colores LINEALES (el estandar); el resto de los materiales, los de pantalla de siempre
+        W3dMToon mtp; Texture* mtex[4] = { NULL, NULL, NULL, NULL };
+        const bool isMT = mtOut && W3dMToonRead(mat, mtp, mtex);
+        float dc[4];
+        for (int k = 0; k < 4; k++) dc[k] = (isMT && k < 3) ? W3dMToonSrgbToLin(mat->diffuse[k]) : mat->diffuse[k];
         std::string j = "{\"name\":\"" + Jesc(mat->name) + "\",\"pbrMetallicRoughness\":{\"baseColorFactor\":["
-            + Ftos(mat->diffuse[0]) + "," + Ftos(mat->diffuse[1]) + "," + Ftos(mat->diffuse[2]) + "," + Ftos(mat->diffuse[3]) + "]";
+            + Ftos(dc[0]) + "," + Ftos(dc[1]) + "," + Ftos(dc[2]) + "," + Ftos(dc[3]) + "]";
         if (mat->textureOn && mat->texture && texIdx.count(mat->texture))
             j += ",\"baseColorTexture\":" + TextureInfo(texIdx[mat->texture], mat->uvMap[W3D_MAP_BASE]);
 
@@ -368,14 +853,18 @@ bool ExportGLTF(const std::string& filepath, bool selectedOnly, bool binary) {
         Texture* emission = mat->mapWithTexture[W3D_MAP_EMISSION] ? mat->mapTex[W3D_MAP_EMISSION] : NULL;
         const float energy = std::max(0.0f, mat->emissionStrength);
         const float factor = std::min(1.0f, energy);
-        if (emission || mat->emission[0] > 0 || mat->emission[1] > 0 || mat->emission[2] > 0) {
+        if (isMT) {   // la emision del MToon: factor lineal + su textura (la del shader)
+            j += ",\"emissiveFactor\":[" + Ftos(W3dMToonSrgbToLin(mat->emission[0])) + "," +
+                 Ftos(W3dMToonSrgbToLin(mat->emission[1])) + "," + Ftos(W3dMToonSrgbToLin(mat->emission[2])) + "]";
+            if (mtex[3] && texIdx.count(mtex[3])) j += ",\"emissiveTexture\":" + TextureInfo(texIdx[mtex[3]], 0);
+        } else if (emission || mat->emission[0] > 0 || mat->emission[1] > 0 || mat->emission[2] > 0) {
             j += ",\"emissiveFactor\":[" + Ftos(factor * (emission ? 1.0f : UnitFactor(mat->emission[0]))) +
                  "," + Ftos(factor * (emission ? 1.0f : UnitFactor(mat->emission[1]))) +
                  "," + Ftos(factor * (emission ? 1.0f : UnitFactor(mat->emission[2]))) + "]";
             if (emission) j += ",\"emissiveTexture\":" + TextureInfo(texIdx[emission], mat->uvMap[W3D_MAP_EMISSION]);
             if (energy > 1.0f) {
                 usesEmissiveStrength = true;
-                j += ",\"extensions\":{\"KHR_materials_emissive_strength\":{\"emissiveStrength\":" + Ftos(energy) + "}}";
+                matExt.push_back("\"KHR_materials_emissive_strength\":{\"emissiveStrength\":" + Ftos(energy) + "}");
             }
         }
         // doubleSided: propiedad ESTANDAR de glTF -> culling off = doubleSided true (lo entienden otros viewers).
@@ -430,6 +919,19 @@ bool ExportGLTF(const std::string& filepath, bool selectedOnly, bool binary) {
         }
         if (!mapJson.empty()) j += ",\"w3d_mapTextures\":[" + JoinArr(mapJson) + "]";
         j += "}";
+        if (isMT) {   // MToon: VRM 1.0 = extension del material; VRM 0.x = su elemento de materialProperties
+            int ti[4]; for (int q = 0; q < 4; q++) ti[q] = (mtex[q] && texIdx.count(mtex[q])) ? texIdx[mtex[q]] : -1;
+            if (g_w3dVrm1) {
+                matExt.push_back("\"KHR_materials_unlit\":{}");
+                matExt.push_back("\"VRMC_materials_mtoon\":" + W3dMToonJson1(mat, mtp, ti));
+                mtAny = true;
+            } else {
+                const int mainIdx = (mat->textureOn && mat->texture && texIdx.count(mat->texture)) ? texIdx[mat->texture] : -1;
+                if (mtoonProps0.size() < mats.size()) mtoonProps0.resize(mats.size());
+                mtoonProps0[i] = W3dMToonJson0(mat, mtp, ti, mainIdx, mat->culling);
+            }
+        }
+        if (!matExt.empty()) j += ",\"extensions\":{" + JoinArr(matExt) + "}";
         j += "}";
         matsJson.push_back(j);
     }
@@ -546,6 +1048,23 @@ bool ExportGLTF(const std::string& filepath, bool selectedOnly, bool binary) {
         attrs += uvExtraAttrs;
         if (jntAcc >= 0) attrs += ",\"JOINTS_0\":" + Itos(jntAcc) + ",\"WEIGHTS_0\":" + Itos(wgtAcc);
 
+        // SHAPE KEYS -> morph targets (densos, por vertice de render); los nombres van en mesh.extras.targetNames
+        std::string targets, targetNames;
+        for (size_t k = 0; k < m->shapeKeys.size(); k++) {
+            const W3dShapeKey& sk = m->shapeKeys[k];
+            std::map<int, size_t> at;
+            for (size_t q = 0; q < sk.idx.size() && q * 3 + 2 < sk.d.size(); q++) at[sk.idx[q]] = q;
+            std::vector<float> D((size_t)nV * 3, 0.0f);
+            for (int i = 0; i < nV; i++) {
+                const int cp = (i < (int)m->vertCtrlPoint.size()) ? m->vertCtrlPoint[i] : i;
+                std::map<int, size_t>::const_iterator it = at.find(cp);
+                if (it != at.end()) for (int e = 0; e < 3; e++) D[(size_t)i*3+e] = sk.d[it->second*3+e];
+            }
+            if (k) { targets += ","; targetNames += ","; }
+            targets += "{\"POSITION\":" + Itos(buf.addFloats(D, 3, "VEC3", 34962, true)) + "}";
+            targetNames += "\"" + Jesc(sk.name) + "\"";
+        }
+
         std::vector<std::string> prims;
         int nGroups = (int)m->materialsGroup.size(); if (nGroups == 0) nGroups = 1;
         // el ORDEN de emision sale de OrderFacesGLB (ya agrupado por mesh part): el .w3d guarda sus
@@ -590,12 +1109,14 @@ bool ExportGLTF(const std::string& filepath, bool selectedOnly, bool binary) {
                 ex += "]";
             }
             if (!ex.empty()) pr += ",\"extras\":{" + ex + "}";
+            if (!targets.empty()) pr += ",\"targets\":[" + targets + "]";
             pr += "}"; prims.push_back(pr);
         }
         if (prims.empty()) continue;
 
         int meshId = (int)meshesJson.size();
-        meshesJson.push_back("{\"name\":\"" + Jesc(m->name.empty() ? std::string("Mesh") : m->name) + "\",\"primitives\":[" + JoinArr(prims) + "]}");
+        vrmMeshIds.push_back(std::make_pair(meshId, m));
+        meshesJson.push_back("{\"name\":\"" + Jesc(m->name.empty() ? std::string("Mesh") : m->name) + "\",\"primitives\":[" + JoinArr(prims) + "]" + (targetNames.empty() ? std::string() : ",\"extras\":{\"targetNames\":[" + targetNames + "]}") + "}");
 
         // nodo de la malla. Skinned: identidad + skin 0 (el armature deforma). Estatica: lleva el transform del
         // objeto (translation/rotation/scale del MUNDO) para respetar su origen/posicion; la POSITION va en LOCAL.
@@ -614,7 +1135,7 @@ bool ExportGLTF(const std::string& filepath, bool selectedOnly, bool binary) {
         node += "}";
         int nodeIdx = (int)nodesJson.size();
         objNode[(Object*)m] = nodeIdx; // para exportar las animaciones de OBJETO (curvas TRS -> este nodo)
-        sceneMeshNodes.push_back(nodeIdx);
+        sceneMeshNodes.push_back(nodeIdx); vrmMeshNodes.push_back(nodeIdx);
         nodesJson.push_back(node);
     }
 
@@ -795,9 +1316,15 @@ bool ExportGLTF(const std::string& filepath, bool selectedOnly, bool binary) {
     for (size_t i = 0; i < sceneMeshNodes.size(); i++) sceneNodes.push_back(Itos(sceneMeshNodes[i]));
     if (sceneNodes.empty()) for (size_t i = 0; i < nodesJson.size(); i++) sceneNodes.push_back(Itos((long)i));
 
+    // VRM 1.0 mira a +Z: todo cuelga de un nodo raiz girado 180 grados en Y (cuaternion 0,1,0,0)
+    if (g_w3dExportVrm && g_w3dVrm1 && binary && arm && nBones > 0) {
+        std::string ch = JoinArr(sceneNodes);
+        nodesJson.push_back("{\"name\":\"VRM_Root\",\"rotation\":[0,1,0,0],\"children\":[" + ch + "]}");
+        sceneNodes.clear(); sceneNodes.push_back(Itos((long)nodesJson.size() - 1));
+    }
+
     // ---- ensamblar el JSON ----
     std::string json = "{\"asset\":{\"version\":\"2.0\",\"generator\":\"Whisk3D\"},\"scene\":0,\"scenes\":[{\"nodes\":[" + JoinArr(sceneNodes) + "]}]";
-    if (usesEmissiveStrength) json += ",\"extensionsUsed\":[\"KHR_materials_emissive_strength\"]";
     json += ",\"nodes\":[" + JoinArr(nodesJson) + "]";
     if (!meshesJson.empty()) json += ",\"meshes\":[" + JoinArr(meshesJson) + "]";
     if (arm && nBones > 0 && ibmAcc >= 0) {
@@ -813,6 +1340,23 @@ bool ExportGLTF(const std::string& filepath, bool selectedOnly, bool binary) {
         json += ",\"samplers\":[{\"magFilter\":9729,\"minFilter\":9987,\"wrapS\":10497,\"wrapT\":10497}]"; }
     json += ",\"accessors\":[" + JoinArr(buf.ACCs) + "]";
     json += ",\"bufferViews\":[" + JoinArr(buf.BVs) + "]";
+    std::vector<std::string> usedExt, rootExt;
+    if (usesEmissiveStrength) usedExt.push_back("\"KHR_materials_emissive_strength\"");
+    std::vector<std::string> vrmMissing;
+    if (g_w3dExportVrm && binary && arm && nBones > 0) {
+        std::string title = BaseName(filepath); size_t dot = title.find_last_of('.'); if (dot != std::string::npos) title = title.substr(0, dot);
+        if (g_w3dVrm1) { std::string used; std::string ex = BuildVrm1Json(arm, nBones, vrmMeshIds, vrmMeshNodes, title, vrmMissing, used);
+            usedExt.push_back(used); rootExt.push_back(ex);
+            if (mtAny) { usedExt.push_back("\"VRMC_materials_mtoon\""); usedExt.push_back("\"KHR_materials_unlit\""); }
+        } else {
+            usedExt.push_back("\"VRM\"");
+            rootExt.push_back("\"VRM\":" + BuildVrmJson(arm, nBones, vrmMeshIds, matsJson.size(), title, vrmMissing, &mtoonProps0));
+        }
+        if (!vrmMissing.empty()) { std::string l; for (size_t i = 0; i < vrmMissing.size(); i++) l += (i ? ", " : "") + vrmMissing[i];
+            w3dLogfE("ExportVRM: faltan huesos humanoides: %s", l.c_str()); }
+    } else if (g_w3dExportVrm) { w3dLogfE("ExportVRM: no hay armature (un VRM necesita esqueleto)"); }
+    if (!usedExt.empty()) json += ",\"extensionsUsed\":[" + JoinArr(usedExt) + "]";
+    if (!rootExt.empty()) json += ",\"extensions\":{" + JoinArr(rootExt) + "}";
 
     // ---- buffer + escritura (.gltf base64 embebido / .glb chunkeado) ----
     bool ok = false;
@@ -860,6 +1404,7 @@ bool ExportGLTF(const std::string& filepath, bool selectedOnly, bool binary) {
     ProgressEnd();
     w3dLogf("ExportGLTF: %s (%d malla(s), %d hueso(s), %d clip(s), buffer=%d bytes)", filepath.c_str(), (int)meshesJson.size(), nBones, (int)animsJson.size(), (int)buf.bin.size());
     W3dDownloadIfWeb(filepath);   // navegador: bajar el archivo a la PC (el disco de emscripten es virtual)
-    Notify(T(binary ? "GLB saved successfully!" : "glTF saved successfully!"), false);
+    if (g_w3dExportVrm && !vrmMissing.empty()) Notify(T("VRM saved, but some humanoid bones were not found (see log)"), true);
+    else Notify(T(g_w3dExportVrm ? (g_w3dVrm1 ? "VRM 1.0 saved successfully!" : "VRM saved successfully!") : (binary ? "GLB saved successfully!" : "glTF saved successfully!")), false);
     return true;
 }
