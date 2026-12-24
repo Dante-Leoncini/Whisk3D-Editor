@@ -3608,23 +3608,41 @@ void Viewport3D::RenderArmaturesOnTop(Object* node){
             bool editArm  = (InteractionMode == EditMode && (Object*)arm == ActiveObj);
             std::vector<GLfloat> buf, dash, bufSel, bufAct, ikDash; buf.reserve(arm->bones.size() * 6);
             std::vector<GLfloat> pts, ptsSel; // extremos (solo editArm): normal / del hueso seleccionado-activo
+            // EDIT: punta "cubierta" por un hueso ENTERO seleccionado (el suyo o el de un vecino conectado que la comparte):
+            // ahi solo se pinta la arista, el vertice queda azul. Solo se enciende el vertice si se selecciono la punta sola.
+            std::vector<char> tipWhole;
+            if (editArm || poseMode){   // (Pose con vertices: misma logica de puntas que Edit Mode)
+                tipWhole.assign(arm->bones.size(), 0);
+                for (size_t j = 0; j < arm->bones.size(); j++) if (arm->bones[j].select){
+                    tipWhole[j] = 1;
+                    const int pj = arm->bones[j].parent;
+                    if (pj >= 0 && pj < (int)arm->bones.size() && arm->bones[j].connected) tipWhole[pj] = 1;
+                }
+            }
             for (size_t i = 0; i < arm->bones.size(); i++){
                 const W3dBone& b = arm->bones[i];
                 Vector3 H = editArm ? b.head : b.poseHead;
                 Vector3 T = editArm ? b.tail : b.poseTail;
                 std::vector<GLfloat>* dst = &buf;
                 if (poseMode || editArm){
-                    if ((int)i == arm->activeBone) dst = &bufAct;   // activo = blanco
+                    // en EDIT MODE solo el hueso ENTERO seleccionado pinta su arista: con una punta sola se enciende
+                    // solo el vertice (blanco), no la arista.
+                    const bool whole = editArm ? b.select : (b.select || !(b.selHead || b.selTail));
+                    if ((int)i == arm->activeBone && whole) dst = &bufAct;   // activo = blanco
                     else if (b.select)             dst = &bufSel;   // seleccionado = verde
                     // sino queda en buf (azul, ver mas abajo)
                 }
                 dst->push_back(H.x); dst->push_back(H.y); dst->push_back(H.z);
                 dst->push_back(T.x); dst->push_back(T.y); dst->push_back(T.z);
-                if (editArm){ // agarraderos: un punto por punta. Se resalta CADA punta seleccionada
-                    // (seleccion por puntas ): hueso entero = las dos prendidas.
-                    std::vector<GLfloat>& PH = b.selHead ? ptsSel : pts;
+                if (editArm || poseMode){ // agarraderos: un punto por punta. Se resalta CADA punta seleccionada
+                    // (seleccion por puntas ): hueso entero = las dos prendidas. En Pose Mode (solo visual) se
+                    // resalta la punta de los huesos seleccionados.
+                    const int pI = b.parent;
+                    const bool headCov = (b.select || (pI >= 0 && pI < (int)arm->bones.size() && b.connected && tipWhole[pI]));
+                    const bool tailCov = tipWhole[i];
+                    std::vector<GLfloat>& PH = (b.selHead && !headCov) ? ptsSel : pts;
                     PH.push_back(H.x); PH.push_back(H.y); PH.push_back(H.z);
-                    std::vector<GLfloat>& PT = b.selTail ? ptsSel : pts;
+                    std::vector<GLfloat>& PT = (b.selTail && !tailCov) ? ptsSel : pts;
                     PT.push_back(T.x); PT.push_back(T.y); PT.push_back(T.z);
                 }
                 // IK (Pose Mode): linea PUNTEADA del efector (la punta, o la cabeza sin useTail) al TARGET. El target es un hueso de este armature o el mundo de un objeto que el evaluador ya
@@ -6170,6 +6188,9 @@ void Viewport3D::SetViewFromCameraActive(bool value){
 void Viewport3D::event_key_down(int keyCode, bool repeat){
     if (SpatialAnimationKey(this,keyCode,repeat)) return;
     const int key = keyCode;
+    // EDIT de ARMATURE: el click de seleccion deja un arrastre por click abierto hasta soltar/mover el mouse -> se cierra ya
+    // para que G/R/S/E arranquen en el acto, sin tener que mover el cursor antes.
+    BoneGrabSettleClick();
     // Los menus que abren EN EL CURSOR (Shift+A, U, X, W, Ctrl+R...) usan lastMouseX/Y, que solo se
     // refrescaban en el CLICK -> el menu salia de la ULTIMA posicion clickeada, no del mouse. Aca
     // (con SDL_GetMouseState = posicion ACTUAL) se ponen donde esta el mouse. No durante un transform.
