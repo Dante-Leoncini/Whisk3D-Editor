@@ -7,6 +7,7 @@
 #include "edit/MeshEdit.h"   // W3dTriangulateFace
 #include "importers/import_obj.h"        // ExtractBaseName
 #include "objects/Mesh.h"
+#include "edit/Modifier.h"      // tipo de cada modificador (aviso del VRM)
 #include "objects/Armature.h"
 #include "objects/Materials.h"
 #include "objects/Textures.h"
@@ -1608,5 +1609,22 @@ bool ExportGLTF(const std::string& filepath, bool selectedOnly, bool binary) {
     W3dDownloadIfWeb(filepath);   // navegador: bajar el archivo a la PC (el disco de emscripten es virtual)
     if (g_w3dExportVrm && !vrmMissing.empty()) Notify(T("VRM saved, but some humanoid bones were not found (see log)"), true);
     else Notify(T(g_w3dExportVrm ? (g_w3dVrm1 ? "VRM 1.0 saved successfully!" : "VRM saved successfully!") : (binary ? "GLB saved successfully!" : "glTF saved successfully!")), false);
+    // lo que el archivo NO lleva: se exporta la malla BASE, y una skinneada sin su transform de objeto
+    // (va despues del "guardado" para que los avisos queden a la vista)
+    if (g_w3dExportVrm) for (size_t i = 0; i < meshes.size(); i++) {
+        Mesh* m = meshes[i];
+        for (size_t k = 0; k < m->modifiers.size(); k++)
+            if (m->modifiers[k]->type != ModifierType::Armature && m->modifiers[k]->type != ModifierType::CullingTri) {
+                Notify(m->name + ": " + T("apply the modifiers, they are not exported"), true);
+                break;
+            }
+        if (!arm || m->skinArmature != arm) continue;
+        Matrix4 Wm, Wa; m->GetWorldMatrixBase(Wm); arm->GetWorldMatrixBase(Wa);
+        for (int k = 0; k < 16; k++)
+            if (Wm.m[k] - Wa.m[k] > 0.0001f || Wa.m[k] - Wm.m[k] > 0.0001f) {
+                Notify(m->name + ": " + T("apply its transforms, or it will be exported out of place"), true);
+                break;
+            }
+    }
     return true;
 }

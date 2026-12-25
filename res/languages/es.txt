@@ -205,6 +205,8 @@ Apply Modifiers	Aplicar Modificadores
 Apply Rotation	Aplicar rotación
 Apply Scale	Aplicar escala
 Apply Transforms	Aplicar Transformaciones
+apply its transforms, or it will be exported out of place	aplicá sus transformaciones, o saldrá fuera de lugar
+apply the modifiers, they are not exported	aplicá los modificadores, no se exportan
 Apply: select mesh or armature object(s)	Aplicar: selecciona malla(s) o esqueleto(s)
 Arc	Arco
 Area	Área
