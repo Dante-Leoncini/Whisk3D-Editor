@@ -16,6 +16,8 @@
 #include <map>
 #include <cstdio>
 #include "animation/W3dSpring.h"
+#include "importers/VrmMToon.h"
+#include "variables.h"
 #include <fstream>
 #include <iterator>
 #include "ViewPorts/PopUp/FileBrowser.h"
@@ -2016,6 +2018,171 @@ void UpdateSpring(Properties* p, Armature* a, bool rebound) {
     if (layout != r.layout) { r.layout = layout; PropsLayoutDirty(); g_redraw = true; }
 }
 
+// ---- tarjeta MTOON: un material a la vez (de las mallas del avatar) ----
+enum { MT_N = 14 };   // sombra RGB, shift, toony, rim RGB, power, lift, contorno RGB, grosor
+struct MToonRows {
+    GroupPropertie* card;
+    PropButton *pick, *enable, *mode;
+    PropFloat* num[MT_N];
+    float val[MT_N], shownVal[MT_N];
+    int sel, layout;
+    const Material* shown;   // material que muestran las filas
+};
+std::map<Properties*, MToonRows> gMToonRows;
+PopupMenu* gMToonMenu = NULL;
+int gMToonMenuKind = 0;      // 0 material, 1 modo de contorno
+const char* const kOutlineModes[3] = { "None", "World", "Screen" };
+
+MToonRows* MToonCurrent() {
+    std::map<Properties*, MToonRows>::iterator it = gMToonRows.find(PropsActive);
+    return it == gMToonRows.end() ? NULL : &it->second;
+}
+std::vector<Material*> AvatarMaterials(const Armature* a) {
+    std::vector<Mesh*> all, mine;
+    CollectMeshes(SceneCollection, all);
+    for (size_t i = 0; i < all.size(); i++) if (all[i] && all[i]->skinArmature == a) mine.push_back(all[i]);
+    const std::vector<Mesh*>& use = mine.empty() ? all : mine;
+    std::vector<Material*> out;
+    for (size_t i = 0; i < use.size(); i++)
+        for (size_t g = 0; use[i] && g < use[i]->materialsGroup.size(); g++) {
+            Material* m = use[i]->materialsGroup[g].material;
+            if (m && std::find(out.begin(), out.end(), m) == out.end()) out.push_back(m);
+        }
+    return out;
+}
+Material* MToonMaterial(const Armature* a, const MToonRows& r) {
+    const std::vector<Material*> l = AvatarMaterials(a);
+    return (r.sel >= 0 && r.sel < (int)l.size()) ? l[(size_t)r.sel] : NULL;
+}
+float* MToonSlot(W3dMToon& p, int i) {
+    if (i < 3) return &p.shadeColor[i];
+    if (i == 3) return &p.shadingShift;
+    if (i == 4) return &p.shadingToony;
+    if (i < 8) return &p.rimColor[i - 5];
+    if (i == 8) return &p.rimFresnelPower;
+    if (i == 9) return &p.rimLift;
+    if (i < 13) return &p.outlineColor[i - 10];
+    return &p.outlineWidth;
+}
+// aplicar sin recompilar el shader en cada paso del arrastre
+void ApplyMToon(Material* m, const W3dMToon& p, const std::string& shader) {
+    const bool same = m->shaderOn && m->shaderFile == shader;
+    const int id = m->shaderId, state = m->shaderState;
+    W3dMToonApply(m, p, shader);
+    if (same) { m->shaderId = id; m->shaderState = state; }
+    g_redraw = true;
+}
+void EnableMToon() {
+    Armature* a = ActiveArm();
+    MToonRows* r = MToonCurrent();
+    if (!a || !r) return;
+    Material* m = MToonMaterial(a, *r);
+    if (!m) return;
+    // el shader se deja al lado del proyecto (al guardar entra en el .w3d)
+    const size_t cut = w3dPath.find_last_of("/\\");
+    if (cut == std::string::npos) { Notify(std::string(T("Save the project first")), true); return; }
+    W3dMToon p;
+    p.shadeColor[0] = 0.75f; p.shadeColor[1] = 0.65f; p.shadeColor[2] = 0.7f;
+    ApplyMToon(m, p, W3dMToonShaderFile(w3dPath.substr(0, cut + 1)));
+    PropsLayoutDirty();
+}
+void PickedMToon(int id) {
+    Armature* a = ActiveArm();
+    MToonRows* r = MToonCurrent();
+    if (!a || !r) return;
+    if (gMToonMenuKind == 0) { r->sel = id; r->shown = NULL; g_redraw = true; return; }
+    Material* m = MToonMaterial(a, *r);
+    W3dMToon p;
+    Texture* tex[4];
+    if (!m || id < 0 || id > 2 || !W3dMToonRead(m, p, tex)) return;
+    p.outlineMode = id;
+    if (id && p.outlineWidth <= 0.0f) p.outlineWidth = 0.002f;
+    ApplyMToon(m, p, m->shaderFile);
+}
+void OpenMToon() {
+    Armature* a = ActiveArm();
+    MToonRows* r = MToonCurrent();
+    if (!a || !r) return;
+    gMToonMenuKind = (PropButton::running == r->mode) ? 1 : 0;
+    if (!gMToonMenu) { gMToonMenu = new PopupMenu(); gMToonMenu->action = PickedMToon; }
+    gMToonMenu->Clear();
+    if (gMToonMenuKind == 0) {
+        const std::vector<Material*> l = AvatarMaterials(a);
+        for (int i = 0; i < (int)l.size(); i++)
+            gMToonMenu->Add(l[(size_t)i]->name, i, (int)IconType::list)->green = (i == r->sel);
+    } else {
+        W3dMToon p;
+        Texture* tex[4];
+        Material* m = MToonMaterial(a, *r);
+        if (!m || !W3dMToonRead(m, p, tex)) return;
+        for (int k = 0; k < 3; k++)
+            gMToonMenu->Add(T(kOutlineModes[k]), k, (int)IconType::list)->green = (k == p.outlineMode);
+    }
+    PropsOpenMenuUnderButton(gMToonMenu, gMToonMenuKind ? r->mode->button : r->pick->button);
+}
+
+void BuildMToon(Properties* p) {
+    MToonRows r;
+    r.card = new GroupPropertie(T("VRM MToon"));
+    r.card->open = false;
+    r.pick = FpButton(T("Material"), OpenMToon);
+    r.enable = new PropButton(T("Enable MToon"));
+    r.enable->action = EnableMToon;
+    r.mode = FpButton(T("Outline"), OpenMToon);
+    r.card->properties.push_back(r.pick);
+    r.card->properties.push_back(r.enable);
+    static const char* const names[MT_N] = {
+        "Shade R", "Shade G", "Shade B", "Shading shift", "Toony", "Rim R", "Rim G", "Rim B", "Rim power", "Rim lift",
+        "Outline R", "Outline G", "Outline B", "Outline width" };
+    for (int i = 0; i < MT_N; i++) {
+        r.num[i] = new PropFloat(T(names[i]), "");
+        r.num[i]->SetRange(i == 3 ? -1.0f : 0.0f, i == 8 ? 100.0f : (i == 13 ? 0.1f : 1.0f));
+        r.num[i]->fineStep = i == 13 ? 0.0005f : 0.01f;
+        r.num[i]->thickStep = i == 13 ? 0.005f : (i == 8 ? 1.0f : 0.1f);
+        r.val[i] = r.shownVal[i] = 0.0f;
+        if (i == 10) r.card->properties.push_back(r.mode);
+        r.card->properties.push_back(r.num[i]);
+    }
+    r.sel = 0;
+    r.layout = -1;
+    r.shown = NULL;
+    p->GroupProperties.push_back(r.card);
+    gMToonRows[p] = r;
+}
+
+void UpdateMToon(Properties* p, Armature* a, bool rebound) {
+    std::map<Properties*, MToonRows>::iterator it = gMToonRows.find(p);
+    if (it == gMToonRows.end()) return;
+    MToonRows& r = it->second;
+    r.card->visible = (a != NULL);
+    if (rebound) { r.sel = 0; r.shown = NULL; r.layout = -1; }
+    if (!a) return;
+    const std::vector<Material*> l = AvatarMaterials(a);
+    if (r.sel >= (int)l.size()) r.sel = 0;
+    Material* m = l.empty() ? NULL : l[(size_t)r.sel];
+    W3dMToon mt;
+    Texture* tex[4];
+    const bool is = m && W3dMToonRead(m, mt, tex);
+    if (is && r.shown == m) {
+        bool changed = false;
+        for (int i = 0; i < MT_N; i++)
+            if (r.num[i]->value && r.val[i] != r.shownVal[i]) { *MToonSlot(mt, i) = r.val[i]; changed = true; }
+        if (changed) ApplyMToon(m, mt, m->shaderFile);
+    }
+    r.pick->hidden = !m;
+    if (m) r.pick->button->text = m->name;
+    r.enable->hidden = !m || is;
+    r.mode->hidden = !is;
+    if (is) r.mode->button->text = T(kOutlineModes[mt.outlineMode]);
+    for (int i = 0; i < MT_N; i++) {
+        r.num[i]->value = (is && (i < 10 || mt.outlineMode != 0)) ? &r.val[i] : NULL;
+        r.val[i] = r.shownVal[i] = *MToonSlot(mt, i);
+    }
+    r.shown = is ? m : NULL;
+    const int layout = (m ? 1 : 0) + (is ? 2 : 0) + (is && mt.outlineMode != 0 ? 4 : 0);
+    if (layout != r.layout) { r.layout = layout; PropsLayoutDirty(); g_redraw = true; }
+}
+
 } // namespace
 
 void PropsVrmBuild(Properties* p) {
@@ -2059,6 +2226,7 @@ void PropsVrmBuild(Properties* p) {
     BuildExpressions(p);
     BuildCons(p);
     BuildSpring(p);
+    BuildMToon(p);
 }
 
 void PropsVrmUpdate(Properties* p, bool visible) {
@@ -2084,6 +2252,7 @@ void PropsVrmUpdate(Properties* p, bool visible) {
     UpdateExpressions(r, a, rebound);
     UpdateCons(r, a, v0, rebound);
     UpdateSpring(p, a, rebound);
+    UpdateMToon(p, a, rebound);
 
     for (int i = 0; i < N; i++) {
         const Field& f = kFields[i];
