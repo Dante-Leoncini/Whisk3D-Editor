@@ -15,6 +15,7 @@
 #include <set>
 #include <map>
 #include <cstdio>
+#include "animation/W3dSpring.h"
 #include <fstream>
 #include <iterator>
 #include "ViewPorts/PopUp/FileBrowser.h"
@@ -1775,6 +1776,246 @@ void ChooseThumbnail() {
     OpenFileBrowser(T("Load image"), T("Open"), ".png .jpg .jpeg", PickedThumbnail);
 }
 
+// ---- tarjeta SPRING COLLIDERS: colliders (uno a la vez) y con que grupos choca cada cadena ----
+// filas locales (no en Properties.h): no recompila medio editor
+struct SpringRows {
+    GroupPropertie* card;
+    PropButton *pick, *bone, *groups, *add, *del, *chain, *mask;
+    PropBool* capsule;
+    PropFloat* num[7];          // radio, offset XYZ, punta XYZ
+    float val[7], shownVal[7];
+    bool cap, shownCap;
+    int sel, shown, layout;
+    std::string chainBone;
+};
+std::map<Properties*, SpringRows> gSpringRows;
+enum SpringMenu { SM_PICK, SM_ADD, SM_BONE, SM_GROUPS, SM_CHAIN, SM_MASK };
+PopupMenu* gSpringMenu = NULL;
+int gSpringMode = SM_PICK;
+std::vector<std::string> gSpringItems;
+
+SpringRows* SpringCurrent() {
+    std::map<Properties*, SpringRows>::iterator it = gSpringRows.find(PropsActive);
+    return it == gSpringRows.end() ? NULL : &it->second;
+}
+// grupos = bits (sin nombre en los datos). Se muestran 1..16; el resto se conserva
+std::string GroupText(unsigned m) {
+    if (m == 0xFFFFFFFFu) return T("All");
+    std::string s;
+    for (int g = 0; g < 32; g++) {
+        if (!(m & (1u << g))) continue;
+        char b[8];
+        snprintf(b, sizeof(b), "%d", g + 1);
+        if (!s.empty()) s += ", ";
+        s += b;
+    }
+    return s.empty() ? std::string(T("(none)")) : s;
+}
+float* ColSlot(W3dSpringCol& c, int i) {
+    if (i == 0) return &c.radius;
+    Vector3& v = (i < 4) ? c.offset : c.tail;
+    const int axis = (i - 1) % 3;
+    return axis == 0 ? &v.x : (axis == 1 ? &v.y : &v.z);
+}
+void PutSpring(Armature* a, const W3dSpringData& d) {
+    W3dSpringPut(a, d);
+    W3dSpringWake(a);
+    g_redraw = true;
+}
+bool IsUnder(const Armature* a, int bone, const std::string& root) {
+    for (int guard = 0; bone >= 0 && guard < (int)a->bones.size() + 1; guard++) {
+        if (a->bones[(size_t)bone].name == root) return true;
+        bone = a->bones[(size_t)bone].parent;
+    }
+    return false;
+}
+
+void PickedSpring(int id) {
+    Armature* a = ActiveArm();
+    SpringRows* r = SpringCurrent();
+    if (!a || !r || id < 0 || id >= (int)gSpringItems.size()) return;
+    const std::string v = gSpringItems[(size_t)id];
+    W3dSpringData d;
+    W3dSpringTake(a, d);
+    if (gSpringMode == SM_PICK) { r->sel = id; r->shown = -1; g_redraw = true; return; }
+    if (gSpringMode == SM_CHAIN) { r->chainBone = v; g_redraw = true; return; }
+    if (gSpringMode == SM_ADD) {
+        W3dSpringCol c;
+        c.bone = v;
+        c.radius = 0.05f;
+        d.cols.push_back(c);
+        r->sel = (int)d.cols.size() - 1;
+        r->shown = -1;
+    } else if (gSpringMode == SM_MASK) {
+        // toda la cadena: el exportador junta las mascaras de sus huesos
+        unsigned mask = 0xFFFFFFFFu;
+        for (size_t i = 0; i < d.list.size(); i++) if (d.list[i].first == r->chainBone) mask = d.list[i].second.colMask;
+        mask = id == 0 ? 0xFFFFFFFFu : (mask == 0xFFFFFFFFu ? (1u << (id - 1)) : (mask ^ (1u << (id - 1))));
+        for (size_t i = 0; i < d.list.size(); i++)
+            for (size_t b = 0; b < a->bones.size(); b++)
+                if (a->bones[b].name == d.list[i].first && IsUnder(a, (int)b, r->chainBone)) d.list[i].second.colMask = mask;
+    } else {
+        if (r->sel < 0 || r->sel >= (int)d.cols.size()) return;
+        W3dSpringCol& c = d.cols[(size_t)r->sel];
+        if (gSpringMode == SM_BONE) c.bone = v;
+        else c.groups = id == 0 ? 0xFFFFFFFFu : (c.groups == 0xFFFFFFFFu ? (1u << (id - 1)) : (c.groups ^ (1u << (id - 1))));
+    }
+    PutSpring(a, d);
+}
+
+void OpenSpring() {
+    Armature* a = ActiveArm();
+    SpringRows* r = SpringCurrent();
+    if (!a || !r) return;
+    PropButton* const rows[6] = { r->pick, r->add, r->bone, r->groups, r->chain, r->mask };
+    PropButton* b = NULL;
+    for (int i = 0; i < 6; i++) if (rows[i] == PropButton::running) { gSpringMode = i; b = rows[i]; }
+    if (!b) return;
+    W3dSpringData d;
+    W3dSpringTake(a, d);
+    gSpringItems.clear();
+    unsigned mask = 0;
+    std::string now;
+    const bool sel = r->sel >= 0 && r->sel < (int)d.cols.size();
+    if (gSpringMode == SM_PICK) {
+        for (size_t i = 0; i < d.cols.size(); i++) {
+            char n[16];
+            snprintf(n, sizeof(n), "%d: ", (int)i + 1);
+            gSpringItems.push_back(n + d.cols[i].bone);
+        }
+    } else if (gSpringMode == SM_ADD || gSpringMode == SM_BONE) {
+        for (size_t i = 0; i < a->bones.size(); i++) gSpringItems.push_back(a->bones[i].name);
+        if (gSpringMode == SM_BONE && sel) now = d.cols[(size_t)r->sel].bone;
+    } else if (gSpringMode == SM_CHAIN) {
+        for (size_t i = 0; i < d.list.size(); i++) gSpringItems.push_back(d.list[i].first);
+        now = r->chainBone;
+    } else {
+        if (gSpringMode == SM_GROUPS) { if (!sel) return; mask = d.cols[(size_t)r->sel].groups; }
+        else for (size_t i = 0; i < d.list.size(); i++) if (d.list[i].first == r->chainBone) mask = d.list[i].second.colMask;
+        gSpringItems.push_back(T("All"));
+        for (int g = 1; g <= 16; g++) {
+            char n[8];
+            snprintf(n, sizeof(n), "%d", g);
+            gSpringItems.push_back(n);
+        }
+    }
+    if (gSpringItems.empty()) return;
+    if (!gSpringMenu) { gSpringMenu = new PopupMenu(); gSpringMenu->action = PickedSpring; }
+    gSpringMenu->Clear();
+    const bool isMask = gSpringMode == SM_GROUPS || gSpringMode == SM_MASK;
+    for (int k = 0; k < (int)gSpringItems.size(); k++) {
+        const bool on = isMask ? (k == 0 ? mask == 0xFFFFFFFFu : (mask != 0xFFFFFFFFu && (mask & (1u << (k - 1)))))
+                        : (gSpringMode == SM_PICK ? k == r->sel : gSpringItems[(size_t)k] == now);
+        gSpringMenu->Add(gSpringItems[(size_t)k], k, (int)IconType::list)->green = on;
+    }
+    PropsOpenMenuUnderButton(gSpringMenu, b->button);
+}
+
+void RemoveCollider() {
+    Armature* a = ActiveArm();
+    SpringRows* r = SpringCurrent();
+    if (!a || !r) return;
+    W3dSpringData d;
+    W3dSpringTake(a, d);
+    if (r->sel < 0 || r->sel >= (int)d.cols.size()) return;
+    d.cols.erase(d.cols.begin() + r->sel);
+    r->shown = -1;
+    PutSpring(a, d);
+}
+
+void BuildSpring(Properties* p) {
+    SpringRows r;
+    r.card = new GroupPropertie(T("VRM Spring Colliders"));
+    r.card->open = false;
+    r.pick = FpButton(T("Collider"), OpenSpring);
+    r.bone = FpButton(T("Bone"), OpenSpring);
+    r.groups = FpButton(T("In groups"), OpenSpring);
+    r.chain = FpButton(T("Chain root"), OpenSpring);
+    r.mask = FpButton(T("Collides with"), OpenSpring);
+    r.add = new PropButton(T("Add collider"));
+    r.add->action = OpenSpring;
+    r.del = new PropButton(T("Remove collider"));
+    r.del->action = RemoveCollider;
+    r.capsule = new PropBool(T("Capsule"));
+    static const char* const names[7] = { "Radius", "Offset X", "Offset Y", "Offset Z", "Tail X", "Tail Y", "Tail Z" };
+    for (int i = 0; i < 7; i++) {
+        r.num[i] = new PropFloat(T(names[i]), "m");
+        r.num[i]->SetRange(i == 0 ? 0.0f : -10.0f, 10.0f);
+        r.num[i]->fineStep = 0.005f;
+        r.num[i]->thickStep = 0.05f;
+        r.val[i] = r.shownVal[i] = 0.0f;
+    }
+    r.card->properties.push_back(r.pick);
+    r.card->properties.push_back(r.bone);
+    r.card->properties.push_back(r.num[0]);
+    for (int i = 1; i < 4; i++) r.card->properties.push_back(r.num[i]);
+    r.card->properties.push_back(r.capsule);
+    for (int i = 4; i < 7; i++) r.card->properties.push_back(r.num[i]);
+    r.card->properties.push_back(r.groups);
+    r.card->properties.push_back(r.add);
+    r.card->properties.push_back(r.del);
+    r.card->properties.push_back(r.chain);
+    r.card->properties.push_back(r.mask);
+    r.cap = r.shownCap = false;
+    r.sel = 0;
+    r.shown = -1;
+    r.layout = -1;
+    p->GroupProperties.push_back(r.card);
+    gSpringRows[p] = r;
+}
+
+void UpdateSpring(Properties* p, Armature* a, bool rebound) {
+    std::map<Properties*, SpringRows>::iterator it = gSpringRows.find(p);
+    if (it == gSpringRows.end()) return;
+    SpringRows& r = it->second;
+    r.card->visible = (a != NULL);
+    if (rebound) { r.sel = 0; r.shown = -1; r.chainBone.clear(); r.layout = -1; }
+    if (!a) return;
+    W3dSpringData d;
+    W3dSpringTake(a, d);
+    const int n = (int)d.cols.size();
+    if (r.sel >= n) r.sel = n - 1;
+    if (r.sel < 0) r.sel = 0;
+    // lo tecleado, solo si las filas muestran ESTE collider
+    if (n && r.shown == r.sel) {
+        W3dSpringCol& c = d.cols[(size_t)r.sel];
+        bool changed = false;
+        if (r.cap != r.shownCap) { c.capsule = r.cap; changed = true; }
+        for (int i = 0; i < 7; i++)
+            if (r.num[i]->value && r.val[i] != r.shownVal[i]) { *ColSlot(c, i) = r.val[i]; changed = true; }
+        if (changed) PutSpring(a, d);
+    }
+    W3dSpringCol c = n ? d.cols[(size_t)r.sel] : W3dSpringCol();
+    r.pick->hidden = r.bone->hidden = r.groups->hidden = r.del->hidden = (n == 0);
+    r.capsule->value = n ? &r.cap : NULL;
+    r.cap = r.shownCap = c.capsule;
+    for (int i = 0; i < 7; i++) {
+        r.num[i]->value = (n && (i < 4 || c.capsule)) ? &r.val[i] : NULL;
+        r.val[i] = r.shownVal[i] = *ColSlot(c, i);
+    }
+    if (n) {
+        char num[16];
+        snprintf(num, sizeof(num), "%d: ", r.sel + 1);
+        r.pick->button->text = num + c.bone;
+        r.bone->button->text = c.bone;
+        r.groups->button->text = GroupText(c.groups);
+        r.shown = r.sel;
+    }
+    bool found = false;
+    unsigned mask = 0;
+    for (size_t i = 0; i < d.list.size(); i++)
+        if (d.list[i].first == r.chainBone) { found = true; mask = d.list[i].second.colMask; }
+    if (!found) {
+        r.chainBone = d.list.empty() ? std::string() : d.list[0].first;
+        mask = d.list.empty() ? 0 : d.list[0].second.colMask;
+    }
+    r.chain->hidden = r.mask->hidden = d.list.empty();
+    r.chain->button->text = r.chainBone;
+    r.mask->button->text = GroupText(mask);
+    const int layout = (n ? 1 : 0) + (c.capsule ? 2 : 0) + (d.list.empty() ? 0 : 4);
+    if (layout != r.layout) { r.layout = layout; PropsLayoutDirty(); g_redraw = true; }
+}
+
 } // namespace
 
 void PropsVrmBuild(Properties* p) {
@@ -1817,6 +2058,7 @@ void PropsVrmBuild(Properties* p) {
     BuildHumanoid(p);
     BuildExpressions(p);
     BuildCons(p);
+    BuildSpring(p);
 }
 
 void PropsVrmUpdate(Properties* p, bool visible) {
@@ -1841,6 +2083,7 @@ void PropsVrmUpdate(Properties* p, bool visible) {
     UpdateHumanoid(r, a, v0);
     UpdateExpressions(r, a, rebound);
     UpdateCons(r, a, v0, rebound);
+    UpdateSpring(p, a, rebound);
 
     for (int i = 0; i < N; i++) {
         const Field& f = kFields[i];
