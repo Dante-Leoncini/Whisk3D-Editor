@@ -2031,7 +2031,7 @@ struct MToonRows {
 std::map<Properties*, MToonRows> gMToonRows;
 PopupMenu* gMToonMenu = NULL;
 int gMToonMenuKind = 0;      // 0 material, 1 modo de contorno
-const char* const kOutlineModes[3] = { "None", "World", "Screen" };
+const char* const kOutlineModes[3] = { "None", "World", "Screen width" };
 
 MToonRows* MToonCurrent() {
     std::map<Properties*, MToonRows>::iterator it = gMToonRows.find(PropsActive);

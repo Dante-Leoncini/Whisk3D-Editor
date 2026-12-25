@@ -1806,6 +1806,7 @@ Screen	Trama
 Screen (lightens)	Trama (aclara)
 Screen Rect	Recorte
 Screen Space Reflections	Reflejos en pantalla
+Screen width	Pantalla
 Screw	Tornillo
 Script	Script
 Script Editor	Editor de scripts
