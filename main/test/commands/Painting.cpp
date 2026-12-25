@@ -652,8 +652,7 @@ bool ScriptPaintingCmd(const std::string& cmd, std::istringstream& ss, std::stri
         printf("      [wptest] \"=\" 32%%: w(cp0)=%.6f w(cp1)=%.6f (los DOS esp 0.32, el falloff no escala) w(cp2)=%.6f (esp 0) -> %s\n",
                w0, w1, w2ig, igOk?"OK":"MAL");
         if (!igOk) ok = false;
-        //     "=" con valor 0 SI hace algo (a diferencia de +/-, que con delta 0 se cortan): deja
-        //     los pesos en cero EXACTO, o sea borra sus entradas sparse.
+        //     "=" con valor 0 deja los pesos en cero EXACTO, o sea borra sus entradas sparse.
         BrushApply(m, g, 0.0f, 0.0f, 150.0f, 0.0f, WPEqualize, WPT::Proj, &ctx);
         bool zeroIg = (WeightOf(m, g, cp0) == 0.0f) && (WeightOf(m, g, cp1) == 0.0f);
         { VertexGroup* vg = m->vertexGroups[g];
@@ -661,6 +660,29 @@ bool ScriptPaintingCmd(const std::string& cmd, std::istringstream& ss, std::stri
               if (vg->verts[j] == cp0 || vg->verts[j] == cp1) zeroIg = false; } // entradas borradas
         printf("      [wptest] \"=\" 0%%: pesos en cero y entradas sparse borradas=%s\n", zeroIg?"OK":"MAL");
         if (!zeroIg) ok = false;
+        //     Y EL BUG DEL 0%: en +/- tambien tiene que BORRAR (peso 0 exacto y entrada sparse
+        //     fuera), no ser un delta nulo que no hace nada. Se prueba en los dos modos.
+        {
+            const float keep0 = bkp0, keep1 = bkp1;
+            bool eraseModesOk = true;
+            for (int k = 0; k < 2; k++) {
+                const WPMode md = (k == 0) ? WPAdd : WPSubtract;
+                WeightAssign(m, g, cp0, 0.70f);
+                WeightAssign(m, g, cp1, 0.50f);
+                BrushStrokeReset();
+                const bool didErase = BrushApply(m, g, 0.0f, 0.0f, 150.0f, 0.0f, md, WPT::Proj, &ctx);
+                bool zero = didErase && WeightOf(m, g, cp0) == 0.0f && WeightOf(m, g, cp1) == 0.0f;
+                VertexGroup* vg = m->vertexGroups[g];
+                for (size_t j = 0; j < vg->verts.size(); j++)
+                    if (vg->verts[j] == cp0 || vg->verts[j] == cp1) zero = false; // entradas borradas
+                printf("      [wptest] modo %s 0%%: borra a cero y saca sparse=%s\n",
+                       md == WPAdd ? "+" : "-", zero?"OK":"MAL");
+                if (!zero) eraseModesOk = false;
+            }
+            WeightAssign(m, g, cp0, keep0);   // deja todo como estaba, sin pasar por el undo
+            WeightAssign(m, g, cp1, keep1);
+            if (!eraseModesOk) ok = false;
+        }
         WeightAssign(m, g, cp0, bkp0);   // deja todo como estaba, sin pasar por el undo
         WeightAssign(m, g, cp1, bkp1);
 
@@ -805,6 +827,21 @@ bool ScriptPaintingCmd(const std::string& cmd, std::istringstream& ss, std::stri
             printf("      [wptest] uvgroup: pincel UV -> %d/%d corners con peso 1 (%d mal) | entradas UV group=%d (esp 4) | vertex group homonimo intacto=%s\n",
                    withWeight, nCorner, badZero, (int)ugc->verts.size(), vgIntact?"OK":"MAL");
             if (!didPaint || withWeight != 4 || badZero != 0 || (int)ugc->verts.size() != 4 || !vgIntact) cOk = false;
+
+            // (a2) VALOR 0% en +/- TAMBIEN ES BORRADOR en el editor UV: deja los corners en
+            //      peso 0 exacto y saca las entradas sparse (no un delta nulo).
+            {
+                BrushStrokeReset();
+                const bool didEraseUV = BrushApplyUV(m, gc, 0.0f, 0.0f, 10.0f, 0.0f, WPSubtract, WPC::Proj, &cc, NULL);
+                int left = 0;
+                for (int i = 0; i < m->vertexSize; i++) if (WeightUVOf(m, gc, i) != 0.0f) left++;
+                const bool emptySparse = ugc->verts.empty() && ugc->weights.empty();
+                BrushStrokeReset();
+                const bool didRepaint = BrushApplyUV(m, gc, 0.0f, 0.0f, 10.0f, 1.0f, WPAdd, WPC::Proj, &cc, NULL);
+                printf("      [wptest] uvgroup 0%% restar: borra=%s | quedan=%d (esp 0) | sparse vacio=%s | repinta=%s\n",
+                       didEraseUV?"OK":"MAL", left, emptySparse?"OK":"MAL", didRepaint?"OK":"MAL");
+                if (!didEraseUV || left != 0 || !emptySparse || !didRepaint) cOk = false;
+            }
 
             // (c) COLOR: el UV (UV group) pinta rojo SOLO esos 4; el 3D (vertex group homonimo,
             //     por control-point) los ve en rojo a los 12 que comparten esos CPs
