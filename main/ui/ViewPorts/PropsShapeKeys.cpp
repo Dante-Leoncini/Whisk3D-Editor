@@ -169,6 +169,62 @@ void ActionFromMix() {
     Append(m, sk);
 }
 
+// formas vacias para VTuber y sus expresiones VRM. Repetirlo solo completa lo que falta
+void ActionVTuberSet() {
+    Mesh* m = ActiveMesh();
+    if (!Prepare(m)) return;
+    static const char* const kSet[][2] = {   // {VRM 1.0 (y nombre de la forma), preset 0.x}
+        { "aa", "a" }, { "ih", "i" }, { "ou", "u" }, { "ee", "e" }, { "oh", "o" },
+        { "blink", "blink" }, { "blinkLeft", "blink_l" }, { "blinkRight", "blink_r" },
+        { "happy", "joy" }, { "angry", "angry" }, { "sad", "sorrow" }, { "relaxed", "fun" },
+        { "surprised", "unknown" } };   // 0.x no tiene preset de sorpresa
+    Armature* a = m->skinArmature ? (Armature*)m->skinArmature : NULL;
+    W3dVrmData d;
+    if (a) {
+        W3dVrmTake(a, d);
+        if (d.spec == 0) d.spec = 2;
+    }
+    const bool v0 = (d.spec == 1);
+    for (size_t i = 0; i < sizeof(kSet) / sizeof(kSet[0]); i++) {
+        const std::string name = kSet[i][0];
+        size_t k = 0;
+        while (k < m->shapeKeys.size() && m->shapeKeys[k].name != name) k++;
+        if (k == m->shapeKeys.size()) {
+            W3dShapeKey sk;
+            sk.name = name;
+            sk.idx.push_back(m->vertCtrlPoint[0]);   // ver ActionAdd
+            sk.d.resize(3, 0.0f);
+            m->shapeKeys.push_back(sk);
+        }
+        if (!a) continue;
+        const std::string preset = kSet[i][v0 ? 1 : 0];
+        const bool custom = (preset == "unknown");
+        size_t e = 0;
+        while (e < d.exprs.size() && !(custom ? d.exprs[e].name == name : d.exprs[e].preset == preset)) e++;
+        if (e == d.exprs.size()) {
+            W3dVrmExpr x;
+            x.preset = preset;
+            x.name = custom ? name : preset;
+            x.isPreset = !custom;
+            d.exprs.push_back(x);
+        }
+        // bind solo si la expresion todavia no mueve nada de esta malla
+        bool bound = false;
+        for (size_t b = 0; b < d.exprs[e].binds.size(); b++) if (d.exprs[e].binds[b].mesh == m->name) bound = true;
+        if (!bound) {
+            W3dVrmBind b;
+            b.mesh = m->name;
+            b.shape = name;
+            b.shapeIndex = (int)k;
+            b.weight = 1.0f;
+            d.exprs[e].binds.push_back(b);
+        }
+    }
+    if (a) W3dVrmPut(a, d);
+    else Notify(std::string(T("Shapes created. Link an armature and press again for expressions")), false);
+    Changed(m);
+}
+
 void ActionDuplicate() {
     Mesh* m = ActiveMesh();
     Rows* r = Current();
@@ -326,6 +382,7 @@ void PropsShapeKeysBuild(Properties* p) {
     r.make = new PropButtonRow();
     r.make->Add(T("Add"), ActionAdd);
     r.make->Add(T("From mix"), ActionFromMix);
+    r.make->Add(T("VTuber"), ActionVTuberSet);
     r.more = new PropButtonRow();
     r.more->Add(T("Duplicate"), ActionDuplicate);
     r.more->Add(T("Remove"), ActionRemove);
