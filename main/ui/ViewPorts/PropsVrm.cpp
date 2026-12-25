@@ -15,6 +15,10 @@
 #include <set>
 #include <map>
 #include <cstdio>
+#include <fstream>
+#include <iterator>
+#include "ViewPorts/PopUp/FileBrowser.h"
+#include "ViewPorts/Notifications.h"
 
 // la autodeteccion vive en importers/export_gltf.cpp
 void W3dVrmGuessHuman(Armature* arm, std::vector<W3dVrmHumanBone>& out);
@@ -1747,6 +1751,30 @@ static void UpdateExpressions(PropsVrmRows& r, Armature* a, bool rebound) {
     if (layout != r.exprLayout) { r.exprLayout = layout; PropsLayoutDirty(); g_redraw = true; }
 }
 
+// ---- miniatura: PNG o JPEG, se guardan los bytes tal cual dentro del proyecto ----
+void PickedThumbnail(const std::string& path) {
+    Armature* a = ActiveArm();
+    if (!a) return;
+    std::ifstream f(path.c_str(), std::ios::binary);
+    std::vector<unsigned char> bytes((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    const bool png = bytes.size() > 8 && bytes[0] == 0x89 && bytes[1] == 'P' && bytes[2] == 'N' && bytes[3] == 'G';
+    const bool jpg = bytes.size() > 3 && bytes[0] == 0xFF && bytes[1] == 0xD8;
+    if (!png && !jpg) { Notify(std::string(T("The thumbnail must be a PNG or JPEG")), true); return; }
+    W3dVrmData d;
+    W3dVrmTake(a, d);
+    if (d.spec == 0) d.spec = 2;
+    d.thumbnail.swap(bytes);
+    d.thumbnailMime = png ? "image/png" : "image/jpeg";
+    W3dVrmPut(a, d);
+    Notify(std::string(T("Thumbnail loaded")), false);
+    PropsLayoutDirty();
+    g_redraw = true;
+}
+void ChooseThumbnail() {
+    if (!ActiveArm()) return;
+    OpenFileBrowser(T("Load image"), T("Open"), ".png .jpg .jpeg", PickedThumbnail);
+}
+
 } // namespace
 
 void PropsVrmBuild(Properties* p) {
@@ -1775,6 +1803,9 @@ void PropsVrmBuild(Properties* p) {
             r.card->properties.push_back(r.text[i]);
         }
     }
+    PropButton* choose = new PropButton(T("Choose thumbnail"));
+    choose->action = ChooseThumbnail;
+    r.card->properties.push_back(choose);
     r.thumb = new PropButton(T("Remove thumbnail"));
     r.thumb->action = RemoveThumbnail;
     r.card->properties.push_back(r.thumb);
