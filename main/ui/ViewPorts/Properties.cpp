@@ -1,4 +1,5 @@
 #include "ViewPorts/TextureSourceMenu.h"
+#include "animation/W3dSpring.h"
 #include "Outliner.h"
 #include "edit/MeshKeyframes.h"
 #include "edit/NormalEdit.h"
@@ -1026,7 +1027,12 @@ static void DragPropertyNumber(PropFloat* row, float dx) {
             RotationPropertyChanged();
         }
     } else {
-        row->Set(*row->value + dx * row->dragStep);
+        { // deslizador: el valor acompania al mouse (rango / ancho de la caja por pixel). Shift = fino (x0.1) en todo numero
+          float stepPx = row->dragStep;
+          if (row->slider && row->hasRange && row->sliderPx > 8.0f)
+              stepPx = (row->maxVal - row->minVal) / row->sliderPx;
+          if (LShiftPressed) stepPx *= 0.1f;
+          row->Set(*row->value + dx * stepPx); }
     }
 }
 
@@ -1223,6 +1229,10 @@ static void PropsCurveUpdate(Properties* p, bool visible) {
 // tarjeta HITBOX (ViewPorts/PropsHitbox.cpp)
 void PropsHitboxBuild(Properties* p);
 void PropsHitboxUpdate(Properties* p, bool visible);
+void PropsVrmBuild(Properties* p);
+void PropsShapeKeysBuild(Properties* p);
+void PropsShapeKeysUpdate(Properties* p, bool visible);
+void PropsVrmUpdate(Properties* p, bool visible);
 void PropsLightProbeBuild(Properties* p);
 void PropsLightProbeUpdate(Properties* p, bool visible);
 void PropsReflectionProbeBuild(Properties* p);
@@ -7218,8 +7228,104 @@ static void ActionBoneTransform(){
     InvalidatePoseYSkin(ActiveArm());
     g_redraw = true;
 }
+// ===== SHAPE KEYS (expresiones): un deslizador 0..1 por forma de la malla activa (Mesh::shapeKeys) =====
+static const int SHAPE_ROWS = 64;
+static float g_shapeVal[SHAPE_ROWS];
+static PropFloat* g_pShape[SHAPE_ROWS];
+static PropButton* g_pShapeReset = NULL;
+static GroupPropertie* g_propShapes = NULL;
+static Mesh* g_shapeMesh = NULL;
+static Mesh* ShapeMesh(){
+    return (ActiveObj && ActiveObj->getType() == ObjectType::mesh) ? static_cast<Mesh*>(ActiveObj) : NULL;
+}
+static void ActionShapeWeights(){
+    Mesh* m = ShapeMesh(); if (!m || m != g_shapeMesh) return;
+    for (int k = 0; k < (int)m->shapeKeys.size() && k < SHAPE_ROWS; k++) m->SetShapeWeight(k, g_shapeVal[k]);
+    g_redraw = true;
+}
+static void ActionShapeReset(){
+    Mesh* m = ShapeMesh(); if (!m) return;
+    for (int k = 0; k < (int)m->shapeKeys.size(); k++) m->SetShapeWeight(k, 0.0f);
+    for (int k = 0; k < SHAPE_ROWS; k++) g_shapeVal[k] = 0.0f;
+    g_redraw = true;
+}
+static void SyncShapePanel(bool show){
+    if (!g_propShapes) return;
+    Mesh* m = show ? ShapeMesh() : NULL;
+    const bool vis = m && !m->shapeKeys.empty();
+    g_propShapes->visible = vis;
+    if (!vis) { g_shapeMesh = NULL; return; }
+    const int n = (int)m->shapeKeys.size();
+    for (int k = 0; k < SHAPE_ROWS; k++) {
+        g_pShape[k]->value = (k < n) ? &g_shapeVal[k] : NULL;
+        if (k >= n) continue;
+        const std::string& full = m->shapeKeys[k].name;   // "blendShape1.blink" -> "blink"
+        const size_t dot = full.rfind('.');
+        const std::string label = (dot != std::string::npos && dot + 1 < full.size()) ? full.substr(dot + 1) : full;
+        if (g_pShape[k]->name != label) { g_pShape[k]->name = label; PropertiesLayoutDirty = true; }
+        const float w = (k < (int)m->shapeWeights.size()) ? m->shapeWeights[k] : 0.0f;
+        if (m != g_shapeMesh || g_shapeVal[k] != w) g_shapeVal[k] = w;
+    }
+    if (m != g_shapeMesh) { g_shapeMesh = m; PropertiesLayoutDirty = true; }
+}
+
+// ===== SPRING BONES (pelo/ropa): los datos viven en animation/W3dSpring.h (tabla por nombre de hueso). Solo rigs
+// glTF/autorados (skinGltf). Los campos son los de VRM. Filas 0-3 = resorte, 4-5 = collider propio, 6-8 = direccion de la gravedad. =====
+static bool  g_spOn = false;
+static float g_spStiff = 1.0f, g_spDrag = 0.4f, g_spGrav = 0.0f, g_spHit = 0.02f, g_spColR = 0.0f, g_spColAt = 0.0f;
+static float g_spGX = 0.0f, g_spGY = -1.0f, g_spGZ = 0.0f;
+static PropBool*  g_pSpOn = NULL;
+static PropFloat*  g_pSpF[9];
+static PropButton* g_pSpReset = NULL;           // (value=NULL oculta una fila PropFloat; hidden, un boton)
+static PropButton* g_pSpChildren = NULL;
+static float* const g_spVal[9] = { &g_spStiff, &g_spDrag, &g_spGrav, &g_spHit, &g_spColR, &g_spColAt, &g_spGX, &g_spGY, &g_spGZ };
+// DESHACER: los deslizadores disparan onChange sin parar; un paso por gesto (el estado de ANTES, tomado si pasaron >700 ms
+// desde la ultima edicion de este armature). Los springs viajan con el snapshot de huesos (BonesUndo).
+static void SpringUndoStep(Armature* a){
+    static Armature* lastA = NULL; static Uint32 lastT = 0;
+    const Uint32 now = SDL_GetTicks();
+    if (lastA != a || now - lastT > 700) UndoBonesCapture(a);
+    lastA = a; lastT = now;
+}
+static void ActionSpringParams(){
+    Armature* a = ActiveArm();
+    if (!a || a->activeBone < 0 || a->activeBone >= (int)a->bones.size()) return;
+    const std::string& n = a->bones[a->activeBone].name;
+    const bool needed = g_spOn || g_spColR > 0.0f;
+    SpringUndoStep(a);
+    W3dSpringParams* p = W3dSpringGet(a, n, needed);
+    if (!p) return;
+    p->enabled = g_spOn; p->stiffness = g_spStiff; p->drag = g_spDrag; p->gravityPower = g_spGrav;
+    p->hitRadius = g_spHit; p->colRadius = g_spColR; p->colAt = g_spColAt;
+    { Vector3 gd(g_spGX, g_spGY, g_spGZ); if (gd.LengthSq() < 1e-8f) gd = Vector3(0, -1, 0); p->gravityDir = gd.Normalized(); }
+    if (!needed) W3dSpringRemove(a, n);
+    W3dSpringWake(a); a->poseDirty = true; g_redraw = true;
+}
+static void ActionSpringReset(){
+    Armature* a = ActiveArm(); if (!a) return;
+    W3dSpringReset(a); a->poseDirty = true; g_redraw = true;
+}
+// copia los parametros del hueso activo a TODOS sus descendientes (armar un mechon o una falda de una vez)
+static void ActionSpringChildren(){
+    Armature* a = ActiveArm();
+    if (!a || a->activeBone < 0 || a->activeBone >= (int)a->bones.size() || !W3dSpringFind(a, a->bones[a->activeBone].name)) return;
+    UndoBonesCapture(a);
+    const int n = W3dSpringApplyToChildren(a, a->activeBone);
+    a->poseDirty = true; g_redraw = true;
+    char b[96]; snprintf(b, sizeof b, T("Spring settings copied to %d bone(s)"), n); Notify(b, false);
+}
+static void SyncFieldsSpring(){
+    Armature* a = ActiveArm();
+    const W3dSpringParams* p = (a && a->activeBone >= 0 && a->activeBone < (int)a->bones.size())
+                             ? W3dSpringFind(a, a->bones[a->activeBone].name) : NULL;
+    W3dSpringParams d; if (!p) p = &d;
+    g_spOn = p->enabled; g_spStiff = p->stiffness; g_spDrag = p->drag; g_spGrav = p->gravityPower;
+    g_spHit = p->hitRadius; g_spColR = p->colRadius; g_spColAt = p->colAt;
+    g_spGX = p->gravityDir.x; g_spGY = p->gravityDir.y; g_spGZ = p->gravityDir.z;
+}
 // mirrors <- hueso activo (Rebind / cambio de seleccion): los campos muestran la POSE actual del hueso elegido.
 static void SyncFieldsBone(){
+    SyncFieldsSpring();
     W3dBone* b = ActiveBoneUI();
     if (!b) { g_bonePosX=g_bonePosY=g_bonePosZ=0; g_boneRotX=g_boneRotY=g_boneRotZ=0; g_boneSclX=g_boneSclY=g_boneSclZ=1; return; }
     g_bonePosX=b->poseT.x; g_bonePosY=b->poseT.y; g_bonePosZ=b->poseT.z;
@@ -9239,6 +9345,20 @@ void Properties::BuildGroups(){
 
     GroupProperties.push_back(propMeshParts);
 
+    { g_propShapes = new GroupPropertie(T("Shape Keys"));
+      g_propShapes->icon = (int)IconType::mesh;
+      g_propShapes->visible = false;
+      for (int k = 0; k < SHAPE_ROWS; k++) {
+          PropFloat* f = new PropFloat("Shape"); f->value = NULL; f->onChange = ActionShapeWeights;
+          f->hasRange = true; f->minVal = 0.0f; f->maxVal = 1.0f; f->dragStep = 0.01f;
+          f->slider = true; f->fineStep = 0.02f; f->thickStep = 0.1f; f->defaultValue = 0.0f;   // deslizador: rueda / flecha mantenida / Backspace = 0
+          g_propShapes->properties.push_back(f); g_pShape[k] = f;
+      }
+      g_pShapeReset = new PropButton(T("Reset Shape Keys"), -1); g_pShapeReset->action = ActionShapeReset;
+      g_propShapes->properties.push_back(g_pShapeReset);
+      GroupProperties.push_back(g_propShapes);
+    }
+
     // ===== Tarjeta APARTE "Material". Orden: New Material + Rename Material (las opciones
     // del material), LINEA separadora, y abajo la textura + sus opciones. Los props se guardan en arrays
     // (propMatChk) -> Rebind los setea por nombre, NO por indice (reordenar = libre).
@@ -9929,6 +10049,8 @@ void Properties::BuildGroups(){
     GroupProperties.push_back(propClip);
     // HITBOX: caja de deteccion (la tarjeta entera vive en PropsHitbox.cpp)
     PropsHitboxBuild(this);
+    PropsVrmBuild(this);
+    PropsShapeKeysBuild(this);
     PropsCurveBuild(this);        // la CURVA: su forma (tubo / cinta), su material, Convert to Mesh
     PropsLightProbeBuild(this);   // LA SONDA DE LUZ (PropsLightProbe.cpp)
     PropsReflectionProbeBuild(this);   // LA SONDA DE REFLEJO (PropsReflectionProbe.cpp)
@@ -10794,6 +10916,26 @@ void Properties::BuildGroups(){
     { PropFloat* sx=new PropFloat(T("Scale X")); sx->value=&g_boneSclX; sx->onChange=ActionBoneTransform; propArmBones->properties.push_back(sx);
       PropFloat* sy=new PropFloat(T("Scale Y")); sy->value=&g_boneSclY; sy->onChange=ActionBoneTransform; propArmBones->properties.push_back(sy);
       PropFloat* sz=new PropFloat(T("Scale Z")); sz->value=&g_boneSclZ; sz->onChange=ActionBoneTransform; propArmBones->properties.push_back(sz); }
+    { // SPRING BONE: casilla + parametros (VRM). Cada fila se oculta (value=NULL) si no hay hueso activo o el rig no es glTF.
+      g_pSpOn = new PropBool(T("Spring Bone")); g_pSpOn->value = &g_spOn; g_pSpOn->onChange = ActionSpringParams;
+      propArmBones->properties.push_back(g_pSpOn);
+      struct R { const char* n; float* v; float lo, hi, step; };
+      R rr[] = { {"Stiffness", &g_spStiff, 0.0f, 4.0f, 0.01f}, {"Drag", &g_spDrag, 0.0f, 1.0f, 0.005f},
+                 {"Gravity", &g_spGrav, 0.0f, 2.0f, 0.005f}, {"Hit Radius", &g_spHit, 0.0f, 0.5f, 0.001f},
+                 {"Collider Radius", &g_spColR, 0.0f, 1.0f, 0.001f}, {"Collider At", &g_spColAt, 0.0f, 1.0f, 0.01f},
+                 {"Gravity Dir X", &g_spGX, -1.0f, 1.0f, 0.01f}, {"Gravity Dir Y", &g_spGY, -1.0f, 1.0f, 0.01f},
+                 {"Gravity Dir Z", &g_spGZ, -1.0f, 1.0f, 0.01f} };
+      for (size_t q = 0; q < sizeof(rr) / sizeof(rr[0]); q++) {
+          PropFloat* f = new PropFloat(T(rr[q].n)); f->value = rr[q].v; f->onChange = ActionSpringParams;
+          f->hasRange = true; f->minVal = rr[q].lo; f->maxVal = rr[q].hi; f->dragStep = rr[q].step;
+          f->slider = true; f->fineStep = rr[q].step * 2.0f; f->defaultValue = (q == 1) ? 0.4f : (q == 0 ? 1.0f : (q == 3 ? 0.02f : (q == 7 ? -1.0f : 0.0f)));
+          propArmBones->properties.push_back(f); g_pSpF[q] = f;
+      }
+      PropButton* cb = new PropButton(T("Spring: Apply to Children"), -1); cb->action = ActionSpringChildren;
+      propArmBones->properties.push_back(cb); g_pSpChildren = cb;
+      PropButton* rb = new PropButton(T("Reset Springs"), -1); rb->action = ActionSpringReset;
+      propArmBones->properties.push_back(rb); g_pSpReset = rb;
+    }
     GroupProperties.push_back(propArmBones);
 
     // ===== tarjeta "ARMATURE 2D" (huesos 2D del mesh): lista + Name inline + Parent desplegable +
@@ -13427,6 +13569,10 @@ Properties::Properties() : ViewportBase(), displayedObject(0), displayedTab(-1),
     Tab* tStencil = new Tab("", IconType::texture);
     tStencil->visible = false;
     BarTabs.push_back(tStencil);
+    // pestania 11: "VRM" (solo armatures), tarjetas en PropsVrm.cpp. AL FINAL (ver arriba)
+    Tab* tVrm = new Tab("", IconType::list);
+    tVrm->visible = false;
+    BarTabs.push_back(tVrm);
     // (NO hay pestania "Recurso" aparte: el recurso elegido en la BIBLIOTECA del outliner se
     // ve en la pestania 3, "Malla 3D", en lugar de las tarjetas de la malla del objeto)
 }
@@ -13601,6 +13747,9 @@ void Properties::UpdateTabs(){
     const bool stencilTabOk = (InteractionMode == TexturePaint) || UVEditorPaintingTexture();
     if (BarTabs.size() >= 11) BarTabs[10]->visible = stencilTabOk;
     if (activeTab == 10 && !stencilTabOk) activeTab = ActiveObj ? 1 : 0;
+    const bool vrmTabOk = ActiveObj && ActiveObj->getType() == ObjectType::armature;
+    if (BarTabs.size() >= 12) BarTabs[11]->visible = vrmTabOk;
+    if (activeTab == 11 && !vrmTabOk) activeTab = ActiveObj ? 1 : 0;
     if (activeTab == 2 && !hasTab3) activeTab = 1;
     if (activeTab == 3 && !isMesh && !isCurve && !hasRec) activeTab = 1;
     if (activeTab == 4 && !hasModifiers) activeTab = es2D ? 2 : 1;
@@ -13970,6 +14119,8 @@ void Properties::UpdateTabs(){
         propMargin->visible = inRow;
     }
     if (propMeshParts) propMeshParts->visible = (activeTab == 2 && isMesh);
+    SyncShapePanel(activeTab == 2 && isMesh);
+    PropsShapeKeysUpdate(this, activeTab == 2 && isMesh);
     // MESH PARTS de una malla de una LIBRERIA (o de lo que genera un proxy): la lista se ve (elige de que parte se
     // muestra el material), las filas que la editan no. Fuera de eso, las reglas de siempre (Delete y Move con >1)
     if (propMeshParts && propMeshParts->visible && ActiveObj->getType() == ObjectType::mesh) {
@@ -14018,6 +14169,7 @@ void Properties::UpdateTabs(){
                                     (activeTab == 1 && !es2D && !isSound));
     if (propClip)   propClip->visible   = (activeTab == 2 && isRc);
     PropsHitboxUpdate(this, activeTab == 2 && isHb);   // visibilidad + bindeo + textos
+    PropsVrmUpdate(this, activeTab == 11);
     PropsCurveUpdate(this, activeTab == 3 && isCurve && !hasRec);
     PropsLightProbeUpdate(this, activeTab == 2 && isSl);
     PropsReflectionProbeUpdate(this, activeTab == 2 && isSr);
@@ -14087,6 +14239,13 @@ void Properties::UpdateTabs(){
             propBoneConnected->value = withParent ? &g_boneConnected : NULL;
             if (withParent) g_boneConnected = BoneIsConnected(a, a->activeBone);
         }
+        // SPRING BONE: solo con hueso activo en un rig glTF/autorado (el FK que soporta el solver). Los parametros del
+        // resorte aparecen con la casilla prendida; el collider (esfera para que el pelo/ropa no atraviese el cuerpo) siempre.
+        { const bool ok = (b != NULL) && a->skinGltf;
+          if (g_pSpOn) g_pSpOn->value = ok ? &g_spOn : NULL;
+          for (int q = 0; q < 9; q++) if (g_pSpF[q]) g_pSpF[q]->value = (ok && ((q == 4 || q == 5) || g_spOn)) ? g_spVal[q] : NULL;   // el collider propio siempre
+          if (g_pSpChildren) g_pSpChildren->hidden = !(ok && g_spOn);
+          if (g_pSpReset) g_pSpReset->hidden = !ok; }
         // sincronizar los campos SOLO al cambiar de hueso (sino se pisaria lo que el usuario esta tipeando)
         static int lastBoneSync = -999; static Armature* lastArm = NULL;
         if (a->activeBone != lastBoneSync || a != lastArm) {
@@ -14829,8 +14988,10 @@ bool Properties::KeyHorizontal(int dir, bool repeat) {
         }
         const unsigned int now = PropertyKeyTimeMs();
         const unsigned int held = now - gNumberKeys.started;
-        if (held >= 300 && now - gNumberKeys.stepped >= 65) {
-            const unsigned int speed = held < 600 ? 1 : held < 950 ? 2 : held < 1400 ? 4 : 8;
+        const bool sl = number->slider;   // un deslizador (0..1) se recorre entero en ~1 s manteniendo la flecha
+        if (held >= (sl ? 200u : 300u) && now - gNumberKeys.stepped >= (sl ? 35u : 65u)) {
+            const unsigned int speed = sl ? (held < 400 ? 1 : held < 650 ? 2 : held < 950 ? 4 : 8)
+                                          : (held < 600 ? 1 : held < 950 ? 2 : held < 1400 ? 4 : 8);
             gNumberKeys.stepped = now;
             PropsActive = this;
             StepPropertyNumber(number, dir, speed);
@@ -14923,6 +15084,36 @@ void Properties::mouse_button_up(int button){
     if (!editing) ViewPortClickDown = false;
 }
 
+// RUEDA sobre un numero (estandar de la industria): sobre la CAJA de un deslizador la rueda cambia el valor (Shift = fino);
+// sobre cualquier otro numero, Ctrl+rueda. Afuera de la caja (la etiqueta) la rueda sigue scrolleando el panel. La rueda
+// HORIZONTAL (touchpad / rueda inclinable) cambia siempre el numero bajo el cursor.
+static bool gWheelHoriz = false, gWheelConsumed = false;
+static bool PropsWheelNumber(float notches, int mx, int valueLeftX, bool editingNow){
+    if (notches == 0.0f || !PropHoverGroup || PropHoverRow < 0 || PropHoverRow >= (int)PropHoverGroup->properties.size()) return false;
+    PropertieBase* prop = PropHoverGroup->properties[PropHoverRow];
+    if (prop->GetType() != PropertyType::Float) return false;
+    PropFloat* pf = (PropFloat*)prop;
+    if (!pf->value || pf->mixed || editingNow || g_propFloatEditing) return false;
+    const bool overBox = mx >= valueLeftX;
+    if (!gWheelHoriz && !LCtrlPressed && !(pf->slider && overBox)) return false;
+    float step = pf->fineStep;
+    if (pf->slider && pf->hasRange && pf->maxVal > pf->minVal) step = (pf->maxVal - pf->minVal) / 20.0f;   // 20 pasos de punta a punta
+    if (pf->integer) step = (std::max)(1.0f, floorf(step + 0.5f));
+    if (LShiftPressed && !pf->integer) step *= 0.1f;
+    pf->Set(pf->baseStep() + notches * step);
+    g_redraw = true;
+    return true;
+}
+// (desde controls.cpp: la rueda horizontal solo la quiere Properties) devuelve true si cambio un numero
+bool PropsWheelHorizontal(ViewportBase* vp, float dx, int mx, int my){
+    Properties* p = dynamic_cast<Properties*>(vp);
+    if (!p) return false;
+    gWheelHoriz = true; gWheelConsumed = false;
+    p->event_mouse_wheel(dx, mx, my);
+    gWheelHoriz = false;
+    return gWheelConsumed;
+}
+
 void Properties::event_mouse_wheel(float dy, int mx, int my){
     if (editing) return;
     dy *= 1.5f;
@@ -14935,6 +15126,8 @@ void Properties::event_mouse_wheel(float dy, int mx, int my){
     // Symbian de Enter+flechas). Reusa el hover ya trackeado (PropHoverGroup/Fila).
     static PropListMeshParts* wheelList = NULL;
     static float wheelRemainder = 0.0f;
+    if (PropsWheelNumber(dy / 1.5f, mx, x + PosX + borderGS * 2 + (PropHoverGroup ? PropHoverGroup->colLabel : 0), editing)) { gWheelConsumed = true; return; }
+    if (gWheelHoriz) return;   // (la rueda horizontal que no cae sobre un numero no scrollea nada)
     if (PropListMeshParts* lst = ListIn(my, NULL, NULL, NULL)) {
         {
             int n = lst->ListCount();
@@ -15320,6 +15513,14 @@ void Properties::event_key_down(int keyCode, bool repeat){
         PropHoverRow >= 0 && PropHoverRow < (int)PropHoverGroup->properties.size() && W3dKeyframeToggle) {
         PropertieBase* hp = PropHoverGroup->properties[(size_t)PropHoverRow];
         if (hp && hp->AnimProp() >= 0) { W3dKeyframeToggle(hp->AnimProp(), hp->AnimComp()); g_redraw = true; return; }
+    }
+    // BACKSPACE / SUPR sobre un deslizador (el cursor encima, sin editar): vuelve a su valor por defecto (0 en las expresiones)
+    if (!editing && repeat == 0 && (key == SDLK_BACKSPACE || key == SDLK_DELETE) && PropHoverGroup && PropHoverRow >= 0 &&
+        PropHoverRow < (int)PropHoverGroup->properties.size()) {
+        PropertieBase* hp = PropHoverGroup->properties[(size_t)PropHoverRow];
+        if (hp && hp->GetType() == PropertyType::Float && ((PropFloat*)hp)->slider && ((PropFloat*)hp)->value && !g_propFloatEditing) {
+            PropFloat* pf = (PropFloat*)hp; pf->Set(pf->defaultValue); g_redraw = true; return;
+        }
     }
     if (repeat == 0) {
         switch (key) {

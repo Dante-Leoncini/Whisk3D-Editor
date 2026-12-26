@@ -69,6 +69,111 @@ struct PropsTexModRows;
 // el panel de propiedades con el que se INTERACTUO por ultima vez: las
 // acciones globales (menus de material/textura, rebind) operan sobre el
 extern Properties* PropsActive;
+
+// filas de la pestania VRM (las arma y bindea PropsVrm.cpp)
+struct PropsVrmRows {
+    enum { MAX = 40 };
+    GroupPropertie* card;
+    PropText* format;
+    PropButton* thumb;
+    PropText* text[MAX];
+    PropBool* flag[MAX];
+    PropButton* combo[MAX];
+    std::string last[MAX];
+    bool value[MAX], shown[MAX];
+    const void* bound;   // armature cargado
+    int layout;
+    // tarjeta Look At: 0..2 = offset de los ojos, 3..10 = (entrada, salida) de los 4 rangos
+    enum { LOOK_N = 11 };
+    GroupPropertie* look;
+    PropBool* lookOn;
+    PropButton* lookType;
+    PropFloat* lookNum[LOOK_N];
+    float num[LOOK_N], numShown[LOOK_N];
+    bool lookVal, lookShown;
+    // tarjeta First Person: hueso cabeza (solo 0.x) + una fila por malla del armature
+    enum { FP_MAX = 32 };
+    GroupPropertie* first;
+    PropButton* fpBoneRow;
+    PropButton* fpRow[FP_MAX];
+    PropText* fpMore;              // aviso: mallas que no entran
+    std::string fpMesh[FP_MAX];    // nombre de la malla de cada fila
+    int fpLayout;
+    // tarjetas Humanoid: la general + 5 grupos de ranuras
+    enum { HUM_GROUPS = 5, HUM_N = 55 };
+    GroupPropertie* hum[HUM_GROUPS + 1];
+    PropText* humStatus;
+    PropButton* humAuto;
+    PropButton* humClear;
+    PropButton* humRow[HUM_N];
+    // tarjeta Node Constraint (solo 1.0): se edita UNA restriccion a la vez
+    GroupPropertie* cons;
+    PropButton* consPick;
+    PropButton* consAdd;
+    PropButton* consDel;
+    PropButton* consSrc;
+    PropButton* consKind;
+    PropButton* consAxis;
+    PropFloat* consWeight;
+    float weight, weightShown;
+    int consSel, consLayout;
+    std::string consBone;    // hueso de la restriccion mostrada
+    // tarjeta Expressions: lista + campos + sublistas de binds morph/color/textura
+    GroupPropertie* expr;
+    PropButton* exprPick;
+    PropButtonRow* exprRow;
+    PropText* exprName;
+    PropText* exprStatus;
+    PropButton* exprPreset;
+    PropBool* exprBinary;
+    PropButton* exprOvBlink;
+    PropButton* exprOvLook;
+    PropButton* exprOvMouth;
+    // morph target binds
+    PropButton* morphPick;
+    PropButtonRow* morphRow;
+    PropButton* morphMesh;
+    PropButton* morphShape;
+    PropFloat* morphWeight;
+    // material color binds
+    PropButton* colorPick;
+    PropButtonRow* colorRow;
+    PropButton* colorMat;
+    PropButton* colorType;
+    PropFloat* colorTarget[4];
+    // texture transform binds
+    PropButton* texPick;
+    PropButtonRow* texRow;
+    PropButton* texMat;
+    PropButton* texProp;
+    PropFloat* texTarget[4];
+    int exprSel, morphSel, colorSel, texSel;
+    int boundExpr;           // expresion a la que pertenecen los selects de binds
+    int exprLayout, morphLayout, colorLayout, texLayout;
+    bool exprBinaryShown;
+    std::string exprNameShown;
+    float morphWeightShown;
+    float colorTargetShown[4];
+    int colorNShown;
+    float texTargetShown[4];
+    int texNShown;
+    PropsVrmRows()
+        : card(NULL), look(NULL), first(NULL), expr(NULL),
+          exprPick(NULL), exprRow(NULL), exprName(NULL), exprStatus(NULL), exprPreset(NULL), exprBinary(NULL),
+          exprOvBlink(NULL), exprOvLook(NULL), exprOvMouth(NULL),
+          morphPick(NULL), morphRow(NULL), morphMesh(NULL), morphShape(NULL), morphWeight(NULL),
+          colorPick(NULL), colorRow(NULL), colorMat(NULL), colorType(NULL),
+          texPick(NULL), texRow(NULL), texMat(NULL), texProp(NULL),
+          exprSel(-1), morphSel(-1), colorSel(-1), texSel(-1), boundExpr(-1),
+          exprLayout(-1), morphLayout(-1), colorLayout(-1), texLayout(-1),
+          exprBinaryShown(false), morphWeightShown(0), colorNShown(4), texNShown(4)
+    {
+        for (int i = 0; i < 4; i++) {
+            colorTarget[i] = NULL; colorTargetShown[i] = 0;
+            texTarget[i] = NULL; texTargetShown[i] = 0;
+        }
+    }
+};
 // lleva el panel ACTIVO a la pestania "ARMATURE 2D" (tab 6, huesos 2D del mesh). La llama el editor
 // UV al ENTRAR a la edicion de huesos (Tab, menu Add > Armature 2D, selector de Modo): El panel del rig 2D tiene una pestania dedicada. No-op sin panel activo (headless) o si el tab no corresponde.
 void PropsGoToArmature2D();
@@ -853,7 +958,7 @@ struct PropertiesRows {
     PropButtonRow* propRowUVGroupAssign; // UV Groups: Assign | Remove
     PropButtonRow* propRowUVGroupSel;    // UV Groups: Select | Deselect
     PropText*   propNameObj;        // campo "Name" del OBJETO activo (tab Objeto): se ve el nombre y se edita al clickear
-    int  exportFormat;           // formato de export: 0=OBJ 1=FBX 2=glTF 3=GLB 4=STL (dropdown propExportFormat)
+    int  exportFormat;           // formato de export: 0=OBJ 1=FBX 2=glTF 3=GLB 4=STL 5=VRM 0.x (dropdown propExportFormat)
     bool exportSelectedOnly;     // checkbox "Selected only"
     bool exportApplyModifiers;   // checkbox "Apply Modifiers" (default ON): exporta la malla generada por los mods
     bool exportApplyTransforms;  // checkbox "Apply Transforms" (default ON): hornea el transform en el .obj
@@ -942,6 +1047,7 @@ class Properties : public ViewportBase, public WithBorder, public Scrollable, pu
         // siguen compilando igual.
         std::vector<GroupPropertie*> GroupProperties;
         PropsTexModRows* texModRows;
+        PropsVrmRows vrm;                      // (aca y no en PropertiesRows: tiene std::string y aquel se borra con memset)
         std::vector<PropText*> propRecData;    // los DATOS del tipo, una fila cada uno (Resolucion | 256 x 256), de solo lectura
 
         void BuildGroups(); // arma los grupos (en el constructor)

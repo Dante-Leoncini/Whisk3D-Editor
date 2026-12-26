@@ -1987,6 +1987,8 @@ void InputUserSDL3(SDL_Event &e){
               if (SimActive() && PlayAnimation && vw &&
                   (vw->ViewportKind() == 1 || vw->ViewportKind() == 6)) return; }
             ViewportBase* target = vpWheel ? vpWheel : viewPortActive;
+            { extern bool PropsWheelHorizontal(ViewportBase*, float, int, int);
+              if (e.wheel.x != 0.0f && PropsWheelHorizontal(target, (float)e.wheel.x, wmx, wmy)) return; }   // rueda horizontal = cambiar el numero bajo el cursor
             if (e.wheel.x) {
                 const int delta = (int)(-e.wheel.x * 40);
                 if (target->BarScrollHorizontal(wmx, wmy, delta)) return;
@@ -2499,6 +2501,15 @@ void InputUserSDL3(SDL_Event &e){
                         SaveMousePos();
                         return;
                     }
+                }
+                // PINTAR PESOS: el derecho elige el HUESO a pintar (sin menu contextual)
+                if (vpRight && vpRight->isLeaf() && vpRight->ViewportKind() == 1 && InteractionMode == WeightPaint &&
+                    !vpRight->OnBar((int)e.button.x, (int)e.button.y) &&
+                    !vpRight->OnToolbar((int)e.button.x, (int)e.button.y) &&
+                    !vpRight->OnBrushBar((int)e.button.x, (int)e.button.y)) {
+                    extern void WP3DPickBoneAt(Viewport3D* vp, int mx, int my);
+                    WP3DPickBoneAt(static_cast<Viewport3D*>(vpRight), (int)e.button.x, (int)e.button.y);
+                    SaveMousePos(); return;
                 }
                 // VIEWPORT 3D: el derecho abre el MENU CONTEXTUAL en el mouse (Object / el de la
                 // malla en Edit / Pose). Solo sobre el contenido y sin transform en curso (con

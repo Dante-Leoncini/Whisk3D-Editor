@@ -1,5 +1,6 @@
 #include "objects/Curve.h"
 #include "ViewPorts/SpatialAnimation.h"
+#include "animation/W3dSpring.h"
 #include "edit/NormalEdit.h"
 #include "io/StripMedia.h"
 #include "render/ScreenShaderFrame.h"
@@ -1253,6 +1254,30 @@ int Viewport3D::PickBone(Armature* arm, float lmx, float lmy){
         if (d < bestD){ bestD=d; best=(int)i; }
     }
     return best;
+}
+
+// PINTAR PESOS: click derecho sobre un hueso del rig = pintar ese hueso. Elige su vertex group (el binding
+// es POR NOMBRE); si la malla todavia no lo tiene, lo crea (con undo). mx,my en coords de ventana.
+void WP3DPickBoneAt(Viewport3D* vp, int mx, int my) {
+    if (!vp || !ActiveObj || ActiveObj->getType() != ObjectType::mesh) return;
+    if (WeightPaintStrokeActive()) return; // a mitad de un trazo no se cambia de grupo
+    Mesh* m = (Mesh*)ActiveObj;
+    Armature* arm = m->skinArmature;
+    if (!arm || !arm->visible || !vp->showOverlays || !vp->showArmature) return; // solo huesos que se ven
+    const int bone = vp->PickBone(arm, (float)(mx - vp->x), (float)(my - vp->y));
+    if (bone < 0) return;
+    const std::string& name = arm->bones[bone].name;
+    for (size_t g = 0; g < m->vertexGroups.size(); g++) {
+        if (m->vertexGroups[g]->name != name) continue;
+        m->activeGroup = (int)g;
+        g_redraw = true;
+        return;
+    }
+    UndoWeightsStart(m);
+    CreateVertexGroup(m); // queda activo
+    m->vertexGroups[m->activeGroup]->name = name;
+    UndoWeightsConfirm();
+    g_redraw = true;
 }
 
 // pivote del GIZMO de transform (linea punteada + lineas de eje X/Y/Z): es el
@@ -3638,25 +3663,52 @@ void Viewport3D::RenderArmaturesOnTop(Object* node){
             // se edita, no la pose) + PUNTOS en cada extremo (los agarraderos del drag).
             bool poseMode = (InteractionMode == PoseMode && (Object*)arm == ActiveObj);
             bool editArm  = (InteractionMode == EditMode && (Object*)arm == ActiveObj);
+            // PINTAR PESOS: el hueso del vertex group activo se marca como activo (blanco)
+            int wpBone = -1;
+            if (InteractionMode == WeightPaint && ActiveObj && ActiveObj->getType() == ObjectType::mesh) {
+                const Mesh* wm = (const Mesh*)ActiveObj;
+                if (wm->skinArmature == arm && wm->activeGroup >= 0 && wm->activeGroup < (int)wm->vertexGroups.size())
+                    for (size_t q = 0; q < arm->bones.size() && wpBone < 0; q++)
+                        if (arm->bones[q].name == wm->vertexGroups[wm->activeGroup]->name) wpBone = (int)q;
+            }
             std::vector<GLfloat> buf, dash, bufSel, bufAct, ikDash; buf.reserve(arm->bones.size() * 6);
             std::vector<GLfloat> pts, ptsSel; // extremos (solo editArm): normal / del hueso seleccionado-activo
+            // EDIT: punta "cubierta" por un hueso ENTERO seleccionado (el suyo o el de un vecino conectado que la comparte):
+            // ahi solo se pinta la arista, el vertice queda azul. Solo se enciende el vertice si se selecciono la punta sola.
+            std::vector<char> tipWhole;
+            if (editArm || poseMode){   // (Pose con vertices: misma logica de puntas que Edit Mode)
+                tipWhole.assign(arm->bones.size(), 0);
+                for (size_t j = 0; j < arm->bones.size(); j++) if (arm->bones[j].select){
+                    tipWhole[j] = 1;
+                    const int pj = arm->bones[j].parent;
+                    if (pj >= 0 && pj < (int)arm->bones.size() && arm->bones[j].connected) tipWhole[pj] = 1;
+                }
+            }
             for (size_t i = 0; i < arm->bones.size(); i++){
                 const W3dBone& b = arm->bones[i];
                 Vector3 H = editArm ? b.head : b.poseHead;
                 Vector3 T = editArm ? b.tail : b.poseTail;
                 std::vector<GLfloat>* dst = &buf;
                 if (poseMode || editArm){
-                    if ((int)i == arm->activeBone && (b.select || !(b.selHead || b.selTail))) dst = &bufAct;   // activo = blanco
+                    // en EDIT MODE solo el hueso ENTERO seleccionado pinta su arista: con una punta sola se enciende
+                    // solo el vertice (blanco), no la arista.
+                    const bool whole = editArm ? b.select : (b.select || !(b.selHead || b.selTail));
+                    if ((int)i == arm->activeBone && whole) dst = &bufAct;   // activo = blanco
                     else if (b.select)             dst = &bufSel;   // seleccionado = verde
                     // sino queda en buf (azul, ver mas abajo)
                 }
+                if ((int)i == wpBone) dst = &bufAct;
                 dst->push_back(H.x); dst->push_back(H.y); dst->push_back(H.z);
                 dst->push_back(T.x); dst->push_back(T.y); dst->push_back(T.z);
                 if (editArm || poseMode){ // agarraderos: un punto por punta. Se resalta CADA punta seleccionada
-                    // (seleccion por puntas ): hueso entero = las dos prendidas.
-                    std::vector<GLfloat>& PH = b.selHead ? ptsSel : pts;
+                    // (seleccion por puntas ): hueso entero = las dos prendidas. En Pose Mode (solo visual) se
+                    // resalta la punta de los huesos seleccionados.
+                    const int pI = b.parent;
+                    const bool headCov = (b.select || (pI >= 0 && pI < (int)arm->bones.size() && b.connected && tipWhole[pI]));
+                    const bool tailCov = tipWhole[i];
+                    std::vector<GLfloat>& PH = (b.selHead && !headCov) ? ptsSel : pts;
                     PH.push_back(H.x); PH.push_back(H.y); PH.push_back(H.z);
-                    std::vector<GLfloat>& PT = b.selTail ? ptsSel : pts;
+                    std::vector<GLfloat>& PT = (b.selTail && !tailCov) ? ptsSel : pts;
                     PT.push_back(T.x); PT.push_back(T.y); PT.push_back(T.z);
                 }
                 // IK (Pose Mode): linea PUNTEADA del efector (la punta, o la cabeza sin useTail) al TARGET. El target es un hueso de este armature o el mundo de un objeto que el evaluador ya
@@ -3701,6 +3753,60 @@ void Viewport3D::RenderArmaturesOnTop(Object* node){
                 gfx::Color4f(col[0], col[1], col[2], 1.0f);
                 gfx::VertexPointer3f(0, &buf[0]);
                 gfx::DrawLines((int)(buf.size() / 3));
+            }
+            // SPRING BONES (vista previa): el hueso simulado en NARANJA (se ve moverse con el pelo/ropa) y los colliders
+            // (esferas/capsulas que lo frenan) como aros celestes. Solo si el armature tiene tabla de springs.
+            if (const W3dSpringList* sl = W3dSpringListOf(arm)){
+                std::vector<GLfloat> sp, ring;
+                struct Ring { static void Add(std::vector<GLfloat>& r, const Vector3& C, float R){
+                    const int SEG = 20;
+                    for (int ax = 0; ax < 3; ax++) for (int k2 = 0; k2 < SEG; k2++){
+                        const float a0 = 6.2831853f * k2 / SEG, a1 = 6.2831853f * (k2 + 1) / SEG;
+                        const float c0 = cosf(a0) * R, s0 = sinf(a0) * R, c1 = cosf(a1) * R, s1 = sinf(a1) * R;
+                        Vector3 P0, P1;
+                        if (ax == 0){ P0 = Vector3(C.x + c0, C.y + s0, C.z); P1 = Vector3(C.x + c1, C.y + s1, C.z); }
+                        else if (ax == 1){ P0 = Vector3(C.x, C.y + c0, C.z + s0); P1 = Vector3(C.x, C.y + c1, C.z + s1); }
+                        else { P0 = Vector3(C.x + c0, C.y, C.z + s0); P1 = Vector3(C.x + c1, C.y, C.z + s1); }
+                        r.push_back(P0.x); r.push_back(P0.y); r.push_back(P0.z); r.push_back(P1.x); r.push_back(P1.y); r.push_back(P1.z);
+                    } } };
+                for (size_t q = 0; q < sl->size(); q++){
+                    const int bi = W3dSpringBoneIdx(arm, q);
+                    if (bi < 0 || bi >= (int)arm->bones.size()) continue;
+                    const W3dSpringParams& p = (*sl)[q].second;
+                    const W3dBone& b = arm->bones[bi];
+                    // en EDIT MODE el azul muestra el reposo CRUDO (head/tail): el naranja tambien, no la pose simulada
+                    // (que se queda "en otra direccion" mientras se edita el hueso).
+                    const Vector3 SH = editArm ? b.head : b.poseHead, ST = editArm ? b.tail : b.poseTail;
+                    if (p.enabled){
+                        sp.push_back(SH.x); sp.push_back(SH.y); sp.push_back(SH.z);
+                        sp.push_back(ST.x); sp.push_back(ST.y); sp.push_back(ST.z);
+                    }
+                    if (p.colRadius > 0.0f) Ring::Add(ring, SH + (ST - SH) * p.colAt, p.colRadius);
+                }
+                // colliders importados (VRM): offset en el espacio local del hueso -> poseWorld
+                // solo en Pose/Edit Mode y solo los del hueso seleccionado (decenas de aros por todos lados confundian)
+                if (const W3dSpringColList* cl = (poseMode || editArm) ? W3dSpringColsOf(arm) : NULL){
+                    for (size_t q = 0; q < cl->size(); q++){
+                        const int bi = W3dSpringColBoneIdx(arm, q);
+                        if (bi < 0 || bi >= (int)arm->bones.size()) continue;
+                        if (!arm->bones[bi].select && bi != arm->activeBone) continue;
+                        const W3dSpringCol& c = (*cl)[q]; const Matrix4& M = editArm ? arm->bones[bi].bind : arm->bones[bi].poseWorld;
+                        const float sc = sqrtf(M.m[0]*M.m[0] + M.m[1]*M.m[1] + M.m[2]*M.m[2]);
+                        const Vector3 A = M * c.offset; Ring::Add(ring, A, c.radius * sc);
+                        if (c.capsule){
+                            const Vector3 B2 = M * c.tail; Ring::Add(ring, B2, c.radius * sc);
+                            ring.push_back(A.x); ring.push_back(A.y); ring.push_back(A.z); ring.push_back(B2.x); ring.push_back(B2.y); ring.push_back(B2.z);
+                        }
+                    }
+                }
+                if (!sp.empty()){
+                    gfx::Color4f(1.0f, 0.55f, 0.1f, 1.0f); gfx::LineWidth(4.0f);
+                    gfx::VertexPointer3f(0, &sp[0]); gfx::DrawLines((int)(sp.size() / 3));
+                }
+                if (!ring.empty()){
+                    gfx::Color4f(0.3f, 0.85f, 1.0f, 1.0f); gfx::LineWidth(1.5f);
+                    gfx::VertexPointer3f(0, &ring[0]); gfx::DrawLines((int)(ring.size() / 3));
+                }
             }
             // huesos SELECCIONADOS (Pose Mode): VERDE, mas gruesos, encima.
             if (!bufSel.empty()){
@@ -5569,7 +5675,26 @@ bool Viewport3D::ClickBarTransform(int mx, int my){
 // El overlay de estadisticas (arriba-derecha: vertices/caras/modgen/ms/fps) vive en ViewPort3D_Stats.cpp
 // junto a su helper W3dCountMeshes. Solo lee globales ya expuestos (profiler, contadores de OpcionesRender).
 
+void Viewport3D::SetFlatView(Viewpoint value) {
+    if (W3dArActive(this)) return;
+    if (flatView && flatWhich == value) { ExitFlatView(); return; }
+    if (!flatView) flatPrevLock = lockOrbit;
+    SetViewpoint(value);
+    orthographic = true;
+    lockOrbit = true;
+    flatView = true;
+    flatWhich = value;
+}
+
+void Viewport3D::ExitFlatView() {
+    if (!flatView) return;
+    flatView = false;
+    lockOrbit = flatPrevLock;
+    orthographic = false;
+}
+
 void Viewport3D::ChangePerspective(){
+    if (flatView) { ExitFlatView(); return; }
     orthographic = !orthographic;
 }
 
@@ -5821,6 +5946,9 @@ void Viewport3D::event_mouse_motion(int mx, int my){
             if (dx != 0.0f || dy != 0.0f) Pan();
         }
         else {
+            // Vista plana (frontal, lateral...): la rueda apretada SALE de la vista plana y orbita normal (como Blender);
+            // Shift + rueda sigue paneando dentro de la vista (rama de arriba). Solo mouse/Alt, no el dedo tactil.
+            if (flatView && (middleMouseDown || g_altNavActive)) ExitFlatView();
             RotateOrbit();
         }
     }
@@ -6225,6 +6353,7 @@ void Viewport3D::SetViewFromCameraActive(bool value){
     camViewZoom = 1.0f; camViewPanX = 0.0f; camViewPanY = 0.0f; // al entrar/salir de vista de camara, resetea la inspeccion
 
     if (value){
+        ExitFlatView();
         /*LastPosX = posX;
         LastPosY = posY;
         LastPosZ = posZ;
@@ -6242,6 +6371,9 @@ void Viewport3D::SetViewFromCameraActive(bool value){
 void Viewport3D::event_key_down(int keyCode, bool repeat){
     if (SpatialAnimationKey(this,keyCode,repeat)) return;
     const int key = keyCode;
+    // EDIT de ARMATURE: el click de seleccion deja un arrastre por click abierto hasta soltar/mover el mouse -> se cierra ya
+    // para que G/R/S/E arranquen en el acto, sin tener que mover el cursor antes.
+    BoneGrabSettleClick();
     // Los menus que abren EN EL CURSOR (Shift+A, U, X, W, Ctrl+R...) usan lastMouseX/Y, que solo se
     // refrescaban en el CLICK -> el menu salia de la ULTIMA posicion clickeada, no del mouse. Aca
     // (con SDL_GetMouseState = posicion ACTUAL) se ponen donde esta el mouse. No durante un transform.
@@ -6604,9 +6736,9 @@ void Viewport3D::event_key_down(int keyCode, bool repeat){
                     LayoutMenuSharp(lastMouseX, lastMouseY);
                 break;
             // Numpad (Ctrl = la vista OPUESTA)
-            case W3dK_KP_1: SetViewpoint(LCtrlPressed ? Viewpoint::back : Viewpoint::front); break;
+            case W3dK_KP_1: SetFlatView(LCtrlPressed ? Viewpoint::back : Viewpoint::front); break;
             //case W3dK_KP_2: numpad('2'); break;
-            case W3dK_KP_3: SetViewpoint(LCtrlPressed ? Viewpoint::left : Viewpoint::right); break;
+            case W3dK_KP_3: SetFlatView(LCtrlPressed ? Viewpoint::left : Viewpoint::right); break;
             case W3dK_KP_4: {
                 RollOrbit(-15);
                 break;
@@ -6619,7 +6751,7 @@ void Viewport3D::event_key_down(int keyCode, bool repeat){
                 RollOrbit(15);
                 break;
             }
-            case W3dK_KP_7: SetViewpoint(LCtrlPressed ? Viewpoint::bottom : Viewpoint::top); break;
+            case W3dK_KP_7: SetFlatView(LCtrlPressed ? Viewpoint::bottom : Viewpoint::top); break;
 #ifndef W3D_SYMBIAN   // (herramientas de desarrollo de la PC)
             case W3dK_KP_8: FindVertexAnimation(); break;
             case W3dK_KP_9: open(); break;
@@ -6676,20 +6808,7 @@ void Viewport3D::event_key_down(int keyCode, bool repeat){
                 else if (LAltPressed) DeselectAll();
                 else SelectAllForced();
                 break;
-            // Numpad (Ctrl = la vista OPUESTA)
-            case W3dK_KP_1: {
-                SetViewpoint(LCtrlPressed ? Viewpoint::back : Viewpoint::front);
-                break;
-            }
-            //case W3dK_KP_2: numpad('2'); break;
-            case W3dK_KP_3: {
-                SetViewpoint(LCtrlPressed ? Viewpoint::left : Viewpoint::right);
-                break;
-            }
-            case W3dK_KP_7: {
-                SetViewpoint(LCtrlPressed ? Viewpoint::bottom : Viewpoint::top);
-                break;
-            }
+            // (las vistas 1/3/7 no se repiten: la segunda pulsacion sale de la vista plana)
 #ifndef W3D_SYMBIAN   // (herramientas de desarrollo de la PC)
             case W3dK_KP_8: FindVertexAnimation(); break;
             case W3dK_KP_9: open(); break;

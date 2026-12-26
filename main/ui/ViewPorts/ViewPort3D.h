@@ -348,6 +348,12 @@ class Viewport3D : public ViewportBase, public WithBorder {
         // en el FOV con un pequeño padding (zoom-to-fit del foco '.').
         void FrameRadius(const Vector3& center, float radius);
         void SetViewpoint(Viewpoint value);
+        // VISTA PLANA (como Blender): ortografica y sin orbitar (arrastrar desplaza). Repetir la misma vista sale.
+        void SetFlatView(Viewpoint value);
+        void ExitFlatView();
+        bool flatView = false;
+        bool flatPrevLock = false;
+        Viewpoint flatWhich = Viewpoint::front;
         // Vistas por cuadrante: el 1/3/7 del numpad para el telefono (# + flechas). Si estabas orbitando libre, la
         // primera flecha solo ENCUADRA al mas cercano; despues izq/der giran 90 y arriba/abajo van al top/bottom
         // (con tope). Toda vista ortogonal es pitch*yaw -> moverse es sumarle a dos enteros.

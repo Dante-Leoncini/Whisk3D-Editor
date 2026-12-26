@@ -1,3 +1,5 @@
+#include "animation/W3dSpring.h"
+#include "animation/W3dVrm.h"   // datos VRM del armature (humanoide/expresiones/meta)
 #include "WhiskUI/render/UIOverlay.h"
 #include "objects/Particles.h"
 #include "objects/W3dStrip.h"
@@ -1695,6 +1697,8 @@ Object* W3dDuplicateOne(Object* src, bool linked) {
         d->activeAnim = (sa->activeAnim < (int)d->animations.size()) ? sa->activeAnim : -1;
         d->layers = sa->layers;
         d->activeLayer = sa->activeLayer;
+        W3dSpringCopy(d, sa);   // spring bones (pelo/ropa) y sus colliders
+        W3dVrmCopy(d, sa);      // datos VRM: humanoide, expresiones y metadatos
         newValue = d;
     }
     else if (src->getType() == ObjectType::culling) {

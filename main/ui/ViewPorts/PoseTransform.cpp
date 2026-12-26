@@ -23,6 +23,7 @@
 #include "objects/Camera.h"
 #include "objects/Empty.h"
 #include "objects/Armature.h"
+#include "edit/BoneEdit.h"       // BoneSelClear/BoneSelBone/BoneSelTip: seleccion por puntas (la misma de Edit Mode)
 #include "animation/SkeletalAnimation.h" // InsertKeyframeSkeleton (Pose Mode: Insert Keyframe)
 #include "animation/W3dAnimSet.h"         // W3dOwnArmatureAnims (borrar keyframes de la pose: clip propio)
 #include "objects/Instance.h"
@@ -51,7 +52,11 @@
 int g_poseMode = 0; // 0=none 1=grab 2=rotate 3=scale (espejo de `estado`)
 static int g_poseOrientUser = GlobalOrient;   // la orientacion del menu antes del transform (vuelve al terminar)
 static int g_pose2dMode = 0; // POSE 2D del UV editor (comparte g_poseSnap con el 3D; ver al final del archivo)
-struct PoseSnap { int b, parent, prof; Vector3 T, R, S; Matrix4 world; }; // world = world NODO al arrancar; prof = profundidad
+// world = world NODO al arrancar; prof = profundidad. headN/tailN = las PUNTAS de la pose al arrancar (espacio nodo) y
+// tailOnly = solo se agarro su punta tail (no el hueso entero); locked = traslacion bloqueada (conectado y soldado).
+// Con G, un hueso tailOnly o locked NO se traslada: GIRA sobre su cabeza para que su punta siga al mouse -> los
+// huesos conectados se quedan soldados (ver PoseAimWorld).
+struct PoseSnap { int b, parent, prof; Vector3 T, R, S; Matrix4 world; Vector3 headN, tailN; bool tailOnly, locked; };
 static std::vector<PoseSnap> g_poseSnap;
 static Matrix4  g_poseW2N;         // world(engine) -> nodo del armature (al arrancar)
 static Vector3  g_posePivotNode;   // pivote en espacio nodo (rotate/scale)
@@ -131,19 +136,36 @@ static void PoseDecomp(W3dBone& b, const Matrix4& L){
     b.poseS = Vector3(sx, sy, sz);
 }
 static void PoseApply(Armature* a); // fwd (definida abajo)
-static void PoseApplyDeltaNode(Armature* a, const Matrix4& Delta); // fwd (compartida 3D/2D)
+static void PoseApplyDeltaNode(Armature* a, const Matrix4& Delta, bool translate = false); // fwd (compartida 3D/2D)
 extern bool NumInputActive();
 // snapshot de los huesos SELECCIONADOS (g_poseSnap + g_activePose + pivote). Compartido entre el
 // transform 3D (PoseXformStart) y el 2D del UV editor (Pose2DStart). false si no hay seleccion.
 static bool PoseSnapshotSelection(Armature* a){
+    const size_t NB = a->bones.size();
+    std::vector<char> whole(NB, 0), tailOnly(NB, 0), isSel(NB, 0);
+    // 1) huesos ENTEROS (seleccionados, o el activo si no hay una punta suelta elegida)
+    for (size_t i = 0; i < NB; i++){ W3dBone& b = a->bones[i];
+        const bool tipSel = b.selHead || b.selTail;
+        if (b.select || ((int)i == a->activeBone && !tipSel)){ whole[i] = 1; isSel[i] = 1; } }
+    // 2) PUNTAS sueltas (Pose con vertices, como Edit Mode): la punta tail agarra a SU hueso; la punta head, si esta
+    //    soldada al padre, es el tail del PADRE (misma punta compartida); si no, es el hueso entero.
+    for (size_t i = 0; i < NB; i++){ W3dBone& b = a->bones[i];
+        if (whole[i]) continue;
+        if (b.selTail){ isSel[i] = 1; tailOnly[i] = 1; }
+        if (b.selHead){
+            const int p = b.parent;
+            if (W3dBoneTranslationLocked(a, (int)i) && p >= 0 && p < (int)NB){ if (!whole[(size_t)p]){ isSel[(size_t)p] = 1; tailOnly[(size_t)p] = 1; } }
+            else { isSel[i] = 1; tailOnly[i] = 0; }   // punta suelta: se mueve el hueso entero
+        }
+    }
     std::vector<int> sel;
-    for (size_t i = 0; i < a->bones.size(); i++){ W3dBone& b = a->bones[i]; if (b.select || b.selHead || b.selTail || (int)i == a->activeBone) sel.push_back((int)i); }
+    for (size_t i = 0; i < NB; i++) if (isSel[i]) sel.push_back((int)i);
     if (sel.empty()) return false;
-    std::vector<char> isSel(a->bones.size(), 0); for (size_t k=0;k<sel.size();k++) isSel[sel[k]]=1;
     g_poseSnap.clear();
     for (size_t k=0;k<sel.size();k++){ int i=sel[k]; W3dBone& b=a->bones[i];
         PoseSnap s; s.b=i; s.parent=b.parent; s.T=b.poseT; s.R=b.poseR; s.S=b.poseS;
         s.world = SkelBoneWorldNode(a, i);
+        s.headN = b.poseHead; s.tailN = b.poseTail; s.tailOnly = (tailOnly[i] != 0); s.locked = W3dBoneTranslationLocked(a, i);
         int d=0, p=b.parent, guard=0; while(p>=0 && p<(int)a->bones.size() && guard++<(int)a->bones.size()){ d++; p=a->bones[p].parent; } s.prof=d; // profundidad (para orden topologico)
         g_poseSnap.push_back(s); }
     g_activePose = (a->activeBone>=0 && a->activeBone<(int)a->bones.size() && isSel[a->activeBone]) ? a->activeBone : sel[0];
@@ -262,13 +284,37 @@ static void PoseApply(Armature* a){
         }
         Delta = PMatTrans(g_posePivotNode) * Sc * PMatTrans(g_posePivotNode * -1.0f);
     }
-    PoseApplyDeltaNode(a, Delta);
+    PoseApplyDeltaNode(a, Delta, g_poseMode == 1);
+}
+// AGARRAR LA PUNTA (G en Pose): el hueso no puede trasladarse (conectado/soldado a su padre) o se agarro solo su
+// tail. Entonces GIRA sobre su cabeza (que queda soldada al tail del padre) para que su punta vaya a Delta*tail. Los
+// hijos conectados cuelgan de esa punta por FK -> siguen pegados, que es lo que pasa en Edit Mode. Devuelve el
+// world NODO objetivo del hueso. 'Hlive' = su cabeza viva (el padre ya se actualizo: orden topologico).
+static Matrix4 PoseAimWorld(Armature* a, const PoseSnap& s, const Matrix4& Delta){
+    Vector3 H = SkelBoneWorldNode(a, s.b) * Vector3(0,0,0);
+    Vector3 v0 = s.tailN - s.headN;
+    Vector3 v1 = (Delta * s.tailN) - H;
+    Matrix4 tw = s.world;
+    if (v0.Length() > 1e-8f && v1.Length() > 1e-8f){
+        Vector3 n0 = v0.Normalized(), n1 = v1.Normalized();
+        float d = n0.Dot(n1); if (d > 1.0f) d = 1.0f; if (d < -1.0f) d = -1.0f;
+        if (d < 0.999999f){
+            Vector3 ax = Vector3::Cross(n0, n1);
+            if (ax.Length() < 1e-6f) ax = Vector3::Cross(n0, (fabsf(n0.x) < 0.9f) ? Vector3(1,0,0) : Vector3(0,1,0)); // opuestos
+            ax = ax.Normalized();
+            Matrix4 R = Quaternion::FromAxisAngle(ax, acosf(d) * 180.0f / 3.14159265f).ToMatrix();
+            tw = R * s.world;
+        }
+    }
+    tw.m[12] = H.x; tw.m[13] = H.y; tw.m[14] = H.z;   // la cabeza no se mueve (queda donde la deja el padre)
+    return tw;
 }
 // aplicar un Delta (espacio NODO) sobre el snapshot resolviendo la JERARQUIA: se procesa en ORDEN TOPOLOGICO
 // (padres antes que hijos) y el world del padre se recalcula EN VIVO (ya con los ancestros actualizados). Cada
 // hueso queda en world'=Delta*worldSnap; asi un hijo seleccionado cuyo ANCESTRO (no el padre directo) tambien
 // se selecciono NO se transforma dos veces. COMPARTIDO por el transform 3D (PoseApply) y el 2D (Pose2DDelta).
-static void PoseApplyDeltaNode(Armature* a, const Matrix4& Delta){
+// translate=true (G 3D): los huesos tailOnly/locked de un rig glTF/VRM/autorado agarran la punta (PoseAimWorld).
+static void PoseApplyDeltaNode(Armature* a, const Matrix4& Delta, bool translate){
     if (!a || g_poseSnap.empty()) return;
     static std::vector<int> order; order.clear();
     for (size_t k=0;k<g_poseSnap.size();k++) order.push_back((int)k);
@@ -276,10 +322,12 @@ static void PoseApplyDeltaNode(Armature* a, const Matrix4& Delta){
         while(j>=0 && g_poseSnap[order[j]].prof>pk){ order[j+1]=order[j]; j--; } order[j+1]=ki; }
     for (size_t oi=0; oi<order.size(); oi++){
         PoseSnap& s = g_poseSnap[order[oi]]; if (s.b < 0 || s.b >= (int)a->bones.size()) continue;
-        Matrix4 targetWorld = Delta * s.world;
+        const bool aim = translate && a->skinGltf && (s.tailOnly || s.locked);
+        Matrix4 targetWorld = aim ? PoseAimWorld(a, s, Delta) : (Delta * s.world);
         Matrix4 parentWorld = (s.parent>=0 && s.parent<(int)a->bones.size()) ? SkelBoneWorldNode(a, s.parent) : Matrix4(); // EN VIVO
         Matrix4 newLocal = parentWorld.Inverse() * targetWorld;
         PoseDecomp(a->bones[s.b], newLocal);
+        if (s.locked) a->bones[s.b].poseT = a->bones[s.b].restT;   // soldado: la traslacion no existe (no dejar basura en poseT)
     }
     PoseInvalidate(a);
 }

@@ -14,6 +14,8 @@
 //     transformOrientation + NumInput) igual que Pose Mode -> barra de estado, linea de eje X/Y/Z
 //     y valor numerico exacto funcionan sin codigo extra en el viewport.
 // ===================================================================================================
+#include "animation/W3dSpring.h"
+#include "animation/W3dVrm.h"   // mapa humanoide del VRM por nombre de hueso
 #include "edit/BoneEdit.h"
 #include "W3dNames.h"                  // LA regla de nombres unicos (compartida por todo el editor)
 #include "Undo.h"
@@ -48,6 +50,7 @@ Armature* BoneEditArm(){ return BoneEditActive() ? (Armature*)ActiveObj : NULL; 
 void AppliedBoneEdit(Armature* a){
     if (!a) return;
     PrepareAuthoredSkin(a); // no-op en rigs importados (algun hueso con rest de FBX/glTF)
+    W3dResyncImportedRest(a); // rigs glTF/VRM: el reposo del FK sigue a las puntas editadas (no-op en autorados/FBX)
     a->lastPoseFrame = -999999; a->poseSerial++;
     InvalidateArmatureSkin(a);
     g_redraw = true;
@@ -230,9 +233,13 @@ static bool BoneSelectionMasks(Armature* a, std::vector<int>& bones, std::vector
         change = false;
         for (int c = 0; c < n; c++){
             int p = a->bones[c].parent;
-            if (p < 0 || p >= n || !(mask[p] & 2)) continue;
+            if (p < 0 || p >= n) continue;
             if (!BoneIsConnected(a, c)) continue;
-            if (!(mask[c] & 1)){ mask[c] |= 1; change = true; }
+            // como Blender: la punta soldada es UN solo vertice. Si se mueve el tail del padre arrastra el head de
+            // TODOS sus hijos conectados, y si se mueve el head de un hijo conectado (mover/rotar el cuerpo del hueso)
+            // arrastra el tail del padre (y por ahi a los hermanos conectados).
+            if ((mask[p] & 2) && !(mask[c] & 1)){ mask[c] |= 1; change = true; }
+            if ((mask[c] & 1) && !(mask[p] & 2)){ mask[p] |= 2; change = true; }
         }
     }
     for (int i = 0; i < n; i++)
@@ -644,6 +651,8 @@ void RenamedBoneFromUI(Armature* a, int idx, const std::string& old){
     if (nvg > 0) W3dNoticeDrag(nvg, T("vertex group(s)"), old, newValue);
     // los constraints que nombran este hueso como target/pole (de huesos o de objetos) siguen al nombre nuevo
     W3dConstraintsRenameBone(SceneCollection, a, old, newValue);
+    W3dSpringRename(a, old, newValue);   // los spring bones van por nombre
+    W3dVrmRenameBone(a, old, newValue);  // el mapa humanoide del VRM tambien va por nombre
     AppliedBoneEdit(a);
 }
 
@@ -668,6 +677,8 @@ bool BoneRename(Armature* a, int idx, const std::string& newValue){
     // los constraints que nombran este hueso como target/pole siguen al nombre nuevo (los de ESTE armature
     // vuelven con el Ctrl+Z: estan en el snapshot de huesos de arriba)
     W3dConstraintsRenameBone(SceneCollection, a, old, unique);
+    W3dSpringRename(a, old, unique);
+    W3dVrmRenameBone(a, old, unique);    // el mapa humanoide del VRM
     AppliedBoneEdit(a);
     return true;
 }
@@ -823,8 +834,16 @@ void BoneGrabStartSelection(Armature* a, bool byClick){
     if (!BoneSelectionMasks(a, bones, masks)) return;
     BoneGrabStartEx(a, bones, masks, byClick, 1, false);
 }
+void BoneGrabConfirm();
 bool BoneGrabActive(){ return g_grabActive; }
 bool BoneGrabByClick(){ return g_grabActive && g_grabClick; }
+// El click que selecciona una punta/hueso arranca un arrastre "por click" que termina al SOLTAR. Si el
+// soltar no se proceso aun (o se perdio), el grab seguia vivo hasta el proximo movimiento del mouse y
+// G/R/S/E se ignoraban ("g" no andaba hasta mover el cursor). Con el boton ya suelto, se confirma aca:
+// el delta es 0 (no hubo motion), asi que no cambia nada y no ensucia el undo.
+void BoneGrabSettleClick(){
+    if (g_grabActive && g_grabClick && !leftMouseDown) BoneGrabConfirm();
+}
 int  BoneXformMode(){ return (g_grabActive && g_grabAxes) ? g_grabMode : 0; }
 
 // G/R/S del viewport 3D: transform modal de la seleccion con ejes y pivote

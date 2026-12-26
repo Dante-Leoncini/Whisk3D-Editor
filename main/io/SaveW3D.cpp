@@ -36,6 +36,8 @@
 //  camino de siempre y queda convertido a .w3dm AL GUARDAR. Lo que ya se habia perdido no se
 //  resucita (no existe en el .glb): la migracion corta la perdida hacia adelante.
 // ============================================================================
+#include "animation/W3dSpring.h"
+#include "animation/W3dVrm.h"   // datos VRM del armature: humanoide/expresiones/meta
 #include "io/W3dWeb.h"   // navegador: guardar = descargar
 #include "W3dLang.h"   // T(): los avisos salen en el idioma del editor
 #include "io/SaveW3D.h"
@@ -1612,6 +1614,158 @@ static void WriteMix(std::string& s) {
 
 static void WriteConstraintObj(std::string& s, W3dConstraint* c, bool bone);   // (con WriteConstraints, mas abajo)
 
+// ---------------------------------------------------------------------------
+//  DATOS VRM DEL ARMATURE: humanoide, expresiones y metadatos.
+//  Se guardan en una tabla lateral (animation/W3dVrm.h); sin datos la clave no existe
+//  y el archivo sale igual que antes. Los numeros de metadatos van con %.17g para no
+//  redondear campos que no son floats (licencias, flags de VRoid, etc.).
+// ---------------------------------------------------------------------------
+static void JNumD(std::string& s, double v) {
+    char b[48]; snprintf(b, sizeof(b), "%.17g", v); s += b;
+}
+static void WriteVrmMeta(std::string& s, const std::vector<W3dVrmMetaField>& f) {
+    s += "{";
+    bool first = true;
+    for (size_t i = 0; i < f.size(); i++) {
+        const W3dVrmMetaField& m = f[i];
+        if (m.key.empty()) continue;
+        if (!first) s += ", ";
+        first = false;
+        JEsc(s, m.key); s += ": ";
+        if (m.type == W3dVrmMetaField::Num) JNumD(s, m.num);
+        else if (m.type == W3dVrmMetaField::Bool) s += m.b ? "true" : "false";
+        else if (m.type == W3dVrmMetaField::List) {
+            s += "[";
+            for (size_t k = 0; k < m.list.size(); k++) { if (k) s += ", "; JEsc(s, m.list[k]); }
+            s += "]";
+        } else JEsc(s, m.s);
+    }
+    s += "}";
+}
+static void WriteVrmRange(std::string& s, const char* key, const W3dVrmRange& r) {
+    s += ", \""; s += key; s += "\": { \"in\": "; JNumD(s, r.inputMax); s += ", \"out\": "; JNumD(s, r.outputScale);
+    if (!r.curve.empty()) {
+        s += ", \"curve\": [";
+        for (size_t i = 0; i < r.curve.size(); i++) { if (i) s += ", "; JNumD(s, r.curve[i]); }
+        s += "]";
+    }
+    s += " }";
+}
+static void WriteVrmData(std::string& s, const W3dVrmData& d, int ind) {
+    s += ",\n"; JSang(s, ind); s += "\"vrm\": { \"from\": "; s += d.fromVrm ? "true" : "false";
+    if (d.spec != 0) { s += ", \"spec\": "; JInt(s, d.spec); }
+    if (d.lookAt.present) {
+        s += ", \"lookAt\": { \"expr\": "; s += d.lookAt.expression ? "true" : "false";
+        s += ", \"x\": "; JNumD(s, d.lookAt.offset[0]);
+        s += ", \"y\": "; JNumD(s, d.lookAt.offset[1]);
+        s += ", \"z\": "; JNumD(s, d.lookAt.offset[2]);
+        WriteVrmRange(s, "hIn", d.lookAt.hIn); WriteVrmRange(s, "hOut", d.lookAt.hOut);
+        WriteVrmRange(s, "vDown", d.lookAt.vDown); WriteVrmRange(s, "vUp", d.lookAt.vUp);
+        s += " }";
+    }
+    if (!d.fpBone.empty()) { s += ", \"fpBone\": "; JEsc(s, d.fpBone); }
+    if (!d.constraints.empty()) {   // VRMC_node_constraint
+        s += ", \"constraints\": [";
+        for (size_t i = 0; i < d.constraints.size(); i++) {
+            const W3dVrmConstraint& c = d.constraints[i];
+            if (i) s += ", ";
+            s += "{ \"bone\": "; JEsc(s, c.bone); s += ", \"source\": "; JEsc(s, c.source);
+            s += ", \"kind\": "; JEsc(s, c.kind); s += ", \"axis\": "; JEsc(s, c.axis); s += ", \"w\": "; JNumD(s, c.weight); s += " }";
+        }
+        s += "]";
+    }
+    if (!d.fpMeshes.empty()) {
+        s += ", \"fpMeshes\": [";
+        for (size_t i = 0; i < d.fpMeshes.size(); i++) {
+            if (i) s += ", ";
+            s += "{ \"mesh\": "; JEsc(s, d.fpMeshes[i].mesh); s += ", \"type\": "; JEsc(s, d.fpMeshes[i].type); s += " }";
+        }
+        s += "]";
+    }
+    if (!d.human.empty()) {
+        s += ", \"hp\": { \"armStretch\": "; JNumD(s, d.hp.armStretch);
+        s += ", \"legStretch\": "; JNumD(s, d.hp.legStretch);
+        s += ", \"upperArmTwist\": "; JNumD(s, d.hp.upperArmTwist);
+        s += ", \"lowerArmTwist\": "; JNumD(s, d.hp.lowerArmTwist);
+        s += ", \"upperLegTwist\": "; JNumD(s, d.hp.upperLegTwist);
+        s += ", \"lowerLegTwist\": "; JNumD(s, d.hp.lowerLegTwist);
+        s += ", \"feetSpacing\": "; JNumD(s, d.hp.feetSpacing);
+        s += ", \"translationDoF\": "; s += d.hp.hasTranslationDoF ? "true" : "false"; s += " }";
+        s += ", \"human\": [";
+        for (size_t i = 0; i < d.human.size(); i++) {
+            if (i) s += ", ";
+            s += "{ \"slot\": "; JEsc(s, d.human[i].slot); s += ", \"bone\": "; JEsc(s, d.human[i].bone); s += " }";
+        }
+        s += "]";
+    }
+    if (!d.meta.fields0.empty()) { s += ", \"meta0\": "; WriteVrmMeta(s, d.meta.fields0); }
+    if (!d.meta.fields1.empty()) { s += ", \"meta1\": "; WriteVrmMeta(s, d.meta.fields1); }
+    if (!d.thumbnail.empty()) {
+        s += ", \"thumbnailMime\": "; JEsc(s, d.thumbnailMime);
+        s += ", \"thumbnail\": \""; s += W3dVrmBase64Encode(d.thumbnail); s += "\"";
+    }
+    if (!d.exprs.empty()) {
+        s += ", \"exprs\": [";
+        for (size_t i = 0; i < d.exprs.size(); i++) {
+            const W3dVrmExpr& e = d.exprs[i];
+            if (i) s += ", ";
+            s += "{";
+            bool first = true;
+            if (!e.name.empty()) { s += "\"name\": "; JEsc(s, e.name); first = false; }
+            if (!e.preset.empty()) { if (!first) s += ", "; s += "\"preset\": "; JEsc(s, e.preset); first = false; }
+            if (e.isPreset) { if (!first) s += ", "; s += "\"p1\": true"; first = false; }
+            if (e.isBinary) { if (!first) s += ", "; s += "\"binary\": true"; first = false; }
+            if (!e.overrideBlink.empty()) { if (!first) s += ", "; s += "\"ovBlink\": "; JEsc(s, e.overrideBlink); first = false; }
+            if (!e.overrideLookAt.empty()) { if (!first) s += ", "; s += "\"ovLookAt\": "; JEsc(s, e.overrideLookAt); first = false; }
+            if (!e.overrideMouth.empty()) { if (!first) s += ", "; s += "\"ovMouth\": "; JEsc(s, e.overrideMouth); first = false; }
+            if (!first) s += ", ";
+            s += "\"binds\": [";
+            for (size_t k = 0; k < e.binds.size(); k++) {
+                const W3dVrmBind& b = e.binds[k];
+                if (k) s += ", ";
+                s += "{ \"mesh\": "; JEsc(s, b.mesh);
+                if (!b.shape.empty()) { s += ", \"shape\": "; JEsc(s, b.shape); }
+                s += ", \"i\": "; JInt(s, b.shapeIndex);
+                if (b.weight != 1.0f) { s += ", \"w\": "; JNumD(s, b.weight); }
+                s += " }";
+            }
+            s += "]";
+            if (!e.colorBinds.empty()) {
+                s += ", \"cb\": [";
+                for (size_t k = 0; k < e.colorBinds.size(); k++) {
+                    const W3dVrmColorBind& c = e.colorBinds[k];
+                    if (k) s += ", ";
+                    s += "{ \"m\": "; JEsc(s, c.material);
+                    s += ", \"mi\": "; JInt(s, c.materialIndex);
+                    if (!c.type.empty()) { s += ", \"type\": "; JEsc(s, c.type); }
+                    if (!c.prop.empty()) { s += ", \"prop\": "; JEsc(s, c.prop); }
+                    s += ", \"t\": [";
+                    for (size_t q = 0; q < c.target.size(); q++) { if (q) s += ", "; JNumD(s, c.target[q]); }
+                    s += "] }";
+                }
+                s += "]";
+            }
+            if (!e.texBinds.empty()) {
+                s += ", \"tb\": [";
+                for (size_t k = 0; k < e.texBinds.size(); k++) {
+                    const W3dVrmTexBind& c = e.texBinds[k];
+                    if (k) s += ", ";
+                    s += "{ \"m\": "; JEsc(s, c.material);
+                    s += ", \"mi\": "; JInt(s, c.materialIndex);
+                    if (!c.prop.empty()) { s += ", \"prop\": "; JEsc(s, c.prop); }
+                    s += ", \"t\": [";
+                    for (size_t q = 0; q < c.target.size(); q++) { if (q) s += ", "; JNumD(s, c.target[q]); }
+                    s += "] }";
+                }
+                s += "]";
+            }
+            s += " }";
+        }
+        s += "]";
+    }
+    s += " }";
+}
+
 static void WriteArmature(std::string& s, Armature* a, int ind) {
     if (a->skinAuthored) { s += ",\n"; JSang(s, ind); s += "\"authored\": true"; }
     // rig glTF (FK estandar Y-up, skinMatrix = world * inverseBindMatrix): sin este flag, al reabrir caia
@@ -1660,6 +1814,44 @@ static void WriteArmature(std::string& s, Armature* a, int ind) {
         s += "\n";
     }
     JSang(s, ind); s += "]";
+    // SPRING BONES (pelo/ropa): solo si hay. Campos = los de VRM (stiffness, drag, gravityPower/Dir, hitRadius) + eje de la
+    // punta simulada, grupos de colliders y los colliders importados (esfera/capsula pegada a un hueso)
+    { const W3dSpringList* sl = W3dSpringListOf(a);
+      if (sl && !sl->empty()) {
+          s += ",\n"; JSang(s, ind); s += "\"springs\": [\n";
+          for (size_t k = 0; k < sl->size(); k++) {
+              const W3dSpringParams& p = (*sl)[k].second;
+              JSang(s, ind + 1); s += "{ \"bone\": "; JEsc(s, (*sl)[k].first);
+              s += ", \"on\": "; s += p.enabled ? "true" : "false";
+              s += ", \"stiff\": "; JNum(s, p.stiffness);
+              s += ", \"drag\": "; JNum(s, p.drag);
+              s += ", \"grav\": "; JNum(s, p.gravityPower);
+              s += ", \"gdir\": "; JVec(s, p.gravityDir.x, p.gravityDir.y, p.gravityDir.z);
+              s += ", \"hit\": "; JNum(s, p.hitRadius);
+              if (p.colRadius > 0.0f) { s += ", \"colR\": "; JNum(s, p.colRadius); s += ", \"colAt\": "; JNum(s, p.colAt); }
+              if (p.hasAxis) { s += ", \"axis\": "; JVec(s, p.axis.x, p.axis.y, p.axis.z); }
+              if (p.colMask != 0xFFFFFFFFu) { s += ", \"mask\": "; JInt(s, (int)p.colMask); }
+              s += " }"; if (k + 1 < sl->size()) s += ",";
+              s += "\n";
+          }
+          JSang(s, ind); s += "]";
+      }
+      const W3dSpringColList* cl = W3dSpringColsOf(a);
+      if (cl && !cl->empty()) {
+          s += ",\n"; JSang(s, ind); s += "\"springCols\": [\n";
+          for (size_t k = 0; k < cl->size(); k++) {
+              const W3dSpringCol& c = (*cl)[k];
+              JSang(s, ind + 1); s += "{ \"bone\": "; JEsc(s, c.bone);
+              s += ", \"off\": "; JVec(s, c.offset.x, c.offset.y, c.offset.z);
+              s += ", \"r\": "; JNum(s, c.radius);
+              if (c.capsule) { s += ", \"tail\": "; JVec(s, c.tail.x, c.tail.y, c.tail.z); }
+              s += ", \"groups\": "; JInt(s, (int)c.groups);
+              s += " }"; if (k + 1 < cl->size()) s += ",";
+              s += "\n";
+          }
+          JSang(s, ind); s += "]";
+      } }
+    { const W3dVrmData* vd = W3dVrmOf(a); if (vd) WriteVrmData(s, *vd, ind); }   // humanoide/expresiones/meta
     if (!a->layers.empty()) { s += ",\n"; JSang(s, ind); s += "\"layers\": "; WriteLayers(s, a->layers, ind); }
     // LOS CLIPS van a un ANIMSET (animations/<slug>.w3da, ver SaveAnimSets.h): aca solo el
     // nombre del animset y que clips usa de el. El INLINE de abajo queda para el harness
