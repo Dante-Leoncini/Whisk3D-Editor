@@ -10,6 +10,7 @@ gizmoon 1
 modemenu edit
 
 # Cuerpo: la cabeza queda fija y la articulación del hijo sigue a la punta.
+gizmoon 0
 worldclick 2 0.5 0
 gizmoon 1
 gizmomode 0
@@ -34,7 +35,18 @@ boneworld 0 head 2 0 0
 boneworld 0 tail 2 2 0
 key Escape
 
-# Elegir las puntas por separado, incluidas las que también representan un extremo vecino.
+# Un clic en la raíz bajo el gizmo cambia de herramienta y conserva el hueso entero.
+gizmomode 0
+worldclick 2 0 0
+checkgizmomode 1
+worldclick 2 0 0
+checkgizmomode 2
+worldclick 2 0 0
+checkgizmomode 0
+bonepivot 2 0 0
+
+# Ocultar el gizmo para elegir las puntas que estaban debajo.
+gizmoon 0
 worldclick 2 0 0
 mod shift
 worldclick 2 1 0
@@ -64,6 +76,7 @@ modemenu object
 modemenu pose
 
 # Cuerpo: la cabeza queda fija y la articulación del hijo sigue a la punta.
+gizmoon 0
 worldclick 2 0.5 0
 gizmoon 1
 gizmomode 0
@@ -88,7 +101,18 @@ boneworld 0 head 2 0 0
 boneworld 0 tail 2 2 0
 key Escape
 
-# Elegir las puntas por separado, incluidas las que también representan un extremo vecino.
+# Un clic en la raíz bajo el gizmo cambia de herramienta y conserva el hueso entero.
+gizmomode 0
+worldclick 2 0 0
+checkgizmomode 1
+worldclick 2 0 0
+checkgizmomode 2
+worldclick 2 0 0
+checkgizmomode 0
+bonepivot 2 0 0
+
+# Ocultar el gizmo para elegir las puntas que estaban debajo.
+gizmoon 0
 worldclick 2 0 0
 mod shift
 worldclick 2 1 0
@@ -116,10 +140,12 @@ key Escape
 pivot 2
 
 # Las dos puntas del hijo en pose: la raíz del padre queda en su sitio y el extremo compartido acompaña.
+gizmoon 0
 worldclick 2 1 0
 mod shift
 worldclick 2 2 0
 mod
+gizmoon 1
 bonepivot 2 1.5 0
 keyreal 3d R
 keyreal 3d Y

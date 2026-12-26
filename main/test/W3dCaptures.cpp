@@ -4998,6 +4998,13 @@ bool W3dCapturesCmd(const std::string& cmd, std::istringstream& ss, std::string&
         if (has != esp) { err = "tlframes: hay keyframes en " + sh + "y se esperaba " + se; return false; }
         return true;
     }
+    if (cmd == "checkgizmomode") {
+        int expected;
+        if (!(ss >> expected) || expected != GizmoMode()) {
+            err = "el modo del gizmo no coincide con el esperado"; return false;
+        }
+        return true;
+    }
     // 'gizmomode <0|1|2>': el gizmo en mover / rotar / escalar
     if (cmd == "gizmomode") { int mo = 0; ss >> mo; GizmoSetMode(mo); g_redraw = true; Frame(); return true; }
     // 'fingergizmo <manija> <dx> <dy> <pasos>': el DEDO agarra esa manija del gizmo y la arrastra despacio, con la espera

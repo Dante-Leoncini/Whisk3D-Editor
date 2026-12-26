@@ -413,16 +413,6 @@ bool GizmoOver(ViewportBase* vb, int mx, int my) {
 
 bool GizmoTouch(ViewportBase* vb, int mx, int my) {
     if (!GizmoOver(vb, mx, my)) return false;
-    if (Armature* arm = GizmoArmature()) {
-        // Un clic puede cambiar del cuerpo a sus puntas aunque el gizmo tape la raíz.
-        // Un arrastre sigue entrando por GizmoDown.
-        Viewport3D* vp = static_cast<Viewport3D*>(vb);
-        if (!SpatialAnimationMode(vp)) {
-            int mask = 0;
-            const int b = BonePick3D(vp, arm, (float)(mx - vp->x), (float)(my - vp->y), &mask);
-            if (b >= 0 && (mask != 3 || !arm->bones[b].select)) return false;
-        }
-    }
     NextGizmoMode();
     return true;
 }
