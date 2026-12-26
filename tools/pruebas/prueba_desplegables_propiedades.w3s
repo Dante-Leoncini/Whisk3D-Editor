@@ -64,7 +64,7 @@ evmouse down 292 360 left
 evmouse up 292 360 left
 menuopen si
 evmouse move 292 340 none
-evmouse down 292 329 left
-evmouse up 292 329 left
+menuopen si
+menuclick Cube
 menuopen no
 rigproperty check 0 0 1 Cube

@@ -1,3 +1,5 @@
+#include "edit/BoneShapeGeometry.h"
+#include <sstream>
 // ============================================================================
 //  Thumbnails.cpp — las miniaturas de la biblioteca (ver el .h): un rasterizador
 //  por software chico (triangulos planos con z-buffer y luz de Lambert), la esfera
@@ -538,6 +540,62 @@ bool W3dThumbnailPixels(int type, const std::string& id, std::vector<unsigned ch
     rgba.swap(L.px);
     w = h = W3D_THUMBNAIL_SIDE;
     return true;
+}
+
+// A control mesh can consist entirely of loose edges; its surface thumbnail
+// would be transparent. Use the wire geometry actually drawn on the bone.
+unsigned W3dBoneShapeThumbnail(Object* object, MeshResource* resource, unsigned generation, int* w, int* h) {
+    if (!object && !resource) return 0;
+    std::ostringstream key, signature;
+    key<<W3dBibKey(W3D_VIEW_MESHES,std::string(1,'\0'))<<"bone-shape/";
+    if (object) key<<"object/"<<object->serial; else key<<"mesh/"<<resource->name;
+    signature<<generation;
+    const std::string cacheKey=key.str(), revision=signature.str();
+    std::map<std::string,Mini>::iterator it=gCache.find(cacheKey);
+    if (it==gCache.end() || it->second.signature!=revision) {
+        if (gBudget<=0) { ++gPending; g_redraw=true; return 0; }
+        if (!HasMemoryForThumbnails()) return 0;
+        --gBudget;
+        Mesh* temp=NULL;
+        if (!object) {
+            temp=W3dTempNewMesh();
+            if (W3dMeshLink(temp,resource)) object=temp;
+        }
+        Matrix4 identity; identity.Identity();
+        std::vector<Vector3> points;
+        if (object) BoneShapeLines(object,identity,1.f,points,4096);
+        if (temp) W3dTempMeshDelete(temp);
+        Mini& cached=gCache[cacheKey];
+        if (cached.own && cached.tex) w3dEngine::DeleteTexture(cached.tex);
+        cached=Mini(); cached.signature=revision;
+        if (!points.empty()) {
+            Vector3 low=points[0], high=points[0];
+            for (size_t i=1;i<points.size();++i) {
+                const Vector3& p=points[i];
+                low.x=std::min(low.x,p.x); low.y=std::min(low.y,p.y); low.z=std::min(low.z,p.z);
+                high.x=std::max(high.x,p.x); high.y=std::max(high.y,p.y); high.z=std::max(high.z,p.z);
+            }
+            Canvas canvas(W3D_THUMBNAIL_SIDE);
+            const ThumbView view=ViewThatFrames(low,high);
+            for (size_t i=1;i<points.size();i+=2) {
+                P2 a,b;
+                if (!Project(view,canvas,points[i-1],a) || !Project(view,canvas,points[i],b)) continue;
+                const int steps=std::max(1,(int)ceilf(std::max(fabsf(b.x-a.x),fabsf(b.y-a.y))));
+                for (int j=0;j<=steps;++j) {
+                    const float t=(float)j/steps;
+                    const int x=(int)(a.x+(b.x-a.x)*t), y=(int)(a.y+(b.y-a.y)*t);
+                    if (x<0 || y<0 || x>=canvas.n || y>=canvas.n) continue;
+                    unsigned char* pixel=&canvas.px[4*(y*canvas.n+x)];
+                    pixel[0]=pixel[1]=pixel[2]=235; pixel[3]=255;
+                }
+            }
+            cached.tex=w3dEngine::UploadRGBA(&canvas.px[0],canvas.n,canvas.n,true,false,true);
+            cached.own=cached.tex!=0; cached.w=cached.h=canvas.n;
+        }
+    }
+    const Mini& result=gCache[cacheKey];
+    *w=result.w; *h=result.h;
+    return result.tex;
 }
 
 unsigned int W3dThumbnail(int type, const std::string& id, int* w, int* h) {

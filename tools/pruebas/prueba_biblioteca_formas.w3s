@@ -1,0 +1,102 @@
+window 1280 1000
+layoutdefault
+scenedefault
+selobj Cubo
+meshesresource
+recduplicate meshes Cubo
+recmove meshes Cubo.001 Controles/Manos
+matloose Pintura
+recmove materials Pintura Acabados
+# El mismo navegador conserva las acciones del selector de material.
+propstab 2
+propclick Change Material
+menuitem New Material
+fail menuitem Pintura
+menuclick Acabados
+menuitem Pintura
+menuclick Back
+menuitem New Material
+keyreal props Esc
+addui empty
+emptyset 3 1 0 0 0
+addarmature
+modemenu edit
+modemenu object
+modemenu pose
+propstab 2
+rigproperty select 0 single
+rigproperty shape
+menuitem Empty
+drawframe
+menuthumb Empty
+menuclick Empty
+rigproperty check 0 1 1 Empty
+undo
+rigproperty select 1 toggle
+rigproperty shape
+menuitem None
+menuitem Controles
+fail menuitem Cubo.001
+fail menuitem Acabados
+menuclick Controles
+menuitem Manos
+fail menuitem Cubo.001
+menuclick Manos
+menuitem Cubo.001
+drawframe
+menuthumb Cubo.001
+menuclick Back
+menuitem Manos
+menuclick Manos
+menuclick Cubo.001
+rigproperty check 0 1 1 Cubo.001
+rigproperty check 1 1 1 Cubo.001
+undo
+rigproperty check 0 1 1 -
+rigproperty check 1 1 1 -
+redo
+rigproperty check 0 1 1 Cubo.001
+rigproperty check 1 1 1 Cubo.001
+# Arrastre desde la Biblioteca al selector sobre ambos huesos.
+outview meshes
+outrelease Cubo props mesh
+rigproperty check 0 1 1 Cube
+rigproperty check 1 1 1 Cube
+undo
+rigproperty check 1 1 1 Cubo.001
+rigproperty shape
+menupick None
+rigproperty check 0 1 1 -
+rigproperty check 1 1 1 -
+undo
+rigproperty check 0 1 1 Cubo.001
+savew3d /tmp/whisk3d_formas_biblioteca.w3d
+openw3d /tmp/whisk3d_formas_biblioteca.w3d
+selobj Armature
+propstab 2
+rigproperty check 0 1 1 Cubo.001
+rigproperty check 1 1 1 Cubo.001
+# La misma carpeta desde otro proyecto, como biblioteca vinculada.
+scenedefault
+savew3d /tmp/whisk3d_formas_destino.w3d
+openw3d /tmp/whisk3d_formas_destino.w3d
+liblink /tmp/whisk3d_formas_biblioteca.w3d
+addarmature
+modemenu edit
+modemenu object
+modemenu pose
+propstab 2
+rigproperty select 0 single
+rigproperty shape
+menuclick whisk3d_formas_biblioteca
+menuclick Controles
+menuclick Manos
+drawframe
+menuthumb Cubo.001
+menuclick Cubo.001
+rigproperty check 0 1 1 Cubo.001
+meshcheck Cubo.001 resource whisk3d_formas_biblioteca/Cubo.001
+undo
+rigproperty check 0 1 1 -
+redo
+rigproperty check 0 1 1 Cubo.001

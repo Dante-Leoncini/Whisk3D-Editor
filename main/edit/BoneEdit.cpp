@@ -1,3 +1,4 @@
+#include "BoneShapeGeometry.h"
 #include "ui/ViewPorts/TransformUI.h"
 // ===================================================================================================
 //  EDIT MODE de HUESOS (Fase 3). Ver BoneEdit.h. Comparte las operaciones entre el viewport 3D, el
@@ -1168,23 +1169,7 @@ void BoneBuildDisplay(Armature* arm, int index, bool posed, BoneDisplayGeometry&
             rotation.ToMatrix(frame.m);
         }
         frame.m[12]=h.x; frame.m[13]=h.y; frame.m[14]=h.z;
-        if (b.displayShape->getType() == ObjectType::mesh) {
-            Mesh* mesh = static_cast<Mesh*>(b.displayShape);
-            const std::vector<int>* edges=W3dMeshEdgesView(mesh);
-            if (!edges || edges->empty()) edges=&mesh->looseEdges;
-            for (size_t i=0; mesh->vertex && i+1<edges->size(); i+=2) {
-                const int a=(*edges)[i], z=(*edges)[i+1];
-                if (a<0 || z<0 || a>=mesh->vertexSize || z>=mesh->vertexSize) continue;
-                const GLfloat* p=mesh->vertex+3*a; const GLfloat* q=mesh->vertex+3*z;
-                DisplayEdge(g,frame*(Vector3(p[0],p[1],p[2])*b.displayScale),
-                              frame*(Vector3(q[0],q[1],q[2])*b.displayScale));
-            }
-        } else if (b.displayShape->getType() == ObjectType::empty) {
-            std::vector<GLfloat> lines;
-            static_cast<Empty*>(b.displayShape)->WireGeometry(lines);
-            for (size_t i=0;i+2<lines.size();i+=3)
-                g.lines.push_back(frame*(Vector3(lines[i],lines[i+1],lines[i+2])*b.displayScale));
-        }
+        BoneShapeLines(b.displayShape,frame,b.displayScale,g.lines);
         if (!g.lines.empty()) return;
     }
     if (arm->display == Armature::Wire) { DisplayEdge(g,h,t); return; }

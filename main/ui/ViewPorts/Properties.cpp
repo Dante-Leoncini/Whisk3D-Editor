@@ -143,6 +143,7 @@ static float g_sunAngleUI = 0.0f;
 #include "ViewPorts/LayoutTree.h"  // LayoutAnchorActive: PropsGoToResource sin panel activo todavia
 #include "io/ProjectResources.h"   // pestania RECURSO: el recurso activo del outliner por recursos
 #include "io/Thumbnails.h"
+#include "LibraryPicker.h"
 #include <cstdio>
 #include <cstdlib> // atof: el valor configurado (string) -> buffer del PropFloat (tarjetas de script)
 #include <ctime>   // time(): semilla del UID random del juego
@@ -3115,22 +3116,20 @@ static void ActionButtonChangeMaterial(){
     BuildMenuMaterials();
     OpenMenuUnderButton(MenuMaterials, PropsActive->propLayerMatChange->button);
 }
+static LibraryPicker materialPicker;
 static void BuildMenuMaterials(){
-    if (!MenuMaterials) {
-        MenuMaterials = new PopupMenu();
-        MenuMaterials->action = ActionPickedMaterial;
-    }
-    MenuMaterials->Clear(); // la lista de materiales va cambiando
-    PickerGrid(MenuMaterials);
-    MenuMaterials->gridCell = 64 * GlobalScale;
+    if (!MenuMaterials) MenuMaterials = new PopupMenu();
+    materialPicker.Reset(*MenuMaterials,T("Material"),64*GlobalScale,ActionPickedMaterial);
     Material* current = ActiveMaterialUI();
-    MenuMaterials->Add(T("New Material"), MatMenuNew, IconType::plus);
-    MenuMaterials->Add(T("Add Layer"), MatMenuAddLayer, IconType::plus);
-    MenuMaterials->Add(T("Duplicate Material"), MatMenuDuplicate, IconType::copy);
-    MenuMaterials->Add(T("Default Material"), MatMenuDefault, IconType::material)->green = current && current == MaterialDefault;
-    for (size_t i = 0; i < Materials.size(); i++) {
-        MenuMaterials->Add(Materials[i]->name, MatMenuExisting + (int)i, IconType::material)->green = Materials[i] == current;
+    materialPicker.Add(0,T("New Material"),MatMenuNew,IconType::plus);
+    materialPicker.Add(0,T("Add Layer"),MatMenuAddLayer,IconType::plus);
+    materialPicker.Add(0,T("Duplicate Material"),MatMenuDuplicate,IconType::copy);
+    materialPicker.Add(0,T("Default Material"),MatMenuDefault,IconType::material,current && current==MaterialDefault);
+    for (size_t i=0;i<Materials.size();++i) {
+        Material* m=Materials[i];
+        materialPicker.Add(materialPicker.Folder(0,m->folder),m->name,MatMenuExisting+(int)i,IconType::material,m==current);
     }
+    materialPicker.Build();
 }
 // ---- LAS CAPAS DE MATERIAL (la lista de arriba de la tarjeta Material) ----
 static int LayerMatRows() { Mesh* m = MaterialMesh(); return LayerMatCount(m, ActiveMeshPartIdx(m)); }
@@ -7381,7 +7380,16 @@ static bool g_boneMulti = false;
 static float g_shapeScale = 1.f;
 static const char* const boneDisplays[] = {"Wire", "Octahedral", "B-Bone"};
 static PopupMenu *boneDisplayMenu=NULL, *boneShapeMenu=NULL;
-static std::vector<Object*> boneShapeOptions;
+struct BoneShapeOption {
+    Object* object;
+    unsigned serial;
+    std::string resource, library;
+    BoneShapeOption(Object* o,const std::string& r,const std::string& l)
+        : object(o), serial(o ? o->serial : 0), resource(r), library(l) {}
+};
+static LibraryPicker bonePicker;
+static std::vector<BoneShapeOption> boneShapeOptions;
+static unsigned bonePickerGeneration=0;
 
 static void SetArmDisplay(int id) {
     Armature* a=ActiveArm();
@@ -7394,31 +7402,159 @@ static void MenuArmDisplay() {
     for (int i=0;i<3;++i) boneDisplayMenu->Add(T(boneDisplays[i]),i);
     OpenMenuUnderButton(boneDisplayMenu,PropsActive->propDisplayAs->button);
 }
-static void SetBoneShape(int id) {
-    Armature* a=ActiveArm(); const std::vector<int> ids=PropertyBones(a);
-    if (ids.empty() || id<0 || id>(int)boneShapeOptions.size()) return;
-    Object* o=id ? boneShapeOptions[id-1] : NULL;
-    if (o && !ConstraintLiveCandidate(o)) return;
-    UndoBoneDisplayCapture(a);
+static bool AssignBoneShape(Armature* arm,Object* shape) {
+    const std::vector<int> ids=PropertyBones(arm);
+    if (ids.empty()) return false;
+    bool changed=false;
+    for (size_t i=0;i<ids.size();++i)
+        if (arm->bones[ids[i]].displayShape!=shape || (!shape && !arm->bones[ids[i]].displayShapeName.empty())) changed=true;
+    if (!changed) return true;
+    UndoBoneDisplayCapture(arm);
     for (size_t i=0;i<ids.size();++i) {
-        W3dBone& b=a->bones[ids[i]];
-        b.displayShape=o; b.displayShapeName=o ? o->name : "";
+        W3dBone& bone=arm->bones[ids[i]];
+        bone.displayShape=shape;
+        bone.displayShapeName=shape ? shape->name : "";
     }
-    g_redraw=true;
+    PropertiesLayoutDirty=true; g_redraw=true;
+    return true;
 }
-static void CollectBoneShapes(Object* o) {
-    if (!o) return;
-    if (o->getType()==ObjectType::empty || o->getType()==ObjectType::mesh) {
-        boneShapeOptions.push_back(o);
-        boneShapeMenu->Add(o->name,(int)boneShapeOptions.size());
+// The saved bone reference is an object in this scene. Retain mesh sharing,
+// including for library meshes which have no instance in this scene yet.
+static bool PreferShapeInstance(Mesh* candidate, Mesh* current, MeshResource* resource) {
+    if (!current) return true;
+    const bool named=candidate->name==resource->name, currentNamed=current->name==resource->name;
+    return named!=currentNamed ? named : candidate->serial<current->serial;
+}
+static Mesh* BoneShapeInstance(MeshResource* resource) {
+    Mesh* best=NULL;
+    for (size_t i=0;i<resource->users.size();++i) {
+        Mesh* m=resource->users[i];
+        if (m && !W3dIsGenerated(m) && W3dAttachedRoot(m)==SceneCollection &&
+            PreferShapeInstance(m,best,resource)) best=m;
     }
-    for (size_t i=0;i<o->Childrens.size();++i) CollectBoneShapes(o->Childrens[i]);
+    return best;
+}
+static bool AssignBoneMesh(Armature* arm,MeshResource* resource) {
+    if (!resource || resource->deleted || !SceneCollection || PropertyBones(arm).empty()) return false;
+    if (Mesh* existing=BoneShapeInstance(resource)) return AssignBoneShape(arm,existing);
+    Mesh* mesh=W3dTempNewMesh();
+    if (!W3dMeshLink(mesh,resource)) {
+        W3dTempMeshDelete(mesh);
+        Notify(T("The 3D mesh couldn't be loaded"),true);
+        return false;
+    }
+    mesh->visible=false; mesh->renderable=false;
+    mesh->projectsShadow=false; mesh->bouncesLight=false; mesh->inProbes=false;
+    mesh->Parent=SceneCollection;
+    SceneCollection->Childrens.push_back(mesh);
+    mesh->SetNameObj(W3dFolderLeaf(resource->name));
+    UndoGroupStart();
+    UndoCaptureCreatedSince(mesh->serial);
+    AssignBoneShape(arm,mesh);
+    UndoGroupSequentialEnd();
+    return true;
+}
+static MeshResource* BoneOptionResource(const BoneShapeOption& choice) {
+    std::string id=choice.resource;
+    if (!choice.library.empty()) {
+        int lib=W3dLibsFind(choice.library);
+        if (lib<0) return NULL;
+        id=W3dExtLibGlobalId(lib,W3D_VIEW_MESHES,id);
+    }
+    return id.empty() ? NULL : W3dMeshResourceByName(id);
+}
+static void SetBoneShape(int id) {
+    Armature* arm=ActiveArm();
+    if (id==0) { AssignBoneShape(arm,NULL); return; }
+    if (id<1 || id>(int)boneShapeOptions.size()) return;
+    const BoneShapeOption& choice=boneShapeOptions[id-1];
+    if (choice.object) {
+        if (W3dLiveObjectSerial(choice.object,choice.serial) && W3dAttachedRoot(choice.object)==SceneCollection)
+            AssignBoneShape(arm,choice.object);
+    } else AssignBoneMesh(arm,BoneOptionResource(choice));
+}
+static void AddBoneChoice(int page,const std::string& label,Object* obj,const std::string& resource,
+                          const std::string& library,int icon) {
+    boneShapeOptions.push_back(BoneShapeOption(obj,resource,library));
+    Armature* arm=ActiveArm();
+    const bool active=obj && arm && arm->activeBone>=0 && arm->activeBone<(int)arm->bones.size() &&
+                      arm->bones[arm->activeBone].displayShape==obj;
+    bonePicker.Add(page,label,(int)boneShapeOptions.size(),icon,active);
+}
+static void LoadBoneLibrary(int page,const std::string& lib) {
+    std::vector<W3dResourceItem> items;
+    std::vector<std::string> folders;
+    std::string error;
+    int i=W3dLibsFind(lib);
+    if (i<0 || !W3dExtLibList(i,items,folders,&error)) {
+        if (!error.empty()) Notify(error,true);
+        return;
+    }
+    for (size_t k=0;k<items.size();++k) {
+        const W3dResourceItem& r=items[k];
+        if (r.type==W3D_VIEW_MESHES)
+            AddBoneChoice(bonePicker.Folder(page,r.folder),r.name,NULL,r.id,lib,r.icon);
+    }
+}
+static void CollectBoneObjects(Object* obj, std::vector<Object*>& objects, std::map<MeshResource*,Mesh*>& instances) {
+    if (!obj || W3dIsGenerated(obj)) return;
+    if (obj->getType()==ObjectType::mesh) {
+        Mesh* mesh=static_cast<Mesh*>(obj);
+        if (mesh->mesh && PreferShapeInstance(mesh,instances[mesh->mesh],mesh->mesh))
+            instances[mesh->mesh]=mesh;
+        objects.push_back(obj);
+    } else if (obj->getType()==ObjectType::empty) objects.push_back(obj);
+    for (size_t i=0;i<obj->Childrens.size();++i) CollectBoneObjects(obj->Childrens[i],objects,instances);
+}
+static std::string BoneObjectFolder(Object* object) {
+    std::string path;
+    for (Object* p=object->Parent;p && p!=SceneCollection;p=p->Parent)
+        if (p->getType()==ObjectType::collection) path=p->name+(path.empty() ? "" : "/"+path);
+    return path;
 }
 static void MenuBoneShape() {
-    if (!boneShapeMenu) {boneShapeMenu=new PopupMenu(); boneShapeMenu->action=SetBoneShape;}
-    boneShapeMenu->Clear(); boneShapeMenu->title=T("Custom Shape");
-    boneShapeMenu->Add(T("None"),0); boneShapeOptions.clear(); CollectBoneShapes(SceneCollection);
+    if (!boneShapeMenu) boneShapeMenu=new PopupMenu();
+    bonePicker.Reset(*boneShapeMenu,T("Custom Shape"),64*GlobalScale,SetBoneShape,LoadBoneLibrary);
+    boneShapeOptions.clear(); ++bonePickerGeneration;
+    bonePicker.Add(0,T("None"),0,IconType::empty);
+    std::vector<Object*> objects;
+    std::map<MeshResource*,Mesh*> instances;
+    CollectBoneObjects(SceneCollection,objects,instances);
+    std::set<Object*> listed;
+    const std::vector<MeshResource*>& meshes=W3dMeshesRegistry();
+    for (size_t i=0;i<meshes.size();++i) {
+        MeshResource* r=meshes[i];
+        if (r->deleted || !r->lib.empty()) continue;
+        Mesh* obj=instances[r];
+        AddBoneChoice(bonePicker.Folder(0,r->folder),r->name,obj,r->name,"",IconType::mesh);
+        if (obj && obj->name==r->name) listed.insert(obj);
+    }
+    for (size_t i=0;i<objects.size();++i) {
+        Object* obj=objects[i];
+        if (listed.count(obj)) continue;
+        const bool mesh=obj->getType()==ObjectType::mesh;
+        MeshResource* r=mesh ? static_cast<Mesh*>(obj)->mesh : NULL;
+        AddBoneChoice(bonePicker.Folder(0,r ? r->folder : BoneObjectFolder(obj)),obj->name,obj,"","",
+                      mesh ? IconType::mesh : IconType::empty);
+    }
+    for (int i=0;i<W3dLibsCount();++i)
+        if (!W3dLibsRow(i).directory) bonePicker.Library(W3dLibsRow(i).name);
+    bonePicker.Build();
     OpenMenuUnderButton(boneShapeMenu,PropsActive->propBoneShape->button);
+}
+static void UpdateBoneThumbnails(PopupMenu* menu) {
+    const int cols=menu->GridColumns(), first=menu->scroll*cols;
+    const int end=std::min((int)menu->items.size(),first+cols*menu->VisibleRows());
+    W3dThumbnailsFrame();
+    for (int i=first;i<end;++i) {
+        MenuItem* item=menu->items[i];
+        if (item->id<1 || item->id>(int)boneShapeOptions.size()) continue;
+        const BoneShapeOption& choice=boneShapeOptions[item->id-1];
+        Object* obj=choice.object;
+        if (obj && !W3dLiveObjectSerial(obj,choice.serial)) continue;
+        item->thumb=W3dBoneShapeThumbnail(obj,obj ? NULL : BoneOptionResource(choice),
+                                          bonePickerGeneration,&item->thumbW,&item->thumbH);
+    }
 }
 static void SetBoneScale() {
     Armature* a=ActiveArm(); const std::vector<int> ids=PropertyBones(a);
@@ -12227,6 +12363,8 @@ static void TypeDestinations(Properties* p, int type, std::vector<PropButton*>& 
             if (mat && p->propMap[k] && !p->propMap[k]->hidden) out.push_back(p->propMap[k]);
         return;
     }
+    if (type==W3D_VIEW_MESHES && ActiveArm() && p->propArmBones && p->propArmBones->visible &&
+        p->propBoneShape && !p->propBoneShape->hidden) out.push_back(p->propBoneShape);
     PropButton* b = TypeDestination(p, type);
     if (b) out.push_back(b);
 }
@@ -12447,6 +12585,12 @@ bool PropsReleaseResource(Properties* p, int mx, int my, int type, const std::st
         return false;
     }
     PropsActive = p;
+    if (type==W3D_VIEW_MESHES && b && b==p->propBoneShape) {
+        MeshResource* r=W3dMeshResourceByName(id);
+        if (!r || r->deleted || PropertyBones(ActiveArm()).empty()) return false;
+        if (that) *that=T("Custom Shape");
+        return onlyTest || AssignBoneMesh(ActiveArm(),r);
+    }
     // lo de una LIBRERIA (lo genera un proxy, o su malla es de una libreria) no recibe nada: es de solo lectura
     if (type == W3D_VIEW_MESHES || type == W3D_VIEW_MATERIALS) {
         Mesh* m = ActiveMeshProps();
@@ -15024,6 +15168,7 @@ void Properties::Resize(int newW, int newH){
 void PropsUpdatePickerThumbnails() {
     UpdateTextureMixPickerThumbnails();
     PopupMenu* menu = OpenMenu;
+    if (menu && menu==boneShapeMenu) { UpdateBoneThumbnails(menu); return; }
     const bool materials = menu == MenuMaterials;
     const bool displacement = PropsIsDisplacementTextureMenu(menu);
     if (!menu || (!materials && menu != MenuTextures && menu != MenuTexturesNormal &&
@@ -15035,6 +15180,7 @@ void PropsUpdatePickerThumbnails() {
     for (int i = first; i < end; ++i) {
         MenuItem* item = menu->items[(size_t)i];
         if (materials) {
+            if (materialPicker.IsFolder(item->id)) continue;
             if (item->id == MatMenuDefault) {
                 item->thumb = W3dThumbnail(W3D_VIEW_MATERIALS, "", &item->thumbW, &item->thumbH);
             } else if (item->id >= MatMenuExisting) {

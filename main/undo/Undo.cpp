@@ -4222,6 +4222,13 @@ bool UndoCaptureDeleted(bool incCol) {
     return true;
 }
 
+bool UndoCaptureCreatedSince(unsigned firstSerial) {
+    DeleteUndo* d=new DeleteUndo(true,DeleteUndo::Creation(),firstSerial);
+    if (d->IsEmpty()) { delete d; return false; }
+    Push(d);
+    return true;
+}
+
 bool UndoCaptureCreation(bool incCol) {
     DeleteUndo* d = new DeleteUndo(incCol, DeleteUndo::Creation());
     if (d->IsEmpty()) { delete d; return false; }

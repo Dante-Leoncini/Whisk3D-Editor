@@ -3654,12 +3654,13 @@ bool W3dCapturesCmd(const std::string& cmd, std::istringstream& ss, std::string&
         return true;
     }
     // 'menuitem <texto en ingles>': el menu abierto tiene esa opcion (traducida al idioma del editor)
-    if (cmd == "menuitem") {
+    if (cmd == "menuitem" || cmd == "menuthumb") {
         const std::string t = T(Rest(ss).c_str());
         extern PopupMenu* OpenMenu;
         bool has = false;
         if (OpenMenu && OpenMenu->open)
-            for (size_t i = 0; i < OpenMenu->items.size(); i++) if (OpenMenu->items[i]->text == t) has = true;
+            for (size_t i = 0; i < OpenMenu->items.size(); i++) if (OpenMenu->items[i]->text == t &&
+                    (cmd != "menuthumb" || OpenMenu->items[i]->thumb)) has = true;
         printf("      [menuitem] '%s': %s\n", t.c_str(), has ? "is" : "NO esta");
         if (!has) { err = "menuitem: el menu abierto no tiene '" + t + "'"; return false; }
         return true;
@@ -4483,6 +4484,13 @@ bool W3dCapturesCmd(const std::string& cmd, std::istringstream& ss, std::string&
             return false;
         }
         if (cmd == "menuclick") {
+            if (m->gridCell>0) {
+                // Hit an actual visible cell, using the widget's own hit test.
+                for (int y=m->y; y<m->y+m->height; ++y)
+                    for (int x=m->x; x<m->x+m->width; x+=std::max(1,m->gridCell/2))
+                        if (m->GridItemAt(x,y)==row) { ClickIn(x,y,1); return true; }
+                err="menuclick: la celda está fuera de la vista"; return false;
+            }
             const int header = m->title.empty() ? 0 : RowHeightGS + gapGS;
             const int y = m->y + borderGS + header + (row - m->scroll) * (RowHeightGS + gapGS) + RowHeightGS/2;
             ClickIn(m->x + m->width/2, y, 1);

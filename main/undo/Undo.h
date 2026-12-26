@@ -208,6 +208,8 @@ bool UndoCaptureDeleted(bool incCol);          // BORRA objetos: los DETACHA (si
 // (detachados, como un borrado) y Ctrl+Y los devuelve. true si habia algo que registrar. incCol: tambien las
 // COLECCIONES seleccionadas (el Apply del Scatter crea una con las copias adentro)
 bool UndoCaptureCreation(bool incCol = false);
+// Capture newly attached objects without changing the active object or selection.
+bool UndoCaptureCreatedSince(unsigned firstSerial);
 // ============================================================================
 //  PASO DE UNDO DE UN MODULO DE AFUERA: el que lo empuja conoce sus datos, Undo.cpp no.
 //  aplicar     = el toggle de siempre (undo Y redo intercambian lo vivo con lo guardado)
