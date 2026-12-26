@@ -835,7 +835,6 @@ void ImportCurve(AnimProperty& curve, const std::vector<int>& frames, const std:
     for (size_t k=0;k<curve.keyframes.size();++k) curve.keyframes[k].Interpolation=mode;
 }
 
-} // namespace
 
 // ============================================================================
 //  MATERIALES: reuso por nombre SOLO si es el mismo material
@@ -1524,9 +1523,6 @@ static void ImportVrmData(const GltfDoc& doc, const std::vector<Armature*>& arms
             (int)d.meta.fields0.size(), (int)d.meta.fields1.size(), (int)d.thumbnail.size());
 }
 
-bool ImportGLTF(const std::string& filepath) { return ImportGLTF(filepath, false); }
-
-namespace {
 bool ReadGLTF(const std::string& filepath, bool forLibrary) {
     std::vector<unsigned char> file;
     if (!w3dFileSystem::ReadFileBytes(filepath, file) || file.size() < 12) {
@@ -2594,6 +2590,8 @@ bool ReadGLTF(const std::string& filepath, bool forLibrary) {
 }
 
 } // namespace
+
+bool ImportGLTF(const std::string& filepath) { return ImportGLTF(filepath, false); }
 
 bool ImportGLTF(const std::string& filepath, bool forLibrary) {
     ModelImportUndo* before=UndoBeginModelImport();
