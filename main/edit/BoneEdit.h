@@ -111,6 +111,7 @@ void BoneXformStart(Armature* a, int mode);
 int  BoneXformMode();                      // 0=no hay 1=grab 2=rotate 3=scale (solo el modal con ejes)
 float BoneXformHeaderValue();              // valor para la barra de estado (grab: mag, scale: factor)
 void BoneXformNumValue(float v);           // valor numerico exacto tipeado (NumInput)
+void BoneXformChangePivot();
 void BoneXformReapply();                   // re-aplica con el eje/orientacion nuevos (toolbar/menu Orient)
 void BoneCycleAxis(int axis);              // X/Y/Z (0/1/2): constrinie; re-apretar cicla la orientacion
 void BoneCyclePlane(int axis);             // Shift+X/Y/Z: al plano (grab/scale)

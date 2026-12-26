@@ -169,7 +169,7 @@ bool Viewport3D::ToolbarVisible() const {
     // el panel "ajustar la ultima operacion" ocupa su lugar mientras esta abierto
     if (ViewportOperationPanel::Current(this) || (this == Viewport3DActive && (KnifeActive() || LoopCutActive()))) return true;
 #ifdef W3D_SYMBIAN
-    return cfg.newUser || InteractionMode == TexturePaint || InteractionMode == SculptMode;
+    return cfg.newUser || ToolbarTransforming() || InteractionMode == TexturePaint || InteractionMode == SculptMode;
 #else
     return true; // PC/Android/Web: SIEMPRE (Undo/Redo tienen que estar; el experimentado ve solo esos)
 #endif
@@ -317,6 +317,10 @@ void Viewport3D::ToolbarSync(){
             const bool orbital = axisSelect == OrbitalAxis;
             btn->tint = orbital ? TbGreenBg() : NULL;
             btn->textColor = orbital ? accent : white;
+        } else if (role == TBR_Pivot) {
+            btn->visible = transforming && !normals && !inset && !bevel && !EditSlideActive() && !EditShrinkActive() &&
+                (state == translation || state == rotation || state == EditScale);
+            btn->icon = TransformPivotIcon();
         } else if (role == TBR_Orient){
             btn->visible = transforming && !inset && !bevel;
             btn->text = T((transformOrientation == LocalOrient)  ? "Local"  :
@@ -592,6 +596,10 @@ void Viewport3D::ToolbarActionRole(int role){
         if (BoneXformMode() == 2) BoneCycleOrient(true);
         else if (PoseHeaderMode() == 2) PoseCycleOrient(true);
         else ToggleRotationOrbital();
+    }
+    else if (role == TBR_Pivot) {
+        Button* b = BarRoleBtn(ToolButtons, TBR_Pivot);
+        LayoutMenuPivot(b ? b->sx : x, y + height - ToolbarHeight(), true);
     }
     else if (role == TBR_Orient){
         Button* b = BarRoleBtn(ToolButtons, TBR_Orient);

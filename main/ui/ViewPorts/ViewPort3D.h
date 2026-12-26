@@ -98,7 +98,7 @@ enum ToolbarRole3D {
     TBR_BevelSegLess, TBR_BevelSegMore, TBR_BevelVertices,                           // segmentos - / + y V
     TBR_KnifeNext = 135, // el CUCHILLO con el dedo: fija el punto candidato y prepara el siguiente
     TBR_CameraLock = 136,
-    TBR_SculptBrush, TBR_SculptDyntopo, TBR_SculptSettings, TBR_Orbit,
+    TBR_SculptBrush, TBR_SculptDyntopo, TBR_SculptSettings, TBR_Orbit, TBR_Pivot,
     TBR_Hist = 110 // .. TBR_Hist+7
 };
 // (BarRoleBtn / BarRoleIdx se declaran en ViewPorts.h: los usan todas las barras, no solo la del 3D)

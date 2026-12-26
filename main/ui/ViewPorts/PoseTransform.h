@@ -26,6 +26,7 @@ void PoseCycleAxis(int axis);       // X/Y/Z: constrinie a un eje
 void PoseCyclePlane(int axis);      // Shift+X/Y/Z: al plano
 void PoseCycleOrient(bool orbitalOnly = false);             // "R de nuevo": Global->Local->View
 bool PoseAxesWorld(Vector3& ex, Vector3& ey, Vector3& ez);
+void PoseXformChangePivot();
 int  PoseHeaderMode();              // 0=none 1=grab 2=rotate 3=scale (para la barra de estado)
 void PoseInsertKeyframe(int channels = 0); // canales = mascara KfCanal* (0 = Loc+Rot+Scl)
 void PoseDeleteKeyframe(); // Animation > Delete Keyframe en el Modo Pose: los del frame actual de los huesos elegidos

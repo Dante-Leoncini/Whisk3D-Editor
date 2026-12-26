@@ -112,6 +112,7 @@ Vector3 ScaleGlobalOf(Object* o);
 // alrededor del eje equivocado.
 Quaternion W3dRotateWorldOver(Object& o, const Quaternion& Rmundo, const Quaternion& localBase);
 // reposiciona los seleccionados alrededor del pivote tras rotar/escalar (objetos)
+void ObjectXformChangePivot();
 void ApplyPivotToTransform();
 void SaveMousePos();
 void saveRecState(Object* obj);

@@ -64,6 +64,7 @@ static Vector3  g_posePivotNode;   // pivote en espacio nodo (rotate/scale)
 static int      g_activePose = -1; // hueso activo al arrancar (pivote Active / eje Local)
 static float    g_poseAccX = 0.0f, g_poseAccY = 0.0f; // delta de mouse acumulado desde el inicio
 static int      g_poseLastX = 0, g_poseLastY = 0;
+static float g_poseMoveWpp = 0.01f;
 static bool     g_poseTrackCap = false; static float g_poseTrackAng0 = 0.0f; // trackball: angulo del mouse al arrancar
 static bool     g_poseNum = false; static float g_poseNumV = 0.0f; // valor numerico exacto activo (tipeado)
 extern void NumInputReset();
@@ -116,11 +117,15 @@ static Vector3 PoseAxisNode(Armature* a, int ax){
     return PoseDirW2N(g_poseW2N, world);
 }
 // pivote en espacio NODO segun g_transformPivot (median de las cabezas seleccionadas / hueso activo / individual=median-fallback)
-static Vector3 PosePivotNode(Armature* a, const std::vector<int>& sel){
-    if (g_transformPivot == PivotActive && g_activePose >= 0){ Matrix4 W = SkelBoneWorldNode(a, g_activePose); return W * Vector3(0,0,0); }
-    Vector3 acc(0,0,0); int n=0;
-    for (size_t k=0;k<sel.size();k++){ Matrix4 W = SkelBoneWorldNode(a, sel[k]); acc = acc + (W * Vector3(0,0,0)); n++; }
-    return (n>0)? acc*(1.0f/(float)n) : acc;
+static Vector3 PosePivotNode() {
+    Vector3 sum(0,0,0);
+    for (size_t i = 0; i < g_poseSnap.size(); ++i) {
+        const PoseSnap& bone = g_poseSnap[i];
+        const Vector3 origin = bone.world * Vector3(0,0,0);
+        if (g_transformPivot == PivotActive && bone.b == g_activePose) return origin;
+        sum += origin;
+    }
+    return g_poseSnap.empty() ? sum : sum * (1.0f / (float)g_poseSnap.size());
 }
 // descompone un local de hueso (T*PreRot*R(order)*S) de vuelta a poseT/R/S
 static void PoseDecomp(W3dBone& b, const Matrix4& L){
@@ -170,19 +175,29 @@ static bool PoseSnapshotSelection(Armature* a){
         int d=0, p=b.parent, guard=0; while(p>=0 && p<(int)a->bones.size() && guard++<(int)a->bones.size()){ d++; p=a->bones[p].parent; } s.prof=d; // profundidad (para orden topologico)
         g_poseSnap.push_back(s); }
     g_activePose = (a->activeBone>=0 && a->activeBone<(int)a->bones.size() && isSel[a->activeBone]) ? a->activeBone : sel[0];
-    g_posePivotNode = PosePivotNode(a, sel);
+    g_posePivotNode = PosePivotNode();
     return true;
 }
+void PoseXformChangePivot() {
+    if (!g_poseMode) return;
+    g_posePivotNode = g_transformPivot == PivotCursor3D ? g_poseW2N * cursor3D.pos : PosePivotNode();
+    TransformPivotPoint = g_poseW2N.Inverse() * g_posePivotNode;
+    g_poseTrackCap = false;
+    if (g_poseMode != 1) PoseApply(ActivePoseArm());
+}
+
 void PoseXformStart(int mode){
     Armature* a = ActivePoseArm(); if (!a) return;
     if (state != editNavigation) return; // ya hay un transform en curso
     if (g_pose2dMode) return;            // hay un transform de pose 2D (UV editor) en curso
     if (!PoseSnapshotSelection(a)) return;
     g_poseW2N = PoseW2N(a);
+    if (g_transformPivot == PivotCursor3D) g_posePivotNode = g_poseW2N * cursor3D.pos;
     // El GIZMO, los EJES X/Y/Z y la LINEA PUNTEADA se dibujan en TransformPivotPoint (via GizmoPivot()).
     // Hay que ponerlo en el pivote de la POSE, en MUNDO: antes quedaba donde lo habia dejado Object Mode
     // (el origen del armature) y los ejes salian en el lugar equivocado.
     { Matrix4 N2W = g_poseW2N.Inverse(); TransformPivotPoint = N2W * g_posePivotNode; }
+    g_poseMoveWpp = Viewport3DActive ? Viewport3DActive->DragVelocityWorld() : 0.01f;
     g_poseTrackCap = false; // trackball: se recaptura el angulo inicial del mouse
     UndoPoseStart(a); // Ctrl+Z: snapshot de la pose de TODOS los huesos antes del transform
     // estado COMPARTIDO con Object Mode -> header + numerico + touch keyboard + confirm/cancel se activan solos
@@ -237,7 +252,7 @@ static void PoseApply(Armature* a){
     int  ax = (axisSelect==X||axisSelect==PlaneX)?0 : (axisSelect==Y||axisSelect==PlaneY)?1 : (axisSelect==Z||axisSelect==PlaneZ)?2 : 0;
     Matrix4 Delta; Delta.Identity();
     if (g_poseMode == 1){        // ---- TRANSLATE ----
-        float wpp = Viewport3DActive ? Viewport3DActive->DragVelocityWorld() : 0.01f;
+        const float wpp = g_poseMoveWpp;
         Vector3 tNode(0,0,0);
         if (axFree){             // plano de la vista (o valor numerico a lo largo de camRight)
             if (g_poseNum) tNode = PoseDirW2N(g_poseW2N, PoseCam(0)) * g_poseNumV;
@@ -333,6 +348,9 @@ static void PoseApplyDeltaNode(Armature* a, const Matrix4& Delta, bool translate
         PoseSnap& s = g_poseSnap[order[oi]]; if (s.b < 0 || s.b >= (int)a->bones.size()) continue;
         const bool aim = translate && a->skinGltf && (s.tailOnly || s.locked);
         Matrix4 targetWorld = aim ? PoseAimWorld(a, s, Delta) : (Delta * s.world);
+        if (g_poseMode > 1 && g_transformPivot == PivotIndividual) {
+            for (int axis = 12; axis <= 14; ++axis) targetWorld.m[axis] = s.world.m[axis];
+        }
         Matrix4 parentWorld = (s.parent>=0 && s.parent<(int)a->bones.size()) ? SkelBoneWorldNode(a, s.parent) : Matrix4(); // EN VIVO
         Matrix4 newLocal = parentWorld.Inverse() * targetWorld;
         PoseDecomp(a->bones[s.b], newLocal);
@@ -427,7 +445,7 @@ bool PoseAxesWorld(Vector3& ex, Vector3& ey, Vector3& ez){
 // para el header de Pose (ViewPort3D::W3dTextTransform): modo activo (1=grab 2=rotate 3=scale) y el valor a mostrar.
 int PoseHeaderMode(){ return g_poseMode; }
 float PoseHeaderValue(){
-    if (g_poseMode==1){ if (g_poseNum) return g_poseNumV; float wpp = Viewport3DActive?Viewport3DActive->DragVelocityWorld():0.01f;
+    if (g_poseMode==1){ if (g_poseNum) return g_poseNumV; const float wpp = g_poseMoveWpp;
         bool axFree=(axisSelect==ViewAxis||axisSelect==XYZ);
         return axFree ? (Vector3(g_poseAccX, g_poseAccY, 0.0f).Length()*wpp) : ((g_poseAccX-g_poseAccY)*wpp); }
     if (g_poseMode==3){ return g_poseNum ? g_poseNumV : TransformScaleFromPixels(g_poseAccX - g_poseAccY); }

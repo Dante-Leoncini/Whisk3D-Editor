@@ -27,13 +27,8 @@
 namespace gfx = w3dEngine;
 extern bool g_redraw;
 
-#ifdef W3D_SYMBIAN
-bool g_gizmoOn = false;   // N95: apagado por defecto (pantalla chica, sin puntero)
-static const bool kGizmoDefault = false;
-#else
-bool g_gizmoOn = true;
 static const bool kGizmoDefault = true;
-#endif
+bool g_gizmoOn = kGizmoDefault;
 bool W3dGizmoDefault() { return kGizmoDefault; }
 // el proyecto que se abre trae (o no) su gizmo: sin el dato, el de fabrica (no se hereda del proyecto anterior)
 static void GizmoFromSession(int on) { g_gizmoOn = (on < 0) ? kGizmoDefault : (on != 0); g_redraw = true; }
@@ -43,7 +38,10 @@ static bool g_gizmoDrag   = false;
 static int  g_gizmoHandle = GizmoNone;
 // MODO del gizmo: un click / toque sobre el (sin arrastrar) pasa al siguiente: mover -> rotar -> escalar
 static int  g_gizmoMode = GizmoModeMove;
-int  GizmoMode() { return NormalEditActive() ? GizmoModeRotate : g_gizmoMode; }
+int GizmoMode() {
+    const int boneMode = InteractionMode == PoseMode ? PoseHeaderMode() : BoneXformMode();
+    return boneMode ? boneMode - 1 : NormalEditActive() ? GizmoModeRotate : g_gizmoMode;
+}
 void GizmoSetMode(int m) { g_gizmoMode = (m < 0 || m > 2) ? 0 : m; g_redraw = true; }
 static void NextGizmoMode() { if (NormalEditActive()) return; g_gizmoMode = (g_gizmoMode + 1) % 3; g_redraw = true; }
 // el agarre: donde fue (para distinguir el click del arrastre)
@@ -63,7 +61,7 @@ extern bool g_viewEditMode;   // toggle "vista" de la barra: el puntero navega -
 // cualquier modo: prendido en Edit Mode y vuelto a Object Mode (donde el boton no esta), el gizmo desaparecia y no
 // habia forma de recuperarlo.
 static bool ViewNavigates() {
-    return g_viewEditMode && (InteractionMode == EditMode || InteractionMode == WeightPaint ||
+    return g_viewEditMode && ((InteractionMode == EditMode && !BoneEditActive()) || InteractionMode == WeightPaint ||
                               InteractionMode == VertexPaint || InteractionMode == TexturePaint);
 }
 
@@ -112,12 +110,14 @@ static bool GizmoBase(Vector3& c, Vector3 axes[3], Viewport3D* vp) {
     if (InteractionMode == ObjectMode) {
         if (!ActiveObj || !ActiveObj->select) return false;
         if (ActiveObj->noTransform) return false;   // (la Rutina: no tiene transformacion que mover)
-        SetTransformPivotPoint(); c = TransformPivotPoint;
+        if (state == editNavigation) SetTransformPivotPoint();
+        c = TransformPivotPoint;
+        if (state == translation && g_gizmoDrag && g_transformPivot != PivotCursor3D) c += g_appliedGizmo;
         // la ESCALA de un objeto es SIEMPRE local (AxisOriented, ObjectMode.cpp: no existe escalar en global): el
         // gizmo de escalar va con los ejes del objeto aunque el menu diga Global, si no la flecha roja de un objeto
         // girado apuntaba para un lado y el objeto se estiraba para otro
         if (transformOrientation == LocalOrient || GizmoMode() == GizmoModeScale) { ActiveObj->GetWorldMatrix(W); local = true; }
-    } else if (InteractionMode == EditMode && g_editMesh && g_editMesh->getType() == ObjectType::mesh) {
+    } else if (InteractionMode == EditMode && !GizmoArmature() && g_editMesh && g_editMesh->getType() == ObjectType::mesh) {
         Mesh* m = (Mesh*)g_editMesh; m->EnsureEdit(); if (!m->edit) return false;
         float cx = 0, cy = 0, cz = 0;
         m->GetWorldMatrix(W);
@@ -130,14 +130,16 @@ static bool GizmoBase(Vector3& c, Vector3 axes[3], Viewport3D* vp) {
         if (transformOrientation == LocalOrient) local = true;
     } else if (Armature* arm = GizmoArmature()) {
         // During the drag use the same pivot and axes as the operator.
-        if (g_gizmoDrag) {
+        if (BoneXformMode() || PoseHeaderMode()) {
             c = TransformPivotPoint;
+            if (state == translation && g_transformPivot != PivotCursor3D)
+                BoneSelectionCenterWorld(arm, g_transformPivot == PivotActive, c);
             if (InteractionMode == PoseMode) PoseAxesWorld(axes[0], axes[1], axes[2]);
             else BoneAxesWorld(axes[0], axes[1], axes[2]);
             return true;
         }
-        if (!BoneSelectionCenterWorld(arm, false, c)) return false;
-        if (g_transformPivot == PivotActive) BoneSelectionCenterWorld(arm, true, c);
+        if (!BoneSelectionCenterWorld(arm, g_transformPivot == PivotActive, c) &&
+            !BoneSelectionCenterWorld(arm, true, c)) return false;
         if (g_transformPivot == PivotCursor3D) c = cursor3D.pos;
         if (transformOrientation == LocalOrient && arm->activeBone >= 0 && arm->activeBone < (int)arm->bones.size()) {
             if (InteractionMode == PoseMode) {
@@ -661,7 +663,7 @@ static void RenderRotate(Viewport3D* vp, const Vector3& c, const Vector3 axes[3]
 void GizmoRender(Viewport3D* vp) {
     if (!g_gizmoOn || !vp) return;
     if (ViewNavigates()) return;                                   // "vista": el puntero navega, el gizmo se esconde
-    if (state != editNavigation && !g_gizmoDrag) return;   // durante G/R/S del teclado no molesta
+    if (state != editNavigation && !g_gizmoDrag && !BoneXformMode() && !PoseHeaderMode()) return;
     Vector3 c, axes[3];
     if (!GizmoBase(c, axes, vp)) return;
     const float upp = UnitsPerPixel(vp, c); if (upp <= 0.0f) return;

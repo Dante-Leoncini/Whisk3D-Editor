@@ -752,12 +752,12 @@ bool W3dCapturesCmd(const std::string& cmd, std::istringstream& ss, std::string&
     // opciones de la operacion en curso, por el mismo camino que un dedo de verdad
     if (cmd == "tbtap") {
         std::string r; ss >> r;
-        const int role = r == "orbit" ? TBR_Orbit : r == "axisx" ? TBR_AxisX :
+        const int role = r == "pivot" ? TBR_Pivot : r == "orbit" ? TBR_Orbit : r == "axisx" ? TBR_AxisX :
                          r == "accept" ? TBR_Accept : r == "cancel" ? TBR_Cancel : r == "individual" ? TBR_InsetIndividual :
                          r == "boundary" ? TBR_InsetBoundary : r == "outset" ? TBR_InsetOutset : r == "depth" ? TBR_InsetDepth :
                          r == "segless" ? TBR_BevelSegLess : r == "segmore" ? TBR_BevelSegMore : r == "vertices" ? TBR_BevelVertices : -1;
         Viewport3D* v3 = (Viewport3D*)TypeLeaf(rootViewport, 1);
-        if (role < 0 || !v3) { err = "tbtap: uso: tbtap accept|cancel|individual|boundary|outset|depth|segless|segmore|vertices"; return false; }
+        if (role < 0 || !v3) { err = "tbtap: uso: tbtap pivot|orbit|axisx|accept|cancel|individual|boundary|outset|depth|segless|segmore|vertices"; return false; }
         Frame();   // (la barra se arma al dibujar)
         Button* b = BarRoleBtn(v3->ToolButtons, role);
         if (!b || !b->visible) { err = "tbtap: el boton '" + r + "' no esta en la barra"; return false; }
@@ -4468,7 +4468,7 @@ bool W3dCapturesCmd(const std::string& cmd, std::istringstream& ss, std::string&
     }
     // 'menupick <texto en ingles>': elige esa opcion del menu abierto, como Enter sobre ella (Shift+S y despues
     // "Cursor to Selected")
-    if (cmd == "menupick") {
+    if (cmd == "menupick" || cmd == "menuclick") {
         const std::string t = T(Rest(ss).c_str());
         extern PopupMenu* OpenMenu;
         PopupMenu* m = (OpenMenu && OpenMenu->open) ? OpenMenu : NULL;
@@ -4478,6 +4478,12 @@ bool W3dCapturesCmd(const std::string& cmd, std::istringstream& ss, std::string&
             err = "menupick: " + std::string(m ? "el menu abierto no tiene '" + t + "' (tiene:" : "no hay ningun menu abierto");
             if (m) { for (size_t i = 0; i < m->items.size(); i++) err += " '" + m->items[i]->text + "'"; err += ")"; }
             return false;
+        }
+        if (cmd == "menuclick") {
+            const int header = m->title.empty() ? 0 : RowHeightGS + gapGS;
+            const int y = m->y + borderGS + header + (row - m->scroll) * (RowHeightGS + gapGS) + RowHeightGS/2;
+            ClickIn(m->x + m->width/2, y, 1);
+            return true;
         }
         m->selectIndex = row;
         const int id = m->Enter();

@@ -1793,7 +1793,9 @@ void InputUserSDL3(SDL_Event &e){
         // Re-anchor at the edge as well so leaving the slider cannot move the selection.
         if (e.motion.which != SDL_TOUCH_MOUSEID && !leftMouseDown && !GizmoDragging() &&
             TransformSensitivityVisible(Viewport3DActive) &&
-            (Viewport3DActive->OnBrushBar(mx, my) || Viewport3DActive->OnBrushBar(lastMouseX, lastMouseY))) {
+            !LayoutMenuOpen() &&
+            (Viewport3DActive->OnBrushBar(mx, my) || Viewport3DActive->OnBrushBar(lastMouseX, lastMouseY) ||
+             Viewport3DActive->OnToolbar(mx, my) || Viewport3DActive->OnToolbar(lastMouseX, lastMouseY))) {
             lastMouseX = mx; lastMouseY = my; dx = dy = 0;
             gTrackballCap = false;
             if (PoseHeaderMode()) PoseRebasePointer(mx,my);
@@ -2242,6 +2244,7 @@ void InputUserSDL3(SDL_Event &e){
                             Viewport3DActive->RotateFromView(e.button.x, e.button.y);
                     }
                 }
+                else if (LayoutMenuOpen() && !clickInPopup) LayoutClickUI(e.button.x, e.button.y);
                 else if (vpDown && vpDown == Viewport3DActive &&
                          !clickInPopup && !LayoutMenuOpen() && vpDown->OnToolbar(e.button.x, e.button.y)) {
                     vpDown->ToolbarClick(e.button.x, e.button.y);

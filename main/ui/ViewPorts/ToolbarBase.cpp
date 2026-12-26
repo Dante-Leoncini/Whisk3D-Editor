@@ -61,6 +61,7 @@ int ToolbarActionIcon(int id) {
         case TBMove:   return (int)IconType::move;
         case TBRotate: return (int)IconType::rotate;
         case TBScale:  return (int)IconType::scale;
+        case TBExtrude: return (int)IconType::extrude;
         case TBDelete: return (int)IconType::trash;
         default: return -1;
     }

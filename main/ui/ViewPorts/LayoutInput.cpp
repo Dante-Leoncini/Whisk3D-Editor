@@ -3920,6 +3920,21 @@ static bool IsFromLibNotice(Object* o) {
 //  - MALLA:     Object/Edit/Paint (Edit y Paint todavia son placeholders).
 //  - ARMATURE:  Object / Edit (placeholder) / Pose (posa el esqueleto).
 static PopupMenu* gMenuNormals = NULL;
+static void SelectInitialBone(Armature* arm) {
+    if (arm->bones.empty()) return;
+    for (size_t i = 0; i < arm->bones.size(); ++i) {
+        const W3dBone& b = arm->bones[i];
+        if (b.select || b.selHead || b.selTail) return;
+    }
+    if (arm->activeBone < 0 || (size_t)arm->activeBone >= arm->bones.size()) {
+        arm->activeBone = 0;
+        for (size_t i = 0; i < arm->bones.size(); ++i) {
+            if (arm->bones[i].parent < 0) { arm->activeBone = (int)i; break; }
+        }
+    }
+    BoneSelBone(arm, arm->activeBone, true);
+}
+
 static void LayoutActionMode(int aId) {
     if (aId == SpatialAnimationModeItem) {
         if (SpatialAnimationCanEdit(viewPortActive)) {
@@ -3950,6 +3965,9 @@ static void LayoutActionMode(int aId) {
     }
     else
         InteractionMode = ObjectMode;
+    if (previousMode != InteractionMode && (InteractionMode == EditMode || InteractionMode == PoseMode) &&
+        ActiveObj && ActiveObj->getType() == ObjectType::armature)
+        SelectInitialBone(static_cast<Armature*>(ActiveObj));
     if (previousMode != InteractionMode && W3dBrushMode(previousMode)) BrushBarReleaseFocus();
     if (InteractionMode == SculptMode && previousMode != SculptMode) {
         extern bool g_viewEditMode;
@@ -5755,9 +5773,9 @@ static PopupMenu* LayoutSubmenuUVArmature(UVEditor* uv) {
         gMenuUVArm = new PopupMenu();
         gMenuUVArm->title  = T("Armature");
         gMenuUVArm->action = LayoutActionUVArm;
-        gMenuUVArm->Add(T("Extrude"), 0)->shortcut = "@uv.extrude";
+        gMenuUVArm->Add(T("Extrude"), 0, IconType::extrude)->shortcut = "@uv.extrude";
         gMenuUVArm->Add(T("Duplicate"), 1, IconType::copy)->shortcut = "@uv.duplicate";
-        gMenuUVArm->Add(T("Delete"), 2)->shortcut = "@uv.delete";
+        gMenuUVArm->Add(T("Delete"), 2, IconType::trash)->shortcut = "@uv.delete";
         // Set Parent y Clear Parent son SUBMENUS de 2 opciones cada uno (Keep Offset/Connected y
         // Disconnect Bone/Clear Parent): despachan por SU action propia (Parent.cpp)
         gMenuUVArm->Add(T("Set Parent"), 3, -1, LayoutSubmenuBoneCtrlP())->shortcut = "@global.parent";
@@ -6452,13 +6470,13 @@ void LayoutMenuArmEdit(int mx, int my) {
         gMenuArmEdit = new PopupMenu();
         gMenuArmEdit->title  = T("Armature");
         gMenuArmEdit->action = LayoutActionObject;
-        gMenuArmEdit->Add(T("Extrude Bone"), 600)->shortcut = "@3d.extrude";
+        gMenuArmEdit->Add(T("Extrude Bone"), 600, IconType::extrude)->shortcut = "@3d.extrude";
         gMenuArmEdit->Add(T("Move"), 604, (int)IconType::move)->shortcut = "@3d.move";
         gMenuArmEdit->Add(T("Rotate"), 605, (int)IconType::rotate)->shortcut = "@3d.rotate";
         gMenuArmEdit->Add(T("Scale"), 606, (int)IconType::scale)->shortcut = "@3d.scale";
         gMenuArmEdit->Add(T("Snap"), 0, IconType::snap, LayoutSubmenuBoneSnap())->shortcut = "@global.menuSnap";
         gMenuArmEdit->Add(T("Duplicate"), 601, IconType::copy)->shortcut = "@3d.duplicate";
-        gMenuArmEdit->Add(T("Delete"), 602)->shortcut = "@3d.delete";
+        gMenuArmEdit->Add(T("Delete"), 602, IconType::trash)->shortcut = "@3d.delete";
         // Set Parent y Clear Parent: submenus de 2 opciones cada uno (Keep Offset/Connected y
         // Disconnect Bone/Clear Parent); despachan por SU action (Parent.cpp), no por los 600s
         gMenuArmEdit->Add(T("Set Parent"), 607, -1, LayoutSubmenuBoneCtrlP())->shortcut = "@global.parent";
@@ -6685,7 +6703,7 @@ PopupMenu* LayoutSubmenuEditFace() {
         gMenuFace = new PopupMenu(); gMenuFace->title = T("Face"); gMenuFace->action = LayoutActionObject;
         gMenuFace->Add(T("Transform"), 0, IconType::move, LayoutSubmenuEditTransform(true));
         // (sin "Select": esta repetido, el menu Select de la vista 3D tiene lo mismo)
-        gMenuFace->Add(T("Extrude Faces"), 300)->shortcut = "@3d.extrude";
+        gMenuFace->Add(T("Extrude Faces"), 300, IconType::extrude)->shortcut = "@3d.extrude";
         gMenuFace->Add(T("Inset Faces"), 344)->shortcut = "I";   // (texto: la I del 3D es Insert Keyframe en la tabla)
         gMenuFace->Add(T("Bevel"), 345, IconType::falloff_root)->shortcut = "Ctrl+B";      // (los bordes de las caras elegidas)
         gMenuFace->Add(T("Loop Cut and Slide"), 340)->shortcut = "@3d.loopcut";
@@ -6705,7 +6723,7 @@ PopupMenu* LayoutSubmenuEditEdge() {
     if (!gMenuEdge) {
         gMenuEdge = new PopupMenu(); gMenuEdge->title = T("Edge"); gMenuEdge->action = LayoutActionObject;
         gMenuEdge->Add(T("Transform"), 0, IconType::move, LayoutSubmenuEditTransform(true));
-        gMenuEdge->Add(T("Extrude Edges"), 300)->shortcut = "@3d.extrude";
+        gMenuEdge->Add(T("Extrude Edges"), 300, IconType::extrude)->shortcut = "@3d.extrude";
         gMenuEdge->Add(T("Loop Cut and Slide"), 340)->shortcut = "@3d.loopcut";
         gMenuEdge->Add(T("Merge"), 0, -1, LayoutSubmenuMerge())->shortcut = "@3d.merge";   // (en los tres menus de la W)
         gMenuEdge->Add(T("Bevel Edges"), 345, IconType::falloff_root)->shortcut = "Ctrl+B";
@@ -6725,7 +6743,7 @@ PopupMenu* LayoutSubmenuEditVertex() {
         gMenuVertex->Add(T("Transform"), 0, IconType::move, LayoutSubmenuEditTransform(false));
         gMenuVertex->Add(T("New Edge/Face from Vertices"), 310)->shortcut = "@3d.face";
         gMenuVertex->Add(T("Connect Vertex Path"), 342)->shortcut = "@3d.connect";
-        gMenuVertex->Add(T("Extrude Vertices"), 300)->shortcut = "@3d.extrude";
+        gMenuVertex->Add(T("Extrude Vertices"), 300, IconType::extrude)->shortcut = "@3d.extrude";
         gMenuVertex->Add(T("Bevel Vertices"), 346, IconType::falloff_root)->shortcut = "Ctrl+Shift+B";
         gMenuVertex->Add(T("Slide Vertices"), 343)->shortcut = "@3d.slide";
         gMenuVertex->Add(T("Merge"), 0, -1, LayoutSubmenuMerge())->shortcut = "@3d.merge";   // (en los tres menus de la W)
@@ -6781,8 +6799,18 @@ void LayoutMenuSharp(int mx, int my) {
 // 4 modos (Bloquear normales esta en Mesh > Normals). Sale en el cursor.
 // (gMenuPivot se declara mas arriba, junto al dispatch de la barra.)
 // ====================================================================
+static void EditXformChangePivot();
 static void ActionPivot(int aId) {
-    if (aId >= 0 && aId <= 3) g_transformPivot = aId; // 0..3 = enum TransformPivot
+    if (aId < 0 || aId > 3 || g_transformPivot == aId) return;
+    g_transformPivot = aId;
+    g_redraw = true;
+    if (state != translation && state != rotation && state != EditScale) return;
+    if (Viewport3DActive) Viewport3DActive->BindView();
+    if (PoseHeaderMode()) PoseXformChangePivot();
+    else if (BoneXformMode()) BoneXformChangePivot();
+    else if (EditXformActive()) EditXformChangePivot();
+    else if (InteractionMode == ObjectMode) ObjectXformChangePivot();
+    gTrackballCap = false;
 }
 
 // ===== menu SNAP (boton "Snap" de la barra): Enable + Snap Base + Snap Target + Affect + Target Selection =====
@@ -6858,7 +6886,16 @@ void LayoutMenuSnapTool(int mx, int my){
     OpenMenu = gMenuSnapTool;
 }
 
-void LayoutMenuPivot(int mx, int my) {
+int TransformPivotIcon() {
+    switch (g_transformPivot) {
+        case PivotCursor3D: return IconType::pivotCursor;
+        case PivotIndividual: return IconType::pivotIndividual;
+        case PivotActive: return IconType::pivotActive;
+        default: return IconType::pivotMedian;
+    }
+}
+
+void LayoutMenuPivot(int mx, int my, bool above) {
     if (!gMenuPivot) {
         gMenuPivot = new PopupMenu();
         gMenuPivot->title  = T("Transform Pivot Point");
@@ -6870,7 +6907,11 @@ void LayoutMenuPivot(int mx, int my) {
     gMenuPivot->Add(T("Individual Origins"), PivotIndividual, IconType::pivotIndividual)->green = (g_transformPivot==PivotIndividual);
     gMenuPivot->Add(T("Median Point"), PivotMedian, IconType::pivotMedian)->green = (g_transformPivot==PivotMedian);
     gMenuPivot->Add(T("Active Element"), PivotActive, IconType::pivotActive)->green = (g_transformPivot==PivotActive);
-    gMenuPivot->Open(mx, my, MenuScreenW, MenuScreenH); // EN EL CURSOR
+    if (above) {
+        gMenuPivot->Resize();
+        my = (std::max)(0, my - gMenuPivot->height);
+    }
+    gMenuPivot->Open(mx, my, MenuScreenW, MenuScreenH);
     OpenMenu = gMenuPivot;
 }
 
@@ -6921,7 +6962,7 @@ static std::vector<EditVtxSnap> gEVsnap;
 // PROPORTIONAL EDITING: los vertices NO seleccionados que vienen arrastrados, con su distancia a lo seleccionado
 // (medida UNA vez al arrancar el transform) y el peso que les toca con el radio actual (se re-evalua si el
 // radio cambia con la rueda o la barra). Escribirlos es reescribir desde world0, como con la seleccion.
-struct EditVtxProp { int editK; Vector3 world0; Vector3 worldNormal; float dist; float weight; };
+struct EditVtxProp { int editK, nearestSelected; Vector3 world0; Vector3 worldNormal; float dist; float weight; };
 static std::vector<EditVtxProp> gEVprop;
 static void EVWrite();
 static Mesh*      gEVmesh   = NULL;
@@ -6997,6 +7038,68 @@ static Vector3 EVWorldToLocal(const Vector3& w){
                    gEVsg.z!=0.0f?d.z/gEVsg.z:d.z);
 }
 
+// Snapshot centers indexed by editable vertex, shared with the proportional falloff.
+static std::vector<Vector3> gEVislandPivot;
+static int EVIslandRoot(std::vector<int>& links, int k) {
+    while (links[k] != k) {
+        links[k] = links[links[k]];
+        k = links[k];
+    }
+    return k;
+}
+static void EVJoinSelected(std::vector<int>& links, int a, int b) {
+    if (a < 0 || b < 0 || (size_t)a >= links.size() || (size_t)b >= links.size() ||
+        links[a] < 0 || links[b] < 0) return;
+    const int root = EVIslandRoot(links, a);
+    links[root] = EVIslandRoot(links, b);
+}
+static void EVBuildIslandPivots() {
+    const EditMesh& mesh = *gEVmesh->edit;
+    const size_t size = mesh.editVerts.size();
+    std::vector<int> links(size, -1), count(size, 0);
+    for (size_t i = 0; i < gEVsnap.size(); ++i) {
+        const int k = gEVsnap[i].editK;
+        links[k] = k;
+    }
+    if (EditSelectMode == SelFace) {
+        for (size_t f = 0; f < mesh.faces.size() && f < mesh.faceSel.size(); ++f) {
+            if (!mesh.faceSel[f]) continue;
+            const IntRows::Row face = mesh.faces[f];
+            for (size_t j = 1; j < face.size(); ++j) EVJoinSelected(links, face[0], face[j]);
+        }
+    } else {
+        for (size_t e = 0; e < mesh.lineIdx.size()/2; ++e) {
+            if (EditSelectMode == SelEdge && (e >= mesh.edgeSel.size() || !mesh.edgeSel[e])) continue;
+            EVJoinSelected(links, mesh.lineIdx[e*2], mesh.lineIdx[e*2+1]);
+        }
+    }
+    std::vector<Vector3> sum(size, Vector3(0,0,0));
+    for (size_t i = 0; i < gEVsnap.size(); ++i) {
+        const int root = EVIslandRoot(links, gEVsnap[i].editK);
+        sum[root] += gEVsnap[i].world0;
+        ++count[root];
+    }
+    gEVislandPivot.resize(size);
+    for (size_t i = 0; i < gEVsnap.size(); ++i) {
+        const int k = gEVsnap[i].editK, root = EVIslandRoot(links, k);
+        gEVislandPivot[k] = sum[root] * (1.0f / (float)count[root]);
+    }
+}
+
+static bool SnapNeedleActive(Vector3& out);
+static void EVSetPivot() {
+    gEVislandPivot.clear();
+    if (g_transformPivot == PivotIndividual && state != translation && gEVmesh && gEVmesh->edit) EVBuildIslandPivots();
+    if (NormalEditRotating()) NormalEditCenter(gEVpivot);
+    else if (g_transformPivot == PivotCursor3D) gEVpivot = cursor3D.pos + gEVoffCons;
+    else if (g_transformPivot != PivotActive || !SnapNeedleActive(gEVpivot)) {
+        Vector3 sum(0,0,0);
+        for (size_t i = 0; i < gEVsnap.size(); ++i) sum += gEVsnap[i].world0;
+        gEVpivot = gEVsnap.empty() ? gEVorigin : sum * (1.0f / (float)gEVsnap.size());
+    }
+    TransformPivotPoint = gEVpivot;
+}
+
 bool EditXformActive(){ return gEVmesh != NULL; }
 // valores acumulados para la barra de estado (la rotacion usa gAngleTransform)
 Vector3 EditXformTransDelta(){ return gEVtrans; }       // translacion de MUNDO (engine xyz)
@@ -7016,6 +7119,7 @@ static void EVProportionalCapture(Mesh* m, EditMesh* e, const std::vector<char>&
     std::vector<Vector3> W(N);
     for (size_t k = 0; k < N; k++) W[k] = EVLocalToWorld(Vector3(e->pos[k*3], e->pos[k*3+1], e->pos[k*3+2]));
     std::vector<float> dist(N, 1e30f);
+    std::vector<int> nearest(N, -1);
     if (g_prop.connected){
         std::vector<std::vector<int> > ady(N);
         for (size_t eg = 0; eg + 1 < e->lineIdx.size(); eg += 2){
@@ -7024,14 +7128,14 @@ static void EVProportionalCapture(Mesh* m, EditMesh* e, const std::vector<char>&
             ady[(size_t)a].push_back(b); ady[(size_t)b].push_back(a);
         }
         std::priority_queue<std::pair<float,int>, std::vector<std::pair<float,int> >, std::greater<std::pair<float,int> > > queue;
-        for (size_t k = 0; k < N; k++) if (selEdit[k]){ dist[k] = 0.0f; queue.push(std::make_pair(0.0f, (int)k)); }
+        for (size_t k = 0; k < N; k++) if (selEdit[k]){ nearest[k] = (int)k; dist[k] = 0.0f; queue.push(std::make_pair(0.0f, (int)k)); }
         while (!queue.empty()){
             const float d = queue.top().first; const int k = queue.top().second; queue.pop();
             if (d > dist[(size_t)k]) continue;
             const std::vector<int>& v = ady[(size_t)k];
             for (size_t j = 0; j < v.size(); j++){
                 const int nb = v[j]; const float nd = d + (W[(size_t)nb] - W[(size_t)k]).Length();
-                if (nd < dist[(size_t)nb]){ dist[(size_t)nb] = nd; queue.push(std::make_pair(nd, nb)); }
+                if (nd < dist[(size_t)nb]){ nearest[nb] = nearest[k]; dist[(size_t)nb] = nd; queue.push(std::make_pair(nd, nb)); }
             }
         }
     } else {
@@ -7039,14 +7143,14 @@ static void EVProportionalCapture(Mesh* m, EditMesh* e, const std::vector<char>&
         for (size_t k = 0; k < N; k++){
             if (selEdit[k]) continue;
             float best = 1e30f;
-            for (size_t s = 0; s < sel.size(); s++){ const Vector3 d = W[k] - W[(size_t)sel[s]]; const float dd = d.x*d.x + d.y*d.y + d.z*d.z; if (dd < best) best = dd; }
+            for (size_t s = 0; s < sel.size(); s++){ const Vector3 d = W[k] - W[(size_t)sel[s]]; const float dd = d.x*d.x + d.y*d.y + d.z*d.z; if (dd < best) { best = dd; nearest[k] = sel[s]; } }
             dist[k] = sqrtf(best);
         }
     }
     const int nV = m->vertexSize;
     for (size_t k = 0; k < N; k++){
         if (selEdit[k] || dist[k] >= 1e29f) continue;
-        EditVtxProp p; p.editK = (int)k; p.world0 = W[k]; p.dist = dist[k]; p.weight = 0.0f;
+        EditVtxProp p; p.editK = (int)k; p.nearestSelected = nearest[k]; p.world0 = W[k]; p.dist = dist[k]; p.weight = 0.0f;
         const int rep = e->editVerts[k];
         Vector3 ln = (m->normals && rep >= 0 && rep < nV) ? Vector3(m->normals[rep*3]/127.0f, m->normals[rep*3+1]/127.0f, m->normals[rep*3+2]/127.0f) : Vector3(0,1,0);
         p.worldNormal = (gEVrg * ln).Normalized();
@@ -7169,24 +7273,7 @@ void EditXformSnapshot(){
     if (gEVsnap.empty()){ gEVmesh = NULL; return; } // nada seleccionado
     if (!NormalEditRotating()) EVProportionalCapture(m, e, selEdit); // proportional editing: los no seleccionados que vienen arrastrados
 
-    // pivote en MUNDO segun el modo (3D cursor o el centro de la seleccion)
-    if (NormalEditRotating()) {
-        NormalEditCenter(gEVpivot);
-    } else if (g_transformPivot == PivotCursor3D){
-        // el cursor 3D es un punto del mundo BASE para TODO lo que escribe vertices (Snap Selection
-        // to Cursor y Merge At Cursor lo bajan a local con la cadena base, ver ObjectMode.cpp): no
-        // depende de ninguna camara y no tiene que meter en la geometria el salto que un constraint
-        // de POSICION esta haciendo al vuelo. Como el resto de la cuenta vive en el espacio EFECTIVO,
-        // se lo trae con el mismo desplazamiento que corrio al objeto y asi los dos lados quedan en
-        // UN SOLO espacio: un scale x2 desde el cursor duplica los locales, con Copy Location o sin
-        // el (lo fija 'conshornea' D). Con un billboard/copy rotation gEVoffCons es (0,0,0).
-        gEVpivot = cursor3D.pos + gEVoffCons;
-    } else {
-        float cx,cy,cz;
-        if (e->SelectionCenter(cx,cy,cz)) gEVpivot = EVLocalToWorld(Vector3(cx,cy,cz));
-        else gEVpivot = gEVorigin;
-    }
-    TransformPivotPoint = gEVpivot; // el gizmo (linea punteada + ejes) se dibuja aca
+    EVSetPivot();
     gEVtrans = Vector3(0,0,0); gEVrotTotal = Quaternion(1,0,0,0); gEVscaleAmt = 0;
     gAngleTransform = 0.0f;
     // orientacion NORMAL (menu): el move se constrine a la normal de la seleccion (mismo path
@@ -7349,6 +7436,7 @@ static void EVWrite(){
     }
     for (size_t i=0;i<gEVsnap.size();i++){
         EditVtxSnap& s = gEVsnap[i];
+        const Vector3& pivot = gEVislandPivot.empty() ? gEVpivot : gEVislandPivot[s.editK];
         Vector3 wn;
         if (gEVslide){   // deslizar por el riel: entre donde estaba y el vecino elegido (Even / Flipped / Clamp)
             if (i < gEVslideDest.size()) {
@@ -7360,11 +7448,11 @@ static void EVWrite(){
             wn = s.world0 + gEVtrans;
             if (faceIndiv) wn = SnapFaceIndividualPoint(wn); // cada vert se pega a la superficie de atras (o queda igual)
         } else if (state == rotation){
-            wn = gEVpivot + gEVrotTotal * (s.world0 - gEVpivot);
+            wn = pivot + gEVrotTotal * (s.world0 - pivot);
         } else if (gEVshrink){ // SHRINK/FATTEN: cada vert se mueve por SU normal (mundo) * distancia acumulada
             wn = s.world0 + s.worldNormal * gEVscaleAmt;
         } else { // EditScale: escala DIRECCIONAL segun el eje/plano (orientacion)
-            wn = gEVpivot + EVScaleOff(m, s.world0 - gEVpivot, gEVscaleAmt);
+            wn = pivot + EVScaleOff(m, s.world0 - pivot, gEVscaleAmt);
         }
         Vector3 ln = EVWorldToLocal(wn);
         // escribe la posicion EDITABLE (autoritativa); NO toca vertex[] a mano
@@ -7379,13 +7467,14 @@ static void EVWrite(){
         const bool on = g_prop.on;
         for (size_t i = 0; i < gEVprop.size(); i++){
             const EditVtxProp& p = gEVprop[i];
+            const Vector3& pivot = gEVislandPivot.empty() || p.nearestSelected < 0 ? gEVpivot : gEVislandPivot[p.nearestSelected];
             const float w = on ? p.weight : 0.0f;
             Vector3 wn = p.world0;
             if (w > 0.0f){
                 if (state == translation) wn = p.world0 + gEVtrans * w;
-                else if (state == rotation) wn = gEVpivot + Quaternion::Slerp(Quaternion(), gEVrotTotal, w) * (p.world0 - gEVpivot);
+                else if (state == rotation) wn = pivot + Quaternion::Slerp(Quaternion(), gEVrotTotal, w) * (p.world0 - pivot);
                 else if (gEVshrink) wn = p.world0 + p.worldNormal * (gEVscaleAmt * w);
-                else wn = gEVpivot + EVScaleOff(m, p.world0 - gEVpivot, gEVscaleAmt * w);
+                else wn = pivot + EVScaleOff(m, p.world0 - pivot, gEVscaleAmt * w);
             }
             Vector3 ln = EVWorldToLocal(wn);
             const int k = p.editK;
@@ -7609,6 +7698,14 @@ static void ApplyEditSnapPreview() {
         g_editSnapPreview.applied = g_snapHit;
     }
     EVWrite();
+}
+
+static void EditXformChangePivot() {
+    EVSetPivot();
+    if (state == translation) return;
+    RestoreEditSnapPreview();
+    if (NumInputActive()) EVWrite();
+    else ApplyEditSnapPreview();
 }
 
 void W3dRefresh3DTransformSnap() {
@@ -9842,12 +9939,7 @@ bool LayoutToggleEditMode() {
     // skin autorado (el rig editado tiene que deformar apenas se posa).
     if (ActiveObj->getType() == ObjectType::armature) {
         UndoCaptureMode(); // Ctrl+Z: guarda el modo PREVIO
-        if (InteractionMode == EditMode){
-            if (BoneGrabActive()) BoneGrabCancel();
-            PrepareAuthoredSkin((Armature*)ActiveObj);
-        }
-        InteractionMode = (InteractionMode == PoseMode) ? ObjectMode : PoseMode;
-        UpdateActiveEditMesh();
+        LayoutActionMode(InteractionMode == PoseMode ? ObjectMode : PoseMode);
         return true;
     }
     if (ActiveObj->getType() == ObjectType::curve) {

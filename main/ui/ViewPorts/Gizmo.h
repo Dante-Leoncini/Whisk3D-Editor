@@ -1,8 +1,7 @@
 #ifndef GIZMO_H
 #define GIZMO_H
 // ============================================================================
-//  GIZMO DE TRANSFORMACION (mover / rotar / escalar) del viewport 3D. Para PC y pantallas tactiles; en
-//  Symbian arranca apagado (Overlays > Gizmo).
+//  GIZMO DE TRANSFORMACION (mover / rotar / escalar) del viewport 3D (Overlays > Gizmo).
 //
 //  Se dibuja sobre el pivote de la seleccion (objetos en Object Mode, verts en Edit Mode)
 //  con tamanio constante en pantalla:
@@ -20,7 +19,7 @@ class Vector3;
 class ViewportBase;
 class Viewport3D;
 
-extern bool g_gizmoOn;   // Overlays > Gizmo. PC/tactil: ON; Symbian: OFF
+extern bool g_gizmoOn;   // Overlays > Gizmo.
 
 enum GizmoHandle { GizmoNone = -1, GizmoAxisX = 0, GizmoAxisY, GizmoAxisZ, GizmoPlaneX, GizmoPlaneY, GizmoPlaneZ, GizmoCenter,
                    GizmoRingView, GizmoFree };   // (rotar) el anillo blanco = girar sobre la vista; el interior = giro libre

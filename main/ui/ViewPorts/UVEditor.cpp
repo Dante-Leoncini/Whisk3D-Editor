@@ -222,7 +222,7 @@ UVEditor::UVEditor() {
     // "editar solo lo seleccionado" (mascara de pintura): toggle GLOBAL compartido con la
     // toolbar del 3D (WeightPaintOnlySel); icono de seleccion, tinte accent cuando esta ON
     b = new Button("", (int)IconType::selection); b->role = TBR_OnlySel; b->centered = true; b->square = true; b->visible = false; ToolButtons.push_back(b);
-    b = new Button(T("Extrude"));    b->role = TBR_BoneExtrude; b->centered = true; b->visible = false; ToolButtons.push_back(b);
+    b = new Button("", IconType::extrude); b->help = T("Extrude"); b->square = true; b->role = TBR_BoneExtrude; b->centered = true; b->visible = false; ToolButtons.push_back(b);
     b = new Button(T("Duplicate"), IconType::copy);  b->role = TBR_BoneDup;     b->centered = true; b->visible = false; ToolButtons.push_back(b);
     b = new Button("", (int)IconType::trash); b->role = TBR_BoneDel; b->centered = true; b->square = true; b->visible = false; ToolButtons.push_back(b);
     b = new Button(T("Disconnect")); b->role = TBR_BoneDesc;    b->centered = true; b->visible = false; ToolButtons.push_back(b);

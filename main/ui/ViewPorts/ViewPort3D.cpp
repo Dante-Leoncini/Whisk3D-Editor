@@ -282,6 +282,7 @@ Viewport3D::Viewport3D(Vector3 pos){
     b->visible = false; b->help = "Lock the camera to the view"; ToolButtons.push_back(b);
     b = new Button("", (int)IconType::notifOk);    b->role = TBR_Accept;  b->centered = true; ToolButtons.push_back(b);
     b = new Button("", (int)IconType::notifError); b->role = TBR_Cancel; b->centered = true; ToolButtons.push_back(b);
+    b = new Button("", IconType::pivotMedian); b->role = TBR_Pivot; b->square = true; b->help = T("Transform Pivot Point"); ToolButtons.push_back(b);
     b = new Button(T("Orbit")); b->role = TBR_Orbit; b->centered = true; b->visible = false; ToolButtons.push_back(b);
     // "Repeat" (solo en extrude): acepta el extrude y vuelve a extruir la seleccion, sin buscar el boton Extrude.
     b = new Button(T("Repeat")); b->role = TBR_Repeat; b->centered = true; ToolButtons.push_back(b);
@@ -1293,7 +1294,7 @@ void WP3DPickBoneAt(Viewport3D* vp, int mx, int my) {
 // esta el dibujo. La rama de Individual Origins si usa la efectiva, y no contradice nada: con ese
 // modo ApplyPivotToTransform sale antes de tocar a nadie, o sea que ese punto NO escribe.
 static Vector3 GizmoPivot(){
-    if (!NormalEditActive() && g_transformPivot == PivotIndividual && ActiveObj) return ActiveObj->GetGlobalPosition();
+    if (InteractionMode == ObjectMode && g_transformPivot == PivotIndividual && ActiveObj) return ActiveObj->GetGlobalPosition();
     return TransformPivotPoint;
 }
 
@@ -5375,10 +5376,7 @@ void Viewport3D::RenderUI() {
               if ((b = BarRoleBtn(BarButtons, BR_Object))) b->visible = !paint; }
             Button* bPiv = BarRoleBtn(BarButtons, BR_Pivot);   // Pivot: solo icono = el modo actual
             if (bPiv) bPiv->visible = !paint && !normals;
-            if (bPiv) bPiv->icon = (g_transformPivot == PivotCursor3D)   ? (int)IconType::pivotCursor :
-                                   (g_transformPivot == PivotIndividual) ? (int)IconType::pivotIndividual :
-                                   (g_transformPivot == PivotActive)     ? (int)IconType::pivotActive :
-                                                                           (int)IconType::pivotMedian;
+            if (bPiv) bPiv->icon = TransformPivotIcon();
             SyncButtonContext();
             // "Animation": keyframes del objeto + Motion Trail. Solo con algo seleccionado, en Object Mode y en
             // Pose Mode (ahi: Insert Keyframe y Reset Pose).

@@ -179,7 +179,8 @@ void LayoutPureGameToggle(); // MODO JUEGO PURO (N95 VERDE+0): 3D fullscreen con
 
 // menu TRANSFORM PIVOT POINT (objeto + edit): sale cerca de (mx,my). Setea el
 // pivote (g_transformPivot) que usan rotar/escalar.
-void LayoutMenuPivot(int mx, int my);
+int TransformPivotIcon();
+void LayoutMenuPivot(int mx, int my, bool above = false);
 // variante 2D del mismo menu (editor UV): sin "Active Element" (el UV no tiene elemento
 // activo). Mismo g_transformPivot y misma accion.
 void LayoutMenuPivotUV(int mx, int my);

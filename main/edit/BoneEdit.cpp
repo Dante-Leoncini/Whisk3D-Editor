@@ -119,7 +119,6 @@ bool BoneEditSanitizeConnected(Armature* a){
 bool BoneSelectionCenterWorld(Armature* arm, bool activeOnly, Vector3& center) {
     if (!arm) return false;
     const bool posed = InteractionMode == PoseMode;
-    if (Viewport3DActive) Viewport3DActive->BindView();
     if (posed) EvaluatePoseSkeleton(arm, CurrentFrame);
     Matrix4 world;
     arm->GetWorldMatrix(world);
@@ -706,6 +705,7 @@ static bool g_grabAxes = false;    // true: el modal usa estado/axisSelect/trans
 static Vector3 g_grabPivotLocal;   // pivote comun en espacio LOCAL del armature
 static Matrix4 g_grabW, g_grabInvW;// world del armature al arrancar (local<->world)
 static float g_grabAccX = 0.0f, g_grabAccY = 0.0f; // delta de mouse acumulado (modal con ejes)
+static float g_grabMoveWpp = 0.01f;
 static bool  g_grabTrackCap = false; static float g_grabTrackAng0 = 0.0f; // trackball (rotate libre)
 static bool  g_grabNum = false; static float g_grabNumV = 0.0f; // valor exacto tipeado (NumInput)
 
@@ -768,11 +768,9 @@ static Vector3 BoneGrabMedian(Armature* a){
 // Individual usa los pivotes POR ENTRADA (e.piv); este igual se calcula para la linea/trackball.
 static Vector3 BoneGrabPivotLocal(Armature* a){
     if (g_transformPivot == PivotCursor3D) return g_grabInvW * cursor3D.pos;
-    if (g_transformPivot == PivotActive && a->activeBone >= 0 && a->activeBone < (int)a->bones.size()){
-        W3dBone& b = a->bones[a->activeBone];
-        if (b.selHead && !b.selTail && !b.select) return b.head;   // la punta elegida manda
-        if (b.selTail && !b.selHead && !b.select) return b.tail;
-        return (b.head + b.tail) * 0.5f;                            // hueso entero: su centro
+    if (g_transformPivot == PivotActive) {
+        for (size_t i = 0; i < g_grab.size(); ++i)
+            if (g_grab[i].b == a->activeBone) return g_grab[i].piv;
     }
     return BoneGrabMedian(a);
 }
@@ -819,6 +817,7 @@ static void BoneGrabStartEx(Armature* a, const std::vector<int>& bones, const st
     if (withAxes){
         // pivote en MUNDO: ahi se dibujan la linea de eje, la punteada y se mide el trackball
         TransformPivotPoint = g_grabW * g_grabPivotLocal;
+        g_grabMoveWpp = Viewport3DActive ? Viewport3DActive->DragVelocityWorld() : 0.01f;
         // estado COMPARTIDO con Object/Pose -> barra de estado + numerico + tilde/cruz de la toolbar
         state = (mode == 1) ? translation : (mode == 2) ? rotation : EditScale;
         axisSelect = (mode == 3) ? XYZ : ViewAxis;
@@ -877,7 +876,7 @@ static void BoneXformApply(){
     bool axFree  = (axisSelect == ViewAxis || axisSelect == XYZ);
     bool isPlane = (axisSelect == PlaneX || axisSelect == PlaneY || axisSelect == PlaneZ);
     int  ax = (axisSelect==X||axisSelect==PlaneX)?0 : (axisSelect==Y||axisSelect==PlaneY)?1 : (axisSelect==Z||axisSelect==PlaneZ)?2 : 0;
-    float wpp = Viewport3DActive ? Viewport3DActive->DragVelocityWorld() : 0.01f;
+    const float wpp = g_grabMoveWpp;
 
     Vector3 tLocal(0, 0, 0);       // modo 1
     Matrix4 M; M.Identity();       // modos 2/3: la parte rotacion/escala (el pivote se compone aparte)
@@ -1014,6 +1013,13 @@ void BoneXformNumValue(float v){
     BoneXformApply();
 }
 // re-aplica con el eje/orientacion nuevos SIN resetear el arrastre (toolbar de ejes / menu Orient)
+void BoneXformChangePivot() {
+    if (!BoneXformMode()) return;
+    g_grabPivotLocal = BoneGrabPivotLocal(g_grabArm);
+    TransformPivotPoint = g_grabW * g_grabPivotLocal;
+    if (g_grabMode != 1) BoneXformReapply();
+}
+
 void BoneXformReapply(){
     if (!g_grabActive || !g_grabAxes) return;
     g_grabTrackCap = false;
@@ -1023,7 +1029,7 @@ void BoneXformReapply(){
 float BoneXformHeaderValue(){
     if (!g_grabActive || !g_grabAxes) return 0.0f;
     if (g_grabNum) return g_grabNumV;
-    float wpp = Viewport3DActive ? Viewport3DActive->DragVelocityWorld() : 0.01f;
+    const float wpp = g_grabMoveWpp;
     if (g_grabMode == 1){
         bool axFree = (axisSelect == ViewAxis || axisSelect == XYZ);
         return axFree ? (Vector3(g_grabAccX, g_grabAccY, 0.0f).Length() * wpp)

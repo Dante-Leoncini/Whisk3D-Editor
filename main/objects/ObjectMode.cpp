@@ -3,6 +3,7 @@
 #include "WhiskUI/render/UIOverlay.h"
 #include "objects/Particles.h"
 #include "ui/ViewPorts/TransformUI.h"
+#include "ui/ViewPorts/NumInput.h"
 #include "objects/W3dStrip.h"
 #include "objects/W3dVideoModifiers.h"
 #include <map>
@@ -2961,6 +2962,26 @@ static void SetInGlobal(Object* o, const Vector3& g) {
 // Reposiciona los objetos seleccionados ALREDEDOR del pivote (TransformPivotPoint),
 // segun cuanto rotaron/escalaron desde el estado guardado. Se llama tras cada apply
 // de rotar/escalar. En modo "Individual Origins" NO hace nada (cada uno en su origen).
+void ObjectXformChangePivot() {
+    if (objectState.empty()) return;
+    if (state != translation) RestoreObjectSnapPreview();
+    Vector3 sum(0,0,0);
+    int count = 0;
+    for (size_t i = 0; i < objectState.size(); ++i) {
+        const SaveState& s = objectState[i];
+        if (s.distProp >= 0.0f) continue;
+        if (g_transformPivot == PivotActive && s.obj == ActiveObj) { sum = s.worldPos; count = 1; break; }
+        sum += s.worldPos;
+        ++count;
+    }
+    TransformPivotPoint = g_transformPivot == PivotCursor3D ? cursor3D.pos : sum * (count ? 1.0f / count : 0.0f);
+    if (state == translation) return;
+    if (g_transformPivot == PivotIndividual) {
+        for (size_t i = 0; i < objectState.size(); ++i) objectState[i].obj->pos = objectState[i].pos;
+    } else ApplyPivotToTransform();
+    if (!NumInputActive()) RefreshObjectSnapPreview();
+}
+
 void ApplyPivotToTransform(){
     if (g_transformPivot == PivotIndividual) return; // cada uno rota/escala en su lugar
     if (TransformingViewedCamera()) return; // desde su vista, R conserva la posición de la cámara
@@ -3418,6 +3439,7 @@ int ForgetOriginSelected() {
 // ----------------------------------------------------------------------------
 void SnapCursorToSelected() {
     if (InteractionMode == PoseMode || BoneEditActive()) {
+        if (Viewport3DActive) Viewport3DActive->BindView();
         if (ActiveObj && ActiveObj->getType() == ObjectType::armature)
             BoneSelectionCenterWorld(static_cast<Armature*>(ActiveObj), false, cursor3D.pos);
         return;
@@ -3442,6 +3464,7 @@ void SnapCursorToSelected() {
 
 void SnapCursorToActive() {
     if (InteractionMode == PoseMode || BoneEditActive()) {
+        if (Viewport3DActive) Viewport3DActive->BindView();
         if (ActiveObj && ActiveObj->getType() == ObjectType::armature)
             BoneSelectionCenterWorld(static_cast<Armature*>(ActiveObj), true, cursor3D.pos);
         return;
