@@ -3353,8 +3353,76 @@ static void ActionMenuAddConstraint(){
             MenuAddConstraint->Add(W3dConstraintTypeName(t), t, (int)IconType::constraint);
         }
     }
-    if (PropsActive->propRowConstraint && !PropsActive->propRowConstraint->buttons.empty())
+    if (BoneConsArmUI())
+        OpenMenuUnderButton(MenuAddConstraint, PropsActive->propBoneConstraints->sideBtn[3]);
+    else if (PropsActive->propRowConstraint && !PropsActive->propRowConstraint->buttons.empty())
         OpenMenuUnderButton(MenuAddConstraint, PropsActive->propRowConstraint->buttons[0]); // el boton "Add"
+}
+namespace {
+class ConstraintList : public PropListMeshParts {
+public:
+    explicit ConstraintList(const std::string& label) : PropListMeshParts(label) {}
+    bool Selectable() { return !hidden && (showEmpty || ListCount() > 0); }
+};
+
+struct BoneConstraintClipboard {
+    W3dConstraint value;
+    unsigned sourceSerial, poleSerial;
+    bool filled;
+    BoneConstraintClipboard() : value(W3dConstraintType::IK), sourceSerial(0), poleSerial(0), filled(false) {}
+};
+BoneConstraintClipboard& ConstraintClipboard() {
+    static BoneConstraintClipboard clipboard;
+    return clipboard;
+}
+}
+static void CopyBoneConstraint() {
+    W3dConstraint* c = ConstraintActiveUI();
+    if (!BoneConsArmUI() || !c) return;
+    BoneConstraintClipboard& clip = ConstraintClipboard();
+    clip.value = *c;
+    clip.sourceSerial = c->sourceObj ? c->sourceObj->serial : 0;
+    clip.poleSerial = c->poleObj ? c->poleObj->serial : 0;
+    clip.filled = true;
+}
+static bool CanPasteBoneConstraint() { return ConstraintClipboard().filled; }
+
+static Object* ClipboardConstraintTarget(Object* target, unsigned serial, Armature* owner) {
+    return W3dLiveObjectSerial(target, serial) && W3dAttachedTo(target, W3dRootOf(owner)) ? target : NULL;
+}
+static void PasteBoneConstraint() {
+    Armature* a = BoneConsArmUI();
+    if (!a || !CanPasteBoneConstraint()) return;
+    const BoneConstraintClipboard& clip = ConstraintClipboard();
+    W3dConstraint value(clip.value);
+    value.sourceObj = ClipboardConstraintTarget(value.sourceObj, clip.sourceSerial, a);
+    value.poleObj = ClipboardConstraintTarget(value.poleObj, clip.poleSerial, a);
+    if (clip.sourceSerial) value.sourceName = value.sourceObj ? value.sourceObj->name : "";
+    if (clip.poleSerial) value.poleName = value.poleObj ? value.poleObj->name : "";
+    UndoBoneConstraintInsertCopy(a, a->activeBone, a->bones[a->activeBone].constraints.size(), value);
+    SelInListConstraint();
+}
+static void DuplicateBoneConstraint() {
+    Armature* a = BoneConsArmUI();
+    W3dConstraint* c = ConstraintActiveUI();
+    if (!a || !c) return;
+    UndoBoneConstraintInsertCopy(a, a->activeBone, a->ActiveBoneConstraint() + 1, *c);
+    SelInListConstraint();
+}
+static void CloneConstraintsToSelectedBones() {
+    Armature* a = BoneConsArmUI();
+    const std::vector<int> bones = PropertyBones(a);
+    if (bones.size() < 2) return;
+    UndoBoneConstraintsCapture(a);
+    const W3dBoneConstraints& src = a->bones[a->activeBone].constraints;
+    for (size_t i = 0; i < bones.size(); ++i) {
+        if (bones[i] == a->activeBone) continue;
+        W3dBoneConstraints& dst = a->bones[bones[i]].constraints;
+        dst = src;
+        dst.RenewSerials();
+        for (size_t j = 0; j < dst.list.size(); ++j) dst.list[j]->noticeCycle = false;
+    }
+    a->poseDirty = true;
 }
 static void EditSelectedConstraintStacks(Armature* a,int direction) {
     W3dConstraint* src=ConstraintActiveUI(); if (!src) return;
@@ -11350,10 +11418,20 @@ void Properties::BuildGroups(){
     // Restricciones de objeto y hueso usan los controles de lista de los modificadores.
     propConstraints = new GroupPropertie(T("Constraints"));
     propConstraints->valueWidth = 0.30f;
-    propListConstraints = new PropListMeshParts(T("Constraints"));
-    propListConstraints->mode = 11;                            // 11 = stack de constraints (Object::constraints)
-    propListConstraints->SetStackActions(ActionConstraintUp, ActionConstraintDown, ActionRemoveConstraint, true);
-    propConstraints->properties.push_back(propListConstraints); // [0] selector
+    propObjectConstraints = new ConstraintList(T("Constraints"));
+    propObjectConstraints->mode = 11;
+    propObjectConstraints->SetStackActions(ActionConstraintUp, ActionConstraintDown, ActionRemoveConstraint, true);
+    propConstraints->properties.push_back(propObjectConstraints);
+    propListConstraints = propObjectConstraints;
+
+    propBoneConstraints = new ConstraintList(T("Bone Constraints"));
+    propBoneConstraints->mode = 19;
+    propBoneConstraints->SetCollectionActions(ActionConstraintUp, ActionConstraintDown, ActionRemoveConstraint,
+                                             ActionMenuAddConstraint, DuplicateBoneConstraint);
+    propBoneConstraints->AddExtra("Copy", CopyBoneConstraint, IconType::copy, false);
+    propBoneConstraints->SetPasteAction(PasteBoneConstraint, CanPasteBoneConstraint);
+    propBoneConstraints->hidden = true;
+    propConstraints->properties.push_back(propBoneConstraints);
     propRowConstraint = new PropButtonRow();
     Button* bAddConstraint = propRowConstraint->Add(T("Add"), ActionMenuAddConstraint, (int)IconType::plus);
     bAddConstraint->dropdown = true;
@@ -14644,9 +14722,12 @@ void Properties::UpdateTabs(){
         // hueso (la lista va por 'arm', modo 19)
         Armature* boneArm = consTab ? BoneConsArmUI() : NULL;
         if (propListConstraints) {
-            propListConstraints->mode = boneArm ? 19 : 11;
-            propListConstraints->obj  = (consTab && !boneArm) ? consObj : NULL;
-            propListConstraints->arm  = boneArm;
+            propObjectConstraints->obj = consTab && !boneArm ? consObj : NULL;
+            propObjectConstraints->hidden = boneArm != NULL;
+            propBoneConstraints->arm = boneArm;
+            propBoneConstraints->hidden = boneArm == NULL;
+            propRowConstraint->buttons[0]->visible = boneArm == NULL;
+            propListConstraints = boneArm ? propBoneConstraints : propObjectConstraints;
             const int count = propListConstraints->ListCount();
             const int old = boneArm ? boneArm->ActiveBoneConstraint() : consTab ? consObj->activeConstraint : -1;
             const int selected = count ? (std::max)(0, (std::min)(old, count - 1)) : -1;
@@ -17002,7 +17083,7 @@ static PropListMeshParts* gMenuRowList = NULL;
 static Properties* gMenuRowPanel = NULL;
 static int gMenuRowRow = -1, gMenuRowY = 0;
 static GroupPropertie* gMenuRowGroup = NULL;
-enum { ROW_RENAME = 1, ROW_UPLOAD, ROW_LOWER, ROW_DELETE, ROW_CHANGE, ROW_APPLY_MODIFIER, ROW_PASTE, ROW_ADD, ROW_DUPLICATE, ROW_EXTRA0 = 10, ROW_COLOR_CORNER = 30, ROW_COLOR_VERTEX };
+enum { ROW_RENAME = 1, ROW_UPLOAD, ROW_LOWER, ROW_DELETE, ROW_CHANGE, ROW_APPLY_MODIFIER, ROW_PASTE, ROW_ADD, ROW_DUPLICATE, ROW_EXTRA0 = 10, ROW_COLOR_CORNER = 30, ROW_COLOR_VERTEX, ROW_CLONE_BONE_CONSTRAINTS };
 static void ActionMenuRow(int id) {
     PropListMeshParts* l = gMenuRowList;
     if (!l || !gMenuRowPanel) return;
@@ -17012,6 +17093,7 @@ static void ActionMenuRow(int id) {
     if (l->opReadOnly && l->opReadOnly()) return;
     if (id == ROW_ADD && l->opAdd && l->SideEnabled(3)) l->opAdd();
     else if (id == ROW_DUPLICATE && l->opDuplicate) l->opDuplicate();
+    else if (id == ROW_CLONE_BONE_CONSTRAINTS && l->mode == 19) CloneConstraintsToSelectedBones();
     else if (id == ROW_COLOR_CORNER) ActionVertColorCorner();
     else if (id == ROW_COLOR_VERTEX) ActionVertColorVertex();
     else if (id == ROW_UPLOAD && l->opUpload) l->opUpload();
@@ -17085,8 +17167,14 @@ static bool OpenMenuRow(Properties* p, PropListMeshParts* l, int row, int yTop, 
     }
     if (l->opPaste) {
         sPaste = !ro && (!l->opCanPaste || l->opCanPaste());
-        it = gMenuRow->Add(T("Paste Modifiers"), ROW_PASTE, IconType::paste);
+        it = gMenuRow->Add(T(l->mode == 19 ? "Paste" : "Paste Modifiers"), ROW_PASTE, IconType::paste);
         it->gray = &sPaste;
+    }
+    if (l->mode == 19) {
+        static bool canClone;
+        canClone = !ro && PropertyBones(l->arm).size() > 1;
+        it = gMenuRow->Add(T("Clone Constraints to Selected Bones"), ROW_CLONE_BONE_CONSTRAINTS, IconType::copy);
+        it->gray = &canClone;
     }
     gMenuRowList = l; gMenuRowPanel = p; gMenuRowRow = row; gMenuRowY = yTop; gMenuRowGroup = g;
     if (OpenMenu && OpenMenu != gMenuRow) OpenMenu->Close();

@@ -2374,3 +2374,4 @@ Refresh folder	Aggiorna cartella
 Directory not found	Cartella non trovata
 The folder and project must be on the same volume	La cartella e il progetto devono trovarsi nella stessa unità
 Sensitivity	Sensibilità
+Clone Constraints to Selected Bones	Clona i vincoli sulle ossa selezionate

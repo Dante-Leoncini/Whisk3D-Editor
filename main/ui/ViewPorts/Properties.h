@@ -833,7 +833,9 @@ struct PropertiesRows {
     // El stack NO es de la malla: lo tiene cualquier objeto 3D (una luz, una camara, una
     // coleccion). Por eso la lista va por PropListMeshParts::obj (modo 11) y NUNCA por 'mesh'.
     GroupPropertie* propConstraints;       // tarjeta 1: la lista + Add/Remove + Move Up/Down
-    PropListMeshParts* propListConstraints;// selector del stack (modo 11: Object::constraints)
+    PropListMeshParts* propListConstraints; // lista actualmente visible
+    PropListMeshParts* propObjectConstraints;
+    PropListMeshParts* propBoneConstraints;
     PropButtonRow* propRowConstraint;             // Añadir restricción
     GroupPropertie* propConstraintProps;   // tarjeta 2: props del constraint SELECCIONADO
     PropBool*   propConstraintActive;

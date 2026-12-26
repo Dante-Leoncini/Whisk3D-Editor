@@ -22,6 +22,89 @@
 #include "ConstraintPanel.h"
 #include "ConstraintChecks.h"
 
+static bool BoneRowAction(Properties* panel, int row, const char* action) {
+    const int top = W3dConstraintPanel::ListTop(panel);
+    const int x = panel->x + panel->PosX + 2 * borderGS + IconSizeGS;
+    const int y = top + borderGS + row * (RowHeightGS + gapGS) + RowHeightGS / 2;
+    return top >= 0 && panel->MenuContext(x, y) && W3dConstraintPanel::PickFromMenu(action);
+}
+
+// Usa los controles visibles: el + con la lista vacía y el menú contextual sobre cada fila.
+static bool TestBoneConstraintList(Properties* panel, Armature* a, int src, int dst, int other, int empty) {
+    InteractionMode = PoseMode;
+    a->activeBone = dst;
+    const int top = W3dConstraintPanel::ListTop(panel);
+    PropListMeshParts* list = panel->propListConstraints;
+    if (top < 0 || list->sideButtonsLeft || list->RowsHeight() < 4 ||
+        !list->SideEnabled(3) || panel->propRowConstraint->VisibleCount()) return false;
+    panel->propConstraints->selectIndex = -1;
+    if (panel->propConstraints->NextSelect() ||
+        panel->propConstraints->properties[panel->propConstraints->selectIndex] != list) return false;
+    list->heightFixed = true;
+    list->heightPx = RowHeightGS;
+    const bool keepsFourRows = list->RowsHeight() == 4;
+    list->heightFixed = false;
+    if (!keepsFourRows) return false;
+    const int bh = list->sideBtn[3]->height;
+    const int bw = list->sideBtn[3]->width;
+    const int x = panel->x + panel->PosX + 2 * borderGS + list->SideButtonX(bw) + bw / 2;
+    panel->ClickIn(x, top - GlobalScale + 3 * (bh + gapGS) + bh / 2);
+    if (!W3dConstraintPanel::PickFromMenu("Limit Rotation")) return false;
+    W3dBoneConstraints& dest = a->bones[dst].constraints;
+    if (dest.size() != 1) return false;
+    const unsigned oldDest = dest.list[0]->serial.v;
+
+    a->activeBone = src;
+    W3dBoneConstraints& source = a->bones[src].constraints;
+    W3dConstraint* ik = source.list[0];
+    ik->influence = 37; ik->poleAngle = 45;
+    ik->sourceObj = ik->poleObj = a;
+    ik->sourceName = ik->poleName = a->name;
+    ik->bone = a->bones[other].name; ik->poleBone = a->bones[empty].name;
+    const unsigned original = ik->serial.v;
+    UndoBoneConstraintAdd(a, src, W3dConstraintType::CopyScale);
+    if (!BoneRowAction(panel, 0, "Copy") || !BoneRowAction(panel, 0, "Duplicate")) return false;
+    if (source.size() != 3 || source.active != 1 || source.list[1]->type != W3dConstraintType::IK ||
+        source.list[1]->serial.v == original || source.list[1]->name == ik->name) return false;
+    source.list[1]->poleAngle = 90;
+    if (ik->poleAngle != 45) return false;
+    UndoUndo();
+    if (source.size() != 2 || source.list[0]->serial.v != original) return false;
+
+    a->activeBone = empty;
+    if (!BoneRowAction(panel, 0, "Paste")) return false;
+    W3dBoneConstraints& pasted = a->bones[empty].constraints;
+    if (pasted.size() != 1 || pasted.list[0]->sourceObj != a || pasted.list[0]->poleObj != a ||
+        pasted.list[0]->poleBone != a->bones[empty].name || pasted.list[0]->influence != 37 ||
+        pasted.list[0]->poleAngle != 45 || pasted.list[0]->serial.v == original) return false;
+    UndoUndo();
+    if (!pasted.empty()) return false;
+
+    a->activeBone = src;
+    for (size_t i = 0; i < a->bones.size(); ++i)
+        a->bones[i].select = (int)i == dst || (int)i == other || (int)i == src;
+    const char* clone = "Clone Constraints to Selected Bones";
+    if (!BoneRowAction(panel, 1, clone)) return false;
+    const W3dBoneConstraints& second = a->bones[other].constraints;
+    if (dest.size() != 2 || second.size() != 2 || !pasted.empty() || source.active != 1 ||
+        dest.active != 1 || dest.list[0]->name != source.list[0]->name ||
+        dest.list[1]->type != W3dConstraintType::CopyScale || dest.list[0]->poleObj != a ||
+        dest.list[0]->influence != 37 || dest.list[0]->serial.v == original ||
+        dest.list[0]->serial.v == second.list[0]->serial.v) return false;
+    UndoUndo();
+    if (dest.size() != 1 || dest.list[0]->serial.v != oldDest || !second.empty()) return false;
+    UndoRedo();
+    if (dest.size() != 2 || second.size() != 2) return false;
+    // Una pila vacía también debe poder clonarse desde Opciones.
+    a->activeBone = empty;
+    a->bones[src].select = false;
+    const int emptyTop = W3dConstraintPanel::ListTop(panel);
+    panel->ClickIn(x, emptyTop - GlobalScale + 2 * (bh + gapGS) + bh / 2);
+    if (!W3dConstraintPanel::PickFromMenu(clone) || !dest.empty() || !second.empty()) return false;
+    UndoUndo();
+    return dest.size() == 2 && second.size() == 2 && source.list[0]->serial.v == original;
+}
+
 bool ScriptBoneConstraintsCmd(const std::string& cmd, std::istringstream& ss, std::string& err, bool& handled) {
     handled = true;
     // ============================================================================
@@ -727,6 +810,8 @@ bool ScriptBoneConstraintsCmd(const std::string& cmd, std::istringstream& ss, st
         W3dBCT::Check(ok, pr->propListConstraints->mode == 11 && pr->propListConstraints->ListCount() == 1 &&
                           pr->propListConstraints->ListName(0) == "Copy Location" && pr->propConstraints->name == T("Constraints"),
                       "consbonetab", "Object Mode: vuelve el stack del OBJETO");
+        W3dBCT::Check(ok, TestBoneConstraintList(pr, a, shin, hip, tgt, pole), "consbonetab",
+                      "botones laterales, portapapeles, clonado a varios huesos y deshacer");
         delete pr;
         DeselectAll(); ObjSelects.clear(); ActiveObj = NULL;
         UndoClear();

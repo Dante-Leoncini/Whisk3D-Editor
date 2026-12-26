@@ -2374,3 +2374,4 @@ Refresh folder	Actualiser le dossier
 Directory not found	Dossier introuvable
 The folder and project must be on the same volume	Le dossier et le projet doivent être sur le même volume
 Sensitivity	Sensibilité
+Clone Constraints to Selected Bones	Cloner les contraintes vers les os sélectionnés

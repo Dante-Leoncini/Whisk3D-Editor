@@ -356,7 +356,9 @@ void UndoConstraintMove(Object* o, int dir); // -1 = sube, +1 = baja (el orden d
 // Snapshot POR VALOR de los stacks de TODOS los huesos del armature (W3dBoneConstraints copia en profundidad
 // conservando el serial: lo que vuelve es el MISMO constraint, y un RefEntry pendiente lo sigue encontrando).
 // 'bone' = el hueso del stack; Remove/Move actuan sobre su constraint ACTIVO.
+class W3dConstraint;
 void UndoBoneConstraintAdd(Armature* a, int bone, int type);
+void UndoBoneConstraintInsertCopy(Armature* a, int bone, int index, const W3dConstraint& source);
 void UndoBoneConstraintRemove(Armature* a, int bone);
 void UndoBoneConstraintMove(Armature* a, int bone, int dir);
 void UndoBoneConstraintsCapture(Armature* a);   // un paso con el estado actual (antes de editar a mano)

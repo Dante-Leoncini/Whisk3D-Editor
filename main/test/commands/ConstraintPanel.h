@@ -22,6 +22,7 @@ struct W3dConstraintPanel {
     static void Stop(Properties* pr, Object* o, int tab) {
         DeselectAll(); ObjSelects.clear(); ActiveObj = NULL;
         if (o) { o->Select(); ObjSelects.push_back(o); ActiveObj = o; }
+        pr->UpdateTabs(); // al seleccionar otro objeto se restaura primero su pestaña recordada
         pr->activeTab = tab;
         pr->UpdateTabs();
     }
@@ -36,13 +37,13 @@ struct W3dConstraintPanel {
         }
         return -1;
     }
-    static bool DeleteFromMenu() {
+    static bool PickFromMenu(const char* label) {
         extern PopupMenu* OpenMenu;
         PopupMenu* menu = OpenMenu;
         if (!menu) return false;
         for (size_t i = 0; i < menu->items.size(); ++i) {
             MenuItem* item = menu->items[i];
-            if (item->text != T("Delete") || (item->gray && !*item->gray)) continue;
+            if (item->text != T(label) || (item->gray && !*item->gray)) continue;
             const int id = item->id;
             menu->Close();
             menu->action(id);
@@ -51,4 +52,5 @@ struct W3dConstraintPanel {
         menu->Close();
         return false;
     }
+    static bool DeleteFromMenu() { return PickFromMenu("Delete"); }
 };

@@ -303,7 +303,7 @@ Bloom	Bloom
 Blue	Azul
 Blur	Desenfoque
 Bone	Hueso
-Bone Constraints	Constraints del hueso
+Bone Constraints	Restricciones del hueso
 Bones	Huesos
 Boolean	Booleano
 Boolean Object	Objeto del booleano
@@ -2868,3 +2868,4 @@ B-Bone	B-Bone
 Custom Shape	Forma personalizada
 Shape Scale	Escala de la forma
 Multiple Selection	Selección múltiple
+Clone Constraints to Selected Bones	Clonar restricciones a los huesos seleccionados

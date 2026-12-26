@@ -4048,6 +4048,19 @@ void UndoBoneConstraintAdd(Armature* a, int bone, int type) {
     bc.active = (int)bc.list.size() - 1;
     a->poseDirty = true;
 }
+void UndoBoneConstraintInsertCopy(Armature* a, int bone, int index, const W3dConstraint& source) {
+    if (!a || bone < 0 || bone >= (int)a->bones.size()) return;
+    W3dBoneConstraints& stack = a->bones[bone].constraints;
+    if (index < 0 || index > stack.size()) return;
+    UndoBoneConstraintsCapture(a);
+    W3dConstraint* copy = new W3dConstraint(source);
+    copy->name = W3dUniqueName(source.name, "Constraint", WithBoneConsNameExists, &stack);
+    copy->boneCache = copy->poleBoneCache = -1;
+    copy->cacheTOk = copy->cachePOk = copy->noticeCycle = false;
+    stack.list.insert(stack.list.begin() + index, copy);
+    stack.active = index;
+    a->poseDirty = true;
+}
 void UndoBoneConstraintRemove(Armature* a, int bone) {
     if (!a || bone < 0 || bone >= (int)a->bones.size()) return;
     W3dBoneConstraints& bc = a->bones[bone].constraints;

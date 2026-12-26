@@ -76,7 +76,8 @@ bool ScriptRiggingCmd(const std::string& cmd, std::istringstream& ss, std::strin
             if ((!b.displayShape && style && geometry.triangles.empty()) ||
                 ((b.displayShape || !style) && geometry.lines.empty())) {err="falta la geometría del hueso";return false;}
         } else if (op=="addconstraint") {
-            panel->propRowConstraint->actions[0]();
+            if (panel->propListConstraints->opAdd) panel->propListConstraints->opAdd();
+            else panel->propRowConstraint->actions[0]();
         } else if (op=="influence") {
             float amount; if (!(ss>>amount) || !panel->propConstraintInfluence->value) return false;
             panel->propConstraintInfluence->Set(amount);
