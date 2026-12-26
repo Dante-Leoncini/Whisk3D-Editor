@@ -29,6 +29,7 @@ bool PoseAxesWorld(Vector3& ex, Vector3& ey, Vector3& ez);
 void PoseSnapSelection(const Vector3& worldDelta);
 void PoseXformChangePivot();
 int  PoseHeaderMode();              // 0=none 1=grab 2=rotate 3=scale (para la barra de estado)
+void PoseAddIKToSelectedBone();
 void PoseInsertKeyframe(int channels = 0); // canales = mascara KfCanal* (0 = Loc+Rot+Scl)
 void PoseDeleteKeyframe(); // Animation > Delete Keyframe en el Modo Pose: los del frame actual de los huesos elegidos
 void PoseClearKeyframes(); // Animation > Clear Keyframe en el Modo Pose: todos los de los huesos elegidos

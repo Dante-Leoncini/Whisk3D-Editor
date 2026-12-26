@@ -64,6 +64,7 @@ static const W3dShortcutDef kShortcuts[] = {
     { "3d.hide",           W3dATC_3D_OBJ,   "Hide / Show",                "H" },   // (en Edit Mode la H oculta la seleccion: 3d.hideSelected)
     { "3d.join",              W3dATC_3D_OBJ,   "Join",                       "Ctrl+J" },
     { "3d.keyframe",          W3dATC_3D_OBJ,   "Insert Keyframe",            "I" },
+    { "pose.addIK",          W3dATC_3D_POSE,  "Add IK",                    "Shift+I", NULL, NULL, "obj:524" },
     { "3d.keyframeAll",      W3dATC_3D_OBJ,   "Insert Keyframe (all)",      "Shift+I" },
     { "3d.proportional",      W3dATC_3D,       "Proportional Editing",       "O" },
     { "3d.overlays",          W3dATC_3D_OBJ,   "Overlays",                   "K" },   // (en Edit Mode de una malla la K es el cuchillo: 3d.knife)
@@ -472,13 +473,15 @@ const char* W3dShortcutCtxName(int ctx) {
         case W3dATC_IDE:      return "Script Editor";
         case W3dATC_3D_OBJ:   return "Object Mode";
         case W3dATC_3D_EDIT:  return "Edit Mode";
+        case W3dATC_3D_POSE:  return "Pose Mode";
     }
     return "?";
 }
 
 bool W3dShortcutSameScope(int a, int b) {
     if (a == b) return true;
-    const bool modeA = (a == W3dATC_3D_OBJ || a == W3dATC_3D_EDIT), modeB = (b == W3dATC_3D_OBJ || b == W3dATC_3D_EDIT);
+    const bool modeA = a == W3dATC_3D_OBJ || a == W3dATC_3D_EDIT || a == W3dATC_3D_POSE;
+    const bool modeB = b == W3dATC_3D_OBJ || b == W3dATC_3D_EDIT || b == W3dATC_3D_POSE;
     return (a == W3dATC_3D && modeB) || (b == W3dATC_3D && modeA);
 }
 
@@ -653,12 +656,8 @@ bool W3dShortcutTranslate(const int* ctxs, int n, int& key, int& mods, bool repe
     for (int c = 0; c < n; c++) {
         for (int i = 0; i < kNShortcuts; i++) {
             if (kShortcuts[i].ctx != ctxs[c] || !Has(gCurrent[(size_t)i], p)) continue;
-            if (gDefault[(size_t)i].empty()) {
-                // sin tecla de fabrica: ningun handler la escucha -> corre la accion del menu (y la tecla no sigue)
-                if (repeat && kShortcuts[i].action) return false;   // mantenerla apretada no la repite
-                if (W3dShortcutRun(i)) return false;
-                return true;
-            }
+            if (kShortcuts[i].action && (repeat || W3dShortcutRun(i))) return false;
+            if (gDefault[(size_t)i].empty()) return true;
             key  = gDefault[(size_t)i][0].key;
             mods = gDefault[(size_t)i][0].mods;
             return true;
@@ -696,6 +695,7 @@ int W3dShortcutContexts(int* c) {
     switch (kind) {
         case 1:
             // el MODO primero (lo suyo tapa a lo comun): Edicion de malla o de huesos, si no Objeto (y Pose)
+            if (!xf && InteractionMode == PoseMode) c[n++] = W3dATC_3D_POSE;
             c[n++] = (InteractionMode == EditMode || BoneEditActive()) ? W3dATC_3D_EDIT : W3dATC_3D_OBJ;
             c[n++] = W3dATC_3D; break;
         case 2: case 9: c[n++] = W3dATC_OUTLINER; break;   // (la biblioteca es un outliner)

@@ -2375,3 +2375,7 @@ Directory not found	Cartella non trovata
 The folder and project must be on the same volume	La cartella e il progetto devono trovarsi nella stessa unità
 Sensitivity	Sensibilità
 Clone Constraints to Selected Bones	Clona i vincoli sulle ossa selezionate
+Add IK	Aggiungi IK
+Target Selected Bone	Usa l’osso selezionato come obiettivo
+Select the target bone first, then the bone to constrain	Seleziona prima l’osso obiettivo, poi quello da vincolare
+The IK target is a descendant of the active bone	L’obiettivo IK discende dall’osso attivo

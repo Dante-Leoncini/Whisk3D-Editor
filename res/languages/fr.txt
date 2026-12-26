@@ -2375,3 +2375,7 @@ Directory not found	Dossier introuvable
 The folder and project must be on the same volume	Le dossier et le projet doivent être sur le même volume
 Sensitivity	Sensibilité
 Clone Constraints to Selected Bones	Cloner les contraintes vers les os sélectionnés
+Add IK	Ajouter une IK
+Target Selected Bone	Utiliser l’os sélectionné comme cible
+Select the target bone first, then the bone to constrain	Sélectionnez d’abord la cible, puis l’os à contraindre
+The IK target is a descendant of the active bone	La cible IK descend de l’os actif

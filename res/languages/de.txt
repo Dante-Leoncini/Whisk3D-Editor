@@ -2375,3 +2375,7 @@ Directory not found	Verzeichnis nicht gefunden
 The folder and project must be on the same volume	Ordner und Projekt müssen auf demselben Laufwerk liegen
 Sensitivity	Empfindlichkeit
 Clone Constraints to Selected Bones	Beschränkungen auf ausgewählte Knochen klonen
+Add IK	IK hinzufügen
+Target Selected Bone	Ausgewählten Knochen als Ziel verwenden
+Select the target bone first, then the bone to constrain	Zuerst den Zielknochen wählen, dann den Knochen für die IK
+The IK target is a descendant of the active bone	Das IK-Ziel ist dem aktiven Knochen untergeordnet

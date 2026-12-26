@@ -2375,3 +2375,7 @@ Directory not found	Каталог не найден
 The folder and project must be on the same volume	Папка и проект должны находиться на одном томе
 Sensitivity	Чувствительность
 Clone Constraints to Selected Bones	Клонировать ограничения на выделенные кости
+Add IK	Добавить IK
+Target Selected Bone	Использовать выбранную кость как цель
+Select the target bone first, then the bone to constrain	Сначала выберите цель, затем кость, которая должна за ней следовать
+The IK target is a descendant of the active bone	Цель IK является потомком активной кости

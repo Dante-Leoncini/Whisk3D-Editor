@@ -5,12 +5,14 @@
 // ===================================================================================================
 #include "w3dGraphics.h" // abstraccion de graficos (independencia de OpenGL)
 #include "W3dLang.h"   // T(): los textos salen en el idioma del sistema
+#include "W3dNotice.h"
 #include "Undo.h" // Ctrl+Z: capturar modo / seleccion
 #include "ViewPorts/PopUp/ConfirmPopup.h" // OpenConfirmDelete (popup de confirmar borrado)
 #include "ViewPorts/LayoutInput.h"
 #include "ViewPorts/ViewPort3D.h"
 #include "ViewPorts/Outliner.h"
 #include "ViewPorts/Properties.h"
+#include "ViewPorts/PropertiesInternal.h"
 #include "ViewPorts/UVEditor.h"
 #include "ViewPorts/Timeline.h"
 #include "WhiskUI/draw/glesdraw.h"
@@ -540,6 +542,48 @@ void PoseClickSelect(Viewport3D* vp, Armature* a, float lmx, float lmy, bool shi
         a->activeBone = nv ? b : -1;
         if (nv) { AnimSelPoseClip(a); PropsRevealRigSelection(a); }
     } else if (!shift) a->activeBone = -1;
+    g_redraw = true;
+}
+
+void PoseAddIKToSelectedBone(){
+    Armature* arm = ActivePoseArm();
+    if (!arm) return;
+    const int count = (int)arm->bones.size();
+    const int owner = arm->activeBone;
+    int target = -1;
+    int selected = 0;
+    for (int i = 0; i < count; ++i){
+        const W3dBone& bone = arm->bones[i];
+        // activeTip is explicitly picked. Welded neighbours can also have selHead/selTail set.
+        if (!bone.select && !bone.activeTip) continue;
+        ++selected;
+        if (i != owner) target = i;
+    }
+    if (selected != 2 || target < 0 || owner < 0 || owner >= count ||
+        !(arm->bones[owner].select || arm->bones[owner].activeTip)){
+        Notify(T("Select the target bone first, then the bone to constrain"), true);
+        return;
+    }
+
+    // Stop before the shared parent so solving the chain cannot move its own target.
+    std::vector<bool> targetBranch(count, false);
+    for (int i = target; i >= 0 && i < count && !targetBranch[i]; i = arm->bones[i].parent)
+        targetBranch[i] = true;
+    if (targetBranch[owner]){
+        Notify(T("The IK target is a descendant of the active bone"), true);
+        return;
+    }
+    int length = 0, parent = owner;
+    while (parent >= 0 && parent < count && !targetBranch[parent] && length < count){
+        ++length;
+        parent = arm->bones[parent].parent;
+    }
+    UndoBoneConstraintAdd(arm, owner, W3dConstraintType::IK);
+    W3dBoneConstraints& stack = arm->bones[owner].constraints;
+    W3dConstraint* ik = stack.list[stack.active];
+    ik->bone = arm->bones[target].name;
+    if (parent >= 0 && parent < count) ik->chainLength = length;
+    PropsLayoutDirty();
     g_redraw = true;
 }
 

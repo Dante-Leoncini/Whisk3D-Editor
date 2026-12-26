@@ -31,6 +31,7 @@ enum W3dShortcutCtx {
     // foco los pone ANTES de W3dATC_3D (lo comun a los dos modos): una combinacion del modo tapa a la comun.
     W3dATC_3D_OBJ,      // vista 3D en Modo Objeto (y Pose)
     W3dATC_3D_EDIT,     // vista 3D en Modo Edicion
+    W3dATC_3D_POSE,     // acciones propias del modo Pose
     W3dATC_N
 };
 enum { W3dMOD_SHIFT = 1, W3dMOD_CTRL = 2, W3dMOD_ALT = 4 };

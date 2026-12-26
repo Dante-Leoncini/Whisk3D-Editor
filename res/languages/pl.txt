@@ -2375,3 +2375,7 @@ Directory not found	Nie znaleziono katalogu
 The folder and project must be on the same volume	Folder i projekt muszą znajdować się na tym samym dysku
 Sensitivity	Czułość
 Clone Constraints to Selected Bones	Sklonuj ograniczenia do zaznaczonych kości
+Add IK	Dodaj IK
+Target Selected Bone	Użyj zaznaczonej kości jako celu
+Select the target bone first, then the bone to constrain	Najpierw zaznacz kość docelową, a następnie kość, która ma za nią podążać
+The IK target is a descendant of the active bone	Cel IK jest potomkiem aktywnej kości

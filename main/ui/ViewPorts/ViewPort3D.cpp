@@ -443,6 +443,7 @@ Viewport3D::Viewport3D(Vector3 pos){
         // (regla de los titulos: el boton de contexto es un icono sin texto -> su menu lleva titulo)
         MenuPose = new PopupMenu(); MenuPose->title = T("Pose");
         MenuPose->Add(T("Insert Keyframe"), 500, IconType::armature, MenuInsertKey)->shortcut = "@3d.keyframe"; // submenu de canales
+        MenuPose->Add(T("Add IK"), 524, IconType::constraint, LayoutAddIKMenu())->shortcut = "@pose.addIK";
         MenuPose->Add(T("Transform"), 0, IconType::move, MenuTransform); // Move(G)/Rotate(R)/Scale(S) -> ids 100/101/102
         MenuPose->Add(T("Snap"), 0, IconType::snap, LayoutSubmenuBoneSnap())->shortcut = "@global.menuSnap";
         // Clear Transform: resetea la pose de los huesos SELECCIONADOS a rest. All (T+R+S) / Translation / Rotation / Scale.
@@ -3656,7 +3657,7 @@ void Viewport3D::RenderArmaturesOnTop(Object* node){
                     for (size_t q = 0; q < arm->bones.size() && wpBone < 0; q++)
                         if (arm->bones[q].name == wm->vertexGroups[wm->activeGroup]->name) wpBone = (int)q;
             }
-            std::vector<GLfloat> buf, dash, bufSel, bufAct, ikDash; buf.reserve(arm->bones.size() * 6);
+            std::vector<GLfloat> buf, dash, bufSel, bufAct, bufIK, ikDash; buf.reserve(arm->bones.size() * 6);
             std::vector<GLfloat> pts, ptsSel; // extremos (solo editArm): normal / del hueso seleccionado-activo
             // EDIT: punta "cubierta" por un hueso ENTERO seleccionado (el suyo o el de un vecino conectado que la comparte):
             // ahi solo se pinta la arista, el vertice queda azul. Solo se enciende el vertice si se selecciono la punta sola.
@@ -3669,6 +3670,8 @@ void Viewport3D::RenderArmaturesOnTop(Object* node){
                     if (pj >= 0 && pj < (int)arm->bones.size() && arm->bones[j].connected) tipWhole[pj] = 1;
                 }
             }
+            const float ikColor[3] = {1.f, .79f, .05f};
+            bool activeIK = false;
             BoneDisplayGeometry displayGeometry;
             std::vector<GLfloat> solid;
             std::vector<GLubyte> solidColors;
@@ -3676,6 +3679,26 @@ void Viewport3D::RenderArmaturesOnTop(Object* node){
                 const W3dBone& b = arm->bones[i];
                 Vector3 H = editArm ? b.head : b.poseHead;
                 Vector3 T = editArm ? b.tail : b.poseTail;
+                bool hasIK = false;
+                // IK (Pose Mode): linea PUNTEADA del efector (la punta, o la cabeza sin useTail) al TARGET. El target es un hueso de este armature o el mundo de un objeto que el evaluador ya
+                // junto (cacheT): no se recalcula nada aca.
+                if (poseMode) for (size_t k = 0; k < b.constraints.list.size(); k++){
+                    const W3dConstraint* c = b.constraints.list[k];
+                    if (!c || c->type != W3dConstraintType::IK || !W3dConsTypeEffective(c, true)) continue;
+                    Vector3 G; bool okG = false;
+                    if (c->sourceObj == (Object*)arm && !c->bone.empty()){
+                        for (size_t q = 0; q < arm->bones.size() && !okG; q++)
+                            if (arm->bones[q].name == c->bone){ G = arm->bones[q].poseHead; okG = true; }
+                    } else if (c->cacheTOk){
+                        Matrix4 iW; Matrix4::InvertAffine(W, iW);
+                        G = iW * Vector3(c->cacheT.m[12], c->cacheT.m[13], c->cacheT.m[14]); okG = true;
+                    }
+                    if (!okG) continue;
+                    hasIK = true;
+                    const Vector3 E = c->useTail ? T : H;
+                    ikDash.push_back(E.x); ikDash.push_back(E.y); ikDash.push_back(E.z);
+                    ikDash.push_back(G.x); ikDash.push_back(G.y); ikDash.push_back(G.z);
+                }
                 std::vector<GLfloat>* dst = &buf;
                 if (poseMode || editArm){
                     // en EDIT MODE solo el hueso ENTERO seleccionado pinta su arista: con una punta sola se enciende
@@ -3685,6 +3708,10 @@ void Viewport3D::RenderArmaturesOnTop(Object* node){
                     else if (b.select)             dst = &bufSel;   // seleccionado = verde
                     // sino queda en buf (azul, ver mas abajo)
                 }
+                if (hasIK){
+                    if ((int)i == arm->activeBone){ dst = &bufAct; activeIK = true; }
+                    else dst = &bufIK;
+                }
                 if ((int)i == wpBone) dst = &bufAct;
                 BoneBuildDisplay(arm,(int)i,!editArm,displayGeometry);
                 for (size_t k=0;k<displayGeometry.lines.size();++k) {
@@ -3692,7 +3719,7 @@ void Viewport3D::RenderArmaturesOnTop(Object* node){
                     dst->push_back(v.x); dst->push_back(v.y); dst->push_back(v.z);
                 }
                 const float normalColor[3]={.36f,.61f,.94f}, activeColor[3]={1.f,.92f,.65f};
-                const float* color=dst==&bufAct ? activeColor : dst==&bufSel || (!editArm && !poseMode && arm->select)
+                const float* color=hasIK ? ikColor : dst==&bufAct ? activeColor : dst==&bufSel || (!editArm && !poseMode && arm->select)
                     ? ColorList[(int)ColorID::accent] : normalColor;
                 for (size_t k=0;k+2<displayGeometry.triangles.size();k+=3) {
                     const Vector3* v=&displayGeometry.triangles[k];
@@ -3714,24 +3741,6 @@ void Viewport3D::RenderArmaturesOnTop(Object* node){
                     PH.push_back(H.x); PH.push_back(H.y); PH.push_back(H.z);
                     std::vector<GLfloat>& PT = (b.selTail && !tailCov) ? ptsSel : pts;
                     PT.push_back(T.x); PT.push_back(T.y); PT.push_back(T.z);
-                }
-                // IK (Pose Mode): linea PUNTEADA del efector (la punta, o la cabeza sin useTail) al TARGET. El target es un hueso de este armature o el mundo de un objeto que el evaluador ya
-                // junto (cacheT): no se recalcula nada aca.
-                if (poseMode) for (size_t k = 0; k < b.constraints.list.size(); k++){
-                    const W3dConstraint* c = b.constraints.list[k];
-                    if (!c || c->type != W3dConstraintType::IK || !W3dConsTypeEffective(c, true)) continue;
-                    Vector3 G; bool okG = false;
-                    if (c->sourceObj == (Object*)arm && !c->bone.empty()){
-                        for (size_t q = 0; q < arm->bones.size() && !okG; q++)
-                            if (arm->bones[q].name == c->bone){ G = arm->bones[q].poseHead; okG = true; }
-                    } else if (c->cacheTOk){
-                        Matrix4 iW; Matrix4::InvertAffine(W, iW);
-                        G = iW * Vector3(c->cacheT.m[12], c->cacheT.m[13], c->cacheT.m[14]); okG = true;
-                    }
-                    if (!okG) continue;
-                    const Vector3 E = c->useTail ? T : H;
-                    ikDash.push_back(E.x); ikDash.push_back(E.y); ikDash.push_back(E.z);
-                    ikDash.push_back(G.x); ikDash.push_back(G.y); ikDash.push_back(G.z);
                 }
                 if (b.parent >= 0 && b.parent < (int)arm->bones.size()){
                     Vector3 A = editArm ? arm->bones[b.parent].tail : arm->bones[b.parent].poseTail;
@@ -3828,9 +3837,16 @@ void Viewport3D::RenderArmaturesOnTop(Object* node){
                 gfx::VertexPointer3f(0, &bufSel[0]);
                 gfx::DrawLines((int)(bufSel.size() / 3));
             }
-            // hueso ACTIVO (Pose Mode): BLANCO, el mas grueso, encima de todo.
+            if (!bufIK.empty()){
+                gfx::Color4f(ikColor[0], ikColor[1], ikColor[2], 1.f);
+                gfx::LineWidth(2.f);
+                gfx::VertexPointer3f(0, &bufIK[0]);
+                gfx::DrawLines((int)(bufIK.size() / 3));
+            }
+            // The active outline is thicker for both ordinary and IK bones.
             if (!bufAct.empty()){
-                gfx::Color4f(1.0f, 1.0f, 1.0f, 1.0f);
+                if (activeIK) gfx::Color4f(ikColor[0], ikColor[1], ikColor[2], 1.f);
+                else gfx::Color4f(1.f, 1.f, 1.f, 1.f);
                 gfx::LineWidth(3.5f);
                 gfx::VertexPointer3f(0, &bufAct[0]);
                 gfx::DrawLines((int)(bufAct.size() / 3));

@@ -126,6 +126,18 @@ bool ScriptRiggingCmd(const std::string& cmd, std::istringstream& ss, std::strin
         } else if (op=="influence") {
             float amount; if (!(ss>>amount) || !panel->propConstraintInfluence->value) return false;
             panel->propConstraintInfluence->Set(amount);
+        } else if (op=="iktarget") {
+            int index; std::string target;
+            if (!(ss >> index >> target) || index < 0 || index >= (int)a->bones.size()) return false;
+            const W3dBoneConstraints& stack = a->bones[index].constraints;
+            int matches = 0;
+            for (size_t i = 0; i < stack.list.size(); ++i) {
+                const W3dConstraint* c = stack.list[i];
+                if (c->type != W3dConstraintType::IK) continue;
+                if (c->sourceObj != a || c->bone != target) { err="objetivo IK incorrecto"; return false; }
+                ++matches;
+            }
+            if (matches != (target == "-" ? 0 : 1)) { err="cantidad de restricciones IK incorrecta"; return false; }
         } else if (op=="checkconstraint") {
             int i; float amount;
             if (!(ss>>i>>amount) || i<0 || i>=(int)a->bones.size()) return false;

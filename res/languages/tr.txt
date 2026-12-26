@@ -2375,3 +2375,7 @@ Directory not found	Dizin bulunamadı
 The folder and project must be on the same volume	Klasör ve proje aynı sürücüde olmalı
 Sensitivity	Hassasiyet
 Clone Constraints to Selected Bones	Kısıtlamaları seçili kemiklere klonla
+Add IK	IK ekle
+Target Selected Bone	Seçili kemiği hedef olarak kullan
+Select the target bone first, then the bone to constrain	Önce hedef kemiği, sonra onu izleyecek kemiği seçin
+The IK target is a descendant of the active bone	IK hedefi etkin kemiğin altındadır

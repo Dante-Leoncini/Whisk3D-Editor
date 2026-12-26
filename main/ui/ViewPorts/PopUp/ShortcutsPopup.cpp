@@ -24,10 +24,10 @@ static int gAtCtx = W3dATC_3D;   // el ultimo contexto mirado (al reabrir se vue
 // ese viewport valen las combinaciones (un modo, o con un mover/rotar/escalar en curso). Los contextos de una misma
 // vista se pisan entre si de lo mas especifico a lo comun (W3dShortcutContexts). "Durante un transform" es el mismo
 // en la 3D, el UV, el timeline y el 2D: aparece en los cuatro.
-struct ShortcutView { const char* name; int n; int ctx[4]; const char* nameCtx[4]; };
+struct ShortcutView { const char* name; int n; int ctx[5]; const char* nameCtx[5]; };
 static const ShortcutView kViews[] = {
     { "All viewports",  1, { W3dATC_GLOBAL },                                            { "Always" } },
-    { "3D Viewport",    4, { W3dATC_3D, W3dATC_3D_OBJ, W3dATC_3D_EDIT, W3dATC_XFORM },   { "Any mode", "Object Mode", "Edit Mode", "During a transform" } },
+    { "3D Viewport",    5, { W3dATC_3D, W3dATC_3D_OBJ, W3dATC_3D_EDIT, W3dATC_3D_POSE, W3dATC_XFORM }, { "Any mode", "Object Mode", "Edit Mode", "Pose Mode", "During a transform" } },
     { "UV/Texture Editor",      2, { W3dATC_UV, W3dATC_XFORM },                                  { "General", "During a transform" } },
     { "Timeline",       2, { W3dATC_TIMELINE, W3dATC_XFORM },                            { "General", "During a transform" } },
     { "Outliner",       1, { W3dATC_OUTLINER },                                          { "General" } },

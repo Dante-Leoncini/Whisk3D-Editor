@@ -3391,6 +3391,16 @@ void LayoutObjectsPaste() {
 
 // opcion del menu Object/Mesh y su submenu Transform (ids 100-102, 300=extrude)
 bool LayoutEditHide(int what);   // (mas abajo: H / Shift+H / Alt+H en Edit Mode)
+PopupMenu* LayoutAddIKMenu() {
+    static PopupMenu menu;
+    if (menu.items.empty()) {
+        menu.title = T("Add IK");
+        menu.action = LayoutActionObject;
+        menu.Add(T("Target Selected Bone"), 525, IconType::armature);
+    }
+    return &menu;
+}
+
 void LayoutActionObject(int aId) {
     switch (aId) {
         case 720: LayoutObjectsCopy(true); break;    // Cut (Ctrl+X)
@@ -3445,6 +3455,14 @@ void LayoutActionObject(int aId) {
         case 101: if (InteractionMode==PoseMode) PoseXformStart(2); else if (!EditXformStart(rotation,    ViewAxis)) BeginRotate(); break;    // Rotate(R)
         case 102: if (InteractionMode==PoseMode) PoseXformStart(3); else if (!EditXformStart(EditScale,   XYZ))      BeginScale();   break;   // Scale (S)
         case 500: InsertKeyframeContext(KfChannelAll); break; // Pose Mode: Insert Keyframe (alias de "todos")
+        case 524: {
+            if (InteractionMode != PoseMode || state != editNavigation) break;
+            PopupMenu* menu = LayoutAddIKMenu();
+            menu->Open(lastMouseX, lastMouseY, MenuScreenW, MenuScreenH);
+            OpenMenu = menu;
+            break;
+        }
+        case 525: PoseAddIKToSelectedBone(); break;
         case 520: PoseClearTransform(0); break; // Pose Mode: Clear Transform > All y Animation > Reset Pose (T+R+S de los huesos seleccionados)
         case 521: PoseClearTransform(1); break; // Clear Translation (Alt+G)
         case 522: PoseClearTransform(2); break; // Clear Rotation (Alt+R)

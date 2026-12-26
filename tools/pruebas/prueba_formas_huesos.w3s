@@ -5,6 +5,28 @@ modemenu edit
 modemenu object
 modemenu pose
 propstab 2
+# The last bone picked owns the IK. Both bones stay selected across undo/redo.
+rigproperty select 0 single
+rigproperty select 1 toggle
+keyreal 3d Shift+I
+menupick Target Selected Bone
+rigproperty iktarget 1 root
+rigproperty iktarget 0 -
+keyreal 3d Ctrl+Z
+rigproperty iktarget 1 -
+keyreal 3d Ctrl+Y
+rigproperty iktarget 1 root
+keyreal 3d Ctrl+Z
+evmouse down 200 180 right
+evmouse up 200 180 right
+menupick Add IK
+keyreal 3d Enter
+rigproperty iktarget 1 root
+keyreal 3d Ctrl+Z
+rigproperty select 1 single
+keyreal 3d Shift+I
+menupick Target Selected Bone
+rigproperty iktarget 1 -
 rigproperty select 0 single
 rigproperty check 0 1 1 -
 rigproperty display

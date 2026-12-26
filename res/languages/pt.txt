@@ -2521,3 +2521,7 @@ Directory not found	Diretório não encontrado
 The folder and project must be on the same volume	A pasta e o projeto devem estar na mesma unidade
 Sensitivity	Sensibilidade
 Clone Constraints to Selected Bones	Clonar restrições para os ossos selecionados
+Add IK	Adicionar IK
+Target Selected Bone	Usar o osso selecionado como alvo
+Select the target bone first, then the bone to constrain	Selecione primeiro o osso alvo e depois o osso que deve segui-lo
+The IK target is a descendant of the active bone	O alvo de IK é descendente do osso ativo

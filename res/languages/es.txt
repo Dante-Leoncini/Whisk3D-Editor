@@ -2869,3 +2869,7 @@ Custom Shape	Forma personalizada
 Shape Scale	Escala de la forma
 Multiple Selection	Selección múltiple
 Clone Constraints to Selected Bones	Clonar restricciones a los huesos seleccionados
+Add IK	Añadir IK
+Target Selected Bone	Usar el hueso seleccionado como objetivo
+Select the target bone first, then the bone to constrain	Seleccioná primero el hueso objetivo y después el hueso que debe seguirlo
+The IK target is a descendant of the active bone	El objetivo de IK desciende del hueso activo
