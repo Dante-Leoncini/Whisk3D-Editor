@@ -41,6 +41,7 @@
 #include "objects/Collection.h"
 #include "objects/ObjectMode.h"
 #include "edit/Modifier.h" // ModifierType::Mirror + target (regen de mirrors al mover objetos)
+#include "edit/BoneDisplay.h"
 #include "edit/BoneEdit.h" // Edit Mode de ARMATURE: click = seleccionar hueso + drag de head/tail (Fase 3)
 #include "objects/Primitives.h"
 #include "variables.h"
@@ -101,7 +102,7 @@ static bool PickSelectable(Object* obj) {
 struct ScenePickOptions {
     Viewport3D* view;
     bool cameraGuides, curveWires;
-    std::vector<int> nearbyIds;
+    std::vector<int> nearbyIds, armatureIds;
 };
 
 static bool PickBranchVisible(Object* obj, const ScenePickOptions& options) {
@@ -115,6 +116,8 @@ static bool PickInPass(Object* obj, bool overlayPass, const ScenePickOptions& op
     if (!PickSelectable(obj)) return false;
     if (options.view && options.view->localViewActive && !options.view->localViewSet.count(obj)) return false;
     const ObjectType type = obj->getType();
+    if (type == ObjectType::armature && options.view &&
+        (!options.view->showArmature || !options.view->showOverlays || options.view->onlyScene)) return false;
     return (type == ObjectType::armature || type == ObjectType::particles) == overlayPass;
 }
 
@@ -188,6 +191,7 @@ static int PickMeshPart(Mesh* mesh, int mx, int my, int vx, int vy, int vw, int 
 }
 
 extern void PropsSelectPickedMeshPart(Mesh* mesh, int part);
+extern void PropsRevealRigSelection(Object* owner);
 
 static void PickPaint(Object* obj, bool overlayPass, ScenePickOptions& options) {
     if (!PickBranchVisible(obj, options)) return;
@@ -202,7 +206,8 @@ static void PickPaint(Object* obj, bool overlayPass, ScenePickOptions& options) 
         const int id = ++pickCounter;
         const ObjectType type = obj->getType();
         const bool cameraGuide = options.cameraGuides && type == ObjectType::camera;
-        const bool nearby = cameraGuide || type == ObjectType::curve;
+        const bool nearby = cameraGuide || type == ObjectType::curve || type == ObjectType::armature;
+        if (type == ObjectType::armature) options.armatureIds.push_back(id);
         if (nearby) options.nearbyIds.push_back(id);
         w3dEngine::Color4f((id & 0x1F) / 31.0f, ((id >> 5) & 0x3F) / 63.0f, nearby ? 1.0f : 0.0f, 1.0f);
         if (type == ObjectType::mesh) {
@@ -210,21 +215,26 @@ static void PickPaint(Object* obj, bool overlayPass, ScenePickOptions& options) 
         } else if (type == ObjectType::curve) {
             PickPaintCurve(static_cast<Curve*>(obj), options.curveWires);
         } else if (type == ObjectType::armature) {
-            // XRAY: los HUESOS como lineas GRUESAS, sin z-test (se pickean como se ven, encima de todo)
-            Armature* arm = (Armature*)obj;
-            if (!arm->bones.empty()) {
-                std::vector<GLfloat> buf; buf.reserve(arm->bones.size() * 6);
-                for (size_t bi = 0; bi < arm->bones.size(); bi++) {
-                    const W3dBone& b = arm->bones[bi]; // pose animada (la setea el render); en rest = head/tail
-                    buf.push_back(b.poseHead.x); buf.push_back(b.poseHead.y); buf.push_back(b.poseHead.z);
-                    buf.push_back(b.poseTail.x); buf.push_back(b.poseTail.y); buf.push_back(b.poseTail.z);
-                }
-                w3dEngine::Disable(w3dEngine::DepthTest);      // xray (esta pasada es toda de armatures)
-                w3dEngine::LineWidth(9.0f * (float)GlobalScale); // grueso: facil de clickear
-                w3dEngine::VertexPointer3f(0, &buf[0]);
-                w3dEngine::DrawLines((int)(buf.size() / 3));
-                w3dEngine::LineWidth(1.0f);
+            Armature* arm = static_cast<Armature*>(obj);
+            EvaluatePoseSkeleton(arm, CurrentFrame);
+            BoneDisplayGeometry geometry;
+            std::vector<Vector3> lines, surfaces;
+            for (size_t i = 0; i < arm->bones.size(); ++i) {
+                BoneBuildDisplay(arm, (int)i, true, geometry);
+                lines.insert(lines.end(), geometry.lines.begin(), geometry.lines.end());
+                surfaces.insert(surfaces.end(), geometry.triangles.begin(), geometry.triangles.end());
             }
+            w3dEngine::Disable(w3dEngine::DepthTest);
+            if (!surfaces.empty()) {
+                w3dEngine::VertexPointer3f(sizeof(Vector3), &surfaces[0].x);
+                w3dEngine::DrawTrianglesArray((int)surfaces.size());
+            }
+            if (!lines.empty()) {
+                w3dEngine::LineWidth(3.f * GlobalScale);
+                w3dEngine::VertexPointer3f(sizeof(Vector3), &lines[0].x);
+                w3dEngine::DrawLines((int)lines.size());
+            }
+            w3dEngine::LineWidth(1.f);
         } else if (obj->getType() == ObjectType::hitbox) {
             // las ARISTAS de la caja, gruesas: se clickea el alambre que se ve y no el volumen (un
             // hitbox que envuelve una puerta no le tapa el click a la puerta)
@@ -670,6 +680,7 @@ static int EditPickedPart(Mesh* mesh, const EditMesh& edit, int mode, int index,
         if (src < 0 || src >= (int)mesh->faces3d.size()) continue;
         const int candidate = mesh->faces3d[src].mat;
         if (candidate < 0 || candidate >= (int)mesh->materialsGroup.size()) continue;
+        if (mx < 0 || my < 0) return candidate; // navegación por teclado
         if (part < 0) part = candidate;
         if ((size_t)(f * 3 + 2) >= edit.faceCenter.size()) continue;
         const GLfloat* c = &edit.faceCenter[(size_t)f * 3];
@@ -797,6 +808,7 @@ static bool PoseSelAdvance(Armature* a, int step, bool extend){
     if (next >= N) next = 0;
     BoneSelBone(a, next, true);                    // selecciona el siguiente (si ya estaba, queda)
     a->activeBone = next;
+    PropsRevealRigSelection(a);
     g_redraw = true;
     return true;
 }
@@ -823,6 +835,8 @@ bool EditSelAdvance(int step, bool extend){
     if (next >= N) next = 0;
     sel[next] = 1;                        // selecciona el siguiente (si ya estaba, queda)
     e->activeIdx = next;
+    Mesh* m = static_cast<Mesh*>(g_editMesh);
+    PropsSelectPickedMeshPart(m, EditPickedPart(m, *e, EditSelectMode, next, -1, -1));
     e->Recolor(); g_redraw = true;
     return true;
 }
@@ -1446,15 +1460,6 @@ static bool LoopCutTouch(){ return g_lastFingerTicks != 0; }
 static bool LoopCutTouch(){ return false; } // Symbian: va a teclado (flechas + Enter)
 #endif
 
-// snapshot de la geometria PRE-corte (para re-cortar en slide / redo)
-// 'vp' es W3dPosVerts (Mesh.h): las posiciones Y el estado de pose (Mesh::posedByAnim) van
-// juntos. Con un vector pelado, re-cortar (slide/redo) devolvia el vertex[] POSADO con el flag
-// apagado y el ComputeBorders de abajo podaba TODAS las marcas contra la pose.
-struct LCSnap { W3dPosVerts vp; std::vector<GLbyte> vn; std::vector<GLfloat> vu;
-                std::vector<GLubyte> vc; int vsz; std::vector<MeshFace> f3d;
-                std::vector<MaterialGroup> mg; std::vector<int> le, lv; bool has; // le/lv = looseEdges/looseVerts
-                VtxAnimSnap vanims; }; // frames de las vertex anims PRE-corte (ver LCRestore)
-static LCSnap gLCSnap;
 // OPCIONES del panel redo: las 4 aristas del primer quad del loop (candidatas: por cual arista
 // entra el corte -> 2 direcciones), cual esta elegida, y si los uv/color se interpolan
 static int  gLoopCutCand[4] = {-1,-1,-1,-1};
@@ -1479,20 +1484,7 @@ static void LCReanchor(Mesh* m){   // tras LCRestore: indices frescos para la ar
     for (int i=0;i<gLoopCutCandN;i++){ const int c = LCFindEdge(e, gLoopCutCandPos[i][0], gLoopCutCandPos[i][1]); if (c >= 0) gLoopCutCand[i] = c; }
 }
 
-static void LCSave(Mesh* m){
-    gLCSnap.vsz = m->vertexSize;
-    gLCSnap.vp.Capture(m);   // posiciones + estado de pose (la unica puerta; ver Mesh.h)
-    if (m->normals)     gLCSnap.vn.assign(m->normals, m->normals + m->vertexSize*3); else gLCSnap.vn.clear();
-    if (m->uv)          gLCSnap.vu.assign(m->uv, m->uv + m->vertexSize*2); else gLCSnap.vu.clear();
-    if (m->vertexColor) gLCSnap.vc.assign(m->vertexColor, m->vertexColor + m->vertexSize*4); else gLCSnap.vc.clear();
-    gLCSnap.f3d = m->faces3d; gLCSnap.mg = m->materialsGroup;
-    gLCSnap.le = m->looseEdges; gLCSnap.lv = m->looseVerts; // sin esto el corte de un borde SUELTO (perfil) perdia las lineas al re-cortar
-    // FRAMES de las vertex anims PRE-corte: el primer LoopCutEdit los remapea al layout
-    // NUEVO; re-cortar (slide/redo) restaura la geometria VIEJA, asi que hay que devolver
-    // tambien los frames VIEJOS o el proximo remap los lee desalineados y el cubo animado
-    // se rompia por completo (vertex anim + loop cut).
-    VertexAnimSnapshot(m, gLCSnap.vanims);
-    gLCSnap.has = true;
+static void LCSaveEdges(Mesh* m){
     // candidatas (sobre la malla PRE-corte, que es la que se re-corta): las aristas del primer quad del loop
     gLoopCutCandN = 0; gLoopCutCandSel = 0;
     { std::vector<int> rEg, rA, rB, lf; bool closed = false;   // "cerrado", no "cerr": en Symbian cerr es un macro de STLport
@@ -1504,30 +1496,8 @@ static void LCSave(Mesh* m){
               gLoopCutCand[gLoopCutCandN] = c; gLoopCutCandPos[gLoopCutCandN][0] = LCPosVert(e, e->lineIdx[(size_t)c*2]); gLoopCutCandPos[gLoopCutCandN][1] = LCPosVert(e, e->lineIdx[(size_t)c*2+1]);
               if (c == gLoopCutEdge) gLoopCutCandSel = gLoopCutCandN; gLoopCutCandN++; } } }
 }
-static bool LCRestore(Mesh* m){
-    if (!gLCSnap.has || m != gLoopCutMesh || !W3dLiveObjectSerial(m,gLoopCutSerial)) return false;
-    VertexAnimRestoreSnap(m, gLCSnap.vanims); // los keyframes vuelven al layout PRE-corte (junto con la geometria)
-    // si el snapshot tiene la MISMA cantidad de verts (re-cortar sin cambiar la topologia) esto
-    // es un MOVE y las claves de sharp/seam hay que re-anclarlas; si cambia, es un REBUILD y el
-    // guard no hace nada (no hay correspondencia por indice). Ver W3dMoveVerts.
-    // OJO CON EL SCOPE: el guard tiene que CERRARSE ANTES del ComputeBorders de abajo
-    // (que ademas de los bordes PODA las marcas que ya no son arista). Con el guard
-    // abierto la poda se saltea, y ese salteo es la red de seguridad, no el plan.
-    { W3dMoveVerts mv(m);
-    m->vertexSize = gLCSnap.vsz;
-    gLCSnap.vp.WriteIn(m);   // vertex[] Y posedByAnim, juntos
-    if (!gLCSnap.vn.empty()){ delete[] m->normals; m->normals=new GLbyte[gLCSnap.vsz*3]; for (int i=0;i<gLCSnap.vsz*3;i++) m->normals[i]=gLCSnap.vn[i]; }
-    if (!gLCSnap.vu.empty()){ delete[] m->uv; m->uv=new GLfloat[gLCSnap.vsz*2]; for (int i=0;i<gLCSnap.vsz*2;i++) m->uv[i]=gLCSnap.vu[i]; }
-    if (!gLCSnap.vc.empty()){ delete[] m->vertexColor; m->vertexColor=new GLubyte[gLCSnap.vsz*4]; for (int i=0;i<gLCSnap.vsz*4;i++) m->vertexColor[i]=gLCSnap.vc[i]; }
-    m->faces3d = gLCSnap.f3d; m->materialsGroup = gLCSnap.mg;
-    m->looseEdges = gLCSnap.le; m->looseVerts = gLCSnap.lv; // restaurar el perfil suelto (sino desaparece al re-cortar)
-    std::vector<MeshIndex> tris;
-    for (size_t f=0;f<m->faces3d.size();f++) W3dTriangulateFace(m->vertex, m->faces3d[f].idx, tris);
-    m->facesSize=(int)tris.size(); delete[] m->faces; m->faces=new MeshIndex[m->facesSize>0?m->facesSize:1];
-    for (int i=0;i<m->facesSize;i++) m->faces[i]=tris[i];
-    } // <- aca se re-ancla sharp/seam (recien despues se puede podar)
-    m->ComputeBorders(); m->RecalculateNormals();
-    return true;
+static bool LCRestore(Mesh* m) {
+    return LoopCutOwnerCurrent() && UndoRestoreAdjustableMeshGeo(m, gLoopCutUndo);
 }
 
 bool LoopCutActive(){ return gLoopCutOn; }
@@ -1597,7 +1567,7 @@ void LoopCutStart(int mx, int my){
     if (gLoopCutOn) LoopCutCancel();
     if (InteractionMode!=EditMode || !W3dObjectLive(g_editMesh) || g_editMesh->getType()!=ObjectType::mesh){ Notify(T("Loop Cut: enter Edit Mode first"), true); return; }
     LoopCutBind((Mesh*)g_editMesh);
-    gLoopCutOn=true; gLoopCutSlide=false; gLoopCutOrienting=false; gLoopCutCuts=1; gLoopCutFactor=0.0f; gLCSnap.has=false;
+    gLoopCutOn=true; gLoopCutSlide=false; gLoopCutOrienting=false; gLoopCutCuts=1; gLoopCutFactor=0.0f;
     CutSelClear();   // (sin nada elegido: se ve claro donde va el corte)
     LoopCutUpdatePreview(mx,my);
     g_redraw=true;
@@ -1610,7 +1580,7 @@ static void LoopCutStartBorder(Mesh* m, int edgeIdx){
     LoopCutBind(m);
     CutSelClear();   // (el borde ya salio de lo elegido: ahora se ve solo el corte)
     gLoopCutOn=true; gLoopCutSlide=false; gLoopCutOrienting=false;
-    gLoopCutCuts=1; gLoopCutFactor=0.0f; gLCSnap.has=false;
+    gLoopCutCuts=1; gLoopCutFactor=0.0f;
     gLoopCutEdge = edgeIdx;
     gLoopCutSegs.clear(); m->LoopCutPreview(gLoopCutEdge, gLoopCutCuts, 0.0f, gLoopCutSegs);
     gLoopCutSegs2.clear(); gLoopCutOrientNPts=0;
@@ -1625,7 +1595,7 @@ static void LoopCutStartQuad(Mesh* m, EditMesh* e, int faceIdx){
     LoopCutBind(m);
     CutSelClear();   // (la cara ya salio de lo elegido: ahora se ve solo el corte)
     gLoopCutOn=true; gLoopCutSlide=false; gLoopCutOrienting=true;
-    gLoopCutCuts=1; gLoopCutFactor=0.0f; gLCSnap.has=false;
+    gLoopCutCuts=1; gLoopCutFactor=0.0f;
     gLoopCutOrient=0;
     gLoopCutOrientEdge[0] = e->faceEdges[faceIdx][0]; // las 2 direcciones perpendiculares
     gLoopCutOrientEdge[1] = e->faceEdges[faceIdx][1];
@@ -1699,8 +1669,7 @@ void LayoutLoopCutFromActive(){
 }
 
 static void LoopCutConfirm(){
-    if (!LoopCutOwnerCurrent() || !gLCSnap.has) { LoopCutCancel(); return; }
-    gLoopCutUndo = NULL;
+    if (!LoopCutOwnerCurrent() || !gLoopCutUndo) { LoopCutCancel(); return; }
     CutSelForget();   // (se corto: queda lo que deja el corte)
     gLoopCutOn=false; gLoopCutSlide=false; gLoopCutOrienting=false; gLoopCutSegs.clear(); gLoopCutSegs2.clear(); gLoopCutOrientNPts=0;
     NotifyHintClear();
@@ -1715,7 +1684,7 @@ static void LoopCutApplyYPanel(){
     if (gLoopCutEdge<0){ LoopCutCancel(); return; }
     Mesh* m=(Mesh*)g_editMesh;
     gLoopCutUndo = UndoCaptureAdjustableMeshGeo(m); // Ctrl+Z: 1 sola captura, PRE-corte
-    LCSave(m);
+    LCSaveEdges(m);
     m->LoopCutEdit(gLoopCutEdge, gLoopCutCuts, 0.0f);
     LoopCutConfirm();                // cierra el modal + abre el panel (cortes + factor)
 }
@@ -1840,7 +1809,7 @@ void LoopCutClickLeft(int mx, int my){
         if (gLoopCutEdge<0 || !g_editMesh){ LoopCutCancel(); return; }
         Mesh* m=(Mesh*)g_editMesh;
         gLoopCutUndo = UndoCaptureAdjustableMeshGeo(m); // 1 captura PRE-corte; cancelar descarta este paso
-        LCSave(m);
+        LCSaveEdges(m);
         m->LoopCutEdit(gLoopCutEdge, gLoopCutCuts, 0.0f);
         gLoopCutSlide=true; gLoopCutFactor=0.0f; gLoopCutSlideX0=mx;
         gLoopCutSlideW = Viewport3DActive ? Viewport3DActive->width : 800;
@@ -1863,11 +1832,10 @@ void LoopCutClickRight(){
 
 void LoopCutCancel(){
     if (!gLoopCutOn) return;
-    if (gLoopCutSlide && gLCSnap.has && gLoopCutUndo && UndoLast() == gLoopCutUndo &&
+    if (gLoopCutSlide && gLoopCutUndo && UndoLast() == gLoopCutUndo &&
         LCRestore(gLoopCutMesh)) {
         UndoDiscardAdjustableMeshGeo(gLoopCutUndo);
     }
-    gLCSnap.has=false;
     gLoopCutUndo=NULL;
     gLoopCutMesh=NULL;
     gLoopCutSerial=0;
@@ -1882,7 +1850,7 @@ void LoopCutCancel(){
 
 // la usa el panel redo: re-corta desde el snapshot con nuevos parametros
 void LoopCutRedoApply(int cuts, float factor, bool correctUV, int edgeSel){
-    if (!gLCSnap.has || gLoopCutEdge<0 || !LoopCutOwnerCurrent()) return;
+    if (!gLoopCutUndo || gLoopCutEdge<0 || !LoopCutOwnerCurrent()) return;
     if (cuts<1) cuts=1;
     gLoopCutCuts=cuts; gLoopCutFactor=factor; gLoopCutCorrectUV=correctUV;
     Mesh* m=(Mesh*)g_editMesh;
@@ -2050,7 +2018,8 @@ static bool ScenePick(int mx, int my, int vx, int vy, int vw, int vh, int screen
 #ifndef W3D_SYMBIAN
     if (throughSceneCamera) options.curveWires = false;
 #endif
-    const bool nearPick = options.cameraGuides || !W3dLiveOfType((int)ObjectType::curve).empty();
+    const bool nearPick = (options.view && options.view->showArmature && options.view->showOverlays &&
+                           !W3dLiveOfType((int)ObjectType::armature).empty()) || options.cameraGuides || !W3dLiveOfType((int)ObjectType::curve).empty();
     const int radius = nearPick ? (std::min)(16, (PickIsTouch() ? 6 : 3) * GlobalScale) : 0;
     const int x0 = (std::max)(vx, mx - radius), x1 = (std::min)(vx + vw - 1, mx + radius);
     const int y0 = (std::max)(vy, my - radius), y1 = (std::min)(vy + vh - 1, my + radius);
@@ -2079,14 +2048,16 @@ static bool ScenePick(int mx, int my, int vx, int vy, int vw, int vh, int screen
     int id = PickScenePixelId(center, options.nearbyIds);
     // Si el centro está vacío, se puede elegir una guía o curva cercana. La lectura conserva el z-buffer
     // y la tolerancia funciona aun cuando el backend solo dibuja líneas de un píxel.
-    if (!id && !options.nearbyIds.empty()) {
+    const bool centerOnBone = std::binary_search(options.armatureIds.begin(), options.armatureIds.end(), id);
+    if (!centerOnBone && !options.nearbyIds.empty()) {
+        const bool overObject = id != 0;
         int closest = radius * radius + 1;
         for (int py = y0; py <= y1; ++py) for (int px = x0; px <= x1; ++px) {
             const int dx = px - mx, dy = py - my, d2 = dx * dx + dy * dy;
             if (d2 >= closest) continue;
             const GLubyte* p = &pixels[((size_t)(y1 - py) * pickW + px - x0) * 4];
             const int candidate = p[2] >= 248 ? PickScenePixelId(p, options.nearbyIds) : 0;
-            if (candidate) {
+            if (candidate && (!overObject || std::binary_search(options.armatureIds.begin(), options.armatureIds.end(), candidate))) {
                 closest = d2;
                 id = candidate;
             }
@@ -2128,6 +2099,16 @@ static bool ScenePick(int mx, int my, int vx, int vy, int vw, int vh, int screen
             } else {
                 pickFound->Select();
                 if (pickedMesh) PropsSelectPickedMeshPart(pickedMesh, pickedPart);
+                if (pickFound->getType() == ObjectType::armature && options.view) {
+                    Armature* arm = static_cast<Armature*>(pickFound);
+                    const int bone = options.view->PickBone(arm, (float)(mx-vx), (float)(my-vy));
+                    if (bone >= 0) {
+                        BoneSelClear(arm);
+                        BoneSelBone(arm, bone, true);
+                        arm->activeBone = bone;
+                        PropsRevealRigSelection(arm);
+                    }
+                }
             }
         }
     }

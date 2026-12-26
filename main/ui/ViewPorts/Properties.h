@@ -69,6 +69,7 @@ struct PropsTexModRows;
 // el panel de propiedades con el que se INTERACTUO por ultima vez: las
 // acciones globales (menus de material/textura, rebind) operan sobre el
 extern Properties* PropsActive;
+void PropsRevealRigSelection(Object* owner);
 
 // filas de la pestania VRM (las arma y bindea PropsVrm.cpp)
 struct PropsVrmRows {

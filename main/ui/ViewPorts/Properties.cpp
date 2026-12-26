@@ -11654,6 +11654,32 @@ void RebindMaterialMeshPart(){
     PropsRebindMaterialPanels();
 }
 
+static bool LocateCardRow(Properties*, PropertieBase*, int&, int&);
+
+// Lleva la fila elegida al área visible tanto en la lista como en el panel que la contiene.
+static void RevealListRow(Properties* panel, PropListMeshParts* list, int index) {
+    if (!list || index < 0 || index >= list->ListCount()) return;
+    list->selectIndex = index;
+    list->FitWindow();
+    int top = 0, width = 0;
+    if (!LocateCardRow(panel, list, top, width)) return;
+    const int y = top + borderGS + (index-list->scrollRow)*(RowHeightGS+gapGS);
+    const int first = panel->y + panel->BarTopOffset(), end = panel->y + panel->height;
+    const int shift = y < first ? first-y : (std::min)(0, end-y-RowHeightGS);
+    panel->PosY = (std::max)(panel->MaxPosY, (std::min)(0, panel->PosY+shift));
+}
+
+void PropsRevealRigSelection(Object* owner) {
+    if (!owner || owner != ActiveObj) return;
+    for (size_t i = 0; i < gMeshPartPanels.size(); ++i) {
+        Properties* p = gMeshPartPanels[i];
+        if (owner->getType() == ObjectType::armature && p->propListBones && p->propListBones->arm == owner)
+            RevealListRow(p, p->propListBones, static_cast<Armature*>(owner)->activeBone);
+        else if (owner->getType() == ObjectType::mesh && p->propListVertGroups && p->propListVertGroups->mesh == owner)
+            RevealListRow(p, p->propListVertGroups, static_cast<Mesh*>(owner)->activeGroup);
+    }
+}
+
 void PropsSelectPickedMeshPart(Mesh* mesh, int part) {
     if (!mesh || mesh != ActiveObj || part < 0 || part >= (int)mesh->materialsGroup.size()) return;
     gPickedMeshSerial = mesh->serial;
@@ -11665,8 +11691,8 @@ void PropsSelectPickedMeshPart(Mesh* mesh, int part) {
         if (list->mesh != mesh) continue;
         const bool changed = list->selectIndex != part;
         list->selectIndex = part;
-        list->FitWindow();
         if (changed) panel->Rebind();
+        RevealListRow(panel, list, part);
     }
     g_redraw = true;
 }

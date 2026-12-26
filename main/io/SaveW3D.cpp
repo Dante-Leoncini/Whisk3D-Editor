@@ -1770,9 +1770,8 @@ static void WriteVrmData(std::string& s, const W3dVrmData& d, int ind) {
 }
 
 static void WriteArmature(std::string& s, Armature* a, int ind) {
-    if (a->display != Armature::Wire) {
-        s += ",\n"; JSang(s, ind); s += "\"displayAs\": "; JEsc(s, a->display == Armature::Octahedral ? "octahedral" : "b-bone");
-    }
+    s += ",\n"; JSang(s, ind); s += "\"displayAs\": ";
+    JEsc(s, a->display == Armature::Wire ? "wire" : a->display == Armature::BBone ? "b-bone" : "octahedral");
     if (a->skinAuthored) { s += ",\n"; JSang(s, ind); s += "\"authored\": true"; }
     // rig glTF (FK estandar Y-up, skinMatrix = world * inverseBindMatrix): sin este flag, al reabrir caia
     // por el camino FBX (NodeToYup) -> huesos acostados 90 grados y skinning roto

@@ -538,7 +538,7 @@ void PoseClickSelect(Viewport3D* vp, Armature* a, float lmx, float lmy, bool shi
         const bool nv = !(shift && already);
         if (mask == 3) BoneSelBone(a, b, nv); else BoneSelTip(a, b, mask, nv);
         a->activeBone = nv ? b : -1;
-        if (nv) AnimSelPoseClip(a);
+        if (nv) { AnimSelPoseClip(a); PropsRevealRigSelection(a); }
     } else if (!shift) a->activeBone = -1;
     g_redraw = true;
 }

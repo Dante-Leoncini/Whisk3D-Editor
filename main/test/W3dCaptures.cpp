@@ -4279,13 +4279,16 @@ bool W3dCapturesCmd(const std::string& cmd, std::istringstream& ss, std::string&
         Mesh* m = ActiveObj && ActiveObj->getType() == ObjectType::mesh ? (Mesh*)ActiveObj : NULL;
         if (!m) { err = "meshparts: falta la malla activa"; return false; }
         std::string op; ss >> op;
-        if (op == "active") {
+        if (op == "active" || op == "visible") {
             Frame();
             Properties* p = (Properties*)TypeLeaf(rootViewport, 3);
             if (!p || !p->propMeshParts) { err = "meshparts active: falta Propiedades"; return false; }
             const PropListMeshParts* list = static_cast<PropListMeshParts*>(p->propMeshParts->properties[0]);
             int expected = -1; ss >> expected;
             printf("      [meshparts] parte activa %d (esperaba %d)\n", list->selectIndex, expected);
+            if (op == "visible" && (expected < list->scrollRow || expected >= list->scrollRow + list->RowsHeight())) {
+                err = "meshparts: parte fuera de la lista visible"; return false;
+            }
             if (list->mesh == m && list->selectIndex == expected) return true;
             err = "meshparts: la parte activa no coincide"; return false;
         }

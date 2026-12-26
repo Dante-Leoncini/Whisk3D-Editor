@@ -898,7 +898,29 @@ bool ScriptTopologyCmd(const std::string& cmd, std::istringstream& ss, std::stri
         Mesh* m = (Mesh*)o;
         DeselectAll(); o->Select(); ActiveObj = m;
         m->GenerateRender();
+        // Un gradiente lineal da un peso esperado exacto en cualquier arista del cubo.
+        VertexGroup* gradient = new VertexGroup("Gradient");
+        m->vertexGroups.push_back(gradient);
+        std::set<int> addedCP;
+        for (int v=0; v<m->vertexSize; ++v) {
+            const int cp=m->vertCtrlPoint[v];
+            if (!addedCP.insert(cp).second) continue;
+            const GLfloat* p=m->vertex+v*3;
+            gradient->verts.push_back(cp);
+            gradient->weights.push_back((p[0]+p[1]+p[2]+3.f)/6.f);
+        }
         if (!W3dRunCommand("mode edit", e2) || !W3dRunCommand("loopcut 0 1 0.5", e2) || !W3dRunCommand("loopcut 3 1 0.5", e2)) { err = "loopcutpaint: " + e2; return false; }
+        std::map<int,float> cutWeights;
+        for (size_t k=0; k<gradient->verts.size(); ++k) cutWeights[gradient->verts[k]]=gradient->weights[k];
+        for (int v=0; v<m->vertexSize; ++v) {
+            const GLfloat* p=m->vertex+v*3;
+            if (fabsf(cutWeights[m->vertCtrlPoint[v]] - (p[0]+p[1]+p[2]+3.f)/6.f) > 0.0001f) {
+                err="loopcutpaint: peso incorrecto en el corte interpolado"; return false;
+            }
+        }
+        // El pincel se prueba, como cuando se crea un grupo nuevo, desde peso cero.
+        m->vertexGroups.push_back(new VertexGroup("Paint"));
+        m->activeGroup=(int)m->vertexGroups.size()-1;
         extern void WP3DSyncPaintMode();
         if (!W3dRunCommand("mode weight", e2)) { err = "loopcutpaint: " + e2; return false; }
         WP3DSyncPaintMode();
@@ -1154,6 +1176,65 @@ bool ScriptTopologyCmd(const std::string& cmd, std::istringstream& ss, std::stri
         int sel = 0; if (m->edit) for (size_t k = 0; k < m->edit->vertSel.size(); k++) if (m->edit->vertSel[k]) sel++;
         printf("      [editcage] %s: edit=%s verts=%d faces=%d sel=%d | malla: verts=%d faces3d=%d | undo=%s redo=%s\n", m->name.c_str(), m->edit ? "si" : "NO",
                m->edit ? m->edit->NumVerts() : -1, m->edit ? m->edit->NumFaces() : -1, sel, m->vertexSize, (int)m->faces3d.size(), UndoHasSomething() ? "si" : "no", UndoHasRedo() ? "si" : "no");
+        return true;
+    }
+    // Comprueba un corte real y los ajustes posteriores en una pieza rígida del rig.
+    if (cmd == "loopcutrig") {
+        std::string groupName; ss >> groupName;
+        Mesh* m = ScriptActiveMesh();
+        if (!m || InteractionMode != EditMode) { err="falta la malla en edición"; return false; }
+        m->EnsureEdit();
+        int group = -1;
+        for (size_t g = 0; g < m->vertexGroups.size(); ++g)
+            if (m->vertexGroups[g]->name == groupName) group = (int)g;
+        if (!m->edit || group < 0) { err="falta el grupo del corte"; return false; }
+        const VertexGroup& vg = *m->vertexGroups[group];
+        std::set<int> cps(vg.verts.begin(), vg.verts.end());
+        int edge = -1;
+        for (size_t f = 0; f < m->faces3d.size(); ++f) {
+            const MeshFace& face = m->faces3d[f];
+            if (face.idx.size() != 4 || !cps.count(m->vertCtrlPoint[face.idx[0]])) continue;
+            for (size_t ef = 0; ef < m->edit->faceSrc.size(); ++ef)
+                if (m->edit->faceSrc[ef] == (int)f) { edge = m->edit->faceEdges[ef][0]; break; }
+            if (edge >= 0) break;
+        }
+        if (edge < 0) { err="el grupo no tiene un cuadrilátero para cortar"; return false; }
+        const int originalVerts = m->vertexSize;
+        std::set<std::string> originalPositions;
+        typedef std::pair<std::string,int> BoundPoint;
+        std::set<BoundPoint> originalBindings;
+        for (int i = 0; i < originalVerts; ++i) {
+            const std::string pos((const char*)&m->vertex[i*3], sizeof(GLfloat)*3);
+            originalPositions.insert(pos);
+            originalBindings.insert(BoundPoint(pos,m->vertCtrlPoint[i]));
+        }
+        EditSelectMode = SelEdge;
+        m->edit->SelectAll(false);
+        m->edit->edgeSel[edge] = 1; m->edit->activeIdx = edge;
+        LayoutLoopCutFromActive();
+        for (int i = 0; i < 3 && LoopCutActive(); ++i) LoopCutClickLeft(0,0);
+        for (int pass = 0; pass < 3; ++pass) {
+            if (pass) LoopCutRedoApply(pass+1, 0.25f, true, LoopCutGetCandSel());
+            const VertexGroup& weights = *m->vertexGroups[group];
+            std::set<int> weighted(weights.verts.begin(), weights.verts.end());
+            std::set<BoundPoint> seen;
+            int added = 0;
+            if ((int)m->vertCtrlPoint.size() != m->vertexSize) { err="mapa de pesos incompleto"; return false; }
+            for (int i = 0; i < m->vertexSize; ++i) {
+                std::string pos((const char*)&m->vertex[i*3], sizeof(GLfloat)*3);
+                if (originalPositions.count(pos)) { seen.insert(BoundPoint(pos,m->vertCtrlPoint[i])); continue; }
+                ++added;
+                if (i >= (int)m->vertCtrlPoint.size() || !weighted.count(m->vertCtrlPoint[i])) {
+                    err="un vértice nuevo perdió los pesos de la pieza"; return false;
+                }
+            }
+            if (!added || seen != originalBindings) { err="el corte alteró los vértices originales"; return false; }
+        }
+        UndoUndo();
+        if (m->vertexSize != originalVerts || m->vertexGroups[group]->verts.size()!=cps.size()) {
+            err="deshacer no restauró la malla y sus pesos"; return false;
+        }
+        UndoRedo();
         return true;
     }
     // ---- loopcutui <editEdge> : el loop cut por el MISMO camino que la UI de escritorio (menu Edge >

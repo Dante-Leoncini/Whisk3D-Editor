@@ -1238,8 +1238,9 @@ int BonePickDisplay(Viewport3D* vp, Armature* a, float x, float y, bool posed, b
     if (posed) EvaluatePoseSkeleton(a,CurrentFrame);
     Matrix4 w; a->GetWorldMatrix(w);
     BoneDisplayGeometry g;
-    int endpoint=-1, part=0, body=-1, wire=-1;
-    float tipDistance=12.f, bodyDistance=14.f, wireDistance=4.f;
+    int endpoint=-1, part=0, body=-1, wire=-1, solid=-1;
+    const float scale = (float)(std::max)(1, GlobalScale);
+    float tipDistance=12.f, bodyDistance=(std::max)(14.f, 7.f*scale), wireDistance=4.f*scale;
     for (size_t i=0;i<a->bones.size();++i) {
         const W3dBone& b=a->bones[i];
         if (tips && (!posed || !b.displayShape)) {
@@ -1270,12 +1271,19 @@ int BonePickDisplay(Viewport3D* vp, Armature* a, float x, float y, bool posed, b
                 pos|=side>0.f; neg|=side<0.f;
                 d=std::min(d,BoneLineDistance(x,y,px[k],py[k],px[n],py[n]));
             }
-            if (pos!=neg) d=0.f;
+            if (pos!=neg) { solid=(int)i; d=0.f; }
             if (d<bodyDistance) {bodyDistance=d;body=(int)i;}
         }
     }
+    // El alambre dibujado gana donde pasa su trazo. Su margen de tolerancia
+    // sólo se usa fuera del cuerpo visible de otro hueso.
+    if (posed && wire>=0 && wireDistance<=scale) return wire;
+    if (endpoint>=0 && (solid<0 || endpoint==solid || tipDistance<=4.f*scale)) {
+        if (mask) *mask=part;
+        return endpoint;
+    }
+    if (solid>=0) return solid;
     if (posed && wire>=0) return wire;
-    if (endpoint>=0) {if (mask) *mask=part; return endpoint;}
     return body;
 }
 
@@ -1299,6 +1307,7 @@ bool BoneEditClick3D(Viewport3D* vp, int mx, int my, int vx, int vy, bool shift)
         else           BoneSelTip(a, b, mask, newValue);
         a->activeBone = newValue ? b : -1;
         if (newValue){
+            extern void PropsRevealRigSelection(Object*); PropsRevealRigSelection(a);
             // arrancar el drag de LO SELECCIONADO (termina al soltar). El pivote de profundidad del
             // arrastre (DragVelocityWorld) va al punto agarrado.
             Matrix4 W; a->GetWorldMatrix(W);

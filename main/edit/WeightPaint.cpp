@@ -1028,7 +1028,8 @@ static void ActionMenuGroup(int id) {
     if (id == 1000) {           // New Group: crea uno y lo deja activo (como la tarjeta de Properties)
         CreateVertexGroup(m);
     } else if (id >= 0 && id < (int)m->vertexGroups.size()) {
-        m->activeGroup = id;    // mismo efecto que elegirlo en la tarjeta Vertex Groups
+        m->activeGroup = id;
+        extern void PropsRevealRigSelection(Object*); PropsRevealRigSelection(m);
     }
     g_redraw = true;
 }

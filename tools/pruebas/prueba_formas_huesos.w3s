@@ -6,6 +6,9 @@ modemenu object
 modemenu pose
 propstab 2
 rigproperty select 0 single
+rigproperty check 0 1 1 -
+rigproperty display
+menupick Wire
 rigproperty check 0 0 1 -
 rigproperty display
 menupick Octahedral

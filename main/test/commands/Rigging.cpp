@@ -47,6 +47,38 @@ bool ScriptRiggingCmd(const std::string& cmd, std::istringstream& ss, std::strin
         return true;
     }
     // Exercise the same list, property rows and menus used by mouse and touch.
+    if (cmd == "weightgrouppick") {
+        std::string name; ss >> name;
+        Mesh* mesh = ScriptActiveMesh();
+        Properties* panel = ScriptProps();
+        Viewport3D* view = Viewport3DActive;
+        if (!mesh || !panel || !view || !mesh->skinArmature || InteractionMode != WeightPaint) return false;
+        Armature* rig = mesh->skinArmature;
+        int bone = -1;
+        for (size_t i = 0; i < rig->bones.size(); ++i)
+            if (rig->bones[i].name == name) bone = (int)i;
+        if (bone < 0) return false;
+        panel->Resize(panel->width,panel->height);
+        view->BindView();
+        EvaluatePoseSkeleton(rig,CurrentFrame);
+        Matrix4 world; rig->GetWorldMatrix(world);
+        float x,y;
+        if (!view->ProjectPoint(world*((rig->bones[bone].poseHead+rig->bones[bone].poseTail)*0.5f),x,y)) return false;
+        extern void WP3DPickBoneAt(Viewport3D*,int,int);
+        WP3DPickBoneAt(view,view->x+(int)(x+.5f),view->y+(int)(y+.5f));
+        PropListMeshParts* list = panel->propListVertGroups;
+        if (mesh->activeGroup < 0 || mesh->vertexGroups[mesh->activeGroup]->name != name ||
+            list->selectIndex != mesh->activeGroup || list->selectIndex < list->scrollRow ||
+            list->selectIndex >= list->scrollRow + list->RowsHeight()) {
+            std::ostringstream detail;
+            detail << "grupo esperado " << name << ", índice " << mesh->activeGroup;
+            if (mesh->activeGroup>=0) detail << " (" << mesh->vertexGroups[mesh->activeGroup]->name << ")";
+            detail << ", fila " << list->selectIndex << ", primera " << list->scrollRow << ", filas " << list->RowsHeight()
+                   << ", pestaña " << panel->activeTab << ", malla enlazada " << (list->mesh==mesh);
+            err=detail.str(); return false;
+        }
+        return true;
+    }
     if (cmd == "rigproperty") {
         Properties* panel=ScriptProps();
         Armature* a=ActiveObj && ActiveObj->getType()==ObjectType::armature ? static_cast<Armature*>(ActiveObj) : NULL;
@@ -57,6 +89,19 @@ bool ScriptRiggingCmd(const std::string& cmd, std::istringstream& ss, std::strin
             int i; std::string mode;
             if (!(ss>>i>>mode) || i<0 || i>=(int)a->bones.size()) return false;
             panel->propListBones->SelectBoneRows(i,mode=="toggle",mode=="range");
+        } else if (op=="visible") {
+            std::string name; ss >> name;
+            panel->Resize(panel->width, panel->height);
+            PropListMeshParts* list = panel->propListBones;
+            if (a->activeBone < 0 || a->activeBone >= (int)a->bones.size() ||
+                a->bones[a->activeBone].name != name || list->selectIndex != a->activeBone ||
+                list->selectIndex < list->scrollRow || list->selectIndex >= list->scrollRow + list->RowsHeight()) {
+                std::ostringstream detail;
+                detail << "hueso esperado " << name << ", activo " << a->activeBone;
+                if (a->activeBone >= 0 && a->activeBone < (int)a->bones.size()) detail << " (" << a->bones[a->activeBone].name << ")";
+                detail << ", fila " << list->selectIndex << ", primera " << list->scrollRow << ", filas " << list->RowsHeight();
+                err=detail.str(); return false;
+            }
         } else if (op=="display") panel->propDisplayAs->action();
         else if (op=="shape") panel->propBoneShape->action();
         else if (op=="scale") {

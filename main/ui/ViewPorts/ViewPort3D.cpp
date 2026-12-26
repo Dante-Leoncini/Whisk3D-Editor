@@ -1256,12 +1256,14 @@ void WP3DPickBoneAt(Viewport3D* vp, int mx, int my) {
     for (size_t g = 0; g < m->vertexGroups.size(); g++) {
         if (m->vertexGroups[g]->name != name) continue;
         m->activeGroup = (int)g;
+        extern void PropsRevealRigSelection(Object*); PropsRevealRigSelection(m);
         g_redraw = true;
         return;
     }
     UndoWeightsStart(m);
     CreateVertexGroup(m); // queda activo
     m->vertexGroups[m->activeGroup]->name = name;
+    extern void PropsRevealRigSelection(Object*); PropsRevealRigSelection(m);
     UndoWeightsConfirm();
     g_redraw = true;
 }
