@@ -150,6 +150,7 @@ bool LayoutPopupDragging(); // el picker arrastrando (cursor violeta)
 void LayoutRelease(int mx, int my);
 
 // menu de snap: shift+S (mueve seleccion / cursor 3D, )
+bool LayoutCurveEditing();
 void LayoutMenuSnap(int mx, int my);
 
 // menu ADD en el cursor: shift+A (object mode). Mismo MenuAdd de la barra.

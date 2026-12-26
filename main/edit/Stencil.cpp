@@ -233,6 +233,7 @@ bool StencilKeyStart(ViewportBase* vp, int mode, int mx, int my) {
     return true;
 }
 bool StencilKeyActive() { return gKey; }
+bool StencilKeyOwns(const ViewportBase* view) { return gKey && gKeyVp == view; }
 void StencilKeyMotion(int mx, int my) {
     if (!gKey || !gKeyVp || gKeypad) return;
     float x0, y0, w, h; StencilFrame(gKeyVp, x0, y0, w, h);

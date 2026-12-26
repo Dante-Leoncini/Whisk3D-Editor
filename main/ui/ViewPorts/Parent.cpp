@@ -42,6 +42,8 @@
 #include "w3dlog.h"         // las notificaciones tambien van al log
 #include "edit/BoneEdit.h"  // Ctrl+P / Alt+P en EDICION de huesos 3D (BoneEditActive + ops)
 #include "ViewPorts/Parent.h"
+#include "app/W3dShortcuts.h"
+#include "ViewPorts/SpatialAnimation.h"
 
 // ====================================================================
 // menus de emparentar (ctrl+P / alt+P)
@@ -61,10 +63,14 @@ static void CollectSelected(Object* aNode, std::vector<Object*>& aSel,
     }
 }
 
+static bool CanParentObjects() {
+    return InteractionMode == ObjectMode && !W3dShortcutModal3D() && !SpatialAnimationMode(viewPortActive);
+}
+
 // 0 Object, 1 Keep Transform, 2 Without Inverse, 3 Keep T. Without Inv.
 // (sin matrices de inversa propias: 0==2 y 1==3 en nuestro modelo)
 void ActionSetParent(int aId) {
-    if (!ActiveObj || !SceneCollection) return;
+    if (!CanParentObjects() || !ActiveObj || !SceneCollection) return;
     std::vector<Object*> sel;
     CollectSelected(SceneCollection, sel, ActiveObj);
     // emparentar N objetos es UNA accion: los N pasos de undo se funden en uno (ObjectMode.h)
@@ -78,7 +84,7 @@ void ActionSetParent(int aId) {
 
 // 0 Clear Parent, 1 Clear and Keep Transformation, 2 Clear Parent Inverse
 void ActionClearParent(int aId) {
-    if (!SceneCollection) return;
+    if (!CanParentObjects() || !SceneCollection) return;
     std::vector<Object*> sel;
     CollectSelected(SceneCollection, sel, NULL);
     ReparentGroupStart();   // idem: N desemparentados = UN Ctrl+Z
@@ -118,6 +124,8 @@ PopupMenu* LayoutSubmenuClearParent() {
 }
 
 void LayoutMenuParent(bool aClear, int mx, int my) {
+    if (LayoutParentBones(aClear, mx, my)) return;
+    if (!CanParentObjects() || !viewPortActive || viewPortActive->ViewportKind() != 1) return;
     if (aClear) {
         PopupMenu* m = LayoutSubmenuClearParent();
         m->Open(mx, my, MenuScreenW, MenuScreenH);
@@ -147,13 +155,15 @@ static PopupMenu* gMenuBoneCtrlP = NULL;
 static int   g_boneAltPCtx  = 0;    // 1 = huesos 3D (Edit de armature); 2 = huesos 2D (UV editor)
 static Mesh* g_boneAltPMesh = NULL; // el mesh del contexto 2D
 
+static Mesh* MeshBones2DActive();
+
 static void ActionBoneAltP(int aId) { // 0 = Disconnect Bone; 1 = Clear Parent
-    if (g_boneAltPCtx == 1) {
+    if (g_boneAltPCtx == 1 && BoneEditActive() && !W3dShortcutModal3D()) {
         Armature* a = BoneEditArm();
         if (!a) return;
         if (aId == 0) BoneEditDisconnectConnected(a);
         else          BoneEditDisconnect(a);
-    } else if (g_boneAltPCtx == 2 && g_boneAltPMesh) {
+    } else if (g_boneAltPCtx == 2 && g_boneAltPMesh && MeshBones2DActive() == g_boneAltPMesh) {
         if (aId == 0) Bone2DDisconnectSel(g_boneAltPMesh);
         else          Bone2DClearParentSel(g_boneAltPMesh);
     }
@@ -163,10 +173,10 @@ static void ActionBoneAltP(int aId) { // 0 = Disconnect Bone; 1 = Clear Parent
 // Ctrl+P: 0 = Keep Offset (lo de siempre), 1 = Connected (soldado al tail del padre)
 static void ActionBoneCtrlP(int aId) {
     const bool connect = (aId == 1);
-    if (g_boneAltPCtx == 1) {
+    if (g_boneAltPCtx == 1 && BoneEditActive() && !W3dShortcutModal3D()) {
         Armature* a = BoneEditArm();
         if (a) BoneParentSelectionToActive(a, connect);
-    } else if (g_boneAltPCtx == 2 && g_boneAltPMesh) {
+    } else if (g_boneAltPCtx == 2 && g_boneAltPMesh && MeshBones2DActive() == g_boneAltPMesh) {
         Bone2DParentSelectionToActive(g_boneAltPMesh, connect);
     }
     g_redraw = true;
@@ -223,7 +233,7 @@ void LayoutMenuBoneAltP2D(Mesh* m, int mx, int my) {
 static Mesh* MeshBones2DActive() {
     if (!viewPortActive || !viewPortActive->isLeaf() || viewPortActive->ViewportKind() != 4) return NULL;
     UVEditor* uv = (UVEditor*)viewPortActive;
-    if (uv->uvMode != UVModeBones) return NULL;
+    if (uv->uvMode != UVModeBones || uv->XformInProgress()) return NULL;
     Mesh* m = (ActiveObj && ActiveObj->getType() == ObjectType::mesh) ? (Mesh*)ActiveObj : NULL;
     return (m && (Object*)m == g_editMesh) ? m : NULL;
 }
@@ -231,14 +241,12 @@ static Mesh* MeshBones2DActive() {
 // Ctrl+P / Alt+P con huesos en edicion: opera sobre HUESOS (nunca el popup de emparentar
 // OBJETOS, que es de Object Mode -- era el bug reportado). false = no hay contexto de huesos.
 bool LayoutParentBones(bool aAlt, int mx, int my) {
-    if (BoneEditActive()) {              // EDIT de armature en el 3D
+    if (viewPortActive && viewPortActive->ViewportKind() == 1 && BoneEditActive() && !W3dShortcutModal3D()) {
         BoneAltPContext3D();
-        if (aAlt || !BoneGrabActive()) {
-            PopupMenu* mn = aAlt ? LayoutSubmenuBoneAltP() : LayoutSubmenuBoneCtrlP();
-            if (OpenMenu && OpenMenu != mn) OpenMenu->Close();
-            mn->Open(mx, my, MenuScreenW, MenuScreenH);
-            OpenMenu = mn;
-        }
+        PopupMenu* mn = aAlt ? LayoutSubmenuBoneAltP() : LayoutSubmenuBoneCtrlP();
+        if (OpenMenu && OpenMenu != mn) OpenMenu->Close();
+        mn->Open(mx, my, MenuScreenW, MenuScreenH);
+        OpenMenu = mn;
         g_redraw = true;
         return true;
     }

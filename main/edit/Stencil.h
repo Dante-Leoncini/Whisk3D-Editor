@@ -56,6 +56,7 @@ Gizmo2DClient* StencilGizmo(ViewportBase* vp);
 // EL TECLADO / un ARRASTRE fuera de las manijas: 0 mover, 1 rotar, 2 escalar, desde (mx, my) de pantalla
 bool StencilKeyStart(ViewportBase* vp, int mode, int mx, int my);
 bool StencilKeyActive();
+bool StencilKeyOwns(const ViewportBase* view);
 void StencilKeyMotion(int mx, int my);
 void StencilKeyConfirm();
 void StencilKeyCancel();

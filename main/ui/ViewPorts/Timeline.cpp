@@ -4617,6 +4617,8 @@ void DopeActiveKeyframeReFrame(int newFrame){
 void DopeXformCancel(){ if (g_dopeTransform) g_dopeTransform->DopeMoveCancel(); if (g_tlActive && g_tlActive->StripActive()) g_tlActive->StripCancel(); }
 // ...y aceptarlo. Lo llaman el click IZQUIERDO (PC) y el OK/Enter de Symbian, igual que el transform del 3D.
 void DopeXformAccept(){ if (g_dopeTransform) g_dopeTransform->DopeMoveConfirm(); if (g_tlActive && g_tlActive->StripActive()) g_tlActive->StripConfirm(); }
+Timeline* TimelineBoxSelectViewport() { return BoxSelectActive() ? g_tlBox : NULL; }
+
 Timeline* TimelineTransformViewport() {
     Timeline* strip = W3dStripEditingTimeline();
     return strip ? strip : g_dopeTransform;

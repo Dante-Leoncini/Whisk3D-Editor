@@ -29,7 +29,7 @@ enum W3dShortcutCtx {
     W3dATC_IDE,         // editor de scripts
     // los MODOS de la vista 3D: lo que solo existe en Modo Objeto o en Modo Edicion (malla o huesos). La cadena del
     // foco los pone ANTES de W3dATC_3D (lo comun a los dos modos): una combinacion del modo tapa a la comun.
-    W3dATC_3D_OBJ,      // vista 3D en Modo Objeto (y Pose)
+    W3dATC_3D_OBJ,      // vista 3D en Modo Objeto
     W3dATC_3D_EDIT,     // vista 3D en Modo Edicion
     W3dATC_3D_POSE,     // acciones propias del modo Pose
     W3dATC_N
@@ -59,6 +59,7 @@ struct W3dShortcutDef {
     // la accion del menu de donde salen con el id de su opcion (W3dShortcutRegisterDispatch). NULL = la de siempre
     // (se traduce a la tecla por defecto y la escucha el handler del viewport).
     const char* action;
+    unsigned modes3D;   // mask for bindings shared by specific 3D modes; zero uses ctx
 };
 
 int                          W3dShortcutsCount();
@@ -109,6 +110,9 @@ void        W3dShortcutsPathSet(const std::string& path);     // harness: no toc
 bool W3dShortcutTranslate(const int* ctxs, int n, int& key, int& mods, bool repeat = false);
 // La cadena del foco actual (viewport activo + su modo + transform en curso). Devuelve cuantos contextos escribio (max 4).
 int  W3dShortcutContexts(int* ctxs);
+bool W3dShortcut3DKeyAllowed(int key, int mods);
+bool W3dShortcutModal3D();
+void W3dShortcutFocusModal();
 // Atajo de las dos de arriba con los modificadores sueltos (los flags LShiftPressed/LCtrlPressed/LAltPressed).
 int  W3dCurrentMods();
 

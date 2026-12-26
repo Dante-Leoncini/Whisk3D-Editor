@@ -1894,7 +1894,7 @@ bool SpatialAnimationKey(ViewportBase *view, int key, bool repeat) {
             return true;
         }
     }
-    if (!repeat && !LCtrlPressed && !LAltPressed) {
+    if (!repeat && !LCtrlPressed && !LAltPressed && !LShiftPressed) {
         int mode = key == W3dK_G || key == W3dK_1   ? 1
                    : key == W3dK_R || key == W3dK_2 ? 2
                    : key == W3dK_S || key == W3dK_3 ? 3

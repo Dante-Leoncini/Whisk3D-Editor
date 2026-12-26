@@ -9,6 +9,15 @@
 #include "ViewPorts/ViewPorts.h"       // viewPortActive
 #include "ViewPorts/LayoutInput.h"     // EditXformActive
 #include "ViewPorts/Timeline.h"        // DopeXformActive
+#include "ViewPorts/Pick3D.h"
+#include "ViewPorts/UVEditor.h"
+#include "ViewPorts/ViewPort3D.h"
+#include "objects/Objects.h"
+#include "edit/Stencil.h"
+#include "edit/NormalEdit.h"
+#include "ViewPorts/SpatialAnimation.h"
+#include "edit/BoxSelect.h"
+#include "edit/CircleSelect.h"
 #include "edit/BoneEdit.h"             // BoneXformMode / BoneGrabActive
 #include "base/W3dInteractionState.h"  // estado (transform de objetos en curso)
 #include "w3dFilesystem.h"
@@ -27,6 +36,10 @@ extern int g_poseMode;
 //  que escucha el handler, y si dos funciones compartieran una no habria forma de separarlas.
 //  (La prueba prueba_atajos.w3s lo verifica con 'atajoscheck'.)
 // ---------------------------------------------------------------------------------------------------------------
+enum Shortcut3DMode {
+    KeyObject = 1, KeyMesh = 2, KeyBones = 4, KeyCurve = 8, KeyPose = 16, KeyBrush = 32, KeySpatial = 64, KeyUVBones = 128, KeyNormals = 256,
+    KeyEdit = KeyMesh | KeyBones | KeyCurve, KeyModel = KeyObject | KeyEdit, KeyRig = KeyBones | KeyPose
+};
 static const W3dShortcutDef kShortcuts[] = {
     // ---- en cualquier viewport ----
     { "global.save",       W3dATC_GLOBAL,   "Save project",               "Ctrl+S" },
@@ -37,38 +50,38 @@ static const W3dShortcutDef kShortcuts[] = {
     { "global.menuSnap",      W3dATC_GLOBAL,   "Snap menu",                  "Shift+S", NULL, "Shift S" },
     { "global.play",          W3dATC_GLOBAL,   "Play / Pause",               "Space", "Green+Left soft", NULL },
     { "global.menuBar",     W3dATC_GLOBAL,   "Menu bar",                   "M", "Left soft", NULL },
-    { "global.parent",    W3dATC_GLOBAL,   "Parent",                     "Ctrl+P", NULL, "Ctrl P" },
-    { "global.clearParent", W3dATC_GLOBAL,   "Clear Parent",               "Alt+P", NULL, "Alt P" },
+    { "global.parent",    W3dATC_GLOBAL,   "Parent",                     "Ctrl+P", NULL, "Ctrl P", NULL, KeyObject | KeyBones | KeyUVBones },
+    { "global.clearParent", W3dATC_GLOBAL,   "Clear Parent",               "Alt+P", NULL, "Alt P", NULL, KeyObject | KeyBones | KeyUVBones },
     { "global.screen",      W3dATC_GLOBAL,   "Fullscreen",                 "F11" },
     { "global.render",        W3dATC_GLOBAL,   "Render Image",               "F12" },
     { "global.renderAnim",    W3dATC_GLOBAL,   "Render Animation",           "Ctrl+F12" },
 
     // ---- vista 3D ----
-    { "3d.selectAll",   W3dATC_3D,       "Select All",                 "A", "Pencil+Up", "A" },
-    { "3d.deselect",     W3dATC_3D,       "Deselect All",               "Alt+A", "Pencil+Up", "A" },
-    { "3d.invert",          W3dATC_3D,       "Invert Selection",           "Ctrl+I" },
-    { "3d.box",              W3dATC_3D,       "Box Select",                 "B" },
-    { "3d.linked",         W3dATC_3D,       "Select Linked",              "L" },
-    { "3d.deselectLinked", W3dATC_3D,       "Deselect Linked",            "Shift+L" },
-    { "3d.add",           W3dATC_3D,       "Add",                        "Shift+A" },
+    { "3d.selectAll",   W3dATC_3D,       "Select All",                 "A", "Pencil+Up", "A", NULL, KeyModel | KeyPose | KeySpatial | KeyNormals },
+    { "3d.deselect",     W3dATC_3D,       "Deselect All",               "Alt+A", "Pencil+Up", "A", NULL, KeyModel | KeyPose | KeySpatial | KeyNormals },
+    { "3d.invert",          W3dATC_3D,       "Invert Selection",           "Ctrl+I", NULL, NULL, NULL, KeyModel | KeyPose | KeyNormals },
+    { "3d.box",              W3dATC_3D,       "Box Select",                 "B", NULL, NULL, NULL, KeyModel | KeyPose | KeyNormals },
+    { "3d.linked",         W3dATC_3D,       "Select Linked",              "L", NULL, NULL, NULL, KeyMesh | KeyCurve },
+    { "3d.deselectLinked", W3dATC_3D,       "Deselect Linked",            "Shift+L", NULL, NULL, NULL, KeyMesh | KeyCurve },
+    { "3d.add",           W3dATC_3D,       "Add",                        "Shift+A", NULL, NULL, NULL, KeyObject },
     { "3d.apply",           W3dATC_3D_OBJ,   "Apply",                      "Ctrl+A" },
-    { "3d.move",             W3dATC_3D,       "Move",                       "G", "1", "G" },
-    { "3d.rotate",             W3dATC_3D,       "Rotate",                     "R", "2", "R" },
-    { "3d.scale",           W3dATC_3D,       "Scale",                      "S", "3", "S" },
-    { "3d.clearPos",        W3dATC_3D,       "Clear Location (Pose)",      "Alt+G" },
-    { "3d.clearRot",        W3dATC_3D,       "Clear Rotation (Pose)",      "Alt+R" },
-    { "3d.clearScale",        W3dATC_3D,       "Shrink/Fatten / Clear Scale", "Alt+S" },
-    { "3d.duplicate",          W3dATC_3D,       "Duplicate",                  "Shift+D", NULL, "Shift D" },
-    { "3d.instance",         W3dATC_3D,       "Duplicate Linked",           "Alt+D", NULL, "Alt D" },
-    { "3d.delete",            W3dATC_3D,       "Delete",                     "X, Delete", "C", "X" },
+    { "3d.move",             W3dATC_3D,       "Move",                       "G", "1", "G", NULL, KeyModel | KeyPose | KeySpatial },
+    { "3d.rotate",             W3dATC_3D,       "Rotate",                     "R", "2", "R", NULL, KeyModel | KeyPose | KeySpatial | KeyNormals },
+    { "3d.scale",           W3dATC_3D,       "Scale",                      "S", "3", "S", NULL, KeyModel | KeyPose | KeySpatial },
+    { "3d.clearPos",        W3dATC_3D,       "Clear Location (Pose)",      "Alt+G", NULL, NULL, NULL, KeyPose },
+    { "3d.clearRot",        W3dATC_3D,       "Clear Rotation (Pose)",      "Alt+R", NULL, NULL, NULL, KeyPose },
+    { "3d.clearScale",        W3dATC_3D,       "Shrink/Fatten / Clear Scale", "Alt+S", NULL, NULL, NULL, KeyPose | KeyMesh },
+    { "3d.duplicate",          W3dATC_3D,       "Duplicate",                  "Shift+D", NULL, "Shift D", NULL, KeyModel },
+    { "3d.instance",         W3dATC_3D,       "Duplicate Linked",           "Alt+D", NULL, "Alt D", NULL, KeyObject },
+    { "3d.delete",            W3dATC_3D,       "Delete",                     "X, Delete", "C", "X", NULL, KeyModel | KeySpatial },
     { "3d.hide",           W3dATC_3D_OBJ,   "Hide / Show",                "H" },   // (en Edit Mode la H oculta la seleccion: 3d.hideSelected)
     { "3d.join",              W3dATC_3D_OBJ,   "Join",                       "Ctrl+J" },
-    { "3d.keyframe",          W3dATC_3D_OBJ,   "Insert Keyframe",            "I" },
+    { "3d.keyframe",          W3dATC_3D_OBJ,   "Insert Keyframe",            "I", NULL, NULL, NULL, KeyObject | KeyPose | KeyNormals },
     { "pose.addIK",          W3dATC_3D_POSE,  "Add IK",                    "Shift+I", NULL, NULL, "obj:524" },
     { "3d.keyframeAll",      W3dATC_3D_OBJ,   "Insert Keyframe (all)",      "Shift+I" },
-    { "3d.proportional",      W3dATC_3D,       "Proportional Editing",       "O" },
-    { "3d.overlays",          W3dATC_3D_OBJ,   "Overlays",                   "K" },   // (en Edit Mode de una malla la K es el cuchillo: 3d.knife)
-    { "3d.viewLocal",        W3dATC_3D,       "Local View",                 "/" },
+    { "3d.proportional",      W3dATC_3D,       "Proportional Editing",       "O", NULL, NULL, NULL, KeyObject | KeyMesh | KeyCurve | KeySpatial },
+    { "3d.overlays",          W3dATC_3D_OBJ,   "Overlays",                   "K", NULL, NULL, NULL, KeyObject | KeyPose | KeyBones | KeyBrush | KeySpatial | KeyNormals },   // (en Edit Mode de una malla la K es el cuchillo: 3d.knife)
+    { "3d.viewLocal",        W3dATC_3D,       "Local View",                 "/", NULL, NULL, NULL, KeyModel | KeyPose | KeyNormals },
     { "3d.focus",         W3dATC_3D,       "Frame Selected",             "Num.", "0", "." },
     { "3d.viewFront",       W3dATC_3D,       "Front View",                 "Num1", "#+Left/Right", NULL },
     { "3d.viewBack",        W3dATC_3D,       "Back View",                  "Ctrl+Num1", "#+Left/Right", NULL },
@@ -82,17 +95,17 @@ static const W3dShortcutDef kShortcuts[] = {
     { "3d.rollLeft",          W3dATC_3D,       "Roll Left",                  "Num4" },
     { "3d.rollRight",          W3dATC_3D,       "Roll Right",                 "Num6" },
     { "3d.viewCamera",       W3dATC_3D,       "Camera View",                "Num0", "8", NULL },
-    { "3d.activeCamera",      W3dATC_3D,       "Set Active Camera",          "Ctrl+Num0" },
-    { "3d.extrude",           W3dATC_3D_EDIT,  "Extrude",                    "E", "7", NULL },
+    { "3d.activeCamera",      W3dATC_3D,       "Set Active Camera",          "Ctrl+Num0", NULL, NULL, NULL, KeyObject },
+    { "3d.extrude",           W3dATC_3D_EDIT,  "Extrude",                    "E", "7", NULL, NULL, KeyEdit },
     { "3d.face",              W3dATC_3D_EDIT,  "New Face from Vertices",     "F" },
-    { "3d.normals",          W3dATC_3D_EDIT,  "Recalculate Normals",        "Shift+N" },
-    { "3d.hideSelected",     W3dATC_3D_EDIT,  "Hide Selected",              "H" },
-    { "3d.hideUnselected",   W3dATC_3D_EDIT,  "Hide Unselected",            "Shift+H" },
-    { "3d.reveal",           W3dATC_3D_EDIT,  "Reveal Hidden",              "Alt+H" },
+    { "3d.normals",          W3dATC_3D_EDIT,  "Recalculate Normals",        "Shift+N", NULL, NULL, NULL, KeyMesh | KeyNormals },
+    { "3d.hideSelected",     W3dATC_3D_EDIT,  "Hide Selected",              "H", NULL, NULL, NULL, KeyMesh | KeyCurve },
+    { "3d.hideUnselected",   W3dATC_3D_EDIT,  "Hide Unselected",            "Shift+H", NULL, NULL, NULL, KeyMesh | KeyCurve },
+    { "3d.reveal",           W3dATC_3D_EDIT,  "Reveal Hidden",              "Alt+H", NULL, NULL, NULL, KeyMesh | KeyCurve },
     { "3d.loopcut",           W3dATC_3D_EDIT,  "Loop Cut and Slide",         "Ctrl+R", "8", NULL },
     { "3d.knife",             W3dATC_3D_EDIT,  "Knife",                      "K" },   // (fuera de Edit Mode, K = Overlays)
     { "3d.connect",          W3dATC_3D_EDIT,  "Connect Vertex Path",        "J" },
-    { "3d.rip",               W3dATC_3D_EDIT,  "Rip",                        "V" },
+    { "3d.rip",               W3dATC_3D_EDIT,  "Rip",                        "V", NULL, NULL, NULL, KeyMesh | KeyCurve },
     { "3d.slide",             W3dATC_3D_EDIT,  "Vertex Slide",               "Shift+V" },
     { "3d.separate",           W3dATC_3D_EDIT,  "Separate",                   "P" },
     { "3d.merge",             W3dATC_3D_EDIT,  "Merge",                      "M" },
@@ -100,7 +113,7 @@ static const W3dShortcutDef kShortcuts[] = {
     { "3d.triangulate",        W3dATC_3D_EDIT,  "Triangulate",                "Ctrl+T" },
     { "3d.trianglesToQuads",   W3dATC_3D_EDIT,  "Triangles to Quads",         "Alt+J" },
     { "3d.menuUV",            W3dATC_3D_EDIT,  "UV menu",                    "U" },
-    { "3d.cyclic",            W3dATC_3D_EDIT,  "Toggle Cyclic (curve)",      "Alt+C" },
+    { "3d.cyclic",            W3dATC_3D_EDIT,  "Toggle Cyclic (curve)",      "Alt+C", NULL, NULL, NULL, KeyCurve },
     // ---- vista 3D: lo que hacia falta y sale del teclado del handler (estaba solo como texto en el menu) ----
     { "3d.inset",             W3dATC_3D_EDIT,  "Inset Faces",                "I" },
     { "3d.bevel",             W3dATC_3D_EDIT,  "Bevel Edges",                "Ctrl+B" },
@@ -117,9 +130,9 @@ static const W3dShortcutDef kShortcuts[] = {
     { "3d.applyRot",        W3dATC_3D_OBJ,   "Apply Rotation",             "", NULL, NULL, "obj:221" },
     { "3d.applyScale",        W3dATC_3D_OBJ,   "Apply Scale",                "", NULL, NULL, "obj:222" },
     { "3d.applyAll",       W3dATC_3D_OBJ,   "Apply All Transforms",       "", NULL, NULL, "obj:223" },
-    { "3d.keyPos",            W3dATC_3D_OBJ,   "Insert Location Keyframe",   "", NULL, NULL, "obj:531" },
-    { "3d.keyRot",            W3dATC_3D_OBJ,   "Insert Rotation Keyframe",   "", NULL, NULL, "obj:532" },
-    { "3d.keyEsc",            W3dATC_3D_OBJ,   "Insert Scale Keyframe",      "", NULL, NULL, "obj:533" },
+    { "3d.keyPos",            W3dATC_3D_OBJ,   "Insert Location Keyframe",   "", NULL, NULL, "obj:531", KeyObject | KeyPose },
+    { "3d.keyRot",            W3dATC_3D_OBJ,   "Insert Rotation Keyframe",   "", NULL, NULL, "obj:532", KeyObject | KeyPose },
+    { "3d.keyEsc",            W3dATC_3D_OBJ,   "Insert Scale Keyframe",      "", NULL, NULL, "obj:533", KeyObject | KeyPose },
     { "3d.createPrefab",       W3dATC_3D_OBJ,   "Create Prefab",              "", NULL, NULL, "obj:700" },
     { "3d.unpackPrefab",    W3dATC_3D_OBJ,   "Unpack Prefab",              "", NULL, NULL, "obj:701" },
     { "3d.smooth",             W3dATC_3D_EDIT,  "Shade Smooth",               "", NULL, NULL, "obj:320" },
@@ -530,12 +543,19 @@ bool W3dShortcutRun(int i) {
 // ---------------------------------------------------------------------------------------------------------------
 //  Cambios
 // ---------------------------------------------------------------------------------------------------------------
+static unsigned Binding3DModes(const W3dShortcutDef& binding);
+static bool BindingsShareScope(const W3dShortcutDef& a, const W3dShortcutDef& b) {
+    const unsigned left = Binding3DModes(a), right = Binding3DModes(b);
+    if (left && right) return (left & right) != 0;
+    return W3dShortcutSameScope(a.ctx, b.ctx);
+}
+
 bool W3dShortcutAdd(int i, W3dCombo c, int* removedOf) {
     Prepare();
     if (removedOf) *removedOf = -1;
     if (i < 0 || i >= kNShortcuts || c.Empty() || W3dIsKeyModifier(c.key)) return false;
     for (int j = 0; j < kNShortcuts; j++) {
-        if (j == i || !W3dShortcutSameScope(kShortcuts[j].ctx, kShortcuts[i].ctx)) continue;
+        if (j == i || !BindingsShareScope(kShortcuts[j], kShortcuts[i])) continue;
         std::vector<W3dCombo>& v = gCurrent[(size_t)j];
         for (size_t k = 0; k < v.size(); k++) if (v[k] == c) { v.erase(v.begin() + (long)k); if (removedOf) *removedOf = j; break; }
     }
@@ -557,7 +577,7 @@ void W3dShortcutReset(int i) {
     // las por defecto vuelven a su funcion: si otra del mismo contexto las habia tomado, se las saca
     const std::vector<W3dCombo>& d = gDefault[(size_t)i];
     for (int j = 0; j < kNShortcuts; j++) {
-        if (j == i || !W3dShortcutSameScope(kShortcuts[j].ctx, kShortcuts[i].ctx)) continue;
+        if (j == i || !BindingsShareScope(kShortcuts[j], kShortcuts[i])) continue;
         std::vector<W3dCombo>& v = gCurrent[(size_t)j];
         for (size_t k = 0; k < v.size();) {
             bool collides = false;
@@ -644,6 +664,109 @@ static bool Has(const std::vector<W3dCombo>& v, const W3dCombo& c) {
     return false;
 }
 
+static unsigned Active3DKeyMode() {
+    if (SpatialAnimationMode(viewPortActive)) return KeySpatial;
+    if (InteractionMode == ObjectMode) return KeyObject;
+    if (InteractionMode == PoseMode) return KeyPose;
+    if (InteractionMode != EditMode) return KeyBrush;
+    if (BoneEditActive()) return KeyBones;
+    if (NormalEditActive()) return KeyNormals;
+    if (LayoutCurveEditing()) return KeyCurve;
+    return ActiveObj && ActiveObj->getType() == ObjectType::mesh ? KeyMesh : 0;
+}
+
+static unsigned Binding3DModes(const W3dShortcutDef& binding) {
+    if (binding.modes3D) return binding.modes3D;
+    switch (binding.ctx) {
+        case W3dATC_3D: return ~0u;  // viewport navigation and display
+        case W3dATC_3D_OBJ: return KeyObject;
+        case W3dATC_3D_EDIT: return KeyMesh;
+        case W3dATC_3D_POSE: return KeyPose;
+        default: return 0;
+    }
+}
+
+bool W3dShortcutModal3D() {
+    return (state != editNavigation && state != timelineMove) || EditXformActive() || BoneXformMode() || g_poseMode ||
+           (BoneGrabActive() && !BoneGrabByClick()) || SpatialAnimationMoving(viewPortActive) ||
+           StencilKeyOwns(viewPortActive) ||
+           InsetActive() || BevelActive() || KnifeActive() || LoopCutActive() ||
+           PickPathGuided() || LoopSelOrienting() || GuidedUnClickActive() || BoxSelectActive() || CircleSelectActive();
+}
+
+// A modal operation keeps keyboard ownership even if the pointer crosses a panel boundary.
+static ViewportBase* TransformOwner(ViewportBase* view) {
+    if (!view) return NULL;
+    if (view->isLeaf()) return (view->XformInProgress() || StencilKeyOwns(view)) ? view : NULL;
+    ViewportBase* first;
+    ViewportBase* second;
+    if (view->ContainerKind() == 1) {
+        ViewportRow* row = static_cast<ViewportRow*>(view);
+        first = row->childA;
+        second = row->childB;
+    } else if (view->ContainerKind() == 2) {
+        ViewportColumn* column = static_cast<ViewportColumn*>(view);
+        first = column->childA;
+        second = column->childB;
+    } else return NULL;
+    ViewportBase* owner = TransformOwner(first);
+    return owner ? owner : TransformOwner(second);
+}
+
+void W3dShortcutFocusModal() {
+    if (Timeline* box = TimelineBoxSelectViewport()) { viewPortActive = box; return; }
+    if (!viewPortActive || viewPortActive->XformInProgress()) return;
+    ViewportBase* owner = TransformOwner(rootViewport);
+    if (owner) viewPortActive = owner;
+    else if (Viewport3DActive && viewPortActive->ViewportKind() != 1 && W3dShortcutModal3D())
+        viewPortActive = Viewport3DActive;
+}
+
+static bool TransformKeyAllowed(int key, int mods, bool in3D) {
+    if (TimelineBoxSelectViewport()) return !mods && key == W3dK_ESCAPE;
+    if (mods == W3dMOD_SHIFT && key == W3dK_TAB) return true;
+    if (mods && !(mods == W3dMOD_SHIFT && (key == W3dK_X || key == W3dK_Y || key == W3dK_Z))) return false;
+    if (key == W3dK_ESCAPE || key == W3dK_BACKSPACE || key == W3dK_RETURN ||
+        key == W3dK_KP_ENTER || key == W3dK_TAB || (key >= W3dK_LEFT && key <= W3dK_DOWN) ||
+        key == W3dK_PGUP || key == W3dK_PGDN || (key >= '0' && key <= '9') ||
+        (key >= W3dK_KP_0 && key <= W3dK_KP_PERIOD)) return true;
+    if (in3D) {
+        if (InsetActive() || BevelActive()) return true; // their modal handlers consume all keys
+        if (KnifeActive()) return key == W3dK_Z || key == W3dK_SPACE;
+        if (LoopCutActive() || PickPathGuided() || LoopSelOrienting() || GuidedUnClickActive() || BoxSelectActive() || CircleSelectActive()) return false;
+    }
+    if (key == W3dK_X || key == W3dK_Y || key == W3dK_Z) return true;
+    if (StencilKeyOwns(viewPortActive)) return key == W3dK_G || key == W3dK_R || key == W3dK_S;
+    if (!in3D) return key == W3dK_G; // UV slide
+    if (key == W3dK_O) return InteractionMode == ObjectMode || InteractionMode == EditMode;
+    if (key == W3dK_R && (state == rotation || BoneXformMode() == 2 || g_poseMode == 2)) return true; // R R
+    return EditXformActive() && (key == W3dK_G || key == W3dK_R || key == W3dK_S);
+}
+
+// The viewport also receives canonical keys directly from the native frontends.
+bool W3dShortcut3DKeyAllowed(int key, int mods) {
+    if (W3dIsKeyModifier(key)) return true;
+    if (W3dShortcutModal3D()) return TransformKeyAllowed(key, mods, true);
+    const unsigned mode = Active3DKeyMode();
+    if (key == W3dK_BACKSPACE) return !mods && (mode & KeyModel);
+    const bool letter = key >= 'a' && key <= 'z';
+    if (!letter && key != W3dK_DELETE && key != W3dK_KP_0 && key != W3dK_SLASH) return true;
+    if (key == W3dK_C && !mods) return (mode & KeyModel) != 0; // circle select
+    Prepare();
+    const W3dCombo combo(key, mods);
+    for (int i = 0; i < kNShortcuts; ++i)
+        if ((Binding3DModes(kShortcuts[i]) & mode) && Has(gDefault[i], combo)) return true;
+    return false;
+}
+
+static bool MatchesContext(const W3dShortcutDef& binding, int ctx, unsigned mode) {
+    const unsigned allowed = Binding3DModes(binding);
+    if (!allowed) return binding.ctx == ctx;
+    if (binding.ctx == W3dATC_GLOBAL) return ctx == binding.ctx && (allowed & mode);
+    if (!(allowed & mode)) return false;
+    return binding.ctx == ctx || (ctx == W3dATC_3D && binding.modes3D);
+}
+
 bool W3dShortcutTranslate(const int* ctxs, int n, int& key, int& mods, bool repeat) {
     if (!gLoaded) W3dShortcutsLoad();
     if (key == W3dK_NOTHING || W3dIsKeyModifier(key) || n <= 0) return true;
@@ -651,20 +774,25 @@ bool W3dShortcutTranslate(const int* ctxs, int n, int& key, int& mods, bool repe
     if (ctxs[0] == W3dATC_IDE && !(mods & (W3dMOD_CTRL | W3dMOD_ALT)) &&
         !(key == W3dK_F1 || key == W3dK_F2 || (key >= W3dK_F3 && key <= W3dK_F12))) return true;
     const W3dCombo p(key, mods);
+    const bool in3D = viewPortActive && viewPortActive->ViewportKind() == 1;
+    const bool uvBones = viewPortActive && viewPortActive->ViewportKind() == 4 &&
+                         static_cast<UVEditor*>(viewPortActive)->uvMode == UVModeBones;
+    const unsigned mode = in3D ? Active3DKeyMode() : uvBones ? KeyUVBones : 0;
     // contexto por contexto, del mas especifico al general: si ahi la combinacion es de una funcion, manda la
     // por defecto de esa funcion; si era la por defecto de alguna que ya no la tiene, queda libre (no hace nada)
     for (int c = 0; c < n; c++) {
         for (int i = 0; i < kNShortcuts; i++) {
-            if (kShortcuts[i].ctx != ctxs[c] || !Has(gCurrent[(size_t)i], p)) continue;
+            if (!MatchesContext(kShortcuts[i],ctxs[c],mode) || !Has(gCurrent[(size_t)i], p)) continue;
             if (kShortcuts[i].action && (repeat || W3dShortcutRun(i))) return false;
             if (gDefault[(size_t)i].empty()) return true;
             key  = gDefault[(size_t)i][0].key;
             mods = gDefault[(size_t)i][0].mods;
-            return true;
+            return ctxs[0] != W3dATC_XFORM || TransformKeyAllowed(key, mods, in3D);
         }
         for (int i = 0; i < kNShortcuts; i++)
-            if (kShortcuts[i].ctx == ctxs[c] && Has(gDefault[(size_t)i], p)) return false;
+            if (MatchesContext(kShortcuts[i],ctxs[c],mode) && Has(gDefault[(size_t)i], p)) return false;
     }
+    if (ctxs[0] == W3dATC_XFORM) return TransformKeyAllowed(key, mods, in3D);
     return true;
 }
 
@@ -688,15 +816,15 @@ int W3dShortcutContexts(int* c) {
     ViewportBase* vp = viewPortActive;
     const int kind = (vp && vp->isLeaf()) ? vp->ViewportKind() : 0;
     bool xf = false;
-    if (kind == 1)      xf = (state != editNavigation) || EditXformActive() || BoneXformMode() != 0 || BoneGrabActive() || g_poseMode != 0;
-    else if (kind == 4 || kind == 6) xf = vp->XformInProgress();
-    else if (kind == 5) xf = DopeXformActive();
-    if (xf) c[n++] = W3dATC_XFORM;
+    if (kind == 1)      xf = W3dShortcutModal3D();
+    else if (kind == 4 || kind == 6) xf = vp->XformInProgress() || StencilKeyOwns(vp);
+    else if (kind == 5) xf = DopeXformActive() || vp->XformInProgress() || TimelineBoxSelectViewport() == vp;
+    if (xf) { c[n++] = W3dATC_XFORM; return n; }
     switch (kind) {
         case 1:
-            // el MODO primero (lo suyo tapa a lo comun): Edicion de malla o de huesos, si no Objeto (y Pose)
-            if (!xf && InteractionMode == PoseMode) c[n++] = W3dATC_3D_POSE;
-            c[n++] = (InteractionMode == EditMode || BoneEditActive()) ? W3dATC_3D_EDIT : W3dATC_3D_OBJ;
+            if (InteractionMode == PoseMode) c[n++] = W3dATC_3D_POSE;
+            else if (InteractionMode == EditMode) c[n++] = W3dATC_3D_EDIT;
+            else if (InteractionMode == ObjectMode && !SpatialAnimationMode(vp)) c[n++] = W3dATC_3D_OBJ;
             c[n++] = W3dATC_3D; break;
         case 2: case 9: c[n++] = W3dATC_OUTLINER; break;   // (la biblioteca es un outliner)
         case 3: c[n++] = W3dATC_PROPS; break;

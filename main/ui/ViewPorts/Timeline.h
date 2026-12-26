@@ -396,6 +396,7 @@ class Timeline : public ViewportBase, public WithBorder, public Scrollable, publ
 };
 
 Timeline* TimelineTransformViewport();
+Timeline* TimelineBoxSelectViewport();
 
 // LAS INTERPOLACIONES en un menu: Constant / Linear / Bezier | las de easing por fuerza | las de efecto, separadas
 // con una linea, cada una con su icono. id de cada fila = idBase + KfConstant...KfElastic. Lo comparten el timeline

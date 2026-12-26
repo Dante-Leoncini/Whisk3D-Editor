@@ -2901,6 +2901,7 @@ void InputUserSDL3(SDL_Event &e){
         // ahi las teclas son de ellos (tipear, navegar). El panel semi-modal del ultimo transform si deja pasar.
         if (!g_activeTextField && !RenameActive() && !LayoutMenuOpen() &&
             (!PopUpActive || PopUpActive->ClosesWithViewport())) {
+            W3dShortcutFocusModal();
             const SDL_Keycode physics = e.key.keysym.sym;
             int t = W3dKeyFromSDL(physics), m = W3dModsFromSDL(e.key.keysym.mod);
             const int t0 = t, m0 = m;
@@ -2942,21 +2943,24 @@ void InputUserSDL3(SDL_Event &e){
         // Ctrl+Z = DESHACER (undo). Global, antes del campo de texto y de los atajos del viewport.
         // Ctrl+Shift+Z tambien REHACE (convencion comun ademas de Ctrl+Y).
         // Ctrl+S = GUARDAR el proyecto (.w3d): al archivo abierto, o pide nombre
-        if ((e.key.keysym.mod & KMOD_CTRL) && e.key.keysym.sym == SDLK_s && !RenameActive() &&
+        const bool projectKeys = !LayoutMenuOpen() && (!PopUpActive || PopUpActive->ClosesWithViewport() || PopUpLeavesPass());
+        const int projectMods = W3dModsFromSDL(e.key.keysym.mod);
+        if (projectKeys && projectMods == W3dMOD_CTRL && e.key.keysym.sym == SDLK_s && !RenameActive() &&
             e.type == SDL_EVENT_KEY_DOWN) {
             extern void SaveProject();
             TextFieldCommitDestination();
             SaveProject();
             return;
         }
-        if ((e.key.keysym.mod & KMOD_CTRL) && e.key.keysym.sym == SDLK_z && !RenameActive()) {
+        if (projectKeys && (projectMods == W3dMOD_CTRL || projectMods == (W3dMOD_CTRL | W3dMOD_SHIFT)) &&
+            e.key.keysym.sym == SDLK_z && !RenameActive()) {
             TextFieldCommitDestination();
             if (e.key.keysym.mod & KMOD_SHIFT) UndoRedo(); else UndoUndo();
             RebindMaterialMeshPart(); // refresca el panel (ej: asignacion de material deshecha)
             g_redraw = true; return;
         }
         // Ctrl+Y = REHACER (redo).
-        if ((e.key.keysym.mod & KMOD_CTRL) && e.key.keysym.sym == SDLK_y && !RenameActive()) {
+        if (projectKeys && projectMods == W3dMOD_CTRL && e.key.keysym.sym == SDLK_y && !RenameActive()) {
             TextFieldCommitDestination();
             UndoRedo(); RebindMaterialMeshPart(); g_redraw = true; return;
         }
@@ -3065,12 +3069,12 @@ void InputUserSDL3(SDL_Event &e){
           } }
 
         // entrar o salir de la pantalla completa F11
-        if (e.key.keysym.sym == SDLK_F11) {
+        if (projectKeys && !projectMods && e.key.keysym.sym == SDLK_F11) {
             SetFullScreen(!cfg.fullscreen);
         }
         // F12 = Render Image, Ctrl+F12 = Render Animation (los botones de la tarjeta Render). Sin la repeticion de
         // la tecla mantenida: cada render es largo y no tiene que encolarse otro
-        if (e.key.keysym.sym == SDLK_F12) {
+        if (projectKeys && (projectMods == 0 || projectMods == W3dMOD_CTRL) && e.key.keysym.sym == SDLK_F12) {
             if (!e.key.repeat) {
                 extern void W3dShortcutRender(bool animation);
                 W3dShortcutRender((e.key.keysym.mod & KMOD_CTRL) != 0);
@@ -3093,53 +3097,26 @@ void InputUserSDL3(SDL_Event &e){
         // atajos de menu contextual: si abren un menu NO deben caer al
         // viewport (si no, shift+S abriria el menu Y empezaria a escalar)
         bool shortcutMenu = false;
-        // ctrl+P / alt+P: emparentar. En EDICION DE HUESOS (3D o armature 2D del UV) operan
-        // sobre HUESOS y cada uno abre SU popup de 2 opciones: Ctrl+P = Keep Offset / Connected,
-        // Alt+P = Disconnect Bone / Clear Parent. Fuera de ahi, los menus de emparentar OBJETOS
-        // de siempre (antes Ctrl+P en edicion de huesos abria el popup de OBJETOS:).
-        if (e.key.keysym.sym == SDLK_p && (LCtrlPressed || LAltPressed)) {
-            if (!LayoutParentBones(LAltPressed, lastMouseX, lastMouseY))
-                LayoutMenuParent(LAltPressed, lastMouseX, lastMouseY);
+        const int focus = (viewPortActive && viewPortActive->isLeaf()) ? viewPortActive->ViewportKind() : 0;
+        const bool focus3D = focus == 1;
+        const bool keyboardFree = !PopUpActive && !LayoutMenuOpen();
+        const bool navigating3D = focus3D && keyboardFree && !W3dShortcutModal3D();
+        const int mods = W3dCurrentMods();
+        // Each editor opens its own cursor menu. Other panels consume the chord without starting a scale.
+        if (keyboardFree && e.key.keysym.sym == SDLK_s && mods == W3dMOD_SHIFT) {
+            if (!e.key.repeat) LayoutMenuSnap(lastMouseX, lastMouseY);
             shortcutMenu = true;
         }
-        // ===== ATAJOS GLOBALES QUE OPERAN LA GEOMETRIA 3D: NO con el foco en el EDITOR UV =====
-        // Shift+S, W, Ctrl+T y M se disparaban aunque el mouse estuviera sobre el editor UV, le
-        // robaban la tecla (shortcutMenu=true corta el ruteo al viewport) y operaban la MALLA: parado
-        // en el mapa UV, la M soldaba vertices 3D y Shift+S movia la seleccion del 3D. Se gatean
-        // por el viewport bajo el foco (el UV es ViewportKind 4); ahi la tecla sigue su camino
-        // normal hasta UVEditor::event_key_down, que decide si hace algo o no.
-        const bool focusUV = (viewPortActive && viewPortActive->isLeaf() &&
-                             viewPortActive->ViewportKind() == 4);
-        // shift+S: menu de snap (cursor/seleccion), 
-        if (e.key.keysym.sym == SDLK_s && LShiftPressed && !focusUV) {
-            LayoutMenuSnap(lastMouseX, lastMouseY);
+        if (navigating3D && e.key.keysym.sym == SDLK_w && !mods &&
+            (InteractionMode == ObjectMode || InteractionMode == EditMode || InteractionMode == PoseMode)) {
+            LayoutMenuContext3D(lastMouseX, lastMouseY);
             shortcutMenu = true;
         }
-        // W (Edit Mode): menu de contexto del sub-modo (Vertex/Edge/Face) en el cursor
-        if (e.key.keysym.sym == SDLK_w && InteractionMode == EditMode && !PopUpActive && !focusUV) {
-            LayoutMenuEditContext(lastMouseX, lastMouseY);
-            shortcutMenu = true;
-        }
-        // W en el MODO OBJETO y en el POSE (3d.menuContexto): lo mismo que el click derecho sobre la Vista 3D, el menu
-        // Objeto (o Pose) en el mouse. Estaba en la tabla de atajos pero nadie lo atendia: solo andaba en Edicion
-        else if (e.key.keysym.sym == SDLK_w && (InteractionMode == ObjectMode || InteractionMode == PoseMode) &&
-                 !PopUpActive && !focusUV && !LCtrlPressed && !LShiftPressed && !LAltPressed && state == editNavigation &&
-                 viewPortActive && viewPortActive->isLeaf() && viewPortActive->ViewportKind() == 1) {
-            extern void LayoutMenuContext3D(int mx, int my);
-            LayoutMenuContext3D((int)lastMouseX, (int)lastMouseY);
-            shortcutMenu = true;
-        }
-        // Ctrl+T (Edit Mode): triangula las caras seleccionadas (>3 lados)
-        if (e.key.keysym.sym == SDLK_t && LCtrlPressed && InteractionMode == EditMode && !PopUpActive && !focusUV) {
+        if (navigating3D && e.key.keysym.sym == SDLK_t && mods == W3dMOD_CTRL &&
+            W3dShortcut3DKeyAllowed(W3dK_T, mods)) {
             LayoutTriangulate();
             shortcutMenu = true;
         }
-        // Tab: si el activo es una malla, alterna Object<->Edit Mode;
-        // si no, cicla el viewport activo (borde verde). La logica del toggle vive
-        // en LayoutToggleEditMode (la comparte Symbian).
-        // Tab cambia de modo o cicla de viewport POR ENCIMA del ruteo a los viewports. Si el timeline tiene un
-        // transform de keyframes a medio hacer hay que cancelarlo: se maneja con el foco congelado
-        // (ViewPortClickDown) y, al irse el foco, ya nadie podria confirmarlo ni cancelarlo.
         if (Timeline* timeline = TimelineTransformViewport()) {
             if (!g_activeTextField && !PopUpActive && !LayoutMenuOpen()) {
                 const SDL_Keycode key = e.key.keysym.sym;
@@ -3158,32 +3135,21 @@ void InputUserSDL3(SDL_Event &e){
                 }
             }
         }
-        if (e.key.keysym.sym == SDLK_TAB && DopeXformActive()) DopeXformCancel();
-        if (e.key.keysym.sym == SDLK_TAB) {
-            // PRECEDENCIA del Tab (de mayor a menor):
-            //   1) Shift+Tab            -> toggle del SNAP (imantado).
-            //   2) El editor UV enfocado conmuta edicion de textura en su propio viewport.
-            //   3) malla/esqueleto activo -> Object <-> Edit/Pose Mode (LayoutToggleEditMode).
-            //   4) nada de eso           -> cicla el viewport activo (borde verde).
-            if (LShiftPressed) {
-                if (focusUV) {
-                    if (!LayoutMenuOpen()) viewPortActive->event_key_down(W3dK_TAB,e.key.repeat != 0);
-                } else if (!e.key.repeat) SnapToggle();
+        if (keyboardFree && e.key.keysym.sym == SDLK_TAB) {
+            if (focus3D && mods == W3dMOD_SHIFT) {
+                if (!e.key.repeat) SnapToggle();
+                shortcutMenu = true;
+            } else if (focus3D && !mods) {
+                if (W3dShortcutModal3D()) NumInputBegin();
+                else if (!SpatialAnimationMode(viewPortActive) && !LayoutToggleEditMode()) LayoutCycleActiveViewport(+1);
                 shortcutMenu = true;
             }
-            else if (!UVEditorTakeTab(viewPortActive)) {
-                if (!LayoutToggleEditMode()) LayoutCycleActiveViewport(+1);
-                shortcutMenu = true;   // consumida aca: no se re-rutea al viewport
-            }
         }
-        // 'm' en Edit Mode = menu MERGE (soldar verts, ); en el resto abre/cierra la barra de
-        // menu del viewport activo (= soft-izq en Symbian). Teclado-solo: el primer menu se abre sin preseleccionar.
-        if (e.key.keysym.sym == SDLK_m && !PopUpActive) {
-            // Con el foco en el EDITOR UV el Merge NO corre (soldaria vertices de la MALLA estando
-            // parado en el mapa UV: el peor de los cuatro atajos robados). Ahi la M hace lo que
-            // hace en cualquier otro viewport que no sea el 3D en edicion: abrir/cerrar la barra.
-            if (InteractionMode == EditMode && !focusUV) LayoutMenuMerge(lastMouseX, lastMouseY);
-            else                                        LayoutToggleBarActiveViewport();
+        if (e.key.keysym.sym == SDLK_m && !mods && !PopUpActive &&
+            (!focus3D || !W3dShortcutModal3D())) {
+            if (navigating3D && W3dShortcut3DKeyAllowed(W3dK_M, mods))
+                LayoutMenuMerge(lastMouseX, lastMouseY);
+            else LayoutToggleBarActiveViewport();
             shortcutMenu = true;
         }
         // barra de espacio = play/pausa de la animacion, este donde este el foco (el timeline no tiene por que
@@ -3194,7 +3160,7 @@ void InputUserSDL3(SDL_Event &e){
         bool gameSpace = false;
         { extern bool SimActive(); extern bool AnimIsGame;
           gameSpace = AnimIsGame && PlayAnimation && SimActive(); }
-        if (e.key.keysym.sym == SDLK_SPACE && !gameSpace && !g_activeTextField && !PopUpActive && TL_TogglePlay()) {
+        if (e.key.keysym.sym == SDLK_SPACE && !gameSpace && !mods && !g_activeTextField && keyboardFree && TL_TogglePlay()) {
             shortcutMenu = true;
         }
         // backspace durante un transform: borra del valor numerico tipeado (los
@@ -3246,7 +3212,7 @@ void InputUserSDL3(SDL_Event &e){
                     PopUpActive->Close();
                     viewPortActive->event_key_down(W3dKeyFromSDL(e.key.keysym.sym), e.key.repeat != 0);
                 }
-            } else {
+            } else if (PopUpLeavesPass() && !LayoutMenuOpen() && viewPortActive) {
                 viewPortActive->event_key_down(W3dKeyFromSDL(e.key.keysym.sym), e.key.repeat != 0);
             }
         }
@@ -3283,7 +3249,8 @@ void InputUserSDL3(SDL_Event &e){
 #else
                 const bool barPhysics = false;   // (el teclado del telefono no tiene SDL: la barra llega como texto)
 #endif
-                if (!barPhysics && viewPortActive && viewPortActive->ViewportKind() == 1 && !g_activeTextField) {
+                if (!barPhysics && viewPortActive && viewPortActive->ViewportKind() == 1 && !g_activeTextField &&
+                    W3dShortcut3DKeyAllowed(W3dK_SLASH, W3dCurrentMods())) {
                     ((Viewport3D*)viewPortActive)->LocalViewToggle();
                     g_redraw = true;
                 }

@@ -3543,9 +3543,7 @@ void UVEditor::event_key_down(int keyCode, bool repeat) {
             }
             return;
         }
-        // EDICION de huesos: E extruye (tail agarrado), Shift+D duplica, X/Supr borra. Ctrl+P /
-        // Alt+P (emparentar / menu Disconnect-Clear) entran por el atajo GLOBAL (controls.cpp ->
-        // LayoutParentBones); aca queda el fallback por si el evento llega directo al viewport.
+        // Parenting changes the rest hierarchy only in bone edit mode.
         if (k == W3dK_E) {
             int nb = Bone2DExtrude(m);
             if (nb >= 0) Bone2DDragEnd(m, nb, 2, false); // el tail nuevo queda agarrado al mouse
@@ -3553,8 +3551,8 @@ void UVEditor::event_key_down(int keyCode, bool repeat) {
             if (Bone2DDuplicate(m) >= 0) Bone2DXformStart(m, 1); // lo duplicado queda agarrado
         } else if (k == W3dK_X || k == W3dK_DELETE || k == W3dK_BACKSPACE) {
             Bone2DDelete(m);
-        } else if (k == W3dK_P && alt) {
-            LayoutMenuBoneAltP2D(m, lastMx, lastMy); // menu Disconnect Bone / Clear Parent
+        } else if (k == W3dK_P && !shift && (alt != LCtrlPressed)) {
+            LayoutParentBones(alt, lastMx, lastMy);
         }
         return;
     }

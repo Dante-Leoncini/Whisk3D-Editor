@@ -8431,12 +8431,24 @@ PopupMenu* LayoutSubmenuDelete() {
 }
 
 void LayoutMenuSnap(int mx, int my) {
+    if (!viewPortActive || !viewPortActive->isLeaf() || viewPortActive->XformInProgress()) return;
+    const int kind = viewPortActive->ViewportKind();
+    if (kind == 1 && W3dShortcutModal3D()) return;
     if (SpatialAnimationMode(viewPortActive)) {
         SpatialAnimationSnapMenu(viewPortActive,mx,my);
         return;
     }
-    if (NormalEditActive()) return;
-    PopupMenu* m = (InteractionMode == PoseMode || BoneEditActive()) ? LayoutSubmenuBoneSnap() : LayoutSubmenuSnap();
+    PopupMenu* m = NULL;
+    if (kind == 4) m = LayoutSubmenuUVSnap((UVEditor*)viewPortActive);
+    else if (kind == 6) {
+        gEditor2DMenu = (Editor2D*)viewPortActive;
+        LayoutBuildMenu2DObj();
+        m = gMenu2DSnap;
+    } else if (kind == 1 && !NormalEditActive()) {
+        if (InteractionMode == PoseMode || BoneEditActive()) m = LayoutSubmenuBoneSnap();
+        else if (InteractionMode == ObjectMode || InteractionMode == EditMode) m = LayoutSubmenuSnap();
+    }
+    if (!m) return;
     m->Open(mx, my, MenuScreenW, MenuScreenH);
     OpenMenu = m;
 }
@@ -9798,6 +9810,7 @@ bool LayoutReleaseViewport(int mx, int my){
 bool LayoutKeyViewport(int key, bool repeat, bool translate){
     if (!viewPortActive || key == W3dK_NOTHING) return false;
     W3dTempMods mods;
+    W3dShortcutFocusModal();
     if (translate) {
         int ctx[6]; const int n = W3dShortcutContexts(ctx);
         const int m0 = W3dCurrentMods(); int m = m0;

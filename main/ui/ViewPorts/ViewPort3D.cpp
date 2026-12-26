@@ -1,5 +1,6 @@
 #include "edit/BoneDisplay.h"
 #include "objects/Curve.h"
+#include "app/W3dShortcuts.h"
 #include "ViewPorts/SpatialAnimation.h"
 #include "animation/W3dSpring.h"
 #include "edit/NormalEdit.h"
@@ -6399,6 +6400,16 @@ void Viewport3D::event_key_down(int keyCode, bool repeat){
             return;
         }
     }
+    const int mods = W3dCurrentMods();
+    if (key == W3dK_P && (mods == W3dMOD_CTRL || mods == W3dMOD_ALT)) {
+        if (!repeat) LayoutMenuParent(mods == W3dMOD_ALT, lastMouseX, lastMouseY);
+        return;
+    }
+    if (InsetActive()) { InsetKey(key); return; }
+    if (BevelActive()) { BevelKey(key); return; }
+    if (!W3dShortcut3DKeyAllowed(key, mods)) return;
+    if (W3dShortcutModal3D() && key == W3dK_BACKSPACE) { NumInputChar(8); return; }
+    if (W3dShortcutModal3D() && key >= W3dK_KP_0 && key <= W3dK_KP_9) return;
     // las FLECHAS se repiten al mantenerlas (mover/orbitar continuo); el resto
     // de las teclas ignora el auto-repeat.
     bool isArrow = (key == W3dK_UP || key == W3dK_DOWN || key == W3dK_LEFT || key == W3dK_RIGHT);
@@ -6466,22 +6477,24 @@ void Viewport3D::event_key_down(int keyCode, bool repeat){
                 // Shift+I = insertar TODOS los canales de una, sin abrir el menu (para el que ya
                 // sabe lo que quiere y no quiere el click de mas).
                 // Edit Mode de malla: I = INSET FACES; los keyframes de vertices siguen en el menu Animation
-                if (!LCtrlPressed && !LShiftPressed && InteractionMode == EditMode && g_editMesh && state == editNavigation) {
+                if (!LCtrlPressed && !LShiftPressed && InteractionMode == EditMode && g_editMesh &&
+                    !NormalEditActive() && state == editNavigation) {
                     InsetStart(lastMouseX, lastMouseY); break;
                 }
                 if (LCtrlPressed) InvertSelection();       // Ctrl+I: invertir seleccion
+                else if (LShiftPressed && InteractionMode == PoseMode) LayoutActionObject(524);
                 else if (LShiftPressed) InsertKeyframeContext(KfChannelAll);
                 else LayoutMenuInsertKeyframe(lastMouseX, lastMouseY);
                 break;
             case W3dK_D: {
-                if (LAltPressed){
+                if (LAltPressed && InteractionMode == ObjectMode){
                     NewInstance();
                 }
                 else if (LShiftPressed){
                     // Edit Mode: duplica la seleccion de malla (o los HUESOS si se edita un armature); si no, los objetos
                     if (BoneEditActive() && !BoneGrabActive()) BoneEditDuplicateInteractive(BoneEditArm(), true);
                     else if (InteractionMode == EditMode && g_editMesh) LayoutDuplicateEdit();
-                    else DuplicatedObject();
+                    else if (InteractionMode == ObjectMode) DuplicatedObject();
                 }
                 break;
             }
@@ -6546,7 +6559,7 @@ void Viewport3D::event_key_down(int keyCode, bool repeat){
                 // EDIT MODE: H oculta lo elegido, Shift+H lo NO elegido, Alt+H muestra todo (la malla, no el objeto)
                 extern bool LayoutEditHide(int what);
                 if (InteractionMode == EditMode && LayoutEditHide(LAltPressed ? 2 : LShiftPressed ? 1 : 0)) break;
-                if (InteractionMode == EditMode) break;   // (en Edit Mode la H nunca oculta el OBJETO)
+                if (InteractionMode != ObjectMode) break;
                 UndoCaptureVisibility();   // Ctrl+Z: guarda el 'visible' PREVIO antes de togglear
                 ChangeVisibilityObj();
                 break; }
@@ -6580,7 +6593,8 @@ void Viewport3D::event_key_down(int keyCode, bool repeat){
                     if (EditXformActive()) EditXformRestart(); // restaura y re-aplica el nuevo eje
                 }
                 // Edit Mode: menu Delete cerca del cursor; Object Mode: POPUP de confirmar borrado
-                else if (!LayoutDeleteEdit(lastMouseX, lastMouseY)) OpenConfirmDelete();
+                else if (InteractionMode == EditMode) LayoutDeleteEdit(lastMouseX, lastMouseY);
+                else if (InteractionMode == ObjectMode) OpenConfirmDelete();
                 break;
             case W3dK_BACKSPACE:
             case W3dK_DELETE:
@@ -6588,8 +6602,10 @@ void Viewport3D::event_key_down(int keyCode, bool repeat){
                     BoneEditDelete(BoneEditArm());
                     break;
                 }
-                if (state == editNavigation && !LayoutDeleteEdit(lastMouseX, lastMouseY))
-                    OpenConfirmDelete();
+                if (state == editNavigation) {
+                    if (InteractionMode == EditMode) LayoutDeleteEdit(lastMouseX, lastMouseY);
+                    else if (InteractionMode == ObjectMode) OpenConfirmDelete();
+                }
                 break;
             case W3dK_Y:
                 if (BoneXformMode()){ if (LShiftPressed) BoneCyclePlane(1); else BoneCycleAxis(1); break; } // modal de huesos: eje Y
@@ -6646,7 +6662,7 @@ void Viewport3D::event_key_down(int keyCode, bool repeat){
                 }
                 else { // EditXformStart en Edit Mode CAPTURA el undo (Ctrl+Z); en Object Mode -> BeginRotate
                     valueRotation = 0;
-                    if (!EditXformStart(rotation, ViewAxis)) BeginRotate();
+                    if (!EditXformStart(rotation, ViewAxis) && InteractionMode == ObjectMode) BeginRotate();
                     if (TransformingViewedCamera() && gRotationPointerView == this)
                         RotateFromView(gRotationPointerX, gRotationPointerY);
                 }
@@ -6666,7 +6682,7 @@ void Viewport3D::event_key_down(int keyCode, bool repeat){
                     EditSlideToggle(); break;
                 }
                 // EditXformStart (no EditXformSnapshot directo) -> en Edit Mode CAPTURA el undo del move (Ctrl+Z)
-                if (!EditXformStart(translation, ViewAxis)) BeginTranslate();
+                if (!EditXformStart(translation, ViewAxis) && InteractionMode == ObjectMode) BeginTranslate();
                 break;
             case W3dK_S:
                 // EDIT de ARMATURE: S escala la seleccion alrededor del pivote (X/Y/Z constrinien)
@@ -6678,7 +6694,7 @@ void Viewport3D::event_key_down(int keyCode, bool repeat){
                     if (LAltPressed) PoseClearTransform(3); else PoseXformStart(3); break; } // POSE: Alt+S limpia escala; S escala
                 // Alt+S en Edit Mode = Shrink/Fatten (cada vert por su normal). Sin Alt = Scale.
                 if (LAltPressed && InteractionMode == EditMode && g_editMesh) LayoutShrinkFatten();
-                else if (!EditXformStart(EditScale, XYZ)) BeginScale();
+                else if (!EditXformStart(EditScale, XYZ) && InteractionMode == ObjectMode) BeginScale();
                 break;
             case W3dK_E:
                 // EDIT de ARMATURE: E extruye un hueso desde CADA punta seleccionada (hueso entero =
@@ -6712,13 +6728,6 @@ void Viewport3D::event_key_down(int keyCode, bool repeat){
                 }
                 break;
             case W3dK_P:
-                // EDIT de ARMATURE: Alt+P = menu Disconnect Bone / Clear Parent (punto 5). En PC
-                // el atajo global (controls.cpp) lo consume antes; esto es el fallback si el
-                // evento llega directo al viewport.
-                if (LAltPressed && BoneEditActive() && !BoneGrabActive() && state == editNavigation){
-                    LayoutParentBones(true, lastMouseX, lastMouseY);
-                    break;
-                }
                 // Edit Mode: SEPARATE -> mueve las caras seleccionadas a un mesh NUEVO (P > Selection)
                 if (state == editNavigation && InteractionMode == EditMode && g_editMesh)
                     LayoutSeparateEdit();

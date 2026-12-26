@@ -1,0 +1,111 @@
+# Los atajos entran por SDL como en el editor. Usar una armadura real deja
+# distinguir los tres contextos que comparten las teclas de emparentar.
+window 1100 800
+layoutdefault
+addarmature
+objname RigContexto
+modemenu pose
+keyreal 3d Alt+P
+menuopen no
+keyreal 3d Ctrl+P
+menuopen no
+keyreal 3d Ctrl+R
+xformactive 0
+keyreal 3d H
+objvisible 1
+keyreal 3d Alt+D
+activename RigContexto
+keyreal 3d Shift+D
+activename RigContexto
+keyreal 3d X
+popupinfo none
+keyreal 3d Delete
+popupinfo none
+shortcut 3d.hide Ctrl+Q
+keyreal 3d Ctrl+Q
+objvisible 1
+shortcut global.clearParent Alt+F5
+keyreal 3d Alt+F5
+menuopen no
+keyreal 3d Shift+A
+menuopen no
+keyreal 3d Shift+S
+menuitem Cursor to Selected
+keyreal 3d Esc
+keyreal 3d I
+menuopen si
+keyreal 3d Esc
+
+modemenu object
+keyreal 3d Alt+F5
+menuitem Clear Parent Inverse
+keyreal 3d Ctrl+Z
+menuitem Clear Parent Inverse
+activename RigContexto
+keyreal 3d Esc
+keyreal props Alt+F5
+menuopen no
+keyreal timeline Ctrl+P
+menuopen no
+keyreal props Shift+S
+menuopen no
+keyreal 3d Ctrl+Q
+objvisible 0
+keyreal 3d Ctrl+Q
+objvisible 1
+keyreal 3d G
+xformactive 1
+keyreal 3d Alt+F5
+menuopen no
+keyreal 3d Ctrl+Q
+objvisible 1
+keyreal props Ctrl+Z
+xformactive 1
+keyreal timeline Alt+F5
+menuopen no
+keyreal 3d Shift+S
+menuopen no
+xformactive 1
+keyreal 3d Esc
+xformactive 0
+
+modemenu edit
+keyreal 3d Alt+F5
+menuitem Disconnect Bone
+keyreal 3d Esc
+keyreal 3d Ctrl+P
+menuitem Keep Offset
+keyreal 3d Esc
+modemenu object
+selobj Cubo
+objpos 0 0 0
+cursor3d 3 2 1
+shortcut 3d.originToCursor F6
+modemenu edit
+keyreal 3d F6
+objat Cubo 0 0 0 0.001
+keyreal 3d Alt+F5
+menuopen no
+keyreal 3d Ctrl+P
+menuopen no
+keyreal 3d M
+menuitem At Center
+keyreal 3d Esc
+modemenu object
+keyreal 3d F6
+objat Cubo 3 2 1 0.001
+modemenu vertices
+keyreal 3d Alt+F5
+menuopen no
+keyreal 3d Delete
+popupinfo none
+keyreal 3d Ctrl+Q
+objvisible 1
+modemenu object
+vpkind 5 3
+keyreal uv Shift+S
+menuitem Cursor to Center
+keyreal uv Esc
+keyreal uv Alt+F5
+menuopen no
+shortcutreset
