@@ -1,9 +1,9 @@
 [submodule "libs/Whisk3DCore"]
 	path = libs/Whisk3DCore
-	url = https://github.com/BerenJn/Whisk3D-Core
+	url = https://github.com/Dante-Leoncini/Whisk3D-Core.git
 [submodule "libs/WhiskUI"]
 	path = libs/WhiskUI
-	url = https://github.com/BerenJn/Whisk3D-UI
+	url = https://github.com/Dante-Leoncini/Whisk3D-UI.git
 [submodule "thirdparty/SDL2"]
 	path = thirdparty/SDL2
 	url = https://github.com/libsdl-org/SDL
