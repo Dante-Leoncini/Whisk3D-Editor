@@ -18,6 +18,10 @@
 #include "animation/W3dSpring.h"
 #include "animation/W3dVrm.h"   // mapa humanoide del VRM por nombre de hueso
 #include "edit/BoneEdit.h"
+#include "edit/BoneDisplay.h"
+#include "objects/Empty.h"
+#include "objects/MeshResource.h"
+#include "math/Quaternion.h"
 #include "W3dNames.h"                  // LA regla de nombres unicos (compartida por todo el editor)
 #include "Undo.h"
 #include "variables.h"                    // InteractionMode / EditMode / ActiveObj / lastMouse / TransformPivotPoint / cursor3D
@@ -1141,37 +1145,142 @@ void BoneGrabCancel(){
 // ---------------------------------------------------------------------------------------------------
 // pick sobre head/tail CRUDOS (rest autorada), no la pose: en Edit se edita el rest. Las PUNTAS
 // tienen prioridad (radio propio en px); si ninguna cae cerca, gana el CUERPO mas cercano.
-int BonePick3D(Viewport3D* vp, Armature* a, float lmx, float lmy, int* outMask){
-    if (outMask) *outMask = 3;
-    if (!vp || !a || a->bones.empty()) return -1;
-    vp->BindView();   // el pick proyecta con la camara de ESTE viewport (ver BoneGrabStartSelection)
-    const bool posed = InteractionMode == PoseMode;
-    if (posed) EvaluatePoseSkeleton(a, CurrentFrame);
-    Matrix4 W; a->GetWorldMatrix(W);
-    int bestP = -1, bestPMask = 0; float bestPD = 12.0f;  // mejor PUNTA (radio 12 px)
-    int bestB = -1;                float bestBD = 14.0f;  // mejor CUERPO (umbral como PickBone)
-    for (size_t i = 0; i < a->bones.size(); i++){
-        const W3dBone& bone = a->bones[i];
-        Vector3 h = W * (posed ? bone.poseHead : bone.head);
-        Vector3 t = W * (posed ? bone.poseTail : bone.tail);
-        float hx, hy, tx, ty;
-        if (!vp->ProjectPoint(h, hx, hy) || !vp->ProjectPoint(t, tx, ty)) continue;
-        float dH = sqrtf((lmx-hx)*(lmx-hx) + (lmy-hy)*(lmy-hy));
-        float dT = sqrtf((lmx-tx)*(lmx-tx) + (lmy-ty)*(lmy-ty));
-        if (dH < bestPD){ bestPD = dH; bestP = (int)i; bestPMask = 1; }
-        if (dT < bestPD){ bestPD = dT; bestP = (int)i; bestPMask = 2; }
-        // distancia al SEGMENTO 2D (el cuerpo)
-        float dx = tx - hx, dy = ty - hy;
-        float len2 = dx * dx + dy * dy;
-        float u = (len2 > 1e-6f) ? ((lmx - hx) * dx + (lmy - hy) * dy) / len2 : 0.0f;
-        if (u < 0) u = 0; else if (u > 1) u = 1;
-        float px = hx + u * dx, py = hy + u * dy;
-        float d = sqrtf((lmx - px) * (lmx - px) + (lmy - py) * (lmy - py));
-        if (d < bestBD){ bestBD = d; bestB = (int)i; }
+static void DisplayEdge(BoneDisplayGeometry& g, const Vector3& a, const Vector3& b) {
+    g.lines.push_back(a); g.lines.push_back(b);
+}
+
+static void DisplayFace(BoneDisplayGeometry& g, Vector3 a, Vector3 b, Vector3 c, const Vector3& center) {
+    if (Vector3::Cross(b-a,c-a).Dot(a-center) < 0) std::swap(b,c);
+    g.triangles.push_back(a); g.triangles.push_back(b); g.triangles.push_back(c);
+}
+
+void BoneBuildDisplay(Armature* arm, int index, bool posed, BoneDisplayGeometry& g) {
+    g.lines.clear(); g.triangles.clear();
+    const W3dBone& b = arm->bones[index];
+    const Vector3 h = posed ? b.poseHead : b.head, t = posed ? b.poseTail : b.tail;
+    if (b.displayShape) {
+        Matrix4 frame;
+        if (posed) W3dBoneFrameMatrix(arm, index, frame, NULL, NULL);
+        else {
+            const Vector3 dir = (t-h).Normalized();
+            Quaternion rotation = W3dQuatFromTo(Vector3(0,1,0), dir);
+            rotation = rotation * Quaternion::FromAxisAngle(0,1,0,b.roll);
+            rotation.ToMatrix(frame.m);
+        }
+        frame.m[12]=h.x; frame.m[13]=h.y; frame.m[14]=h.z;
+        if (b.displayShape->getType() == ObjectType::mesh) {
+            Mesh* mesh = static_cast<Mesh*>(b.displayShape);
+            const std::vector<int>* edges=W3dMeshEdgesView(mesh);
+            if (!edges || edges->empty()) edges=&mesh->looseEdges;
+            for (size_t i=0; mesh->vertex && i+1<edges->size(); i+=2) {
+                const int a=(*edges)[i], z=(*edges)[i+1];
+                if (a<0 || z<0 || a>=mesh->vertexSize || z>=mesh->vertexSize) continue;
+                const GLfloat* p=mesh->vertex+3*a; const GLfloat* q=mesh->vertex+3*z;
+                DisplayEdge(g,frame*(Vector3(p[0],p[1],p[2])*b.displayScale),
+                              frame*(Vector3(q[0],q[1],q[2])*b.displayScale));
+            }
+        } else if (b.displayShape->getType() == ObjectType::empty) {
+            std::vector<GLfloat> lines;
+            static_cast<Empty*>(b.displayShape)->WireGeometry(lines);
+            for (size_t i=0;i+2<lines.size();i+=3)
+                g.lines.push_back(frame*(Vector3(lines[i],lines[i+1],lines[i+2])*b.displayScale));
+        }
+        if (!g.lines.empty()) return;
     }
-    if (bestP >= 0){ if (outMask) *outMask = bestPMask; return bestP; }
-    if (outMask) *outMask = 3;
-    return bestB;
+    if (arm->display == Armature::Wire) { DisplayEdge(g,h,t); return; }
+    const Vector3 axis = t-h;
+    const float length=axis.Length();
+    if (length < 1e-7f) { DisplayEdge(g,h,t); return; }
+    const Vector3 y=axis*(1.f/length);
+    Matrix4 basis;
+    if (posed) W3dBoneFrameMatrix(arm,index,basis,NULL,NULL);
+    else {
+        Quaternion rot=W3dQuatFromTo(Vector3(0,1,0), y);
+        if (b.roll!=0.f) rot=rot*Quaternion::FromAxisAngle(0,1,0,b.roll);
+        rot.ToMatrix(basis.m);
+    }
+    // Preserve the cross-section under a nonuniform parent scale while following the bone's twist.
+    Vector3 side(basis.m[0],basis.m[1],basis.m[2]);
+    side=side-y*side.Dot(y);
+    if (side.LengthSq()<1e-12f)
+        side=Vector3::Cross(y,fabsf(y.x)<.8f ? Vector3(1,0,0) : Vector3(0,0,1));
+    const float width=length*(arm->display==Armature::BBone ? .085f : .115f)*b.displayScale;
+    const Vector3 x=side.Normalized()*width, z=Vector3::Cross(x,y);
+    const Vector3 corner[4]={x+z,x-z,-x-z,-x+z};
+    const Vector3 center=(h+t)*.5f;
+    for (int i=0;i<4;++i) {
+        const int j=(i+1)%4;
+        if (arm->display==Armature::Octahedral) {
+            const Vector3 ring=h+axis*.18f;
+            DisplayFace(g,h,ring+corner[i],ring+corner[j],center);
+            DisplayFace(g,t,ring+corner[i],ring+corner[j],center);
+        } else {
+            DisplayFace(g,h+corner[i],t+corner[i],t+corner[j],center);
+            DisplayFace(g,h+corner[i],t+corner[j],h+corner[j],center);
+            DisplayFace(g,h,h+corner[i],h+corner[j],center);
+            DisplayFace(g,t,t+corner[i],t+corner[j],center);
+        }
+    }
+}
+
+static float BoneLineDistance(float x,float y,float ax,float ay,float bx,float by) {
+    const float dx=bx-ax,dy=by-ay;
+    const float len=dx*dx+dy*dy;
+    const float u=len>0 ? std::max(0.f,std::min(1.f,((x-ax)*dx+(y-ay)*dy)/len)) : 0.f;
+    const float rx=x-ax-u*dx, ry=y-ay-u*dy;
+    return sqrtf(rx*rx+ry*ry);
+}
+
+int BonePickDisplay(Viewport3D* vp, Armature* a, float x, float y, bool posed, bool tips, int* mask) {
+    if (mask) *mask=3;
+    if (!vp || !a) return -1;
+    vp->BindView();
+    if (posed) EvaluatePoseSkeleton(a,CurrentFrame);
+    Matrix4 w; a->GetWorldMatrix(w);
+    BoneDisplayGeometry g;
+    int endpoint=-1, part=0, body=-1, wire=-1;
+    float tipDistance=12.f, bodyDistance=14.f, wireDistance=4.f;
+    for (size_t i=0;i<a->bones.size();++i) {
+        const W3dBone& b=a->bones[i];
+        if (tips && (!posed || !b.displayShape)) {
+            const Vector3 p[2]={posed?b.poseHead:b.head,posed?b.poseTail:b.tail};
+            for (int k=0;k<2;++k) {
+                float sx,sy;
+                if (!vp->ProjectPoint(w*p[k],sx,sy)) continue;
+                const float d=sqrtf((x-sx)*(x-sx)+(y-sy)*(y-sy));
+                if (d<tipDistance) { tipDistance=d; endpoint=(int)i; part=k+1; }
+            }
+        }
+        BoneBuildDisplay(a,(int)i,posed,g);
+        for (size_t j=0;j+1<g.lines.size();j+=2) {
+            float ax,ay,bx,by;
+            if (!vp->ProjectPoint(w*g.lines[j],ax,ay) || !vp->ProjectPoint(w*g.lines[j+1],bx,by)) continue;
+            const float d=BoneLineDistance(x,y,ax,ay,bx,by);
+            if (d<bodyDistance) {bodyDistance=d; body=(int)i;}
+            if (b.displayShape && d<wireDistance) {wireDistance=d; wire=(int)i;}
+        }
+        for (size_t j=0;j+2<g.triangles.size();j+=3) {
+            float px[3],py[3]; bool ok=true;
+            for (int k=0;k<3;++k) if (!vp->ProjectPoint(w*g.triangles[j+k],px[k],py[k])) ok=false;
+            if (!ok) continue;
+            bool pos=false,neg=false; float d=bodyDistance;
+            for (int k=0;k<3;++k) {
+                const int n=(k+1)%3;
+                const float side=(px[n]-px[k])*(y-py[k])-(py[n]-py[k])*(x-px[k]);
+                pos|=side>0.f; neg|=side<0.f;
+                d=std::min(d,BoneLineDistance(x,y,px[k],py[k],px[n],py[n]));
+            }
+            if (pos!=neg) d=0.f;
+            if (d<bodyDistance) {bodyDistance=d;body=(int)i;}
+        }
+    }
+    if (posed && wire>=0) return wire;
+    if (endpoint>=0) {if (mask) *mask=part; return endpoint;}
+    return body;
+}
+
+int BonePick3D(Viewport3D* vp, Armature* a, float x, float y, int* mask){
+    return BonePickDisplay(vp,a,x,y,InteractionMode==PoseMode,true,mask);
 }
 
 bool BoneEditClick3D(Viewport3D* vp, int mx, int my, int vx, int vy, bool shift){

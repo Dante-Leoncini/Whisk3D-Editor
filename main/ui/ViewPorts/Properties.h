@@ -867,6 +867,9 @@ struct PropertiesRows {
     PropButton* propBtnDupAnim;        // "Duplicate" del clip activo (se oculta sin clips)
     PropButtonRow* propRowAnimOps;     // fila Delete | Move Up | Move Down de clips
     // tarjeta "Bones": lista de huesos (modo=6) + nombre editable + padre desplegable + transform del hueso activo
+    GroupPropertie* propArmDisplay;
+    PropButton *propDisplayAs, *propBoneShape;
+    PropFloat *propBoneShapeScale, *propBoneTransform[9];
     GroupPropertie* propArmBones;
     PropListMeshParts* propListBones;  // lista de huesos (modo=6)
     PropText* propBoneName;            // fila "Name": cuadro editable inline; al confirmar renombra hueso + vertex group

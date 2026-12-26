@@ -2861,3 +2861,10 @@ Refresh folder	Actualizar carpeta
 Directory not found	Directorio no encontrado
 The folder and project must be on the same volume	La carpeta y el proyecto deben estar en la misma unidad
 Sensitivity	Sensibilidad
+Display As	Mostrar como
+Wire	Alambre
+Octahedral	Octaédrico
+B-Bone	B-Bone
+Custom Shape	Forma personalizada
+Shape Scale	Escala de la forma
+Multiple Selection	Selección múltiple

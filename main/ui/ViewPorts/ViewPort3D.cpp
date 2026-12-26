@@ -1,3 +1,4 @@
+#include "edit/BoneDisplay.h"
 #include "objects/Curve.h"
 #include "ViewPorts/SpatialAnimation.h"
 #include "animation/W3dSpring.h"
@@ -1238,23 +1239,7 @@ bool Viewport3D::ProjectPoint(const Vector3& p, float& sx, float& sy, float* out
 // PICK de HUESO (Pose Mode): proyecta cada hueso (poseHead->poseTail, en world) a pantalla y devuelve el indice
 // del mas cercano al click (lmx,lmy en coords LOCALES del viewport), o -1 si ninguno esta dentro del umbral (px).
 int Viewport3D::PickBone(Armature* arm, float lmx, float lmy){
-    if (!arm || arm->bones.empty()) return -1;
-    EvaluatePoseSkeleton(arm, CurrentFrame); // asegurar la pose al frame actual (poseHead/poseTail)
-    Matrix4 W; arm->GetWorldMatrix(W);
-    int best = -1; float bestD = 14.0f; // umbral de seleccion en pixeles
-    for (size_t i = 0; i < arm->bones.size(); i++){
-        Vector3 h = W * arm->bones[i].poseHead, t = W * arm->bones[i].poseTail;
-        float hx,hy,tx,ty;
-        if (!ProjectPoint(h,hx,hy) || !ProjectPoint(t,tx,ty)) continue;
-        // distancia del click al SEGMENTO 2D (hx,hy)-(tx,ty)
-        float dx=tx-hx, dy=ty-hy; float len2=dx*dx+dy*dy;
-        float u = (len2>1e-6f) ? ((lmx-hx)*dx+(lmy-hy)*dy)/len2 : 0.0f;
-        if (u<0) u=0; else if (u>1) u=1;
-        float px=hx+u*dx, py=hy+u*dy;
-        float d = sqrtf((lmx-px)*(lmx-px)+(lmy-py)*(lmy-py));
-        if (d < bestD){ bestD=d; best=(int)i; }
-    }
-    return best;
+    return BonePickDisplay(this,arm,lmx,lmy,true,false,NULL);
 }
 
 // PINTAR PESOS: click derecho sobre un hueso del rig = pintar ese hueso. Elige su vertex group (el binding
@@ -3682,6 +3667,9 @@ void Viewport3D::RenderArmaturesOnTop(Object* node){
                     if (pj >= 0 && pj < (int)arm->bones.size() && arm->bones[j].connected) tipWhole[pj] = 1;
                 }
             }
+            BoneDisplayGeometry displayGeometry;
+            std::vector<GLfloat> solid;
+            std::vector<GLubyte> solidColors;
             for (size_t i = 0; i < arm->bones.size(); i++){
                 const W3dBone& b = arm->bones[i];
                 Vector3 H = editArm ? b.head : b.poseHead;
@@ -3696,9 +3684,25 @@ void Viewport3D::RenderArmaturesOnTop(Object* node){
                     // sino queda en buf (azul, ver mas abajo)
                 }
                 if ((int)i == wpBone) dst = &bufAct;
-                dst->push_back(H.x); dst->push_back(H.y); dst->push_back(H.z);
-                dst->push_back(T.x); dst->push_back(T.y); dst->push_back(T.z);
-                if (editArm || poseMode){ // agarraderos: un punto por punta. Se resalta CADA punta seleccionada
+                BoneBuildDisplay(arm,(int)i,!editArm,displayGeometry);
+                for (size_t k=0;k<displayGeometry.lines.size();++k) {
+                    const Vector3& v=displayGeometry.lines[k];
+                    dst->push_back(v.x); dst->push_back(v.y); dst->push_back(v.z);
+                }
+                const float normalColor[3]={.36f,.61f,.94f}, activeColor[3]={1.f,.92f,.65f};
+                const float* color=dst==&bufAct ? activeColor : dst==&bufSel || (!editArm && !poseMode && arm->select)
+                    ? ColorList[(int)ColorID::accent] : normalColor;
+                for (size_t k=0;k+2<displayGeometry.triangles.size();k+=3) {
+                    const Vector3* v=&displayGeometry.triangles[k];
+                    const Vector3 normal=Vector3::Cross(v[1]-v[0],v[2]-v[0]).Normalized();
+                    const float shade=.65f+.32f*normal.Dot(Vector3(.32f,.83f,.45f));
+                    for (int n=0;n<3;++n) {
+                        solid.push_back(v[n].x); solid.push_back(v[n].y); solid.push_back(v[n].z);
+                        for (int channel=0;channel<3;++channel) solidColors.push_back((GLubyte)(255.f*shade*color[channel]));
+                        solidColors.push_back(255);
+                    }
+                }
+                if (editArm || (poseMode && !b.displayShape)){ // agarraderos: un punto por punta. Se resalta CADA punta seleccionada
                     // (seleccion por puntas ): hueso entero = las dos prendidas. En Pose Mode (solo visual) se
                     // resalta la punta de los huesos seleccionados.
                     const int pI = b.parent;
@@ -3746,6 +3750,14 @@ void Viewport3D::RenderArmaturesOnTop(Object* node){
             else if (active)         col = ColorList[(int)ColorID::accent];
             else if (arm->select)    col = ColorList[(int)ColorID::accentDark];
             else { static const float blue[4] = {0.28f, 0.55f, 1.0f, 1.0f}; col = blue; }
+            if (!solid.empty()) {
+                const bool culled=gfx::IsEnabled(gfx::CullFace);
+                gfx::Enable(gfx::CullFace);
+                gfx::EnableArray(gfx::ColorArray); gfx::ColorPointer4ub(&solidColors[0]);
+                gfx::VertexPointer3f(0,&solid[0]); gfx::DrawTrianglesArray((int)solid.size()/3);
+                gfx::DisableArray(gfx::ColorArray);
+                if (!culled) gfx::Disable(gfx::CullFace);
+            }
             gfx::LineWidth(2.0f);
             if (!buf.empty()){
                 gfx::Color4f(col[0], col[1], col[2], 1.0f);

@@ -1684,6 +1684,7 @@ Object* W3dDuplicateOne(Object* src, bool linked) {
         // (cabezal, velocidad, transicion) es runtime: la copia arranca de cero.
         Armature* sa = (Armature*)src;
         Armature* d = new Armature(src->Parent, src->pos);
+        d->display = sa->display;
         d->bones = sa->bones;
         // los constraints de HUESO que apuntaban a un hueso del ORIGINAL apuntan al de la copia: sin esto el IK de la copia seguiria al controlador del original
         for (size_t b = 0; b < d->bones.size(); b++)

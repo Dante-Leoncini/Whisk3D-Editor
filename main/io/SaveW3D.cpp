@@ -1770,6 +1770,9 @@ static void WriteVrmData(std::string& s, const W3dVrmData& d, int ind) {
 }
 
 static void WriteArmature(std::string& s, Armature* a, int ind) {
+    if (a->display != Armature::Wire) {
+        s += ",\n"; JSang(s, ind); s += "\"displayAs\": "; JEsc(s, a->display == Armature::Octahedral ? "octahedral" : "b-bone");
+    }
     if (a->skinAuthored) { s += ",\n"; JSang(s, ind); s += "\"authored\": true"; }
     // rig glTF (FK estandar Y-up, skinMatrix = world * inverseBindMatrix): sin este flag, al reabrir caia
     // por el camino FBX (NodeToYup) -> huesos acostados 90 grados y skinning roto
@@ -1799,6 +1802,8 @@ static void WriteArmature(std::string& s, Armature* a, int ind) {
         }
         // el ROLL del marco del hueso (solo lo usan los constraints) y su STACK de constraints: solo si hay
         // (un armature sin constraints de hueso sale byte a byte igual que antes de que existieran)
+        if (b.displayShape) { s += ", \"displayShape\": "; JEsc(s, b.displayShape->name); }
+        if (b.displayScale != 1.0f) { s += ", \"displayScale\": "; JNum(s, b.displayScale); }
         if (b.roll != 0.0f) { s += ", \"roll\": "; JNum(s, b.roll); }
         if (!b.constraints.empty()) {
             s += ", \"constraints\": [";

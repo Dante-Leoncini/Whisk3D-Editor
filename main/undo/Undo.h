@@ -252,6 +252,7 @@ void UndoPoseConfirm();
 //  - Capturar: ANTES de una operacion discreta (extrude/duplicar/borrar/desconectar/rename) -> push directo.
 //  - Iniciar/Confirmar/Cancelar: para un DRAG de head/tail (pendiente; no pushea si no cambio nada).
 void UndoBonesCapture(Armature* a);
+void UndoBoneDisplayCapture(Armature* a);
 void UndoBonesStart(Armature* a);
 void UndoBonesConfirm(bool force = false);
 void UndoBonesCancel();

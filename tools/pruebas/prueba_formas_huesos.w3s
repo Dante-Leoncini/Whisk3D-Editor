@@ -1,0 +1,39 @@
+window 1100 800
+layoutdefault
+addarmature
+modemenu edit
+modemenu object
+modemenu pose
+propstab 2
+rigproperty select 0 single
+rigproperty check 0 0 1 -
+rigproperty display
+menupick Octahedral
+rigproperty check 0 1 1 -
+rigproperty display
+menupick B-Bone
+rigproperty check 1 2 1 -
+rigproperty scale 0.6
+rigproperty shape
+menupick Cube
+rigproperty select 1 toggle
+rigproperty mixed 1 1
+rigproperty shape
+menupick Cube
+rigproperty scale 1.8
+rigproperty mixed 0 0
+rigproperty check 0 2 1.8 Cube
+rigproperty check 1 2 1.8 Cube
+keyreal props Ctrl+Z
+rigproperty mixed 0 1
+keyreal props Ctrl+Y
+rigproperty check 1 2 1.8 Cube
+propstab 7
+rigproperty addconstraint
+menupick IK
+rigproperty influence 43
+rigproperty checkconstraint 0 43
+rigproperty checkconstraint 1 43
+keyreal props Ctrl+Z
+rigproperty checkconstraint 0 100
+rigproperty checkconstraint 1 100

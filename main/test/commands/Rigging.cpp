@@ -1,4 +1,5 @@
 #include "Helpers.h"
+#include "config/W3dLang.h"
 #include "WhiskUI/widgets/PopupMenu.h"
 #include <cmath>
 #include "objects/Objects.h"
@@ -6,6 +7,9 @@
 #include "edit/Modifier.h"
 #include "edit/WeightPaint.h"
 #include "edit/BoneEdit.h"
+#include "edit/BoneDisplay.h"
+#include "ViewPorts/Properties.h"
+#include "WhiskUI/Propieties/PropButtonRow.h"
 #include "ViewPorts/Gizmo.h"
 #include "render/RenderOptions.h"
 #include "ViewPorts/LayoutInput.h"
@@ -40,6 +44,48 @@ bool ScriptRiggingCmd(const std::string& cmd, std::istringstream& ss, std::strin
         a->bones.push_back(r); a->bones.push_back(c);
         DeselectAll();
         a->Select();
+        return true;
+    }
+    // Exercise the same list, property rows and menus used by mouse and touch.
+    if (cmd == "rigproperty") {
+        Properties* panel=ScriptProps();
+        Armature* a=ActiveObj && ActiveObj->getType()==ObjectType::armature ? static_cast<Armature*>(ActiveObj) : NULL;
+        if (!panel || !a) { err="rigproperty: falta el panel o el esqueleto activo"; return false; }
+        panel->UpdateTabs();
+        std::string op; ss>>op;
+        if (op=="select") {
+            int i; std::string mode;
+            if (!(ss>>i>>mode) || i<0 || i>=(int)a->bones.size()) return false;
+            panel->propListBones->SelectBoneRows(i,mode=="toggle",mode=="range");
+        } else if (op=="display") panel->propDisplayAs->action();
+        else if (op=="shape") panel->propBoneShape->action();
+        else if (op=="scale") {
+            float scale; if (!(ss>>scale) || !panel->propBoneShapeScale->value) return false;
+            panel->propBoneShapeScale->Set(scale);
+        } else if (op=="mixed") {
+            int mixedShape,mixedScale;
+            if (!(ss>>mixedShape>>mixedScale) || (panel->propBoneShape->button->text=="-")!=(mixedShape!=0)
+                 || panel->propBoneShapeScale->mixed!=(mixedScale!=0)) {err="selección mixta incorrecta";return false;}
+        } else if (op=="check") {
+            int i,style; float scale; std::string shape;
+            if (!(ss>>i>>style>>scale>>shape) || i<0 || i>=(int)a->bones.size()) return false;
+            const W3dBone& b=a->bones[i];
+            if (a->display!=style || fabsf(b.displayScale-scale)>.001f ||
+                (b.displayShape ? b.displayShape->name!=shape && b.displayShape->name!=T(shape.c_str()) : shape!="-")) { err="representación del hueso incorrecta";return false; }
+            BoneDisplayGeometry geometry; BoneBuildDisplay(a,i,false,geometry);
+            if ((!b.displayShape && style && geometry.triangles.empty()) ||
+                ((b.displayShape || !style) && geometry.lines.empty())) {err="falta la geometría del hueso";return false;}
+        } else if (op=="addconstraint") {
+            panel->propRowConstraint->actions[0]();
+        } else if (op=="influence") {
+            float amount; if (!(ss>>amount) || !panel->propConstraintInfluence->value) return false;
+            panel->propConstraintInfluence->Set(amount);
+        } else if (op=="checkconstraint") {
+            int i; float amount;
+            if (!(ss>>i>>amount) || i<0 || i>=(int)a->bones.size()) return false;
+            const W3dBoneConstraints& s=a->bones[i].constraints;
+            if (s.list.empty() || fabsf(s.list.back()->influence-amount)>.001f) {err="influencia incorrecta";return false;}
+        } else {err="rigproperty: operación desconocida";return false;}
         return true;
     }
     if (cmd == "bonepivot") {

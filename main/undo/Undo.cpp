@@ -3134,10 +3134,12 @@ class BonesUndo : public UndoCmd {
     // (un objeto que se LIBERA de verdad -el streaming descarga lo generado, una regeneracion- deja de ser de este
     //  paso: Ctrl+Z ya no lo toca, en vez de escribir sobre memoria liberada)
 public:
-    void UnlinkDetached(Object* deleted) { if ((Object*)a == deleted) a = NULL; }
+    void UnlinkDetached(Object* deleted) { if ((Object*)a == deleted) a = NULL;
+        for (size_t i=0;i<bones.size();++i) if (bones[i].displayShape==deleted) bones[i].displayShape=NULL; }
 private:
     Armature* a;
     std::vector<W3dBone> bones;
+    Armature::Display display;
     int activeBone;
     W3dSpringData springs;   // spring bones (pelo/ropa): tabla aparte por nombre de hueso, vuelve con el snapshot
     // TRACKS de los clips 3D. Antes era un vector PARALELO POSICIONAL a a->animations, con el
@@ -3153,6 +3155,7 @@ private:
     struct ClipTracks { int idx, endFrame; std::vector<BoneTrack> tracks; ClipTracks() : idx(-1), endFrame(0) {} };
     std::vector<ClipTracks> tracks;
     void Capture(){
+        display=a->display;
         bones = a->bones; activeBone = a->activeBone;
         W3dSpringTake(a, springs);
         tracks.clear();
@@ -3184,7 +3187,7 @@ public:
     void Apply(){
         if (!a) return;
         W3dOwnArmatureAnims(a);   // devuelve las pistas A LOS CLIPS: nunca a unos compartidos
-        a->bones.swap(bones);
+        a->bones.swap(bones); std::swap(a->display,display);
         int cur = a->activeBone; a->activeBone = activeBone; activeBone = cur;
         { W3dSpringData now; W3dSpringTake(a, now); W3dSpringPut(a, springs); springs = now; }   // (swap: sirve para rehacer)
         // cada entrada vuelve A SU CLIP (por indice remapeado), sin comparar conteos: si el
@@ -3214,6 +3217,35 @@ public:
     }
 };
 static BonesUndo* g_pendingBones = NULL;
+class BoneDisplayUndo : public UndoCmd {
+    struct Shape { Object* object; float scale; };
+    Armature* arm;
+    Armature::Display display;
+    std::vector<Shape> shapes;
+public:
+    // Bone topology is restored in undo order. This snapshot contains no animation-list indices.
+    void RemapList(const W3dRenameDest&, int, int) {}
+    explicit BoneDisplayUndo(Armature* a) : arm(a), display(a->display), shapes(a->bones.size()) {
+        for (size_t i=0;i<shapes.size();++i) {
+            shapes[i].object=a->bones[i].displayShape; shapes[i].scale=a->bones[i].displayScale;
+        }
+    }
+    void UnlinkDetached(Object* deleted) {
+        if (arm==deleted) arm=NULL;
+        for (size_t i=0;i<shapes.size();++i) if (shapes[i].object==deleted) shapes[i].object=NULL;
+    }
+    void Apply() {
+        if (!arm || arm->bones.size()!=shapes.size()) return;
+        std::swap(arm->display,display);
+        for (size_t i=0;i<shapes.size();++i) {
+            W3dBone& b=arm->bones[i];
+            std::swap(b.displayShape,shapes[i].object); std::swap(b.displayScale,shapes[i].scale);
+            b.displayShapeName=b.displayShape ? b.displayShape->name : "";
+        }
+        g_redraw=true;
+    }
+};
+void UndoBoneDisplayCapture(Armature* a){ if (a) Push(new BoneDisplayUndo(a)); }
 void UndoBonesCapture(Armature* a){ if (a) Push(new BonesUndo(a)); }
 void UndoBonesStart(Armature* a){ delete g_pendingBones; g_pendingBones = a ? new BonesUndo(a) : NULL; }
 void UndoBonesConfirm(bool force){
