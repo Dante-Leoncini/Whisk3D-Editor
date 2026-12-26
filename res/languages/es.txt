@@ -303,6 +303,7 @@ Bloom	Bloom
 Blue	Azul
 Blur	Desenfoque
 Bone	Hueso
+VTuber Skeleton	Esqueleto VTuber
 Bone Constraints	Restricciones del hueso
 Bones	Huesos
 Boolean	Booleano
