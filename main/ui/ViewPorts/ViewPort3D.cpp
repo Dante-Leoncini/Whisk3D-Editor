@@ -1339,11 +1339,8 @@ void Viewport3D::RotateFromView(int mx, int my){
     const float cx = (float)(mx - x) - px, cy = (float)(my - y) - py;
     if (camera && cx*cx + cy*cy < 16.0f) return;
     float ang = 180.0f - atan2f(cy, cx) * 180.0f / 3.14159265f;
-    if (!gTrackballCap) { gTrackballCap = true; gTrackballAng0 = ang; }
-    float delta = ang - gTrackballAng0;
+    float delta = gAngleTransform + TransformAngleStep(ang, gTrackballAng0, gTrackballCap);
     if (camera) {
-        if (delta > 180.0f) delta -= 360.0f;
-        if (delta < -180.0f) delta += 360.0f;
         gAngleTransform = delta;
         // Turning the camera moves the image in the opposite direction.
         extern void RollViewedCamera(float);
@@ -5585,7 +5582,7 @@ static std::string W3dTextTransform(){
     }
     // POSE Mode: translate/scale muestran el valor de la POSE (no el del objeto armature). Rotate cae al bloque comun
     // (usa gAngleTransform, que el transform de pose setea). El numerico ya lo cubre el bloque de arriba.
-    { extern int PoseHeaderMode(); extern float PoseHeaderValue();
+    {
       if (InteractionMode == PoseMode && PoseHeaderMode()){
         int pm = PoseHeaderMode();
         if (pm == 1) return std::string(T("Translate")) + ": " + W3dFmtF(PoseHeaderValue(), 4) + W3dSuffixAxes();
@@ -5823,7 +5820,7 @@ void Viewport3D::mouse_button_up(int button){
 extern bool g_altNavActive;   // controls.cpp: arrastre izquierdo con Alt = navegar (orbitar / con Shift desplazar)
 void Viewport3D::event_mouse_motion(int mx, int my){
     if (GizmoDragging()) {
-        if (SpatialAnimationMoving(this) && GizmoMotion(this, mx, my)) return;
+        if ((SpatialAnimationMoving(this) || PoseHeaderMode() || BoneXformMode()) && GizmoMotion(this, mx, my)) return;
     } else if (SpatialAnimationMotion(this, mx, my)) return;
     gRotationPointerView = this;
     gRotationPointerX = mx;
@@ -5954,19 +5951,10 @@ void Viewport3D::event_mouse_motion(int mx, int my){
     }
     else if (state == translation || state == rotation || state == EditScale){
         const bool cameraTransform = TransformingViewedCamera();
-        const int cameraDx = cameraTransform ? mx - lastMouseX : 0;
-        const int cameraDy = cameraTransform ? my - lastMouseY : 0;
-        // PRIMER motion de un transform nuevo: el delta dx/dy todavia es el del frame
-        // anterior (CheckWarpMouseInViewport lo recalcula DESPUES de esto) -> lo ignoro
-        // para que el transform arranque en CERO y no pegue un salto.
-        // El flag se consume SOLO con un delta REAL (dx/dy != 0). Una motion ESPURIA de delta 0
-        // (pasa a veces tras el click del menu de extrude) NO debe limpiarlo, sino el primer move
-        // de verdad (que arrastra el delta viejo del menu al viewport) salta. (bug intermitente).
-        const bool newScale = g_xformFirstMov;   // (la escala toma aca su distancia de referencia al pivote)
-        if (g_xformFirstMov) {
-            if (dx != 0 || dy != 0) g_xformFirstMov = false;
-            dx = 0; dy = 0; // este motion arranca SIEMPRE en cero
-        }
+        // Measure this event. The wrap code updates lastMouseX/Y after dispatch.
+        const int dragX = g_xformFirstMov ? 0 : mx - lastMouseX;
+        const int dragY = g_xformFirstMov ? 0 : my - lastMouseY;
+        g_xformFirstMov = false;
         g_snapCurX = mx; g_snapCurY = my; // cursor para el SNAP (busca el target bajo el mouse)
         // si el usuario esta tipeando un valor EXACTO, el mouse NO pisa el transform
         if (NumInputActive()) { UpdateLineTransform(mx, my); return; }
@@ -5981,9 +5969,9 @@ void Viewport3D::event_mouse_motion(int mx, int my){
                 // GIZMO: el punto agarrado sigue al puntero (absoluto, por rayo), no el arrastre por velocidad
                 if (GizmoDragging() && GizmoMotion(this, mx, my)) break;
                 // el slide (G-G / Shift+V) reusa el estado del move: mismo modal, otro recorrido
-                if (edit && EditSlideActive()) EditSlideMouse(dx, dy);
-                else if (edit) EditXformTranslation(dx, dy, DragVelocityWorld());
-                else      SetTranslationObjects(dx, dy, DragVelocityWorld());
+                if (edit && EditSlideActive()) EditSlideMouse(dragX, dragY);
+                else if (edit) EditXformTranslation(dragX, dragY, DragVelocityWorld());
+                else      SetTranslationObjects(dragX, dragY, DragVelocityWorld());
                 break;
             case rotation:
                 // GIZMO de rotar: el semicirculo de un eje gira por el angulo alrededor del centro (absoluto)
@@ -5992,53 +5980,27 @@ void Viewport3D::event_mouse_motion(int mx, int my){
                     RotateFromView(mx, my); // trackball (ramifica a edit adentro)
                 } else if (axisSelect == OrbitalAxis) {
                     gTrackballCap = false;   // orbital: izq/der=camUp, arr/ab=camRight
-                    const int dragX = mx - lastMouseX;
-                    const int dragY = my - lastMouseY;
                     if (edit) EditXformRotOrbital(dragX, dragY);
                     else RotateOrbital(dragX, dragY);
                 } else {
                     gTrackballCap = false;   // constreñido a un eje: incremental
-                    if (edit) EditXformRotAxis(dx, dy);
-                    else      SetRotation(dx, dy);
+                    if (edit) EditXformRotAxis(dragX, dragY);
+                    else      SetRotation(dragX, dragY);
                 }
                 break;
             case EditScale:
-                // GIZMO de escalar: la manija agarrada sigue al puntero (proporcion de distancias desde el centro)
+                // El gizmo y S comparten el desplazamiento acumulado y el snapshot.
                 if (GizmoDragging() && GizmoMotion(this, mx, my)) break;
                 // Shrink/Fatten (edit): la distancia por la normal es en MUNDO -> velocidad tipo "mover"
                 // para que se sienta pegado al dedo/mouse. Escala normal: factor chico de siempre.
-                if (edit && EditShrinkActive()) { EditXformScale(dx, dy, DragVelocityWorld()); break; }
-                // ESCALA por la DISTANCIA AL PIVOTE EN PANTALLA: factor = distancia del puntero al
-                // pivote / la de cuando empezo. Es proporcional a lo que se ve: alejado con el zoom (el objeto chico),
-                // poco movimiento escala mucho; antes era un paso fijo por pixel y de lejos no avanzaba. El puntero
-                // se lleva VIRTUAL (inicio + deltas): el salto del cursor en el borde del viewport no lo rompe
+                if (edit && EditShrinkActive()) { EditXformScale(dragX, dragY, DragVelocityWorld()); break; }
                 {
-                    static float sVx = 0, sVy = 0, sPx = 0, sPy = 0, sD0 = 0;
-                    static bool sOk = false;
-                    if (newScale) {
-                        sOk = false;
-                        const Vector3 piv = edit ? EditXformPivotWorld() : TransformPivotPoint;
-                        float px, py;
-                        if (ProjectPoint(piv, px, py)) {
-                            sPx = px; sPy = py; sVx = (float)mx; sVy = (float)my;
-                            sD0 = sqrtf((sVx - sPx) * (sVx - sPx) + (sVy - sPy) * (sVy - sPy));
-                            sOk = sD0 > 8.0f;   // (encima del pivote no hay distancia de referencia: paso fijo)
-                        }
-                    }
-                    if (sOk) {
-                        sVx += (float)dx; sVy += (float)dy;
-                        const float f = sqrtf((sVx - sPx) * (sVx - sPx) + (sVy - sPy) * (sVy - sPy)) / sD0;
-                        if (edit) EditXformScaleSet(f);
-                        else      SetScaleFactor(f);
-                        break;
-                    }
+                    const float f = DragScaleFactor(dragX, dragY);
+                    if (edit) EditXformScaleSet(f);
+                    else SetScaleFactor(f);
                 }
-                if (edit) EditXformScale(dx, dy, 0.001f);
-                else      SetScale(dx, dy, 0.001f);
                 break;
-            default:
-                // por si no coincide con nada
-                break;
+            default: break;
         }
         // linea punteada VERDE del pivot al mouse (rotar/escalar, no translate)
         UpdateLineTransform(mx, my);
@@ -6054,7 +6016,9 @@ void Viewport3D::event_mouse_motion(int mx, int my){
 //  - si no: mueven / rotan / escalan de a un paso; la malla en Edit Mode (el objeto sigue en cada flecha)
 // true = la flecha ya se uso
 bool Viewport3D::ArrowCommon(int fx, int fy){
-    if (BoneGrabActive()) return true;   // (transform de huesos: las flechas no tocan los objetos)
+    if (PoseHeaderMode()) { PoseXformStep(fx * 5, fy * 5); return true; }
+    if (BoneXformMode()) { BoneXformStep(fx * 5, fy * 5); return true; }
+    if (BoneGrabActive()) return true;
     if (state == editNavigation){
         extern void W3dStepFrame(int d);   // Timeline.cpp
         if (fx != 0) W3dStepFrame(fx);
@@ -6083,7 +6047,8 @@ bool Viewport3D::ArrowCommon(int fx, int fy){
             if (axisSelect == OrbitalAxis) EditXformRotOrbital(fx * 20, fy * 20);
             else EditXformRotAxis(positive ? -20 : 20, 0);   // (~2 grados por toque, como el objeto)
         }
-        else EditXformScale(positive ? 2 : -2, 0, 0.001f);
+        else if (EditShrinkActive()) EditXformScale(positive ? 2 : -2, 0, 0.001f);
+        else EditXformScaleSet(DragScaleFactor(fx * 3, fy * 3));
         g_redraw = true;
         return true;
     }
@@ -6144,7 +6109,7 @@ void Viewport3D::KeyRight(){
         else SetRotation(-20, 0); // ~2 grados por toque
     }
     else if (state == EditScale){
-        SetScale(2,0);
+        SetScaleFactor(DragScaleFactor(3,0));
     }
     else if (state == timelineMove){
         CurrentFrame++;
@@ -6209,7 +6174,7 @@ void Viewport3D::KeyLeft(){
         else SetRotation(20, 0); // ~2 grados por toque
     }
     else if (state == EditScale){
-        SetScale(-2,0);
+        SetScaleFactor(DragScaleFactor(-3,0));
     }
     else if (state == timelineMove){
         CurrentFrame--;
@@ -6265,7 +6230,7 @@ void Viewport3D::KeyUp(){
         }
     }
     else if (state == EditScale){
-        SetScale(2,0);
+        SetScaleFactor(DragScaleFactor(3,0));
     }
     else if (state == rotation && axisSelect == OrbitalAxis){
         RotateOrbital(0, -20); // orbital: pitch (camRight) hacia arriba
@@ -6321,7 +6286,7 @@ void Viewport3D::KeyDown(){
         }
     }
     else if (state == EditScale){
-        SetScale(-2,0);
+        SetScaleFactor(DragScaleFactor(-3,0));
     }
     else if (state == rotation && axisSelect == OrbitalAxis){
         RotateOrbital(0, 20); // orbital: pitch (camRight) hacia abajo

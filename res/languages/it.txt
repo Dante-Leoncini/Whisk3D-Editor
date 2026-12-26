@@ -2373,3 +2373,4 @@ Link folder	Collega cartella
 Refresh folder	Aggiorna cartella
 Directory not found	Cartella non trovata
 The folder and project must be on the same volume	La cartella e il progetto devono trovarsi nella stessa unità
+Sensitivity	Sensibilità

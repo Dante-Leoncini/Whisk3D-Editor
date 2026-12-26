@@ -2519,3 +2519,4 @@ Link folder	Vincular pasta
 Refresh folder	Atualizar pasta
 Directory not found	Diretório não encontrado
 The folder and project must be on the same volume	A pasta e o projeto devem estar na mesma unidade
+Sensitivity	Sensibilidade

@@ -13,7 +13,7 @@
 //    - un circulo blanco de borde blando en el centro: arrastrarlo es como apretar G y
 //      mover en la vista (libre).
 //  Apretar una manija arranca la MISMA traslacion de siempre (BeginTranslate / EditXformStart
-//  con el eje ya elegido); moverse la aplica; SOLTAR el mouse o el dedo la confirma.
+//  con el eje ya elegido). Al escalar con el dedo, soltar permite otro trazo antes de confirmar.
 //  Sigue la orientacion Global/Local del menu (View/Normal se tratan como Global).
 // ============================================================================
 class Vector3;

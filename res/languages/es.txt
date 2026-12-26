@@ -2860,3 +2860,4 @@ Link folder	Vincular carpeta
 Refresh folder	Actualizar carpeta
 Directory not found	Directorio no encontrado
 The folder and project must be on the same volume	La carpeta y el proyecto deben estar en la misma unidad
+Sensitivity	Sensibilidad

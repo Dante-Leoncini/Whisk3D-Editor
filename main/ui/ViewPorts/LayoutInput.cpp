@@ -2629,6 +2629,7 @@ bool EditXformStart(int est, int axis) { // expuesto (lo usa el harness para tes
     if (NormalEditActive() && est != rotation) return true;
     if (EditXformActive()) EditXformConfirm();
     state = est; axisSelect = axis;
+    if (est == EditScale) ResetScaleDrag();
     if (est == rotation) gTrackballCap = false; // re-captura el angulo del trackball
     // Ctrl+Z: captura posiciones PREVIAS (move PURO; se confirma al aceptar). Una curva de splines guarda sus
     // SPLINES (tipos de manija incluidos), no las posiciones del proxy
@@ -6084,7 +6085,7 @@ extern bool BrushBarHasFocus(const ViewportBase* vp);
 extern bool BrushBarEditFocused(ViewportBase* vp);
 
 static bool LayoutKeypadBrushTools(const ViewportBase* vp) {
-    if (SpatialAnimationTimingVisible(vp)) return true;
+    if (SpatialAnimationTimingVisible(vp) || TransformSensitivityVisible(vp)) return true;
     if (!vp || !vp->isLeaf() || !vp->BrushBarVisible()) return false;
     if (vp->ViewportKind() == 1) return InteractionMode == TexturePaint || InteractionMode == SculptMode;
     return vp->ViewportKind() == 4 && static_cast<const UVEditor*>(vp)->uvMode == UVModeTexture;
@@ -7623,6 +7624,7 @@ void W3dRefresh3DTransformSnap() {
 }
 
 void EditXformTranslation(int dx,int dy,float speed){
+    speed *= TransformSensitivity();
     if (!gEVmesh) return;
     RestoreEditSnapPreview();
     // EXTRUDE: constreñido a un eje arbitrario (la normal). Proyecta el mouse igual
@@ -7773,17 +7775,18 @@ bool SnapStepArrow(int fx, int fy) {
     g_redraw = true;
     return true;
 }
-void EditXformRotAxis(int dx,int dy){
+void EditXformRotAxis(int dx, int dy){
     if (!gEVmesh) return;
     RestoreEditSnapPreview();
-    float ang=(dx+dy)*0.1f; gAngleTransform+=ang;
+    float ang=(dx+dy)*0.1f*TransformSensitivity(); gAngleTransform+=ang;
     Vector3 axis = (axisSelect==ViewAxis||axisSelect==XYZ)?camForward:AxisOriented(*gEVmesh,axisSelect);
     gEVrotTotal = Quaternion::FromAxisAngle(axis,ang)*gEVrotTotal; gEVrotTotal.normalize();
     ApplyEditSnapPreview();
 }
-void EditXformRotOrbital(int dx,int dy){
+void EditXformRotOrbital(int dx, int dy){
     if (!gEVmesh) return;
-    float yaw=dx*0.1f, pitch=dy*0.1f; gAngleTransform+=(dx+dy)*0.1f;
+    const float gain = 0.1f * TransformSensitivity();
+    float yaw=dx*gain, pitch=dy*gain; gAngleTransform += yaw + pitch;
     Quaternion q = Quaternion::FromAxisAngle(camUp,yaw)*Quaternion::FromAxisAngle(camRight,pitch);
     gEVrotTotal = q*gEVrotTotal; gEVrotTotal.normalize();
     EVWrite();
@@ -7804,7 +7807,7 @@ Vector3 EditXformPivotWorld(){ return gEVpivot; }
 void EditXformScale(int dx,int dy,float factor){
     if (!gEVmesh) return;
     RestoreEditSnapPreview();
-    gEVscaleAmt += (dx+dy)*factor;
+    gEVscaleAmt += (dx+dy)*factor*TransformSensitivity();
     ApplyEditSnapPreview();
 }
 

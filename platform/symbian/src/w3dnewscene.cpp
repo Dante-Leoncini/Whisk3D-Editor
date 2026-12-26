@@ -1,3 +1,7 @@
+#include "ui/ViewPorts/TransformUI.h"
+#include "ViewPorts/PoseTransform.h"
+#include "edit/BoneEdit.h"
+#include "objects/Armature.h"
 /*
  * ==============================================================================
  *  w3dnewscene.cpp — Fase 3c-2: el viewport 3D de PC en el N95
@@ -154,6 +158,14 @@ void W3dNewSceneInit() {
 static TInt gTMode = 0; // 0 nada, 1 mover, 2 rotar, 3 escalar
 
 TBool W3dNewTransformStart(TInt aMode) {
+    if (InteractionMode == PoseMode) {
+        PoseXformStart(aMode);
+        return PoseHeaderMode() == aMode;
+    }
+    if (InteractionMode == EditMode && ActiveObj && ActiveObj->getType() == ObjectType::armature) {
+        BoneXformStart(static_cast<Armature*>(ActiveObj), aMode);
+        return BoneXformMode() == aMode;
+    }
     // EDIT MODE: el transform actua sobre los vertices/aristas/caras SELECCIONADOS, igual
     // que en PC (usa el EditXform COMPARTIDO de LayoutInput). Antes Symbian solo hacia
     // Object Mode -> en edicion no se podian mover los verts ("no podia hacer nada").
@@ -163,7 +175,7 @@ TBool W3dNewTransformStart(TInt aMode) {
         // arrancan el move sin pasar por aca- tambien quedan "activos" para Symbian.
         if (aMode == 1)      { state = translation; axisSelect = ViewAxis; }
         else if (aMode == 2) { state = rotation;    axisSelect = ViewAxis; }
-        else                 { state = EditScale;   axisSelect = XYZ; }
+        else                 { ResetScaleDrag(); state = EditScale; axisSelect = XYZ; }
         EditXformSnapshot(); // snapshot de la seleccion de malla
         if (!EditXformActive()) { state = editNavigation; return EFalse; }
         w3dLogf("transform EDIT: inicio modo %d", aMode);
@@ -171,6 +183,7 @@ TBool W3dNewTransformStart(TInt aMode) {
     }
     // OBJECT MODE: el transform del objeto entero
     if (!ActiveObj || !ActiveObj->select) return EFalse;
+    if (aMode == 3) ResetScaleDrag();
     gTMode = aMode;
     if (aMode == 1) {
         BeginTranslate(); // estado = translacion + saveState + ViewAxis
@@ -195,6 +208,7 @@ static void ContinueObjectState() {
 }
 
 TBool W3dNewTransformActive() {
+    if (PoseHeaderMode() || BoneXformMode()) return ETrue;
     ContinueObjectState();
     // un transform de EDICION de malla (lo arranca G/R/S del keypad, extrude o duplicar)
     // tambien cuenta como activo -> la maquinaria de Symbian (flechas/BT move, accept/
@@ -210,6 +224,8 @@ TBool W3dNewTransformActive() {
 
 // 0 nada, 1 mover, 2 rotar, 3 escalar (para el paso de las flechas)
 TInt W3dNewTransformMode() {
+    if (PoseHeaderMode()) return PoseHeaderMode();
+    if (BoneXformMode()) return BoneXformMode();
     ContinueObjectState();
     if (InteractionMode == EditMode && EditXformActive()) {
         if (state == rotation)  return 2;
@@ -220,6 +236,8 @@ TInt W3dNewTransformMode() {
 }
 
 void W3dNewTransformMove(TInt aDx, TInt aDy) {
+    if (PoseHeaderMode()) { PoseXformStep(aDx, aDy); return; }
+    if (BoneXformMode()) { BoneXformStep(aDx, aDy); return; }
     // velocidad de arrastre = mundo-por-pixel a la PROFUNDIDAD del pivot de transform (igual que el
     // mouse/flechas de PC). Asi el paso de las flechas del N95 se siente CONSTANTE en pantalla a
     // cualquier zoom (antes era 0.01 fijo: de cerca iba rapido, de lejos lento).
@@ -229,7 +247,10 @@ void W3dNewTransformMove(TInt aDx, TInt aDy) {
     // gate de gTMode porque extrude/duplicar no setean gTMode.
     if (InteractionMode == EditMode && EditXformActive()) {
         if (state == rotation)       EditXformRotAxis(aDx, aDy);
-        else if (state == EditScale) EditXformScale(aDx, aDy, 0.001f);
+        else if (state == EditScale) {
+            if (EditShrinkActive()) EditXformScale(aDx, aDy, velMov);
+            else EditXformScaleSet(DragScaleFactor(aDx, aDy));
+        }
         else                          EditXformTranslation(aDx, aDy, velMov);
         return;
     }
@@ -242,18 +263,22 @@ void W3dNewTransformMove(TInt aDx, TInt aDy) {
         if (axisSelect == OrbitalAxis) RotateOrbital(aDx, aDy); // orbital: camUp/camRight
         else                           SetRotation(aDx, aDy);
     }
-    else if (gTMode == 3) SetScale(aDx, aDy, 0.001f);
+    else if (gTMode == 3) SetScaleFactor(DragScaleFactor(aDx, aDy));
 }
 
 // 1/2/3 durante un transform = X/Y/Z (como apretar X/Y/Z en PC): constriñe al
 // eje y re-apretar cicla global->local->view->free.
 void W3dNewTransformAxis(TInt aAxis) {
-    CycleAxisTransform(aAxis);
+    if (PoseHeaderMode()) PoseCycleAxis(aAxis);
+    else if (BoneXformMode()) BoneCycleAxis(aAxis);
+    else CycleAxisTransform(aAxis);
 }
 
 // 0 durante una rotacion: alterna trackball (desde la vista) <-> orbital/gimbal
 void W3dNewToggleOrbital() {
-    ToggleRotationOrbital();
+    if (PoseHeaderMode()) PoseCycleOrient(true);
+    else if (BoneXformMode()) BoneCycleOrient(true);
+    else ToggleRotationOrbital();
 }
 
 // actualiza la linea punteada pivot->mouse (verde) durante rotar/escalar
@@ -266,7 +291,9 @@ TBool W3dNewIsRotateFromView() {
     return (state == rotation && axisSelect == ViewAxis) ? ETrue : EFalse;
 }
 void W3dNewRotateFromView(TInt aMx, TInt aMy) {
-    if (Viewport3DActive) Viewport3DActive->RotateFromView(aMx, aMy);
+    if (PoseHeaderMode()) PoseXformMotion(aMx, aMy);
+    else if (BoneXformMode()) BoneGrabMotion3D(Viewport3DActive, aMx, aMy);
+    else if (Viewport3DActive) Viewport3DActive->RotateFromView(aMx, aMy);
 }
 
 void W3dNewOrbit(TInt aDx, TInt aDy) {
@@ -341,6 +368,14 @@ bool W3dNewBrushShortcut(int key) {
 }
 
 void W3dNewTransformEnd(TBool aCancel) {
+    if (PoseHeaderMode()) {
+        if (aCancel) PoseXformCancel(); else PoseXformConfirm();
+        return;
+    }
+    if (BoneXformMode()) {
+        if (aCancel) BoneGrabCancel(); else BoneGrabConfirm();
+        return;
+    }
     // TIMELINE: el transform de keyframes (o de una tira de sonido) se acepta/cancela solo (no toca gTMode ni estado)
     extern bool TimelineStripActive();
     if (DopeXformActive() || TimelineStripActive()) {

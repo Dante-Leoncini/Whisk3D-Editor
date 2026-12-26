@@ -320,7 +320,7 @@ void EditXformRotAxis(int dx, int dy);
 void EditXformRotOrbital(int dx, int dy);
 void EditXformRotAbs(const Quaternion& qAbs); // trackball (delta absoluto desde el inicio)
 void EditXformScale(int dx, int dy, float factor);
-void EditXformScaleSet(float f);   // el factor ABSOLUTO desde el inicio (el mouse: distancia al pivote / la inicial)
+void EditXformScaleSet(float f);   // el factor absoluto respecto de la seleccion al iniciar
 Vector3 EditXformPivotWorld();     // el pivote del transform de malla en curso (mundo)
 // valores acumulados para la barra de estado (Translate/Scale; la rotacion usa gAngleTransform)
 Vector3 EditXformTransDelta();

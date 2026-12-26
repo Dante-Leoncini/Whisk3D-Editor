@@ -2373,3 +2373,4 @@ Link folder	Klasörü bağla
 Refresh folder	Klasörü yenile
 Directory not found	Dizin bulunamadı
 The folder and project must be on the same volume	Klasör ve proje aynı sürücüde olmalı
+Sensitivity	Hassasiyet

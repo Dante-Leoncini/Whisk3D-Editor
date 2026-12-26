@@ -2373,3 +2373,4 @@ Link folder	Połącz folder
 Refresh folder	Odśwież folder
 Directory not found	Nie znaleziono katalogu
 The folder and project must be on the same volume	Folder i projekt muszą znajdować się na tym samym dysku
+Sensitivity	Czułość

@@ -1789,6 +1789,17 @@ void InputUserSDL3(SDL_Event &e){
             // ni barra ni contenido diferido (viewport 3D) -> sigue de largo al event_mouse_motion -> orbita
         }
 
+        // While adjusting sensitivity, moving the mouse over the field is UI input.
+        // Re-anchor at the edge as well so leaving the slider cannot move the selection.
+        if (e.motion.which != SDL_TOUCH_MOUSEID && !leftMouseDown && !GizmoDragging() &&
+            TransformSensitivityVisible(Viewport3DActive) &&
+            (Viewport3DActive->OnBrushBar(mx, my) || Viewport3DActive->OnBrushBar(lastMouseX, lastMouseY))) {
+            lastMouseX = mx; lastMouseY = my; dx = dy = 0;
+            gTrackballCap = false;
+            if (PoseHeaderMode()) PoseRebasePointer(mx,my);
+            else if (BoneXformMode()) BoneRebasePointer(mx,my);
+            return;
+        }
         // menu desplegable abierto / hover de barras (ruteo compartido)
         if (LayoutMotionUI(mx, my)) {
             return;
@@ -2220,20 +2231,25 @@ void InputUserSDL3(SDL_Event &e){
                             g_tapStartY = my;
                         }
                     }
-                    if (!g_transformToolbarTouch && vpDown == Viewport3DActive && axisSelect == OrbitalAxis &&
-                        state == rotation && !LayoutMenuOpen() && !PopUpActive) {
+                    if (!g_transformToolbarTouch && vpDown && vpDown == Viewport3DActive &&
+                        !vpDown->OnBrushBar(e.button.x,e.button.y) && !vpDown->OnBar(e.button.x,e.button.y) &&
+                        !LayoutMenuOpen() && !PopUpActive) {
+                        g_xformFirstMov = false;
+                        gTrackballCap = false;
                         if (g_poseMode) PoseRebasePointer(e.button.x, e.button.y);
                         else if (BoneXformMode()) BoneRebasePointer(e.button.x, e.button.y);
+                        else if (state == rotation && axisSelect == ViewAxis && !NumInputActive())
+                            Viewport3DActive->RotateFromView(e.button.x, e.button.y);
                     }
                 }
-                else if (state == rotation && vpDown && vpDown == Viewport3DActive &&
+                else if (vpDown && vpDown == Viewport3DActive &&
                          !clickInPopup && !LayoutMenuOpen() && vpDown->OnToolbar(e.button.x, e.button.y)) {
                     vpDown->ToolbarClick(e.button.x, e.button.y);
                 }
                 // Un clic sobre el contenido confirma el transform.
-                else if (g_poseMode){ extern void PoseXformConfirm(); PoseXformConfirm(); }
                 // ...salvo sobre la BARRA DE INFLUENCIA del proportional editing: ahi el click arma el arrastre del radio
                 else if (vpDown && vpDown->ViewportKind() == 1 && vpDown->BrushBarClick((int)e.button.x, (int)e.button.y)) {}
+                else if (g_poseMode) PoseXformConfirm();
                 else if (Viewport3DActive) Viewport3DActive->Accept();
             }
             // TRANSFORM MODAL del UV editor / Editor 2D en curso (no usa el 'estado' global):
@@ -2415,7 +2431,10 @@ void InputUserSDL3(SDL_Event &e){
             // si ESTE mouse-down tactil abrio un popup (p.ej. menu Delete -> ConfirmPopup), avisar al
             // FINGERDOWN del mismo toque para que NO lo cierre (caeria afuera del popup recien abierto).
             if (isTouch && !popupPrev && PopUpActive) g_popupOpenedByMouseDown = true;
-            SaveMousePos();
+            if (hadTransform && isTouch) {
+                lastMouseX = e.button.x; lastMouseY = e.button.y;
+                dx = dy = 0;
+            } else SaveMousePos();
         }
         else if (e.button.button == SDL_BUTTON_MIDDLE) {
             middleMouseDown = true;

@@ -1,3 +1,4 @@
+#include "ui/ViewPorts/TransformUI.h"
 #include "io/VideoProxy.h"
 #include "objects/Sound.h"
 #ifndef _WIN32
@@ -674,6 +675,7 @@ Config loadConfig(const std::string& filename) {
             else if (key == "viewportAAVulkan") cfg.viewportAntialias[w3dEngine::BackendVulkan] = atoi(value.c_str());
             else if (key == "mipmaps") { cfg.mipmaps = (value == "true" || value == "1");
                                          w3dEngine::SetMipmapsGlobal(cfg.mipmaps); }
+            else if (key == "transformSensitivity") SetTransformSensitivity((float)atof(value.c_str()));
             else if (key == "liveTextureModifiers") cfg.liveTextureModifiers = (value == "true" || value == "1");
             else if (key == "width") cfg.width = std::stoi(value);
             else if (key == "height") cfg.height = std::stoi(value);

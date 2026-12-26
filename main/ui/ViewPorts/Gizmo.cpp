@@ -1,5 +1,9 @@
 #include "ViewPorts/SpatialAnimation.h"
 #include "edit/NormalEdit.h"
+#include "edit/BoneEdit.h"
+#include "objects/Armature.h"
+#include "animation/SkeletalAnimation.h"
+#include "ViewPorts/PoseTransform.h"
 // ============================================================================
 //  GIZMO DE TRANSFORMACION. Ver Gizmo.h para el contrato. C++03 (compila en Symbian).
 // ============================================================================
@@ -53,7 +57,7 @@ static float g_gizmoAngPrev = 0.0f, g_gizmoAngAccum = 0.0f, g_gizmoSign = 1.0f, 
 static bool    g_gizmoRotPlane = false;
 static Vector3 g_gizmoRotA, g_gizmoRotU, g_gizmoRotW;
 // ESCALAR: la medida del agarre (proyeccion sobre el eje / distancia en el plano / distancia en pantalla)
-static float g_gizmoEsc0 = 1.0f;
+
 extern bool g_viewEditMode;   // toggle "vista" de la barra: el puntero navega -> el gizmo ni se dibuja ni se agarra
 // el toggle "vista" SOLO cuenta donde su boton existe (Edit Mode y los modos de pintura). Antes el gizmo lo miraba en
 // cualquier modo: prendido en Edit Mode y vuelto a Object Mode (donde el boton no esta), el gizmo desaparecia y no
@@ -96,6 +100,11 @@ static bool HandleVisible(int handle) {
     if (GizmoMode() == GizmoModeRotate) return handle == GizmoRingView;
     return handle != GizmoAxisY && handle != GizmoPlaneX && handle != GizmoPlaneZ;
 }
+static Armature* GizmoArmature() {
+    if (InteractionMode != EditMode && InteractionMode != PoseMode) return NULL;
+    return ActiveObj && ActiveObj->getType() == ObjectType::armature ? static_cast<Armature*>(ActiveObj) : NULL;
+}
+
 static bool GizmoBase(Vector3& c, Vector3 axes[3], Viewport3D* vp) {
     axes[0] = Vector3(1, 0, 0); axes[1] = Vector3(0, 0, 1); axes[2] = Vector3(0, 1, 0);
     if(SpatialAnimationMode(vp)) return !SpatialAnimationHideGizmo(vp) && SpatialAnimationPivot(vp,c);
@@ -119,6 +128,28 @@ static bool GizmoBase(Vector3& c, Vector3 axes[3], Viewport3D* vp) {
             c = W * Vector3(cx, cy, cz);
         }
         if (transformOrientation == LocalOrient) local = true;
+    } else if (Armature* arm = GizmoArmature()) {
+        // During the drag use the same pivot and axes as the operator.
+        if (g_gizmoDrag) {
+            c = TransformPivotPoint;
+            if (InteractionMode == PoseMode) PoseAxesWorld(axes[0], axes[1], axes[2]);
+            else BoneAxesWorld(axes[0], axes[1], axes[2]);
+            return true;
+        }
+        if (!BoneSelectionCenterWorld(arm, false, c)) return false;
+        if (g_transformPivot == PivotActive) BoneSelectionCenterWorld(arm, true, c);
+        if (g_transformPivot == PivotCursor3D) c = cursor3D.pos;
+        if (transformOrientation == LocalOrient && arm->activeBone >= 0 && arm->activeBone < (int)arm->bones.size()) {
+            if (InteractionMode == PoseMode) {
+                arm->GetWorldMatrix(W);
+                if (!arm->skinGltf) W = W * SkelNodeToYupMat();
+                W = W * SkelBoneWorldNode(arm, arm->activeBone);
+                local = true;
+            } else {
+                arm->GetWorldMatrix(W);
+                for (int k = 0; k < 3; ++k) axes[k] = BoneAxisWorld(arm, W, k);
+            }
+        }
     } else return false;
     if (local) {
         for (int k = 0; k < 3; k++) {
@@ -348,6 +379,7 @@ static bool AngleInPlane(Viewport3D* vp, float lx, float ly, float& ang) {
 // ---------------------------------------------------------------------------
 void GizmoRebaseOrbitalCursor(int x, int y) { g_gizmoPrevX = x; g_gizmoPrevY = y; }
 
+extern bool g_lastDownTouch;
 bool GizmoDragging() { return g_gizmoDrag; }
 extern bool EditXRayVertexOverGizmo(Viewport3D* vp, int mx, int my);
 
@@ -402,6 +434,13 @@ bool GizmoDown(ViewportBase* vb, int mx, int my) {
         // las mismas operaciones de G / R / S (con su undo)
         if (est == translation) BeginTranslate(); else if (est == rotation) BeginRotate(); else BeginScale();
         if (state != est) return false;
+    } else if (Armature* arm = GizmoArmature()) {
+        const int orientation = transformOrientation;
+        const int mode = est == rotation ? 2 : est == EditScale ? 3 : 1;
+        if (InteractionMode == PoseMode) PoseXformStart(mode); else BoneXformStart(arm, mode);
+        if (state != est) return false;
+        transformOrientation = orientation;
+        if (InteractionMode == PoseMode) PoseRebasePointer(mx,my); else BoneRebasePointer(mx,my);
     } else {
         if (!EditXformStart(est, axis) || !EditXformActive()) return false;
     }
@@ -433,16 +472,7 @@ bool GizmoDown(ViewportBase* vb, int mx, int my) {
     g_gizmoC0 = c; for (int k = 0; k < 3; k++) g_gizmoAxes0[k] = axes[k];
     g_appliedGizmo = Vector3(0, 0, 0);
     g_gizmoHasP0 = PointConstraint(vp, handle, c, axes, lx, ly, g_gizmoP0);
-    // ESCALAR: la medida del agarre
-    if (est == EditScale) {
-        g_gizmoEsc0 = 1.0f;
-        const GizmoMeasures md = Measures();
-        if (handle >= GizmoAxisX && handle <= GizmoAxisZ && g_gizmoHasP0) g_gizmoEsc0 = (g_gizmoP0 - c).Dot(axes[handle - GizmoAxisX]);
-        else if (handle >= GizmoPlaneX && handle <= GizmoPlaneZ && g_gizmoHasP0) g_gizmoEsc0 = (g_gizmoP0 - c).Length();
-        else { float cx = lx, cy = ly; vp->ProjectPoint(c, cx, cy); g_gizmoCx = cx; g_gizmoCy = cy;
-               const float d = sqrtf((lx - cx) * (lx - cx) + (ly - cy) * (ly - cy)); g_gizmoEsc0 = (d > md.L * 0.5f) ? d : md.L * 0.5f; }
-        if (fabsf(g_gizmoEsc0) < 1e-6f) g_gizmoEsc0 = 1e-6f;
-    }
+    g_gizmoPrevX = mx; g_gizmoPrevY = my;
     g_gizmoDrag = true; g_gizmoHandle = handle;
     g_redraw = true;
     return true;
@@ -458,9 +488,13 @@ bool GizmoMotion(Viewport3D* vp, int mx, int my) {
         if ((ddx < 0 ? -ddx : ddx) + (ddy < 0 ? -ddy : ddy) <= 8 * GlobalScale) return true;
         g_gizmoMoved = true;
         g_xformFirstMov = false;
-        g_gizmoPrevX = mx; g_gizmoPrevY = my;   // (el giro libre arranca desde aca: sin el salto del umbral)
+        if (state != EditScale) { g_gizmoPrevX = mx; g_gizmoPrevY = my; }   // (el giro libre arranca desde aca: sin el salto del umbral)
     }
     const float lx = (float)(mx - vp->x), ly = (float)(my - vp->y);
+    if (GizmoArmature()) {
+        if (InteractionMode == PoseMode) PoseXformMotion(mx,my); else BoneGrabMotion3D(vp,mx,my);
+        return true;
+    }
     const bool edit = (InteractionMode != ObjectMode);
     if (state == rotation) {
         // anillo de la vista / interior: la rotacion de siempre (R: alrededor de la vista / R R: libre)
@@ -478,7 +512,7 @@ bool GizmoMotion(Viewport3D* vp, int mx, int my) {
         else a = AngleScreen(lx, ly, g_gizmoCx, g_gizmoCy);
         float d = a - g_gizmoAngPrev;
         while (d > 3.14159265f) d -= 6.2831853f; while (d < -3.14159265f) d += 6.2831853f;
-        g_gizmoAngAccum += d; g_gizmoAngPrev = a;
+        g_gizmoAngAccum += d * TransformSensitivity(); g_gizmoAngPrev = a;
         // en el plano el angulo ya es el de la mano derecha alrededor del eje; en pantalla depende de hacia donde mira
         const float degrees = g_gizmoAngAccum * (g_gizmoRotPlane ? 1.0f : g_gizmoSign) * 57.2957795f;
         if (edit) EditXformNumValue(degrees, true); else SetNumericTransform(degrees, true);
@@ -486,24 +520,16 @@ bool GizmoMotion(Viewport3D* vp, int mx, int my) {
         return true;
     }
     if (state == EditScale) {
-        float f = 1.0f;
-        if (g_gizmoHandle >= GizmoAxisX && g_gizmoHandle <= GizmoPlaneZ) {
-            Vector3 P;
-            if (!g_gizmoHasP0 || !PointConstraint(vp, g_gizmoHandle, g_gizmoC0, g_gizmoAxes0, lx, ly, P)) return true;
-            if (g_gizmoHandle <= GizmoAxisZ) f = (P - g_gizmoC0).Dot(g_gizmoAxes0[g_gizmoHandle - GizmoAxisX]) / g_gizmoEsc0;
-            else f = (P - g_gizmoC0).Length() / g_gizmoEsc0;
-        } else {
-            f = sqrtf((lx - g_gizmoCx) * (lx - g_gizmoCx) + (ly - g_gizmoCy) * (ly - g_gizmoCy)) / g_gizmoEsc0;
-        }
-        if (fabsf(f) < 1e-4f) f = (f < 0.0f) ? -1e-4f : 1e-4f;
-        if (edit) EditXformNumValue(f, true); else SetNumericTransform(f, true);
+        const float f = DragScaleFactor(mx - g_gizmoPrevX, my - g_gizmoPrevY);
+        g_gizmoPrevX = mx; g_gizmoPrevY = my;
+        if (edit) EditXformScaleSet(f); else SetScaleFactor(f);
         g_redraw = true;
         return true;
     }
     if (!g_gizmoHasP0) return true;               // no se pudo anclar (eje de frente): se queda quieto
     Vector3 P;
     if (!PointConstraint(vp, g_gizmoHandle, g_gizmoC0, g_gizmoAxes0, (float)(mx - vp->x), (float)(my - vp->y), P)) return true;
-    Vector3 D = P - g_gizmoP0;
+    Vector3 D = (P - g_gizmoP0) * TransformSensitivity();
     // sin residuo numerico fuera de la restriccion (el cuadrado azul NUNCA mueve en altura, etc)
     if (g_gizmoHandle >= GizmoAxisX && g_gizmoHandle <= GizmoAxisZ) { const Vector3& a = g_gizmoAxes0[g_gizmoHandle - GizmoAxisX]; D = a * D.Dot(a); }
     else if (g_gizmoHandle >= GizmoPlaneX && g_gizmoHandle <= GizmoPlaneZ) { const Vector3& n = g_gizmoAxes0[g_gizmoHandle - GizmoPlaneX]; D = D - n * D.Dot(n); }
@@ -541,10 +567,15 @@ void GizmoRelease(Viewport3D* vp) {
     const bool click = !g_gizmoMoved;
     g_gizmoDrag = false; g_gizmoHandle = GizmoNone; g_gizmoHasP0 = false;
     if (click) {
-        if (InteractionMode == EditMode && EditXformActive()) EditXformCancel(); else Cancel();
+        if (PoseHeaderMode()) PoseXformCancel();
+        else if (BoneXformMode()) BoneGrabCancel();
+        else if (InteractionMode == EditMode && EditXformActive()) EditXformCancel();
+        else Cancel();
         NextGizmoMode();
     }
-    else if (vp) vp->Accept();                 // confirma (objeto o malla), como el click / Enter de siempre
+    else if (vp && !(state == EditScale && g_lastDownTouch)) {
+        if (PoseHeaderMode()) PoseXformConfirm(); else vp->Accept();
+    }
     g_redraw = true;
 }
 

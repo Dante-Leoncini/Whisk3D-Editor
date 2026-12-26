@@ -1,3 +1,4 @@
+#include "ui/ViewPorts/TransformUI.h"
 // ===================================================================================================
 //  POSE MODE: transform interactivo de huesos (G/R/S). Extraido de LayoutInput.cpp (Fase 2 del reorg).
 //  Todo el estado (g_pose*) es file-local; las entradas publicas estan en PoseTransform.h.
@@ -196,12 +197,23 @@ void PoseXformStart(int mode){
     g_poseNum = false; g_poseNumV = 0.0f; NumInputReset();
 }
 // llamada desde event_mouse_motion: acumula el delta de mouse y re-aplica desde el snapshot (absoluto -> sin drift)
-void PoseRebasePointer(int x, int y) { g_poseLastX = x; g_poseLastY = y; }
+void PoseXformStep(int dx, int dy) {
+    PoseXformMotion(g_poseLastX + dx, g_poseLastY + dy);
+}
+void PoseRebasePointer(int x, int y) {
+    g_poseLastX = x; g_poseLastY = y;
+    float px, py;
+    g_poseTrackCap = state == rotation && axisSelect == ViewAxis && Viewport3DActive &&
+        Viewport3DActive->ProjectPoint(TransformPivotPoint, px, py);
+    if (g_poseTrackCap)
+        g_poseTrackAng0 = 180.0f - atan2f(y - Viewport3DActive->y - py, x - Viewport3DActive->x - px) * 57.2957795f;
+}
 void PoseXformMotion(int mx, int my){
     Armature* a = ActivePoseArm(); if (!a || !g_poseMode) return;
     if (NumInputActive()){ g_poseLastX = mx; g_poseLastY = my; return; } // tipeando un valor exacto: el mouse no interfiere
     g_poseNum = false;
-    g_poseAccX += (float)(mx - g_poseLastX); g_poseAccY += (float)(my - g_poseLastY);
+    g_poseAccX += (mx - g_poseLastX) * TransformSensitivity();
+    g_poseAccY += (my - g_poseLastY) * TransformSensitivity();
     g_poseLastX = mx; g_poseLastY = my;
     // LINEA PUNTEADA pivot->mouse (la dibuja RenderBarTransform): misma que Object Mode. Necesita
     // TransformPivotPoint ya en el pivote de la pose (lo setea PoseXformStart).
@@ -255,11 +267,7 @@ static void PoseApply(Armature* a){
                 float lmx = (float)g_poseLastX - (float)Viewport3DActive->x;
                 float lmy = (float)g_poseLastY - (float)Viewport3DActive->y;
                 float a = 180.0f - atan2f(lmy - py, lmx - px) * 180.0f / 3.14159265f;
-                if (!g_poseTrackCap){ g_poseTrackCap = true; g_poseTrackAng0 = a; }
-                // NEGADO (igual que Object Mode, que rota con -delta): el hueso tiene que seguir al mouse.
-                // Sin el signo la rotacion sale al reves. Solo aplica al trackball: los ejes X/Y/Z y el valor
-                // numerico ya van en el sentido correcto.
-                ang = g_poseTrackAng0 - a;
+                ang = gAngleTransform - TransformAngleStep(a, g_poseTrackAng0, g_poseTrackCap);
             } else ang = g_poseAccX * 0.5f; // el pivote no se pudo proyectar (detras de camara): fallback
         } else ang = g_poseAccX * 0.5f;
         gAngleTransform  = ang;
@@ -272,15 +280,16 @@ static void PoseApply(Armature* a){
         }
         Delta = PMatTrans(g_posePivotNode) * R * PMatTrans(g_posePivotNode * -1.0f);
     } else {                      // ---- SCALE alrededor del pivote compartido ----
-        float f = g_poseNum ? g_poseNumV : (1.0f + g_poseAccX * 0.01f);
-        if (!g_poseNum && f < 0.01f) f = 0.01f;
+        float f = g_poseNum ? g_poseNumV : TransformScaleFromPixels(g_poseAccX - g_poseAccY);
+
         Matrix4 Sc; Sc.Identity();
         if (axFree){ Sc = PMatScale(Vector3(f,f,f)); }
         else {       // escala f a lo largo del eje n:  I + (f-1)*n n^T   (m[col*4+row], column-major)
-            Vector3 n = PoseAxisNode(a, ax); float g = f - 1.0f;
-            Sc.m[0]=1+g*n.x*n.x; Sc.m[1]=g*n.x*n.y; Sc.m[2]=g*n.x*n.z;
-            Sc.m[4]=g*n.y*n.x;   Sc.m[5]=1+g*n.y*n.y; Sc.m[6]=g*n.y*n.z;
-            Sc.m[8]=g*n.z*n.x;   Sc.m[9]=g*n.z*n.y;   Sc.m[10]=1+g*n.z*n.z;
+            Vector3 n = PoseAxisNode(a, ax); const float base = isPlane ? f : 1.0f;
+            const float g = isPlane ? 1.0f - f : f - 1.0f;
+            Sc.m[0]=base+g*n.x*n.x; Sc.m[1]=g*n.x*n.y; Sc.m[2]=g*n.x*n.z;
+            Sc.m[4]=g*n.y*n.x;   Sc.m[5]=base+g*n.y*n.y; Sc.m[6]=g*n.y*n.z;
+            Sc.m[8]=g*n.z*n.x;   Sc.m[9]=g*n.z*n.y;   Sc.m[10]=base+g*n.z*n.z;
         }
         Delta = PMatTrans(g_posePivotNode) * Sc * PMatTrans(g_posePivotNode * -1.0f);
     }
@@ -421,7 +430,7 @@ float PoseHeaderValue(){
     if (g_poseMode==1){ if (g_poseNum) return g_poseNumV; float wpp = Viewport3DActive?Viewport3DActive->DragVelocityWorld():0.01f;
         bool axFree=(axisSelect==ViewAxis||axisSelect==XYZ);
         return axFree ? (Vector3(g_poseAccX, g_poseAccY, 0.0f).Length()*wpp) : ((g_poseAccX-g_poseAccY)*wpp); }
-    if (g_poseMode==3){ return g_poseNum ? g_poseNumV : (1.0f + g_poseAccX*0.01f); }
+    if (g_poseMode==3){ return g_poseNum ? g_poseNumV : TransformScaleFromPixels(g_poseAccX - g_poseAccY); }
     return g_poseNum ? g_poseNumV : (g_poseAccX*0.5f); // rotate: grados (el header lo toma de gAngleTransform igual)
 }
 // 'canales' = mascara KfChannelLoc/Rot/Scl del menu desplegable de Insert Keyframe (0 = los tres)

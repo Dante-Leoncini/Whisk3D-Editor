@@ -2,6 +2,7 @@
 #include "animation/W3dVrm.h"   // datos VRM del armature (humanoide/expresiones/meta)
 #include "WhiskUI/render/UIOverlay.h"
 #include "objects/Particles.h"
+#include "ui/ViewPorts/TransformUI.h"
 #include "objects/W3dStrip.h"
 #include "objects/W3dVideoModifiers.h"
 #include <map>
@@ -2661,7 +2662,7 @@ void RollViewedCamera(float angle) {
 
 void SetRotation(int dx, int dy){
 	RestoreObjectSnapPreview();
-	float ang = (dx + dy) * 0.1f;   // sensibilidad (ajustable)
+	float ang = (dx + dy) * 0.1f * TransformSensitivity();   // sensibilidad (ajustable)
 	gAngleTransform += ang;         // total acumulado (para la barra de estado)
 
 	for (size_t o = 0; o < objectState.size(); o++) {
@@ -2686,9 +2687,9 @@ void SetRotation(int dx, int dy){
 // BeginRotate), con quaterniones (sin gimbal-lock). Tecla V (PC) / 0 (Symbian).
 void RotateOrbital(int dx, int dy){
 	if (dx == 0 && dy == 0) return;
-	float yaw   = dx * 0.1f;
-	float pitch = dy * 0.1f;
-	gAngleTransform += (dx + dy) * 0.1f; // total para la barra de estado
+	const float gain = 0.1f * TransformSensitivity();
+	float yaw = dx * gain, pitch = dy * gain;
+	gAngleTransform += yaw + pitch; // total para la barra de estado
 	Quaternion q = Quaternion::FromAxisAngle(camUp, yaw)      // izq/der: era -yaw (invertido)
 	             * Quaternion::FromAxisAngle(camRight, pitch);
 	if (TransformingViewedCamera()) {
@@ -2744,7 +2745,7 @@ void BeginRotate(){
 void SetScale(int dx, int dy, float factor){
 	RestoreObjectSnapPreview();
 	//std::cout << "objectState size: " << objectState.size() << std::endl;
-	float d0 = (dx + dy) * factor;
+	float d0 = (dx + dy) * factor * TransformSensitivity();
 	for (size_t o = 0; o < objectState.size(); o++) {
 		Object& obj = *objectState[o].obj;
 		const float d = d0 * objectState[o].weight; // proportional editing: parte de la escala
@@ -2805,6 +2806,7 @@ void BeginScale(){
 	//XYZ tiene escala. En Edit Mode NO se transforma el objeto (es para editar la malla)
 	if (ActiveObj && InteractionMode == ObjectMode && ActiveObj->select && state == editNavigation){
 		if (!saveState()) return;
+		ResetScaleDrag();
 		state = EditScale; g_xformFirstMov = true; // primer motion en cero (no salta)
 		axisSelect = XYZ;
 		ToolbarRegisterAction(TBScale); // historial de la barra de herramientas
@@ -2888,6 +2890,7 @@ void SetNumericTransform(float v, bool fromPointer){
 }
 
 void SetTranslationObjects(int dx, int dy, float speed){
+    speed *= TransformSensitivity();
 	RestoreObjectSnapPreview();
 	const bool cameraPan = TransformingViewedCamera() && axisSelect == ViewAxis;
 	if (cameraPan) speed = -speed; // la imagen se desplaza con el puntero al mover su cámara

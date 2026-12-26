@@ -2373,3 +2373,4 @@ Link folder	Ordner verknüpfen
 Refresh folder	Ordner aktualisieren
 Directory not found	Verzeichnis nicht gefunden
 The folder and project must be on the same volume	Ordner und Projekt müssen auf demselben Laufwerk liegen
+Sensitivity	Empfindlichkeit

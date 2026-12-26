@@ -95,6 +95,7 @@ bool BoneGrabActive();
 // Cierra un arrastre por click cuyo soltar no llego todavia (ver BoneEdit.cpp). Llamar al entrar una tecla.
 void BoneGrabSettleClick();
 bool BoneGrabByClick();
+void BoneXformStep(int dx, int dy);
 void BoneRebasePointer(int x, int y);
 void BoneGrabMotion3D(Viewport3D* vp, int mx, int my);   // arrastre en el plano de la vista (3D)
 void BoneGrabMotionUV(float du, float dv);               // delta ABSOLUTO (desde el arranque) en UV: X/Y local, Z fijo
@@ -114,6 +115,8 @@ void BoneXformReapply();                   // re-aplica con el eje/orientacion n
 void BoneCycleAxis(int axis);              // X/Y/Z (0/1/2): constrinie; re-apretar cicla la orientacion
 void BoneCyclePlane(int axis);             // Shift+X/Y/Z: al plano (grab/scale)
 void BoneCycleOrient(bool orbitalOnly = false);                    // R de nuevo: cicla Global->Local->View
+class Matrix4;
+Vector3 BoneAxisWorld(Armature* arm, const Matrix4& world, int axis);
 bool BoneAxesWorld(Vector3& ex, Vector3& ey, Vector3& ez); // ejes del transform en MUNDO (para la linea-guia)
 
 // pick de hueso para EDIT (head/tail crudos, no la pose): las PUNTAS tienen prioridad (radio en px);

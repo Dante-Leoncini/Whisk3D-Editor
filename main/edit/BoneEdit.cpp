@@ -1,3 +1,4 @@
+#include "ui/ViewPorts/TransformUI.h"
 // ===================================================================================================
 //  EDIT MODE de HUESOS (Fase 3). Ver BoneEdit.h. Comparte las operaciones entre el viewport 3D, el
 //  UV editor (armature 2D = mismos huesos con Z=0) y el harness headless (bonetest).
@@ -721,12 +722,11 @@ static Vector3 BCam(int which){ // ejes de camara en mundo: 0=right 1=up 2=forwa
 // Y=(0,0,1) profundidad, Z=(0,1,0) arriba (misma convencion que AxisWorld/Pose). View: right/fwd/up.
 // Local: la base del HUESO ACTIVO con Y A LO LARGO del hueso (los edit-bones no tienen rotacion
 // propia: el eje util es su direccion).
-static Vector3 BoneAxisWorld(int ax){
-    if (transformOrientation == LocalOrient && g_grabArm){
-        Armature* a = g_grabArm;
+Vector3 BoneAxisWorld(Armature* a, const Matrix4& world, int ax){
+    if (transformOrientation == LocalOrient && a){
         int act = a->activeBone;
         if (act >= 0 && act < (int)a->bones.size()){
-            Vector3 hw = g_grabW * a->bones[act].head, tw = g_grabW * a->bones[act].tail;
+            Vector3 hw = world * a->bones[act].head, tw = world * a->bones[act].tail;
             Vector3 ey = tw - hw; float l = ey.Length();
             if (l > 1e-6f){
                 ey = ey * (1.0f / l);
@@ -741,6 +741,8 @@ static Vector3 BoneAxisWorld(int ax){
     if (transformOrientation == ViewOrient) return (ax==0)?BCam(0):(ax==1)?BCam(2):BCam(1);
     return (ax==0)?Vector3(1,0,0):(ax==1)?Vector3(0,0,1):Vector3(0,1,0); // GLOBAL (engine Y-up)
 }
+static Vector3 BoneAxisWorld(int axis) { return BoneAxisWorld(g_grabArm, g_grabW, axis); }
+
 
 // puntos EN MOVIMIENTO del snapshot, sin repetir la punta compartida (el head conectado cuyo padre
 // tambien mueve el tail cuenta una sola vez): para la mediana del pivote.
@@ -904,8 +906,7 @@ static void BoneXformApply(){
                 float lmx = (float)g_grabLastX - (float)Viewport3DActive->x;
                 float lmy = (float)g_grabLastY - (float)Viewport3DActive->y;
                 float aM = 180.0f - atan2f(lmy - py, lmx - px) * 180.0f / 3.14159265f;
-                if (!g_grabTrackCap){ g_grabTrackCap = true; g_grabTrackAng0 = aM; }
-                ang = g_grabTrackAng0 - aM; // negado: el hueso sigue al mouse (igual que Object/Pose)
+                ang = gAngleTransform - TransformAngleStep(aM, g_grabTrackAng0, g_grabTrackCap);
             } else ang = g_grabAccX * 0.5f;
         } else ang = g_grabAccX * 0.5f;
         gAngleTransform = ang; // barra de estado
@@ -919,16 +920,17 @@ static void BoneXformApply(){
             M = (yaw * pitch).ToMatrix();
         }
     } else {                       // ---- SCALE alrededor del pivote ----
-        float f = g_grabNum ? g_grabNumV : (1.0f + g_grabAccX * 0.01f);
-        if (!g_grabNum && f < 0.01f) f = 0.01f;
+        float f = g_grabNum ? g_grabNumV : TransformScaleFromPixels(g_grabAccX - g_grabAccY);
+
         if (axFree){ M.m[0] = f; M.m[5] = f; M.m[10] = f; }
         else {       // escala f a lo largo del eje n:  I + (f-1)*n n^T   (m[col*4+fila], column-major)
             Vector3 n = BDirWorldToLocal(BoneAxisWorld(ax));
             float l = n.Length(); if (l > 1e-8f) n = n * (1.0f / l);
-            float g = f - 1.0f;
-            M.m[0]=1+g*n.x*n.x; M.m[1]=g*n.x*n.y;   M.m[2]=g*n.x*n.z;
-            M.m[4]=g*n.y*n.x;   M.m[5]=1+g*n.y*n.y; M.m[6]=g*n.y*n.z;
-            M.m[8]=g*n.z*n.x;   M.m[9]=g*n.z*n.y;   M.m[10]=1+g*n.z*n.z;
+            const float base = isPlane ? f : 1.0f;
+            const float g = isPlane ? 1.0f - f : f - 1.0f;
+            M.m[0]=base+g*n.x*n.x; M.m[1]=g*n.x*n.y;   M.m[2]=g*n.x*n.z;
+            M.m[4]=g*n.y*n.x;   M.m[5]=base+g*n.y*n.y; M.m[6]=g*n.y*n.z;
+            M.m[8]=g*n.z*n.x;   M.m[9]=g*n.z*n.y;   M.m[10]=base+g*n.z*n.z;
         }
     }
     // aplicar sobre el snapshot. Individual: cada hueso alrededor de SU pivote (rotar/escalar)
@@ -953,7 +955,17 @@ static void BoneXformApply(){
 
 // 3D sin ejes (drag por click): el delta de mouse va al plano de la vista (world por pixel a la
 // profundidad del pivot) y de ahi al espacio LOCAL del armature. Con ejes: acumula y re-aplica.
-void BoneRebasePointer(int x, int y) { g_grabLastX = x; g_grabLastY = y; }
+void BoneXformStep(int dx, int dy) {
+    BoneGrabMotion3D(Viewport3DActive, g_grabLastX + dx, g_grabLastY + dy);
+}
+void BoneRebasePointer(int x, int y) {
+    g_grabLastX = x; g_grabLastY = y;
+    float px, py;
+    g_grabTrackCap = state == rotation && axisSelect == ViewAxis && Viewport3DActive &&
+        Viewport3DActive->ProjectPoint(TransformPivotPoint, px, py);
+    if (g_grabTrackCap)
+        g_grabTrackAng0 = 180.0f - atan2f(y - Viewport3DActive->y - py, x - Viewport3DActive->x - px) * 57.2957795f;
+}
 void BoneGrabMotion3D(Viewport3D* vp, int mx, int my){
     if (!g_grabActive || !g_grabArm || !vp) return;
     extern bool NumInputActive();
@@ -967,12 +979,12 @@ void BoneGrabMotion3D(Viewport3D* vp, int mx, int my){
     if (dx == 0.0f && dy == 0.0f) return;
     if (g_grabAxes){
         g_grabNum = false;
-        g_grabAccX += dx; g_grabAccY += dy;
+        g_grabAccX += dx * TransformSensitivity(); g_grabAccY += dy * TransformSensitivity();
         vp->UpdateLineTransform(mx, my); // linea punteada pivot->mouse (rotar/escalar)
         BoneXformApply();
         return;
     }
-    float wpp = vp->DragVelocityWorld();
+    float wpp = vp->DragVelocityWorld() * TransformSensitivity();
     const Quaternion vr = vp->RotView();   // (mirando por la camara: la suya)
     Vector3 wd = (vr * Vector3(1, 0, 0)) * (dx * wpp)
                + (vr * Vector3(0, 1, 0)) * (-dy * wpp);
@@ -1017,7 +1029,7 @@ float BoneXformHeaderValue(){
         return axFree ? (Vector3(g_grabAccX, g_grabAccY, 0.0f).Length() * wpp)
                       : ((g_grabAccX - g_grabAccY) * wpp);
     }
-    if (g_grabMode == 3){ float f = 1.0f + g_grabAccX * 0.01f; return (f < 0.01f) ? 0.01f : f; }
+    if (g_grabMode == 3) return TransformScaleFromPixels(g_grabAccX - g_grabAccY);
     return gAngleTransform; // rotate (la barra igual lo toma de gAngleTransform)
 }
 

@@ -1,4 +1,6 @@
 #include "ViewPorts/TransformUI.h"
+#include "ViewPorts/PoseTransform.h"
+#include "edit/BoneEdit.h"
 #include "Helpers.h"
 #include "ViewPorts/PopUp/ShortcutsPopup.h"
 #include "WhiskUI/widgets/PopupMenu.h"
@@ -34,6 +36,21 @@ extern int W3dActiveFingers();
 
 bool ScriptInputCmd(const std::string& cmd, std::istringstream& ss, std::string& err, bool& handled) {
     handled = true;
+    if (cmd == "scalegesturevalue") {
+        float expected;
+        if (!(ss >> expected) || state != EditScale) { err = "No active scale gesture"; return false; }
+        float value = 0;
+        if (PoseHeaderMode()) value = PoseHeaderValue();
+        else if (BoneXformMode()) value = BoneXformHeaderValue();
+        else if (EditXformActive()) value = EditXformScaleFactor();
+        else if (ActiveObj) value = ActiveObj->scale.x;
+        if (fabsf(value - expected) > 0.001f) {
+            printf("      scale %.6g, expected %.6g\n", value, expected);
+            err = "Incorrect scale after pointer gesture";
+            return false;
+        }
+        return true;
+    }
     // ---- touchpaint : pintura TACTIL en el viewport 3D: al apoyar un dedo el trazo queda pendiente; un 2do dedo
     //      lo cancela (gesto de camara), el movimiento respeta la espera, soltar sin mover pinta una pasada; con
     //      mouse se pinta al instante ----
@@ -1732,12 +1749,12 @@ bool ScriptInputCmd(const std::string& cmd, std::istringstream& ss, std::string&
         vp->ProjectPoint(ActiveObj->pos, cx, cy);
         if (!GizmoHandleInScreen(vp, GizmoAxisX, sx, sy)) { err = "gizmomodes: no encuentro la punta X"; return false; }
         const Vector3 s0 = ActiveObj->scale;
-        const float ux = sx - cx, uy = sy - cy;   // direccion de la punta en pantalla: se estira al doble
+        const float ux = 120.0f * GlobalScale, uy = 0.0f;   // un arrastre a la derecha duplica X
         EV::Move(vp->x + (int)sx, vp->y + (int)sy); EV::SendButton(SDL_MOUSEBUTTONDOWN, vp->x + (int)sx, vp->y + (int)sy, 0);
         for (int i = 1; i <= 10; i++) EV::Move(vp->x + (int)(sx + ux * i / 10.0f), vp->y + (int)(sy + uy * i / 10.0f));
         EV::SendButton(SDL_MOUSEBUTTONUP, vp->x + (int)(sx + ux), vp->y + (int)(sy + uy), 0);
         printf("      [gizmomodos] escalar X: %.3f -> %.3f (y %.3f -> %.3f)\n", s0.x, ActiveObj->scale.x, s0.z, ActiveObj->scale.z);
-        if (ActiveObj->scale.x < s0.x * 1.5f || fabsf(ActiveObj->scale.z - s0.z) > 1e-3f) ok = false;
+        if (fabsf(ActiveObj->scale.x - s0.x * 2.0f) > 1e-3f || fabsf(ActiveObj->scale.z - s0.z) > 1e-3f) ok = false;
         // (4) un TOQUE con el dedo sobre el gizmo: modo siguiente (vuelve a mover)
         rootViewport->Render();
         GizmoHandleInScreen(vp, GizmoCenter, sx, sy);

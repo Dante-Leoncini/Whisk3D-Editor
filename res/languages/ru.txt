@@ -2373,3 +2373,4 @@ Link folder	Подключить папку
 Refresh folder	Обновить папку
 Directory not found	Каталог не найден
 The folder and project must be on the same volume	Папка и проект должны находиться на одном томе
+Sensitivity	Чувствительность

@@ -15,6 +15,36 @@
 #include "render/RenderOptions.h"      // g_redraw
 #include <cstdio>   // sprintf (W3dFmtFloat)
 
+#include <cmath>
+#include <algorithm>
+#include <cfloat>
+
+static float sensitivity = 1.0f;
+static float scaleTravel = 0.0f;
+
+float TransformSensitivity() { return sensitivity; }
+void SetTransformSensitivity(float value) {
+    if (value > 0.0f && value <= FLT_MAX) sensitivity = value;
+}
+float TransformScaleFromPixels(float pixels) {
+    // A stroke and its reverse cancel, including when starting below unit scale.
+    const float exponent = pixels / (120.0f * (GlobalScale > 0 ? GlobalScale : 1));
+    return powf(2.0f, (std::max)(-20.0f, (std::min)(20.0f, exponent)));
+}
+void ResetScaleDrag() { scaleTravel = 0.0f; }
+float DragScaleFactor(int dx, int dy) {
+    scaleTravel += (dx - dy) * sensitivity;
+    return TransformScaleFromPixels(scaleTravel);
+}
+float TransformAngleStep(float angle, float& previous, bool& captured) {
+    float step = captured ? angle - previous : 0.0f;
+    previous = angle;
+    captured = true;
+    if (step > 180.0f) step -= 360.0f;
+    if (step < -180.0f) step += 360.0f;
+    return step * sensitivity;
+}
+
 namespace gfx = w3dEngine;
 extern bool g_redraw;
 
