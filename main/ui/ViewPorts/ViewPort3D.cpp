@@ -465,7 +465,7 @@ Viewport3D::Viewport3D(Vector3 pos){
         MenuMesh->Add(T("Duplicate"), 314, IconType::copy)->shortcut = "@3d.duplicate";
         MenuMesh->Add(T("Separate"), 316, IconType::columns)->shortcut = "@3d.separate";
         MenuMesh->Add(T("Knife"), 347)->shortcut = "@3d.knife";   // el cuchillo (corta la malla entera, no solo caras)
-        MenuMesh->Add(T("Merge"), 0, -1, LayoutSubmenuMerge())->shortcut = "@3d.merge"; // suelda verts (limpia duplicados)
+        MenuMesh->Add(T("Merge"), 0, IconType::autoMerge, LayoutSubmenuMerge())->shortcut = "@3d.merge"; // suelda verts (limpia duplicados)
         // LayoutSyncMeshAutoMerge agrega el umbral junto al check cuando está activo.
         MenuMesh->AddCheck(T("Auto Merge"), 390, &g_autoMerge);
         MenuMesh->Add(T("Normals"), 0, IconType::normalFace, LayoutSubmenuNormals());

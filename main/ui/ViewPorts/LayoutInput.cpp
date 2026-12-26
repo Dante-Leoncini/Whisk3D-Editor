@@ -6707,7 +6707,7 @@ PopupMenu* LayoutSubmenuEditFace() {
         gMenuFace->Add(T("Inset Faces"), 344)->shortcut = "I";   // (texto: la I del 3D es Insert Keyframe en la tabla)
         gMenuFace->Add(T("Bevel"), 345, IconType::falloff_root)->shortcut = "Ctrl+B";      // (los bordes de las caras elegidas)
         gMenuFace->Add(T("Loop Cut and Slide"), 340)->shortcut = "@3d.loopcut";
-        gMenuFace->Add(T("Merge"), 0, -1, LayoutSubmenuMerge())->shortcut = "@3d.merge";   // (en los tres menus de la W)
+        gMenuFace->Add(T("Merge"), 0, IconType::autoMerge, LayoutSubmenuMerge())->shortcut = "@3d.merge";   // (en los tres menus de la W)
         gMenuFace->Add(T("Rip"), 341, IconType::scissors)->shortcut = "@3d.rip";
         gMenuFace->Add(T("Snap"), 0, (int)IconType::snap, LayoutSubmenuSnap())->shortcut = "@global.menuSnap";   // (el iman, Shift+S)
         gMenuFace->Add(T("Shade Smooth"), 320);
@@ -6725,7 +6725,7 @@ PopupMenu* LayoutSubmenuEditEdge() {
         gMenuEdge->Add(T("Transform"), 0, IconType::move, LayoutSubmenuEditTransform(true));
         gMenuEdge->Add(T("Extrude Edges"), 300, IconType::extrude)->shortcut = "@3d.extrude";
         gMenuEdge->Add(T("Loop Cut and Slide"), 340)->shortcut = "@3d.loopcut";
-        gMenuEdge->Add(T("Merge"), 0, -1, LayoutSubmenuMerge())->shortcut = "@3d.merge";   // (en los tres menus de la W)
+        gMenuEdge->Add(T("Merge"), 0, IconType::autoMerge, LayoutSubmenuMerge())->shortcut = "@3d.merge";   // (en los tres menus de la W)
         gMenuEdge->Add(T("Bevel Edges"), 345, IconType::falloff_root)->shortcut = "Ctrl+B";
         gMenuEdge->Add(T("Rip"), 341, IconType::scissors)->shortcut = "@3d.rip";
         gMenuEdge->Add(T("Snap"), 0, (int)IconType::snap, LayoutSubmenuSnap())->shortcut = "@global.menuSnap";
@@ -6746,7 +6746,7 @@ PopupMenu* LayoutSubmenuEditVertex() {
         gMenuVertex->Add(T("Extrude Vertices"), 300, IconType::extrude)->shortcut = "@3d.extrude";
         gMenuVertex->Add(T("Bevel Vertices"), 346, IconType::falloff_root)->shortcut = "Ctrl+Shift+B";
         gMenuVertex->Add(T("Slide Vertices"), 343)->shortcut = "@3d.slide";
-        gMenuVertex->Add(T("Merge"), 0, -1, LayoutSubmenuMerge())->shortcut = "@3d.merge";   // (en los tres menus de la W)
+        gMenuVertex->Add(T("Merge"), 0, IconType::autoMerge, LayoutSubmenuMerge())->shortcut = "@3d.merge";   // (en los tres menus de la W)
         gMenuVertex->Add(T("Rip"), 341, IconType::scissors)->shortcut = "@3d.rip";
         gMenuVertex->Add(T("Snap"), 0, (int)IconType::snap, LayoutSubmenuSnap())->shortcut = "@global.menuSnap";
         // (Delete se movio al menu "Mesh": es comun a vertice/borde/cara)
