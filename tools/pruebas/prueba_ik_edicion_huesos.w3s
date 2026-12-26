@@ -1,0 +1,58 @@
+window 1100 800
+layoutdefault
+addarmature
+modemenu edit
+propstab 2
+# Primero el objetivo, por ultimo el hueso que debe seguirlo.
+vporbit 0 1 0 7 12 -16
+gizmoon 0
+worldclick 0 0.5 0
+mod shift
+worldclick 0 1.5 0
+mod
+keyreal 3d Shift+I
+menuitem Target Selected Bone
+menupick Target Selected Bone
+rigproperty iktarget 1 root
+rigproperty iktarget 0 -
+boneworld 0 head 0 0 0
+boneworld 1 tail 0 2 0
+keyreal 3d Ctrl+Z
+rigproperty iktarget 1 -
+keyreal 3d Ctrl+Y
+rigproperty iktarget 1 root
+keyreal 3d Ctrl+Z
+
+# El contextual de Edicion ofrece la misma operacion para el tactil.
+evmouse down 200 180 right
+evmouse up 200 180 right
+menupick Add IK
+keyreal 3d Enter
+rigproperty iktarget 1 root
+modemenu pose
+rigproperty iktarget 1 root
+keyreal 3d Ctrl+Z
+rigproperty iktarget 1 -
+
+# La reasignacion se comparte entre Edicion de huesos y Pose.
+shortcut pose.addIK Alt+F5
+modemenu edit
+rigproperty select 0 single
+rigproperty select 1 toggle
+keyreal 3d G
+keyreal 3d Alt+F5
+menuopen no
+keyreal 3d Esc
+keyreal 3d Shift+I
+menuopen no
+keyreal 3d Alt+F5
+menupick Target Selected Bone
+rigproperty iktarget 1 root
+modemenu object
+selobj Cubo
+modemenu edit
+keyreal 3d Alt+F5
+menuopen no
+shortcutreset pose.addIK
+keyreal 3d Shift+I
+menuopen no

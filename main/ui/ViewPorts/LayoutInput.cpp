@@ -3455,14 +3455,18 @@ void LayoutActionObject(int aId) {
         case 101: if (InteractionMode==PoseMode) PoseXformStart(2); else if (!EditXformStart(rotation,    ViewAxis)) BeginRotate(); break;    // Rotate(R)
         case 102: if (InteractionMode==PoseMode) PoseXformStart(3); else if (!EditXformStart(EditScale,   XYZ))      BeginScale();   break;   // Scale (S)
         case 500: InsertKeyframeContext(KfChannelAll); break; // Pose Mode: Insert Keyframe (alias de "todos")
-        case 524: {
-            if (InteractionMode != PoseMode || state != editNavigation) break;
-            PopupMenu* menu = LayoutAddIKMenu();
-            menu->Open(lastMouseX, lastMouseY, MenuScreenW, MenuScreenH);
-            OpenMenu = menu;
+        case 524: case 525: {
+            if ((InteractionMode != PoseMode && InteractionMode != EditMode) || !ActiveObj ||
+                ActiveObj->getType() != ObjectType::armature || W3dShortcutModal3D() ||
+                SpatialAnimationMode(viewPortActive)) break;
+            if (aId == 525) AddIKToSelectedBone(static_cast<Armature*>(ActiveObj));
+            else {
+                PopupMenu* menu = LayoutAddIKMenu();
+                menu->Open(lastMouseX, lastMouseY, MenuScreenW, MenuScreenH);
+                OpenMenu = menu;
+            }
             break;
         }
-        case 525: PoseAddIKToSelectedBone(); break;
         case 520: PoseClearTransform(0); break; // Pose Mode: Clear Transform > All y Animation > Reset Pose (T+R+S de los huesos seleccionados)
         case 521: PoseClearTransform(1); break; // Clear Translation (Alt+G)
         case 522: PoseClearTransform(2); break; // Clear Rotation (Alt+R)
@@ -6493,6 +6497,7 @@ void LayoutMenuArmEdit(int mx, int my) {
         gMenuArmEdit->Add(T("Rotate"), 605, (int)IconType::rotate)->shortcut = "@3d.rotate";
         gMenuArmEdit->Add(T("Scale"), 606, (int)IconType::scale)->shortcut = "@3d.scale";
         gMenuArmEdit->Add(T("Snap"), 0, IconType::snap, LayoutSubmenuBoneSnap())->shortcut = "@global.menuSnap";
+        gMenuArmEdit->Add(T("Add IK"), 524, IconType::constraint, LayoutAddIKMenu())->shortcut = "@pose.addIK";
         gMenuArmEdit->Add(T("Duplicate"), 601, IconType::copy)->shortcut = "@3d.duplicate";
         gMenuArmEdit->Add(T("Delete"), 602, IconType::trash)->shortcut = "@3d.delete";
         // Set Parent y Clear Parent: submenus de 2 opciones cada uno (Keep Offset/Connected y

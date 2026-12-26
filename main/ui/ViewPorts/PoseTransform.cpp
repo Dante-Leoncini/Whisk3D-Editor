@@ -545,8 +545,7 @@ void PoseClickSelect(Viewport3D* vp, Armature* a, float lmx, float lmy, bool shi
     g_redraw = true;
 }
 
-void PoseAddIKToSelectedBone(){
-    Armature* arm = ActivePoseArm();
+void AddIKToSelectedBone(Armature* arm){
     if (!arm) return;
     const int count = (int)arm->bones.size();
     const int owner = arm->activeBone;

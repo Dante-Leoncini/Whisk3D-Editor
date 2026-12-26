@@ -3681,15 +3681,14 @@ void Viewport3D::RenderArmaturesOnTop(Object* node){
                 Vector3 H = editArm ? b.head : b.poseHead;
                 Vector3 T = editArm ? b.tail : b.poseTail;
                 bool hasIK = false;
-                // IK (Pose Mode): linea PUNTEADA del efector (la punta, o la cabeza sin useTail) al TARGET. El target es un hueso de este armature o el mundo de un objeto que el evaluador ya
-                // junto (cacheT): no se recalcula nada aca.
-                if (poseMode) for (size_t k = 0; k < b.constraints.list.size(); k++){
+                // Dibujar el vinculo entre los huesos que se ven: en reposo al editar, evaluados en Pose.
+                if (poseMode || editArm) for (size_t k = 0; k < b.constraints.list.size(); k++){
                     const W3dConstraint* c = b.constraints.list[k];
                     if (!c || c->type != W3dConstraintType::IK || !W3dConsTypeEffective(c, true)) continue;
                     Vector3 G; bool okG = false;
                     if (c->sourceObj == (Object*)arm && !c->bone.empty()){
                         for (size_t q = 0; q < arm->bones.size() && !okG; q++)
-                            if (arm->bones[q].name == c->bone){ G = arm->bones[q].poseHead; okG = true; }
+                            if (arm->bones[q].name == c->bone){ G = editArm ? arm->bones[q].head : arm->bones[q].poseHead; okG = true; }
                     } else if (c->cacheTOk){
                         Matrix4 iW; Matrix4::InvertAffine(W, iW);
                         G = iW * Vector3(c->cacheT.m[12], c->cacheT.m[13], c->cacheT.m[14]); okG = true;
@@ -6482,7 +6481,7 @@ void Viewport3D::event_key_down(int keyCode, bool repeat){
                     InsetStart(lastMouseX, lastMouseY); break;
                 }
                 if (LCtrlPressed) InvertSelection();       // Ctrl+I: invertir seleccion
-                else if (LShiftPressed && InteractionMode == PoseMode) LayoutActionObject(524);
+                else if (LShiftPressed && (InteractionMode == PoseMode || BoneEditActive())) LayoutActionObject(524);
                 else if (LShiftPressed) InsertKeyframeContext(KfChannelAll);
                 else LayoutMenuInsertKeyframe(lastMouseX, lastMouseY);
                 break;

@@ -77,7 +77,7 @@ static const W3dShortcutDef kShortcuts[] = {
     { "3d.hide",           W3dATC_3D_OBJ,   "Hide / Show",                "H" },   // (en Edit Mode la H oculta la seleccion: 3d.hideSelected)
     { "3d.join",              W3dATC_3D_OBJ,   "Join",                       "Ctrl+J" },
     { "3d.keyframe",          W3dATC_3D_OBJ,   "Insert Keyframe",            "I", NULL, NULL, NULL, KeyObject | KeyPose | KeyNormals },
-    { "pose.addIK",          W3dATC_3D_POSE,  "Add IK",                    "Shift+I", NULL, NULL, "obj:524" },
+    { "pose.addIK",          W3dATC_3D_POSE,  "Add IK",                    "Shift+I", NULL, NULL, "obj:524", KeyRig },
     { "3d.keyframeAll",      W3dATC_3D_OBJ,   "Insert Keyframe (all)",      "Shift+I" },
     { "3d.proportional",      W3dATC_3D,       "Proportional Editing",       "O", NULL, NULL, NULL, KeyObject | KeyMesh | KeyCurve | KeySpatial },
     { "3d.overlays",          W3dATC_3D_OBJ,   "Overlays",                   "K", NULL, NULL, NULL, KeyObject | KeyPose | KeyBones | KeyBrush | KeySpatial | KeyNormals },   // (en Edit Mode de una malla la K es el cuchillo: 3d.knife)
