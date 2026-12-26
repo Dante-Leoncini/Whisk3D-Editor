@@ -750,42 +750,34 @@ static bool VertexFrameAnimatesSel(const VertexAnimation& an, const VertexFrame*
     if (!vf || mask.empty()) return true;
     return VertexAnimKeyContributesSel(an, layer, vf->frame, &mask[0]);
 }
-// Un vertex animation es una secuencia de POSES: no hay un "valor" escalar como en una curva
-// de transform. Para poder VERLO y editarlo en el modo curvas, se arma una curva temporal
-// donde el valor de cada keyframe = su INDICE (0,1,2...): queda una rampa creciente cuyos
-// TRAMOS muestran la interpolacion (recta/escalon/bezier) entre pose y pose. Es SOLO para
-// dibujar y hacer hit-test: mover/borrar/interpolar siguen yendo a los VertexFrame (mismo
-// ownerKey "objvtx:"/"objuv:"). Devuelve la anim (o NULL) y llena 'out' con la curva temporal.
-// CAPAS: cada fila (Vertices / UV) arma SU curva solo con los frames que traen su capa.
-// SIN OVERSHOOT + curva = verdad: los handles de la curva temporal NO son los crudos del
-// VertexFrame sino los EFECTIVOS + CLAMPEADOS que devuelve VertexAnimHandlesSegment — el
-// MISMO evaluador que usa la reproduccion (EvalCurveVertexAnim). Van como HFree (ya
-// resueltos): el trazo que dibuja CurveStroke y el handle que dibuja/agarra HandlePos son
-// EXACTAMENTE la funcion que corre al reproducir. Imposible que diverjan.
+// Cada capa tiene alturas de pose estables. Los handles de reproducción usan un
+// progreso 0..1; la curva de edición los representa a la escala de cada tramo.
 static VertexAnimation* VertexChannelTemp(const std::string& ownerKey, AnimProperty& out){
     VertexAnimation* van = DopeVertexAnimOf(ownerKey);
     if (!van) return NULL;
     const int layer = DopeVertexLayerOf(ownerKey);
     out.Property = AnimVertex; out.component = layer; out.keyframes.clear();
-    const VertexFrame* prev = NULL;
-    for (size_t k=0;k<van->frames.size();k++){
-        const VertexFrame* vf = van->frames[k];
-        if (!VertexFrameInLayer(vf, layer)) continue;    // cada curva muestra SUS keyframes
+    std::vector<VertexFrame*> keys;
+    for (size_t i=0; i<van->frames.size(); ++i)
+        if (VertexFrameInLayer(van->frames[i],layer)) keys.push_back(van->frames[i]);
+    std::vector<float> values;
+    VertexAnimGraphValues(keys,layer,values);
+    for (size_t i=0; i<keys.size(); ++i){
         keyFrame kf;
-        kf.frame = vf->frame;
-        kf.value = (float)out.keyframes.size();  // valor = indice EN LA CAPA: rampa 0,1,2...
-        kf.Interpolation = vf->interp;
-        kf.handleType = HFree;                   // resueltos aca: nadie los recalcula distinto
-        kf.inDF = 0.0f; kf.inDV = 0.0f; kf.outDF = 0.0f; kf.outDV = 0.0f;
-        if (prev){
-            float oDF, oDV, iDF, iDV;
-            VertexAnimHandlesSegment(*prev, *vf, oDF, oDV, iDF, iDV);
-            keyFrame& ka = out.keyframes[out.keyframes.size()-1];
-            ka.outDF = oDF; ka.outDV = oDV;      // el tramo va de 'prev' (valor k) a este (k+1):
-            kf.inDF  = iDF; kf.inDV  = iDV;      // mismo delta de valor (1) que el 0..1 del ease
+        kf.frame = keys[i]->frame;
+        kf.value = values[i];
+        kf.Interpolation = keys[i]->Ease(layer).interp;
+        kf.handleType = HFree;
+        kf.inDF = kf.inDV = kf.outDF = kf.outDV = 0;
+        if (i){
+            keyFrame& prev = out.keyframes[i-1];
+            float outDV, inDV;
+            VertexAnimHandlesSegment(*keys[i-1],*keys[i],prev.outDF,outDV,kf.inDF,inDV,layer);
+            const float delta = values[i]-values[i-1];
+            prev.outDV = outDV*delta;
+            kf.inDV = inDV*delta;
         }
         out.keyframes.push_back(kf);
-        prev = vf;
     }
     return van;
 }
@@ -1504,6 +1496,7 @@ static void TL_menuSelAction(int id){
         if      (id==0) g_tlActive->DopeSelectAll();
         else if (id==1) g_tlActive->DopeSelectNone();
         else if (id==2) g_tlActive->DopeSelectInvert();
+        else if (id==3) g_tlActive->SelectIntermediateKeys();
     }
     TL_CloseMenu(g_tlMenuSel);
     g_redraw = true;
@@ -2365,7 +2358,7 @@ void Timeline::RenderCurves(){
     for (size_t r=0; r<dopeRows.size(); r++){
         const DopeRow& d = dopeRows[r];
         if (!RowIsCurveVisible(d)) continue;             // solo canales, y solo con el ojo prendido
-        // canal VERTEX: su "curva" es la rampa por indice (ver VertexChannelTemp). Dibujar no edita.
+        // canal VERTEX: las alturas pertenecen a cada pose (ver VertexChannelTemp). Dibujar no edita.
         AnimProperty* ap = VertexChannelTemp(d.ownerKey, s_vtxTmp) ? &s_vtxTmp
                          : DopeResolveProp(d.ownerKey, d.propId, d.compId, false);
         if (!ap || ap->keyframes.empty()) continue;
@@ -2759,51 +2752,88 @@ bool Timeline::HandleUnder(int mx, int my, bool grab){
       return true; }
 }
 
+static void SelectRowInterval(const Timeline::DopeRow& row, int a, int b) {
+    if (a > b) std::swap(a,b);
+    for (size_t i = 0; i < row.keys.size(); ++i) {
+        const int f = row.keys[i];
+        if (f >= a && f <= b) g_dopeKeySel.insert(DopeKeyId(row.ownerKey,row.propId,row.compId,f));
+    }
+}
+
+void Timeline::SelectIntermediateKeys() {
+    for (size_t r = 0; r < dopeRows.size(); ++r) {
+        const DopeRow& row = dopeRows[r];
+        if (row.hidden || row.propId < 0) continue;
+        size_t first = row.keys.size(), last = 0;
+        for (size_t i = 0; i < row.keys.size(); ++i) {
+            if (!g_dopeKeySel.count(DopeKeyId(row.ownerKey,row.propId,row.compId,row.keys[i]))) continue;
+            if (first == row.keys.size()) first = i;
+            last = i;
+        }
+        if (first < last) SelectRowInterval(row,row.keys[first],row.keys[last]);
+    }
+    g_redraw = true;
+}
+
+bool Timeline::CurveClickKey(int mx, int my, bool range){
+    if (dopeRows.empty()) return false;
+    int lx = mx - x, ly = my - y;
+    if (lx < panelW || ly < stripY || ly >= height) return false;
+    const float rKey = GrabRadius();
+
+    float bestDistance = 1e30f;
+    const DopeRow* picked = NULL;
+    int frame = 0;
+    static AnimProperty vertexCurve;
+    for (size_t r = 0; r < dopeRows.size(); ++r) {
+        const DopeRow& row = dopeRows[r];
+        if (row.propId < 0 || row.hidden) continue;
+        AnimProperty* curve = VertexChannelTemp(row.ownerKey,vertexCurve) ? &vertexCurve
+                            : DopeResolveProp(row.ownerKey,row.propId,row.compId,false);
+        if (!curve) continue;
+        for (size_t i = 0; i < curve->keyframes.size(); ++i) {
+            const keyFrame& key = curve->keyframes[i];
+            const float dx = FrameToX((float)key.frame) - lx, dy = ValueToY(key.value) - ly;
+            const float distance = dx*dx + dy*dy;
+            if (fabsf(dx) > rKey || fabsf(dy) > rKey || distance > bestDistance) continue;
+            if (distance == bestDistance && !(range && g_timelineKey.valid && row.ownerKey == g_timelineKey.owner &&
+                row.propId == g_timelineKey.property && row.compId == g_timelineKey.component)) continue;
+            bestDistance = distance;
+            picked = &row;
+            frame = key.frame;
+        }
+    }
+    if (!picked) return false;
+    const DopeRow& row = *picked;
+    const std::string id = DopeKeyId(row.ownerKey,row.propId,row.compId,frame);
+    if (range) {
+        if (g_timelineKey.valid && g_timelineKey.owner == row.ownerKey &&
+            g_timelineKey.property == row.propId && g_timelineKey.component == row.compId &&
+            g_dopeKeySel.count(DopeKeyId(row.ownerKey,row.propId,row.compId,g_timelineKey.frame)))
+            SelectRowInterval(row,g_timelineKey.frame,frame);
+        g_dopeKeySel.insert(id);
+    } else {
+        if (!LShiftPressed) g_dopeKeySel.clear();
+        if (LShiftPressed && g_dopeKeySel.count(id)) g_dopeKeySel.erase(id);
+        else g_dopeKeySel.insert(id);
+    }
+    if (g_dopeKeySel.count(id)) {
+        g_timelineKey.owner = row.ownerKey; g_timelineKey.property = row.propId;
+        g_timelineKey.component = row.compId; g_timelineKey.frame = frame; g_timelineKey.valid = true;
+        g_dopeDragPend = true; g_dopeDragX0 = mx; g_dopeDragY0 = my;
+    }
+    g_redraw = true;
+    return true;
+}
+
 bool Timeline::CurveClickStrip(int mx, int my){
     if (dopeRows.empty()) return false;
     int lx = mx - x, ly = my - y;
     if (lx < panelW || ly < stripY || ly >= height) return false;
     const float rKey = GrabRadius();
 
-    // los HANDLES primero (estan encima del keyframe y son mas chicos): la misma busqueda que hace button_left antes
-    // que el gizmo
-    if (HandleUnder(mx, my, true)) return true;
-    // KEYFRAMES (hit-test 2D): gana el MAS CERCANO, no el primero que caiga en el radio.
-    //    (en el modo CURVA el click no toma keyframes: toma el tramo, mas abajo)
-    if (g_tlSelMode != TL_SEL_CURVE)
-    //    Con varias curvas encimadas, cortar en el primero hacia ganar siempre a la fila de mas arriba aunque su
-    //    keyframe estuviera bastante mas lejos del mouse que el de otra.
-    { float bestD = 1e30f; bool has = false; std::string bId;
-      std::string bOwner; int bProp = -1, bComp = -1, bFrame = 0;
-      static AnimProperty s_vtxTmp;
-      for (size_t r=0; r<dopeRows.size(); r++){
-        const DopeRow& d = dopeRows[r]; if (d.propId < 0 || d.hidden) continue;
-        // canal VERTEX: hit-test sobre la curva temporal (valor = indice del keyframe). Elegir no edita.
-        AnimProperty* ap = VertexChannelTemp(d.ownerKey, s_vtxTmp) ? &s_vtxTmp
-                         : DopeResolveProp(d.ownerKey, d.propId, d.compId, false);
-        if (!ap) continue;
-        for (size_t i=0;i<ap->keyframes.size();i++){
-            const keyFrame& kf = ap->keyframes[i];
-            float kx = FrameToX((float)kf.frame), ky = ValueToY(kf.value);
-            float ddx = kx-(float)lx, ddy = ky-(float)ly;
-            if (fabsf(ddx) > rKey || fabsf(ddy) > rKey) continue;
-            float dd = ddx*ddx + ddy*ddy;
-            if (dd >= bestD) continue;
-            bestD  = dd; has = true; bId = DopeKeyId(d.ownerKey, d.propId, d.compId, kf.frame);
-            bOwner = d.ownerKey; bProp = d.propId; bComp = d.compId; bFrame = kf.frame;
-        }
-      }
-      if (has){
-        if (!LShiftPressed) g_dopeKeySel.clear();
-        if (LShiftPressed && g_dopeKeySel.count(bId)) g_dopeKeySel.erase(bId); else g_dopeKeySel.insert(bId);
-        if (g_dopeKeySel.count(bId)){   // quedo elegido -> es el ACTIVO (el que muestra el panel de propiedades)
-            g_timelineKey.owner = bOwner; g_timelineKey.property = bProp; g_timelineKey.component = bComp; g_timelineKey.frame = bFrame;
-            g_timelineKey.valid = true;
-            // ...y queda listo para ARRASTRARLO: si el mouse se mueve, arranca el 'g' solo (ver event_mouse_motion)
-            g_dopeDragPend = true; g_dopeDragX0 = mx; g_dopeDragY0 = my;
-        }
-        g_redraw = true; return true;
-      } }
+    if (HandleUnder(mx,my,true)) return true;
+    if (g_tlSelMode != TL_SEL_CURVE && CurveClickKey(mx,my,false)) return true;
     // 3) EL TRAMO de curva bajo el click (modo CURVA, o AMBOS sin keyframe cerca): sus dos keyframes quedan elegidos
     if (g_tlSelMode != TL_SEL_KEYFRAME){
       const float fClick = XToFrame((float)lx);
@@ -2940,7 +2970,7 @@ static void HandleAlign(keyFrame& kf, bool movedOutput){
 
 void Timeline::HandleApply(int mx, int my){
     if (!g_hOn) return;
-    // canal VERTEX: la curva es la temporal (valor = indice); tras editar se copian los
+    // canal VERTEX: la curva de poses es temporal; tras editar se copian los
     // handles de vuelta al VertexFrame (ver VertexChannelTemp / EvalVertexAnim).
     static AnimProperty s_vtxTmp;
     VertexAnimation* van = VertexChannelTemp(g_hOwner, s_vtxTmp);
@@ -2971,16 +3001,15 @@ void Timeline::HandleApply(int mx, int my){
         dF = (std::min)((float)(ap->keyframes.Frame(i+1)-kf.frame), (std::max)(minDF,dF));
     else if (!g_hOutput && i > 0)
         dF = (std::max)((float)(ap->keyframes.Frame(i-1)-kf.frame), (std::min)(-minDF,dF));
-    // filas VERTICES/UV: SIN overshoot — el handle queda DENTRO del rectangulo del tramo
-    // (estilo "auto clamped": tiempo dentro del tramo, valor entre los dos keys). Es el
-    // MISMO clamp del evaluador (VertexAnimClampHandle): lo que agarras es lo que corre,
-    // y no se pueden crear zonas fuera de rango. La curva temporal va en rampa de 1 por
-    // keyframe, asi que el 0..1 del ease coincide con el delta de valor del tramo.
+    const float inScale = i ? kf.value-ap->keyframes[i-1].value : 0;
+    const float outScale = i+1<ap->keyframes.size() ? ap->keyframes[i+1].value-kf.value : 0;
     if (van){
-        float span = 0.0f;
-        if (g_hOutput){ if (i+1 < ap->keyframes.size()) span = (float)(ap->keyframes[i+1].frame - kf.frame); }
-        else          { if (i > 0)                      span = (float)(kf.frame - ap->keyframes[i-1].frame); }
-        VertexAnimClampHandle(g_hOutput, span, dF, dV);
+        const float span = g_hOutput && i+1<ap->keyframes.size() ? ap->keyframes[i+1].frame-kf.frame
+                         : !g_hOutput && i ? kf.frame-ap->keyframes[i-1].frame : 0;
+        const float scale = g_hOutput ? outScale : inScale;
+        dV = scale ? dV/scale : 0;
+        VertexAnimClampHandle(g_hOutput,span,dF,dV);
+        dV *= scale;
     }
     if (g_hOutput){ kf.outDF = dF; kf.outDV = dV; } else { kf.inDF = dF; kf.inDV = dV; }
     if (kf.handleType == HAligned) HandleAlign(kf, g_hOutput);  // el otro lado sigue al que moviste
@@ -2989,10 +3018,14 @@ void Timeline::HandleApply(int mx, int my){
     // la curva temporal: el editado (recien asignado) y el otro, que trae el valor
     // EFECTIVO que se estaba viendo (VertexAnimHandlesSegment) -> queda BAKEADO, como
     // HandleBake: tocar un handle no hace saltar al de enfrente. HFree: ya es propio.
+    if (van) van->UninstantiateFrames();
     if (van){ for (size_t k=0;k<van->frames.size();k++) if (van->frames[k]->frame == g_hFrame){
         VertexFrame* vf = van->frames[k];
-        vf->handleType = HFree;
-        vf->inDF = kf.inDF; vf->inDV = kf.inDV; vf->outDF = kf.outDF; vf->outDV = kf.outDV;
+        VertexEase& ease = vf->EditEase(DopeVertexLayerOf(g_hOwner));
+        ease.handleType = HFree;
+        ease.inDF = kf.inDF; ease.outDF = kf.outDF;
+        if (inScale) ease.inDV = kf.inDV/inScale;
+        if (outScale) ease.outDV = kf.outDV/outScale;
         if (van->target) van->target->skinGeomVersion++; // re-evaluar el ease en el viewport
         break; } }
     InvalidateAnimAndRedraw();
@@ -3180,15 +3213,16 @@ static void SetInterpolationSelRows(const std::vector<Timeline::DopeRow>& dopeRo
     for (size_t r=0;r<dopeRows.size();r++){
         const Timeline::DopeRow& d = dopeRows[r]; if (d.propId<0) continue;
         // filas VERTICES/UV: la interpolacion vive en el VertexFrame (no en un AnimProperty).
-        // Solo se tocan los frames DE LA CAPA de la fila. (Un frame con ambas capas comparte
-        // el ease entre las dos curvas: es UN cuadro.)
+        // Solo se tocan los frames de la capa seleccionada.
         VertexAnimation* van = DopeVertexAnimOf(d.ownerKey);
         if (van){
             int layer = DopeVertexLayerOf(d.ownerKey);
             for (size_t k=0;k<van->frames.size();k++){
                 if (!VertexFrameInLayer(van->frames[k], layer)) continue;
-                if (selected.count(DopeKeyId(d.ownerKey,d.propId,d.compId,van->frames[k]->frame)))
-                    van->frames[k]->interp = interp;
+                if (selected.count(DopeKeyId(d.ownerKey,d.propId,d.compId,van->frames[k]->frame))){
+                    van->UninstantiateFrames();
+                    van->frames[k]->EditEase(layer).interp = interp;
+                }
             }
             continue;
         }
@@ -3232,22 +3266,27 @@ void Timeline::ChangeMode(bool curves){
 static void VertexEaseBezier(VertexAnimation& van, size_t k, int layer, int ease){
     size_t s = k + 1; while (s < van.frames.size() && !VertexFrameInLayer(van.frames[s], layer)) s++;
     if (s >= van.frames.size()) return;
-    VertexFrame& A = *van.frames[k]; VertexFrame& B = *van.frames[s];
+    VertexFrame A, B;
+    A.frame = van.frames[k]->frame; B.frame = van.frames[s]->frame;
+    static_cast<VertexEase&>(A) = van.frames[k]->Ease(layer);
+    static_cast<VertexEase&>(B) = van.frames[s]->Ease(layer);
     if (ease != KfEaseAuto){
         size_t p = k; bool hasP = false;
         while (p > 0){ p--; if (VertexFrameInLayer(van.frames[p], layer)){ hasP = true; break; } }
         size_t q = s + 1; while (q < van.frames.size() && !VertexFrameInLayer(van.frames[q], layer)) q++;
         float o1, o2, i1, i2;
         if (A.handleType != HFree && A.handleType != HAligned){
-            if (hasP){ VertexAnimHandlesSegment(*van.frames[p], A, o1, o2, A.inDF, A.inDV); } else { A.inDF = -1.0f; A.inDV = 0.0f; }
+            if (hasP){ VertexAnimHandlesSegment(*van.frames[p], A, o1, o2, A.inDF, A.inDV,layer); } else { A.inDF = -1.0f; A.inDV = 0.0f; }
             A.handleType = HFree;
         }
         if (B.handleType != HFree && B.handleType != HAligned){
-            if (q < van.frames.size()){ VertexAnimHandlesSegment(B, *van.frames[q], B.outDF, B.outDV, i1, i2); } else { B.outDF = 1.0f; B.outDV = 0.0f; }
+            if (q < van.frames.size()){ VertexAnimHandlesSegment(B, *van.frames[q], B.outDF, B.outDV, i1, i2,layer); } else { B.outDF = 1.0f; B.outDV = 0.0f; }
             B.handleType = HFree;
         }
     }
     KfEaseBezierSegment(A, B, 0.0f, 1.0f, ease);
+    van.frames[k]->EditEase(layer) = A;
+    van.frames[s]->EditEase(layer) = B;
 }
 static void SetEasingSelRows(const std::vector<Timeline::DopeRow>& dopeRows, int ease, const std::set<std::string>& selected = g_dopeKeySel){
     UndoKeyframesStart();
@@ -3259,8 +3298,10 @@ static void SetEasingSelRows(const std::vector<Timeline::DopeRow>& dopeRows, int
             for (size_t k=0;k<van->frames.size();k++){
                 if (!VertexFrameInLayer(van->frames[k], layer)) continue;
                 if (!selected.count(DopeKeyId(d.ownerKey,d.propId,d.compId,van->frames[k]->frame))) continue;
-                if (KfIsEasing(van->frames[k]->interp)) van->frames[k]->interp = KfInterpWith(KfInterpBase(van->frames[k]->interp), ease);
-                else if (van->frames[k]->interp == KfBezier) VertexEaseBezier(*van, k, layer, ease);
+                const int interp = van->frames[k]->Ease(layer).interp;
+                van->UninstantiateFrames();
+                if (KfIsEasing(interp)) van->frames[k]->EditEase(layer).interp = KfInterpWith(KfInterpBase(interp),ease);
+                else if (interp == KfBezier) VertexEaseBezier(*van, k, layer, ease);
             }
             continue;
         }
@@ -3403,15 +3444,15 @@ void Timeline::DopeDeleteSelection(){
             VertexAnimation* van = DopeVertexAnimOf(d.ownerKey);
             if (van){
                 int layer = DopeVertexLayerOf(d.ownerKey);
-                for (size_t k=van->frames.size(); k-- > 0; ){
+                std::vector<int> removed;
+                for (size_t k=0; k<van->frames.size(); ++k){
                     VertexFrame* vf = van->frames[k];
-                    if (!VertexFrameInLayer(vf, layer)) continue;
-                    if (!g_dopeKeySel.count(DopeKeyId(d.ownerKey, d.propId, d.compId, vf->frame))) continue;
-                    bool onlyIs = (VertexFrameLayers(vf) <= 1);   // sacarle esta capa lo deja sin ninguna
-                    if (onlyIs && (int)van->frames.size() <= 1) break; // dejar siempre 1 frame
-                    VertexAnimDeleteLayer(*van, vf->frame, layer);
+                    if (VertexFrameInLayer(vf,layer) &&
+                        g_dopeKeySel.count(DopeKeyId(d.ownerKey,d.propId,d.compId,vf->frame)))
+                        removed.push_back(vf->frame);
                 }
-                if (van->target) van->target->skinGeomVersion++; // el frame actual pudo cambiar de pose
+                VertexAnimDeleteKeysKeepingShape(*van,layer,removed);
+                if (!removed.empty() && van->target) van->target->skinGeomVersion++;
                 continue;
             }
             AnimProperty* ap = DopeResolveProp(d.ownerKey, d.propId, d.compId); if (!ap) continue;
@@ -3672,13 +3713,18 @@ void Timeline::DopeDuplicateSelection(){
                     g_dopeKeySel.count(DopeKeyId(onrm[a], AnimVertex, 2, f->frame))) mk |= 4;
                 if (mk){ src.push_back(f->frame); mask.push_back(mk); }
             }
+            van->UninstantiateFrames();
             for (size_t i=0;i<src.size();i++){
                 VertexFrame* sf=NULL; for (size_t k=0;k<van->frames.size();k++) if (van->frames[k]->frame==src[i]){ sf=van->frames[k]; break; }
                 if (!sf) continue;
-                VertexAnimSetKey(*van, src[i]+off,
+                const int inserted = VertexAnimSetKey(*van, src[i]+off,
                                  (mask[i]&1) ? sf->positions : NULL,
                                  (mask[i]&4) ? sf->normals   : NULL,
                                  (mask[i]&2) ? sf->uvs       : NULL, sf->interp);
+                if (inserted<0) continue;
+                for (int l=0; l<3; ++l)
+                    if ((mask[i] & (1<<l)) && sf->localEase.count(l))
+                        van->frames[inserted]->EditEase(l) = sf->Ease(l);
                 if (mask[i]&1) newSel.insert(DopeKeyId(ovtx[a], AnimVertex, 0, src[i]+off));
                 if (mask[i]&2) newSel.insert(DopeKeyId(ouv[a],  AnimVertex, 1, src[i]+off));
                 if (mask[i]&4) newSel.insert(DopeKeyId(onrm[a], AnimVertex, 2, src[i]+off));
@@ -5051,12 +5097,14 @@ void Timeline::OpenMenuEasing(int mx, int my){
 }
 // menu Select del dope sheet (All / None / Invert)
 void Timeline::OpenMenuSelect(int mx, int my){
+    g_tlActive = this;
     if (!g_tlMenuSel){
         // (el boton es un icono: el menu lleva titulo, como el View)
         g_tlMenuSel = new PopupMenu(); g_tlMenuSel->title = T("Select"); g_tlMenuSel->action = TL_menuSelAction;
         g_tlMenuSel->Add(T("All"), 0)->shortcut = "@tl.selectAll";
         g_tlMenuSel->Add(T("None"), 1)->shortcut = "@tl.deselect";
         g_tlMenuSel->Add(T("Invert"), 2)->shortcut = "@tl.invert";
+        g_tlMenuSel->Add(T("Select Intermediate Keyframes"), 3)->shortcut = "Ctrl Click";
     }
     if (OpenMenu && OpenMenu != g_tlMenuSel) OpenMenu->Close();
     g_tlMenuSel->Open(mx, my, MenuScreenW, MenuScreenH);
@@ -5242,6 +5290,8 @@ void Timeline::button_left(){
     // moviendo keyframes ('g' tipeada): el click ACEPTA. (El arrastre DIRECTO no pasa por aca: lo confirma el
     //  soltar del boton, ver mouse_button_up.)
     if (g_dopeMov){ DopeMoveConfirm(); return; }
+    if (mode == TL_MODE_CURVES && LCtrlPressed && !StripActive() && !OnToolbar(lastMx,lastMy) &&
+        CurveClickKey(lastMx,lastMy,true)) return;
     // un HANDLE de la curva le gana a todo (al gizmo tambien): es lo mas chico y suele quedar debajo de sus flechas
     if (mode == TL_MODE_CURVES && !StripActive() && HandleUnder(lastMx, lastMy, true)) return;
     // el GIZMO 2D: apretar una manija la agarra (soltar sin arrastrar = el modo siguiente)
@@ -6410,13 +6460,19 @@ AnimProperty* SpatialResolveCurve(const SpatialCurveRef& ref, bool edit){
 bool SpatialKeySelected(const SpatialCurveRef& ref, int frame){
     return g_spatialKeys.count(DopeKeyId(ref.owner, ref.property, ref.component, frame)) != 0;
 }
+bool SpatialActiveFrame(const SpatialCurveRef& ref, int& frame) {
+    if (!g_spatialKey.valid || g_spatialKey.owner != ref.owner || g_spatialKey.property != ref.property ||
+        g_spatialKey.component != ref.component || !SpatialKeySelected(ref,g_spatialKey.frame)) return false;
+    frame = g_spatialKey.frame;
+    return true;
+}
 void SpatialClearSelection(){
     g_spatialKeys.clear(); g_spatialKey.valid = false;
     g_spatialRows.clear(); g_spatialSelection = true; g_redraw = true;
 }
 void SpatialUseSelection(){ g_spatialSelection = true; }
 void SpatialEndSelection(){ g_spatialSelection = false; }
-void SpatialSelectKeys(const std::vector<SpatialKeyRef>& keys, bool extend, bool toggle){
+void SpatialSelectKeys(const std::vector<SpatialKeyRef>& keys, bool extend, bool toggle, bool updateActive){
     if (!extend) SpatialClearSelection();
     g_spatialSelection = true;
     for (size_t i=0; i<keys.size(); ++i){
@@ -6424,8 +6480,10 @@ void SpatialSelectKeys(const std::vector<SpatialKeyRef>& keys, bool extend, bool
         const std::string id = DopeKeyId(ref.owner, ref.property, ref.component, k.frame);
         if (toggle && g_spatialKeys.count(id)) { g_spatialKeys.erase(id); continue; }
         g_spatialKeys.insert(id);
-        g_spatialKey.owner = ref.owner; g_spatialKey.property = ref.property; g_spatialKey.component = ref.component;
-        g_spatialKey.frame = k.frame; g_spatialKey.valid = true;
+        if (updateActive) {
+            g_spatialKey.owner = ref.owner; g_spatialKey.property = ref.property; g_spatialKey.component = ref.component;
+            g_spatialKey.frame = k.frame; g_spatialKey.valid = true;
+        }
         bool found = false;
         for (size_t j=0; j<g_spatialRows.size(); ++j){
             const Timeline::DopeRow& row = g_spatialRows[j];
@@ -6472,7 +6530,7 @@ bool AnimationCurveInsert(AnimProperty& ap, int frame){
     return true;
 }
 bool AnimationCurveDoubleClick(Timeline* t, int mx, int my){
-    if (!t || t->mode!=Timeline::TL_MODE_CURVES || t->OnBar(mx,my) || t->OnToolbar(mx,my)) return false;
+    if (LCtrlPressed || !t || t->mode!=Timeline::TL_MODE_CURVES || t->OnBar(mx,my) || t->OnToolbar(mx,my)) return false;
     const int lx=mx-t->x, ly=my-t->y;
     if(lx<t->panelW || ly<t->stripY || ly>=t->height) return false;
     const float frame=t->XToFrame((float)lx);

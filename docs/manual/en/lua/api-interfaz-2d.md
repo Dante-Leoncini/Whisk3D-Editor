@@ -14,6 +14,7 @@
 | `uiBox(obj) → x, y, w, h` | The rectangle it actually takes up (x, y = center). |
 | `setText(obj, value)`, `setSize(text, px)` | Changes the text of a text or button element, and the font size. |
 | `setTexture(img, "ruta.png")`, `setUVRect`, `setFlipbook` | Changes the image, crops a part of it (with u1 < u0 or v1 < v0, mirrored), or animates a sprite sheet. |
+| `setUVRect(button, u0, v0, u1, v1)` | Selects the atlas region for a button icon. The icon uses the dimensions of the selected region. |
 | `setOpacity(obj, 0..1)`, `fade(obj, objetivo, paso)` | Transparency and fades. |
 | `setRot2D(obj, degrees)` | Rotates a 2D element. |
 | `collide(a, b) → bool` | Whether two 2D elements overlap on the screen. |

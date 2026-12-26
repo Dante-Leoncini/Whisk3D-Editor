@@ -29,6 +29,84 @@
 
 bool ScriptCurvesCmd(const std::string& cmd, std::istringstream& ss, std::string& err, bool& handled) {
     handled = true;
+    // Delete the middle of an existing morph through the timeline. Compare every
+    // surviving marker in screen coordinates and sample playback across the gap.
+    if (cmd == "morphdeletecheck") {
+        int clip, left, right;
+        float tolerance;
+        Mesh* mesh = ScriptActiveMesh();
+        if (!(ss >> clip >> left >> right >> tolerance) || !mesh || clip<0 ||
+            clip>=(int)mesh->animations.size() || right<=left) {
+            err="morphdeletecheck: expected clip, left frame, right frame and tolerance"; return false;
+        }
+        extern void AnimSelVertex(Mesh*,int);
+        extern void _DopePickKeyFwd(const std::string&,int,int,int);
+        AnimSelVertex(mesh,clip);
+        VertexAnimation* anim=mesh->animations[clip];
+        Timeline tl;
+        tl.Resize(900,300);
+        tl.mode=Timeline::TL_MODE_CURVES;
+        tl.BuildDopeRows();
+        tl.DopeSelectNone();
+        const Timeline::DopeRow* row=NULL;
+        for (size_t i=0;i<tl.dopeRows.size();++i)
+            if (tl.dopeRows[i].propId>=0 && tl.dopeRows[i].ownerKey.compare(0,7,"objvtx:")==0)
+                row=&tl.dopeRows[i];
+        if (!row) { err="missing position track"; return false; }
+        std::vector<VertexFrame*> keys;
+        std::map<int,float> x,y;
+        const VertexFrame *a=NULL,*b=NULL;
+        for (size_t i=0;i<anim->frames.size();++i)
+            if (anim->frames[i]->positions) keys.push_back(anim->frames[i]);
+        std::vector<float> heights;
+        VertexAnimGraphValues(keys,0,heights);
+        for (size_t i=0;i<keys.size();++i) {
+            const int frame=keys[i]->frame;
+            if (frame==left) a=keys[i];
+            if (frame==right) b=keys[i];
+            if (frame>left && frame<right) _DopePickKeyFwd(row->ownerKey,row->propId,row->compId,frame);
+            else { x[frame]=tl.FrameToX(frame); y[frame]=tl.ValueToY(heights[i]); }
+        }
+        if (!a || !b || x.size()==keys.size()) { err="missing endpoints or interior keys"; return false; }
+        std::vector<unsigned char> before, after, restored;
+        VertexAnimSerialize(*anim,before);
+        const int components=mesh->vertexSize*3;
+        float amplitude=0;
+        for (int j=0;j<components;++j) amplitude=(std::max)(amplitude,fabsf(a->positions[j]-b->positions[j]));
+        std::vector<float> poses;
+        for (int i=0;i<=96;++i) {
+            EvalVertexAnim(*anim,mesh,left+(right-left)*(i/96.0f));
+            poses.insert(poses.end(),mesh->vertex,mesh->vertex+components);
+        }
+        tl.DopeDeleteSelection();
+        keys.clear();
+        for (size_t i=0;i<anim->frames.size();++i)
+            if (anim->frames[i]->positions) keys.push_back(anim->frames[i]);
+        VertexAnimGraphValues(keys,0,heights);
+        if (keys.size()!=x.size()) { err="unexpected remaining key count"; return false; }
+        for (size_t i=0;i<keys.size();++i) {
+            const int f=keys[i]->frame;
+            if (!x.count(f) || tl.FrameToX(f)!=x[f] || tl.ValueToY(heights[i])!=y[f]) {
+                err="surviving marker moved"; return false;
+            }
+        }
+        float maxError=0;
+        for (int i=0;i<=96;++i) {
+            EvalVertexAnim(*anim,mesh,left+(right-left)*(i/96.0f));
+            for (int j=0;j<components;++j)
+                maxError=(std::max)(maxError,fabsf(poses[(size_t)i*components+j]-mesh->vertex[j]));
+        }
+        VertexAnimSerialize(*anim,after);
+        UndoUndo(); VertexAnimSerialize(*anim,restored);
+        if (restored!=before) { err="undo did not restore morph"; return false; }
+        UndoRedo(); VertexAnimSerialize(*anim,restored);
+        if (restored!=after) { err="redo did not restore fitted morph"; return false; }
+        printf("      [morphdeletecheck] %zu surviving markers unchanged; max pose error %.5f%% of maximum component travel; undo/redo OK\n",
+               keys.size(),amplitude ? 100.0f*maxError/amplitude : 0);
+        if (maxError>amplitude*tolerance) { err="morph approximation exceeded tolerance"; return false; }
+        EvalVertexAnim(*anim,mesh,(float)CurrentFrame);
+        return true;
+    }
     // ---- curvtest : CURVAS SEPARADAS de la vertex anim (Vertices vs UV) + ease SIN
     //      overshoot con evaluador COMPARTIDO reproduccion/dibujo. Verifica:
     //      (i)   un frame solo-UV y otro solo-posiciones viven cada uno en SU curva

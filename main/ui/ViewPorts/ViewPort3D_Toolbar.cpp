@@ -1,4 +1,5 @@
 #include "ViewPorts/SpatialAnimation.h"
+#include "ViewPorts/PoseTransform.h"
 #include "ViewPorts/PopUp/TransformRedoPanel.h"
 #include <algorithm>
 #include "edit/NormalEdit.h"
@@ -111,9 +112,9 @@ static void ToolbarRun(int id){
         return;
     }
     switch (id){ // mismos starters que las teclas G/R/S/E (edit mode primero; sino objeto)
-        case TBMove:    if (!EditXformStart(translation, ViewAxis)) BeginTranslate(); break;
-        case TBRotate:  if (!EditXformStart(rotation,    ViewAxis)) BeginRotate(); break;
-        case TBScale:   if (!EditXformStart(EditScale,   XYZ))      BeginScale();   break;
+        case TBMove:    LayoutActionObject(100); break;
+        case TBRotate:  LayoutActionObject(101); break;
+        case TBScale:   LayoutActionObject(102); break;
         case TBExtrude: LayoutExtrudeFaces(); break;
         case TBLoopCut: LayoutLoopCutFromActive(); break; // sobre el borde/quad ACTIVO (quad -> elegir direccion)
         case TBDelete:
@@ -166,7 +167,7 @@ bool Viewport3D::ToolbarVisible() const {
     // restaba su franja al lienzo del juego.
     { extern bool SimActive(); if (AnimIsGame && SimActive()) return false; }
     // el panel "ajustar la ultima operacion" ocupa su lugar mientras esta abierto
-    if (TransformRedoOpen(this)) return true;
+    if (ViewportOperationPanel::Current(this) || (this == Viewport3DActive && (KnifeActive() || LoopCutActive()))) return true;
 #ifdef W3D_SYMBIAN
     return cfg.newUser || InteractionMode == TexturePaint || InteractionMode == SculptMode;
 #else
@@ -194,10 +195,9 @@ bool Viewport3D::PropBarVisible() const {
 // colores de los ejes (X/Y/Z), rojos del cancelar y verde del aceptar: COMPARTIDOS en
 // TransformUI.cpp (TbAxisColor / TbAxisBg / TbRed / TbRedBg / TbGreenBg); los usan los 3 editores.
 
-static bool ToolbarHasEditSelection() {
-    if (BoneEditActive()) {
-        const Armature* arm = BoneEditArm();
-        if (!arm) return false;
+static bool ToolbarHasComponentSelection() {
+    if (ActiveObj && ActiveObj->getType() == ObjectType::armature) {
+        const Armature* arm = static_cast<const Armature*>(ActiveObj);
         if (arm->activeBone >= 0 && (size_t)arm->activeBone < arm->bones.size()) return true;
         for (size_t i = 0; i < arm->bones.size(); ++i) {
             const W3dBone& bone = arm->bones[i];
@@ -231,7 +231,7 @@ static bool ToolbarCanDeleteObject() {
 // Mismos Button de arriba.
 void Viewport3D::ToolbarSync(){
     if (SpatialAnimationToolbarSync(this)) return;
-    const bool redo = TransformRedoOpen(this);
+    const bool redo = ViewportOperationPanel::Current(this);
     const bool normals = NormalEditActive();
     bool transforming = (Viewport3DActive == this) && ToolbarTransforming();
     bool touch = ToolbarUsesTouch();
@@ -239,8 +239,9 @@ void Viewport3D::ToolbarSync(){
     const float* white  = ColorList[static_cast<int>(ColorID::white)];
     const float* grayUI = ColorList[static_cast<int>(ColorID::grayUI)];
     const bool inset = InsetActive(), bevel = BevelActive();   // (sin orientacion ni ejes: sus opciones)
-    const bool knife = KnifeActive();   // el CUCHILLO: tilde / siguiente punto / monitor (tactil) / cruz
-    const bool showMeshTools = !normals && !knife && (InteractionMode == EditMode || InteractionMode == ObjectMode);
+    const bool knife = this == Viewport3DActive && KnifeActive();
+    const bool cutting = knife || (this == Viewport3DActive && LoopCutActive());   // el CUCHILLO: tilde / siguiente punto / monitor (tactil) / cruz
+    const bool showMeshTools = !normals && !cutting && (InteractionMode == EditMode || InteractionMode == ObjectMode);
     int mask = (transforming && !inset && !bevel) ? ToolbarAxesMask() : 0;
     std::vector<int>& h = ToolbarHist();
     // modo WEIGHT PAINT: la toolbar muestra los CONTROLES DEL PINCEL (tam/fuerza/modo/grupo)
@@ -251,7 +252,8 @@ void Viewport3D::ToolbarSync(){
     const bool texture = (InteractionMode == TexturePaint); // pintando la TEXTURA: color + curva, sin grupos ni marcas
     bool canTransform = false, canDelete = false;
     if (cfg.newUser && !transforming && !brush) {
-        if (InteractionMode == EditMode) canTransform = canDelete = ToolbarHasEditSelection();
+        if (InteractionMode == EditMode) canTransform = canDelete = ToolbarHasComponentSelection();
+        else if (InteractionMode == PoseMode) canTransform = ToolbarHasComponentSelection();
         else if (InteractionMode == ObjectMode) {
             canTransform = ActiveObj && ActiveObj->select && ActiveObj->getType() != ObjectType::ui &&
                            !UI2D_IsElement2D(ActiveObj);
@@ -310,6 +312,11 @@ void Viewport3D::ToolbarSync(){
             const bool on = role == TBR_BevelVertices && BevelCurrentOptions().affects == 0;
             btn->visible = bevel;
             btn->tint = on ? TbGreenBg() : NULL; btn->textColor = on ? accent : white;
+        } else if (role == TBR_Orbit) {
+            btn->visible = transforming && state == rotation && !normals && !inset && !bevel;
+            const bool orbital = axisSelect == OrbitalAxis;
+            btn->tint = orbital ? TbGreenBg() : NULL;
+            btn->textColor = orbital ? accent : white;
         } else if (role == TBR_Orient){
             btn->visible = transforming && !inset && !bevel;
             btn->text = T((transformOrientation == LocalOrient)  ? "Local"  :
@@ -318,7 +325,7 @@ void Viewport3D::ToolbarSync(){
         } else if (role >= TBR_AxisX && role <= TBR_AxisZ){
             int e = role - TBR_AxisX;
             // en orientacion VIEW no hay eje Y (es la profundidad de la vista): solo X y Z
-            btn->visible = transforming && !inset && !bevel && !(transformOrientation == ViewOrient && e == 1);
+            btn->visible = transforming && !inset && !bevel && axisSelect != OrbitalAxis && !(transformOrientation == ViewOrient && e == 1);
             bool on = (mask & (1 << e)) != 0;
             btn->tint = on ? TbAxisBg(e) : NULL;     // encendido: fondo de SU color
             btn->textColor = on ? white : TbAxisColor(e); // apagado: la letra en su color
@@ -445,6 +452,9 @@ void Viewport3D::ToolbarSync(){
         if (!cfg.newUser && !transforming && role != TBR_Undo && role != TBR_Redo && role != TBR_Snap && role != TBR_CameraLock &&
             !(brush && role >= TBR_BrushSize && role <= TBR_ColorBrush) &&
             !(sculpt && (role == TBR_View || (role >= TBR_SculptBrush && role <= TBR_SculptSettings)))) btn->visible = false;
+        if (cutting) {
+            btn->visible = role == TBR_Accept || role == TBR_Cancel || (knife && (role == TBR_KnifeNext || (touch && role == TBR_View)));
+        }
         if (redo) {
             if (role == TBR_Undo || role == TBR_Redo || role == TBR_CameraLock) btn->visible = false;
             if (role == TBR_Accept || role == TBR_Cancel) btn->visible = true;
@@ -527,10 +537,7 @@ void SculptToolbarMenu(Viewport3D* vp, int role, int mx, int my) {
 // ToolbarClick COMPARTIDO de ViewportBase; aca llega solo el ROL del boton pulsado).
 void Viewport3D::ToolbarActionRole(int role){
     if (SpatialAnimationToolbarAction(this,role)) return;
-    if (TransformRedoOpen(this) && (role == TBR_Accept || role == TBR_Cancel)) {
-        TransformRedoButton(role == TBR_Accept); return;
-    }
-    if (TransformRedoOpen(this)) TransformRedoClose();
+    if (ViewportOperationPanel::ToolbarAction(this, role)) return;
     if (InteractionMode == TexturePaint && PaintBarActivate(this, role)) return;
     if (InteractionMode == SculptMode) {
         if (role == TBR_SculptDyntopo) { SculptDyntopo() = !SculptDyntopo(); g_redraw = true; return; }
@@ -540,6 +547,10 @@ void Viewport3D::ToolbarActionRole(int role){
         }
     }
     // EL CUCHILLO: el tilde corta (con el dedo, el punto candidato entra), "Siguiente punto" lo fija, la cruz cancela
+    if (LoopCutActive() && (role == TBR_Accept || role == TBR_Cancel)) {
+        if (role == TBR_Accept) LoopCutAccept(); else LoopCutCancel();
+        return;
+    }
     if (KnifeActive() && (role == TBR_Accept || role == TBR_KnifeNext || role == TBR_Cancel)) {
         extern bool g_lastDownTouch;
         if (role == TBR_Accept) KnifeAccept(g_lastDownTouch);
@@ -576,6 +587,11 @@ void Viewport3D::ToolbarActionRole(int role){
         else if (InteractionMode == EditMode && EditXformActive()) EditXformCancel();
         else Cancel();
         NumInputReset();
+    }
+    else if (role == TBR_Orbit && state == rotation) {
+        if (BoneXformMode() == 2) BoneCycleOrient(true);
+        else if (PoseHeaderMode() == 2) PoseCycleOrient(true);
+        else ToggleRotationOrbital();
     }
     else if (role == TBR_Orient){
         Button* b = BarRoleBtn(ToolButtons, TBR_Orient);

@@ -1,3 +1,4 @@
+#include "ViewPorts/TextureSourceMenu.h"
 #include "ViewPorts/TextureModifiersPanel.h"
 #include "ViewPorts/VideoModifiersPanel.h"
 #include "objects/W3dVideoModifiers.h"
@@ -540,6 +541,11 @@ void AssignMixSource(PropsTexModRows* rows, const std::string& path) {
     SaveDraft(*rows);
     RedrawRows();
 }
+void MixProjectTexturePicked(const std::string& path) {
+    PropsTexModRows* rows = ActiveRows();
+    if (rows && rows->path == mixLoadOwner && rows->index == mixLoadIndex)
+        AssignMixSource(rows, W3dTextureKey(path));
+}
 void MixFilePicked(const std::string& file) {
     PropsTexModRows* rows = ActiveRows();
     if (!rows || rows->path != mixLoadOwner || rows->index != mixLoadIndex || file.empty()) return;
@@ -552,6 +558,7 @@ void MixFilePicked(const std::string& file) {
 }
 
 void SetMixSource(int index) {
+    if (OpenTextureSource(index, MixProjectTexturePicked)) return;
     PropsTexModRows* rows = ActiveRows();
     if (!CurrentTexture(rows) || !TexModUsesSource(rows->draft.type) || index < 0) return;
     if (index == 1) {
@@ -572,7 +579,9 @@ void OpenMixSource() {
     mixTextures->gridCols = 4;
     mixTextures->gridCell = 40 * GlobalScale;
     mixTextures->Add(T("None"), 0, IconType::close)->green = rows->draft.mixSource.empty();
-    mixTextures->Add(T("Load Texture"), 1, IconType::archive);
+    mixLoadOwner = rows->path;
+    mixLoadIndex = rows->index;
+    AddTextureSources(mixTextures, 1);
     std::vector<W3dResourceItem> textures;
     W3dViewRecList(W3D_VIEW_TEXTURES, textures);
     mixKeys.clear();

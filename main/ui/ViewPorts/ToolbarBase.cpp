@@ -349,6 +349,13 @@ static bool BBTimingCell(const ViewportBase* vp, int side, int& cx, int& cw) {
     } else cw = (std::max)(1, vp->width - gapGS * 2);
     return true;
 }
+int SpatialAnimationTimingSideAt(const ViewportBase* vp, int mx) {
+    for (int side=0; side<2; ++side) {
+        int x,w;
+        if (BBTimingCell(vp,side,x,w) && mx >= x && mx < x+w) return side;
+    }
+    return -1;
+}
 static int BBTimingFirst(const ViewportBase* vp) {
     int mask = SpatialAnimationTimingMask(vp);
     return (mask == 2 || (mask == 3 && SpatialAnimationTimingKeyMode(vp))) ? 1 : 0;
@@ -604,15 +611,16 @@ void ViewportBase::RenderBrushBar(){
     int yLocal = height - BBHeightToolbar(this) - h;   // local al viewport (la toolbar queda abajo)
     if (timing) {
         w3dEngine::PushMatrix();w3dEngine::Translatef(0,(GLfloat)yLocal,0);
-        SetColorID(ColorID::gray,barAlpha);barCard->Resize(width,h);barCard->RenderObject(false);
+        SetColorID(ColorID::gray,barAlpha*0.25f);barCard->Resize(width,h);barCard->RenderObject(false);
         for(int side=0;side<2;++side){
             int cx,cw;
             if (!BBTimingCell(this,side,cx,cw)) continue;
-            const float v=SpatialAnimationTimingValue(this,side);
-            char num[32];snprintf(num,sizeof(num)," %.4g",v);
+            bool modified;
+            const float v=SpatialAnimationTimingValue(this,side,&modified);
+            char num[32];snprintf(num,sizeof(num)," %.4gx",v);
             const std::string label=std::string(T(SpatialAnimationTimingLabel(this,side)))+num;
             const TextField* edit=(gBBTimingVp==this&&gBBpfTiming[side]&&g_propFloatEditing==gBBpfTiming[side])?&gBBpfTiming[side]->field:NULL;
-            BBrenderCell(barCard,cx-x,cw,h,-1.0f,label,BrushBarHasFocus(this)&&gBBFocus==side,edit,barAlpha);
+            BBrenderCell(barCard,cx-x,cw,h,-1.0f,label,BrushBarHasFocus(this)&&gBBFocus==side,edit,barAlpha*(modified ? 0.75f : 0.45f));
         }
         w3dEngine::PopMatrix();return;
     }

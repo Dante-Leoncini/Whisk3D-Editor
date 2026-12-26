@@ -170,28 +170,29 @@ vec4 Muestrear(int ti, vec2 uv) {
     int x = clamp(int(uv.x * float(I.y)), 0, I.y - 1), y = clamp(int(uv.y * float(I.z)), 0, I.z - 1);
     return Texel(I, x, y);
 }
-vec2 UVEn(Hit h, bool moveTexture) {
-    ivec4 T = tris[h.tri]; float b0 = 1.0 - h.b1 - h.b2;
-    vec2 uv = vec2(verts[T.x].p.w, verts[T.x].n.w) * b0 + vec2(verts[T.y].p.w, verts[T.y].n.w) * h.b1 + vec2(verts[T.z].p.w, verts[T.z].n.w) * h.b2;
-    return moveTexture ? uv + mats[MaterialDe(h.tri)].m7.xy : uv;
-}
-vec2 UVEn(Hit h) {
-    return UVEn(h, true);
-}
-vec4 LuzHorneadaEn(Hit h, int tex) {
-    vec2 uv;
-    if ((BanderasDe(h.tri) & RT_UV_HORNEADO) == 0) uv = UVEn(h, false);
-    else {
-        // BOrden: cantidad de triangulos, indices del BVH, offsets por triangulo, UV por esquina.
-        int base = orden[0];
-        int off = 1 + 2 * base + orden[1 + base + h.tri];
-        vec2 a = intBitsToFloat(ivec2(orden[off], orden[off + 1]));
-        vec2 b = intBitsToFloat(ivec2(orden[off + 2], orden[off + 3]));
-        vec2 c = intBitsToFloat(ivec2(orden[off + 4], orden[off + 5]));
-        uv = a * (1.0 - h.b1 - h.b2) + b * h.b1 + c * h.b2;
+vec2 UVEn(Hit h, int map) {
+    ivec4 T=tris[h.tri];
+    int off=-1;
+    if ((BanderasDe(h.tri)&RT_UV_HORNEADO)!=0) {
+        int count=orden[0];
+        int setOffset=orden[1+count+h.tri];
+        off=orden[1+2*count+setOffset+map];
     }
-    return Muestrear(tex - 1, uv);
+    vec2 a,b,c;
+    if (off>=0) {
+        a=intBitsToFloat(ivec2(orden[off],orden[off+1]));
+        b=intBitsToFloat(ivec2(orden[off+2],orden[off+3]));
+        c=intBitsToFloat(ivec2(orden[off+4],orden[off+5]));
+    } else {
+        a=vec2(verts[T.x].p.w,verts[T.x].n.w);
+        b=vec2(verts[T.y].p.w,verts[T.y].n.w);
+        c=vec2(verts[T.z].p.w,verts[T.z].n.w);
+    }
+    vec2 uv=a*(1.0-h.b1-h.b2)+b*h.b1+c*h.b2;
+    return map>=8 ? uv : uv+mats[MaterialDe(h.tri)].m7.xy;
 }
+vec2 UVEn(Hit h) { return UVEn(h,0); }
+vec4 LuzHorneadaEn(Hit h,int tex) { return Muestrear(tex-1,UVEn(h,8)); }
 struct M { vec3 dif; vec3 em; float alfa; float rug; float met; float f0; int tex; int nm; bool sinLuz; bool transp; bool aditivo; float recorte; float ior; float trans; int bakeTex; float bakeForce; float bakeScale; bool shadowmask; };
 // el borde del RECORTADO: una rampa corta alrededor del umbral (con el bilineal queda suave; ver RayTracer.cpp)
 float Recortar(float a, float umbral) { return clamp((a - umbral) * 8.0 + 0.5, 0.0, 1.0); }
@@ -206,15 +207,20 @@ M MaterialEn(Hit h) {
     int emT = int(r.m3.z), rugT = int(r.m3.w), metT = int(r.m4.x), alfaT = int(r.m4.y);
     int trT = m.aditivo ? -1 : int(r.m5.x), iorT = int(r.m5.y);
     if (emT >= 0 || rugT >= 0 || metT >= 0 || alfaT >= 0 || trT >= 0 || iorT >= 0) {
-        vec2 uv = UVEn(h);
-        if (emT >= 0) m.em = Muestrear(emT, uv).rgb * r.m6.w;   // (x la fuerza de la emision)
-        if (rugT >= 0) m.rug = Muestrear(rugT, uv).r;
-        if (metT >= 0) m.met = Muestrear(metT, uv).r;
-        if (alfaT >= 0) { vec4 t = Muestrear(alfaT, uv); m.alfa = (t.a < 0.999) ? t.a : t.r; m.transp = true; }
+        if (emT >= 0) m.em = Muestrear(emT, UVEn(h,2)).rgb * r.m6.w;   // (x la fuerza de la emision)
+        if (rugT >= 0) m.rug = Muestrear(rugT, UVEn(h,3)).r;
+        if (metT >= 0) m.met = Muestrear(metT, UVEn(h,4)).r;
+        if (alfaT >= 0) { vec4 t = Muestrear(alfaT, UVEn(h,5)); m.alfa = (t.a < 0.999) ? t.a : t.r; m.transp = true; }
         // (la transmision: su R; el IOR = 1 + 2 x su R; el reflejo de frente sale del IOR, como en RayTracer.cpp MaterialIn)
-        if (trT >= 0) m.trans = Muestrear(trT, uv).r;
-        if (iorT >= 0) m.ior = 1.0 + 2.0 * Muestrear(iorT, uv).r;
+        if (trT >= 0) m.trans = Muestrear(trT, UVEn(h,6)).r;
+        if (iorT >= 0) m.ior = 1.0 + 2.0 * Muestrear(iorT, UVEn(h,7)).r;
         if (trT >= 0 || iorT >= 0) { float q = (m.ior - 1.0) / (m.ior + 1.0); m.f0 = (m.ior > 1.0001) ? q * q : (m.trans > 0.0 ? 0.0 : 0.04); }
+    }
+    if ((BanderasDe(h.tri)&64)!=0) {
+        int n=orden[0], set=orden[1+n+h.tri], offset=orden[1+2*n+set+9];
+        vec4 color=unpackUnorm4x8(uint(orden[offset]))*(1.0-h.b1-h.b2)
+                  +unpackUnorm4x8(uint(orden[offset+1]))*h.b1+unpackUnorm4x8(uint(orden[offset+2]))*h.b2;
+        m.dif*=color.rgb; m.alfa*=color.a;
     }
     return m;
 }
@@ -549,7 +555,7 @@ vec3 Radiancia(vec3 o0, vec3 d0) {
                 vec3 n = NormalEn(h, d);
                 vec3 nLisa = n;   // (la de antes del normal map: la usa el Fresnel)
                 if (m.nm >= 0) {   // NORMAL MAP (tangent-space), base T/B/N del impacto
-                    vec4 tx = Muestrear(m.nm, UVEn(h));
+                    vec4 tx = Muestrear(m.nm, UVEn(h,1));
                     vec3 Tg = verts[T.x].t.xyz * b0 + verts[T.y].t.xyz * h.b1 + verts[T.z].t.xyz * h.b2;
                     float mano = verts[T.x].t.w < 0.0 ? -1.0 : 1.0;
                     Tg -= n * dot(n, Tg);

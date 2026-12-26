@@ -1704,7 +1704,7 @@ static void LoopCutConfirm(){
     CutSelForget();   // (se corto: queda lo que deja el corte)
     gLoopCutOn=false; gLoopCutSlide=false; gLoopCutOrienting=false; gLoopCutSegs.clear(); gLoopCutSegs2.clear(); gLoopCutOrientNPts=0;
     NotifyHintClear();
-    OpenRedoLoopCutPanel((Mesh*)g_editMesh); // panel redo (cortes + factor); usa el snapshot
+    OpenMeshOperationPanel((Mesh*)g_editMesh, RedoMeshPanel::LoopCut, UndoLast()); // panel redo (cortes + factor); usa el snapshot
     g_redraw=true;
 }
 
@@ -1740,6 +1740,13 @@ void LoopCutOrientApplyPicked(){
     gLoopCutEdge = gLoopCutOrientEdge[gLoopCutOrient];
     LoopCutApplyYPanel();
     g_redraw=true;
+}
+
+void LoopCutAccept() {
+    if (!LoopCutOwnerForInput()) return;
+    if (gLoopCutSlide) LoopCutConfirm();
+    else if (gLoopCutOrienting) LoopCutOrientApplyPicked();
+    else if (gLoopCutEdge >= 0) LoopCutApplyYPanel();
 }
 
 void LoopCutMotion(int mx, int my){
@@ -1942,7 +1949,7 @@ void LoopCutRenderPreview(){
     w3dEngine::PopMatrix();
 }
 
-static bool ScenePick(int mx, int my, int vx, int vy, int vw, int vh, int screenH, bool tap, bool doubleTap, Object** hitOnly = NULL) {
+static bool ScenePick(int mx, int my, int vx, int vy, int vw, int vh, int screenH, bool tap, Object** hitOnly = NULL) {
     if (!SceneCollection || mx < vx || mx >= vx + vw || my < vy || my >= vy + vh) return false;
     const bool arView = W3dArActive(Viewport3DActive);
     if (arView && !W3dArCamera(Viewport3DActive)) return true;
@@ -1957,22 +1964,12 @@ static bool ScenePick(int mx, int my, int vx, int vy, int vw, int vh, int screen
     // POSE MODE: el click selecciona un HUESO del armature activo (no un objeto de la escena). Shift = agrega/saca.
     if (InteractionMode == PoseMode && ActiveObj && ActiveObj->getType() == ObjectType::armature && Viewport3DActive) {
         Armature* arm = (Armature*)ActiveObj;
-        int b = Viewport3DActive->PickBone(arm, (float)(mx - vx), (float)(my - vy));
         UndoCaptureSelection();
-        PoseSelectBone(arm, b, LShiftPressed);
+        PoseClickSelect(Viewport3DActive, arm, (float)(mx - vx), (float)(my - vy), LShiftPressed);
         return true;
     }
     // en Edit Mode el click selecciona sub-elementos (no objetos)
     if (InteractionMode == EditMode && g_editMesh) {
-        if (doubleTap && ActiveObj && ActiveObj->getType() == ObjectType::mesh && !GuidedUnClickActive() && !gPathGuided) {
-            Mesh* mesh = (Mesh*)g_editMesh;
-            int next = EditSelectMode == SelVertex ? SelEdge : EditSelectMode == SelEdge ? SelFace : SelVertex;
-            if (next == SelFace && !mesh->facesSize) next = SelVertex;
-            extern void LayoutSetSelMode(int);
-            LayoutSetSelMode(next);
-            g_redraw = true;
-            return true;
-        }
         if (NormalEditActive()) {
             NormalGuide hit;
             if (!LCtrlPressed && !LAltPressed && NormalGuideAt(Viewport3DActive, mx, my, hit)) {
@@ -2142,7 +2139,7 @@ bool PickActiveObject3D(Viewport3D* view, int mx, int my) {
     Viewport3DActive = view;
     view->BindView();
     Object* hit = NULL;
-    ScenePick(mx, my, view->x, view->y, view->width, view->height, W3dScreenHeight, false, false, &hit);
+    ScenePick(mx, my, view->x, view->y, view->width, view->height, W3dScreenHeight, false, &hit);
     g_redraw = true;
     return hit == ActiveObj;
 }
@@ -2152,7 +2149,7 @@ bool ScenePick3D(int mx, int my, int vx, int vy, int vw, int vh, int screenH) {
         if (!SpatialAnimationTap(Viewport3DActive, mx, my) && !LShiftPressed) SpatialClearSelection();
         return true;
     }
-    return ScenePick(mx, my, vx, vy, vw, vh, screenH, false, false);
+    return ScenePick(mx, my, vx, vy, vw, vh, screenH, false);
 }
 
 void SelectContextObject3D(Viewport3D* view, int mx, int my) {
@@ -2161,7 +2158,7 @@ void SelectContextObject3D(Viewport3D* view, int mx, int my) {
     if (SpatialAnimationMode(view)) return;
     view->BindView();
     Object* hit = NULL;
-    ScenePick(mx, my, view->x, view->y, view->width, view->height, W3dScreenHeight, false, false, &hit);
+    ScenePick(mx, my, view->x, view->y, view->width, view->height, W3dScreenHeight, false, &hit);
     g_redraw = true;
     if (!hit || hit == ActiveObj) return;
     Object* root = hit;
@@ -2172,7 +2169,7 @@ void SelectContextObject3D(Viewport3D* view, int mx, int my) {
     hit->Select();
 }
 
-void ViewportTap3D(Viewport3D* view, int mx, int my, bool doubleTap) {
+void ViewportTap3D(Viewport3D* view, int mx, int my) {
     Viewport3DActive = view;
     view->BindView();
     if (SpatialAnimationMode(view)) {
@@ -2180,20 +2177,7 @@ void ViewportTap3D(Viewport3D* view, int mx, int my, bool doubleTap) {
         if (!LShiftPressed) SpatialClearSelection();
         return;
     }
-    if (doubleTap && InteractionMode == ObjectMode) {
-        if (!ActiveObj || !ActiveObj->select) {
-            ScenePick(mx, my, view->x, view->y, view->width, view->height, W3dScreenHeight, true, false);
-        }
-        if (ActiveObj && ActiveObj->select) {
-            const ObjectType type = ActiveObj->getType();
-            if (type == ObjectType::mesh || type == ObjectType::curve || type == ObjectType::armature)
-                LayoutModePick(EditMode);
-            else view->FocusObject();
-        }
-        g_redraw = true;
-        return;
-    }
-    ScenePick(mx, my, view->x, view->y, view->width, view->height, W3dScreenHeight, true, doubleTap);
+    ScenePick(mx, my, view->x, view->y, view->width, view->height, W3dScreenHeight, true);
 }
 
 // ============================================================================
@@ -2385,7 +2369,7 @@ void InsetConfirm() {
     InsetRestore(m, true); m->SelectFacesByCenter(gInsetCenters);
     UndoCaptureMeshGeo(m);
     m->InsetEdit(gInsetOp, gInsetSel);
-    OpenRedoInsetPanel(m);
+    OpenMeshOperationPanel(m, RedoMeshPanel::Inset, UndoLast());
     g_redraw = true;
 }
 
@@ -2551,7 +2535,7 @@ void BevelConfirm() {
     InsetRestore(m, true);
     UndoCaptureMeshGeo(m);
     if (!m->BevelEdit(gBevelOp, gBvSelRep, gBvEdges)) m->GenerateRender();
-    OpenRedoBevelPanel(m);
+    OpenMeshOperationPanel(m, RedoMeshPanel::Bevel, UndoLast());
     g_redraw = true;
 }
 
@@ -2806,6 +2790,7 @@ void KnifeConfirm() {
     const bool hadPoints = gKnifePts.size() >= 2;
     if (cut) CutSelForget();   // (corto: queda lo que deja el corte; si no corto, KnifeCancel devuelve lo elegido)
     KnifeCancel();
+    if (cut) OpenMeshCommandPanel(m, "Knife", UndoLast());
     if (hadPoints && !cut) Notify(T("Knife: the cut does not cross any face"), true);
 }
 // el corte encima de la escena (LOCAL de la malla): las lineas, los puntos, los cruces y la arista enganchada

@@ -51,12 +51,19 @@
 //  Solo editor (main/). Motor generico: aca no hay nombres de ningun juego.
 // ============================================================================
 #include <string>
+#include <set>
 #include <vector>
 
 class Object;
 class Material;
+struct UndoExternal;
+struct ImportedAssets;
+ImportedAssets* W3dBeginImportedAssets();
+bool W3dFinishImportedAssets(ImportedAssets* assets, UndoExternal& ops);
+std::string W3dImportTextureBytes(const std::string& name, const std::vector<unsigned char>& bytes);
 Material* W3dMaterialCopyWithUndo(const Material* source, const std::string& base);
 class Texture;
+bool W3dBakeOverwritesSource(const std::set<const Texture*>& targets);
 class W3dContainerWriter;
 struct MeshResource;
 struct JVal;

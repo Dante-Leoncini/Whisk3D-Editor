@@ -1328,6 +1328,7 @@ Opening project...	Otwieranie projektu...
 Operation	Operacja
 Optimize Vertex Groups	Optymalizuj grupy wierzchołków
 Options	Opcje
+Orbit	Orbituj
 Orbit locked	Orbita zablokowana
 Orbit unlocked	Orbita odblokowana
 Orbital	Orbitalny

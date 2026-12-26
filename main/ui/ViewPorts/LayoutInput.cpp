@@ -1,3 +1,4 @@
+#include "ViewPorts/TextureSourceMenu.h"
 #include "ViewPorts/PopUp/TransformRedoPanel.h"
 #include "ViewPorts/SpatialAnimation.h"
 #include "edit/MeshKeyframes.h"
@@ -671,25 +672,30 @@ static void LayoutInstall(ViewportBase* newValue) {
 
 // el LAYOUT ELEGIDO en el menu se pone al empezar el proximo cuadro (como abrir un proyecto: el menu se abrio desde
 // un viewport del arbol que se va a liberar). Lo llama ProcessPendingProject (import_w3d.cpp)
-static int gLayoutPending = 0;           // 0 nada, 1 el de fabrica, 2 uno guardado (gLayoutPendingName)
+enum PendingLayout { LayoutNone, LayoutFactory, LayoutVideo, LayoutSaved };
+static PendingLayout gLayoutPending = LayoutNone;
 static std::string gLayoutPendingName;
 extern ViewportBase* W3dLayoutFromText(const std::string& text);   // import_w3d.cpp
 extern std::string W3dLayoutTextOf(ViewportBase* root);            // io/SaveW3D.cpp (NULL = el actual)
 void LayoutProcessPending() {
-    const int that = gLayoutPending;
-    gLayoutPending = 0;
-    if (that == 1) LayoutInstall(LayoutDefault(MenuScreenW, MenuScreenH, NULL));
-    else if (that == 2) {
+    const PendingLayout layout = gLayoutPending;
+    gLayoutPending = LayoutNone;
+    if (layout == LayoutFactory) LayoutInstall(LayoutDefault(MenuScreenW, MenuScreenH, NULL));
+    else if (layout == LayoutVideo) LayoutInstall(LayoutVideoEditing(MenuScreenW, MenuScreenH));
+    else if (layout == LayoutSaved) {
         ViewportBase* n = W3dLayoutFromText(W3dLayoutText(gLayoutPendingName));
         if (n) LayoutInstall(n);
         else Notify(std::string(T("Could not load the layout")) + ": " + gLayoutPendingName, true);
     }
 }
-// (harness y el menu) pedir un layout: "" = el de fabrica
-void LayoutRequest(const std::string& name) {
-    gLayoutPending = name.empty() ? 1 : 2;
+static void LayoutRequest(PendingLayout layout, const std::string& name = std::string()) {
+    gLayoutPending = layout;
     gLayoutPendingName = name;
     g_redraw = true;
+}
+// (harness y el menu) pedir un layout: "" = el de fabrica
+void LayoutRequest(const std::string& name) {
+    LayoutRequest(name.empty() ? LayoutFactory : LayoutSaved, name);
 }
 
 // TELEFONO: un layout para cada ORIENTACION (parado / acostado). Al girar la pantalla, el de la orientacion que se deja
@@ -889,7 +895,7 @@ static void AfterCreateAdd(Object* newValue){
     UndoCaptureCreation();
     UndoGroupEnd();
     if (newValue->getType() == ObjectType::mesh && ((Mesh*)newValue)->meshType >= 0)
-        OpenRedoMeshPanel((Mesh*)newValue);
+        OpenMeshOperationPanel((Mesh*)newValue, RedoMeshPanel::Primitive, UndoLast());
 }
 
 // ============================================================================
@@ -2283,7 +2289,13 @@ void W3dEmptySetImage(Empty* e, Texture* tex, int w, int h);
 static bool RefImageSize(const std::string& path, int& w, int& h);   // (mas abajo)
 static PopupMenu* gMenuEmptyImage = NULL;
 static unsigned gMenuEmptySerial = 0;
+static void EmptyImageCreated(const std::string& path) {
+    Empty* e = EmptyBySerial((Object*)SceneCollection, gMenuEmptySerial);
+    Texture* t = TextureFind(path);
+    if (e && e->getType() == ObjectType::empty && t) W3dEmptySetImage(e, t, t->width, t->height);
+}
 static void EmptyImagePicked(int id) {
+    if (OpenTextureSource(id, EmptyImageCreated)) return;
     Empty* e = gMenuEmptySerial ? EmptyBySerial((Object*)SceneCollection, gMenuEmptySerial) : NULL;
     if (!e) return;
     if (id == 1) { LayoutPickEmptyImage(e); return; }
@@ -2304,7 +2316,7 @@ void W3dPanelsImagePick(Object* o) {
     if (!gMenuEmptyImage) { gMenuEmptyImage = new PopupMenu(); gMenuEmptyImage->action = EmptyImagePicked; }
     gMenuEmptyImage->Clear();
     gMenuEmptyImage->Add(T("None"), 0);
-    gMenuEmptyImage->Add(T("Load Image..."), 1, IconType::archive);
+    AddTextureSources(gMenuEmptyImage, 1, "Load Image...");
     for (size_t i = (size_t)TexturesBase(); i < Textures.size(); i++) {
         if (!Textures[i] || Textures[i]->path.empty()) continue;
         const std::string& p = Textures[i]->path;
@@ -2859,6 +2871,7 @@ void LayoutConnectVerticesEdit() {
     if (viewPortActive && viewPortActive->ViewportKind() == 1) { c.vp = (Viewport3D*)viewPortActive; c.vp->BindView(); m->GetWorldMatrix(c.W); }
     std::string msg;
     const bool ok = ConnectVerticesEdit(m, c.vp ? ConnProj : NULL, c.vp ? (void*)&c : NULL, msg);
+    if (ok) OpenMeshCommandPanel(m, "Connect Vertex Path", UndoLast());
     if (!msg.empty()) Notify(T(msg.c_str()), !ok);   // rojo si no se pudo
     g_redraw = true;
 }
@@ -3073,7 +3086,7 @@ void LayoutRecalcNormals() {
     if (InteractionMode != EditMode || !g_editMesh) return;
     Mesh* m = (Mesh*)g_editMesh;
     if (m->RecalculateOrientationEdit(false)) {
-        OpenRedoNormalsPanel(m);
+        OpenMeshOperationPanel(m, RedoMeshPanel::Normals, UndoLast());
         g_redraw = true;
     }
 }
@@ -3083,14 +3096,17 @@ void LayoutFlipNormals() {
     if (NormalEditActive()) { NormalEditApply(NormalInvert); return; }
     if (InteractionMode != EditMode || !g_editMesh) return;
     Mesh* m = (Mesh*)g_editMesh;
-    if (m->FlipNormalsEdit()) g_redraw = true;
+    if (m->FlipNormalsEdit()) OpenMeshCommandPanel(m, "Flip Normals", UndoLast());
 }
 
 // Triangulate Faces (Ctrl+T, menu Face): parte las caras seleccionadas de >3 lados en triangulos.
 void LayoutTriangulate() {
     if (InteractionMode != EditMode || !g_editMesh) return;
     Mesh* m = (Mesh*)g_editMesh;
-    if (m->TriangulateSelectionEdit()) { Notify(T("Faces triangulated"), false); g_redraw = true; } // false = exito (verde)
+    if (m->TriangulateSelectionEdit()) {
+        OpenMeshCommandPanel(m, "Triangulate Faces", UndoLast());
+        Notify(T("Faces triangulated"), false);
+    } // false = exito (verde)
     else Notify(T("Select faces with more than 3 sides to triangulate"), true);                     // true = error (rojo)
 }
 
@@ -3127,6 +3143,7 @@ void LayoutTrianglesToQuadsAdjust() {
     if (m->serial != g_quadsMeshSerial || m->geoVersion != g_quadsVersion) return;
     if (g_quadsStep && !UndoRestoreAdjustableMeshGeo(m, g_quadsStep)) return;
     ApplyTrianglesToQuads(m);
+    RedoMeshQuadsHistory(g_quadsStep ? g_quadsHistory : NULL);
 }
 
 void LayoutTrianglesToQuads() {
@@ -3141,7 +3158,7 @@ void LayoutTrianglesToQuads() {
     g_quadsMeshSerial = m->serial;
     g_quadsSelectionMode = EditSelectMode;
     if (!ApplyTrianglesToQuads(m)) Notify(T("No triangle pairs match the current settings"), true);
-    OpenRedoTrianglesToQuadsPanel(m);
+    OpenMeshOperationPanel(m, RedoMeshPanel::TrianglesToQuads, g_quadsStep ? g_quadsHistory : NULL);
 }
 
 static void ActionDelete(int aId); // opciones del menú Borrar, incluida la disolución de vértices
@@ -3509,6 +3526,24 @@ void LayoutActionObject(int aId) {
 }
 
 // opcion del menu Render: el modo de vista del viewport 3D activo
+static void PickViewportCavity(int id) {
+    if (Viewport3DActive && id >= 0 && id <= W3dCavity::Both)
+        Viewport3DActive->cavity.space = id;
+    g_redraw = true;
+}
+static void SyncViewportCavity() {
+    extern PopupMenu* MenuViewportCavity;
+    if (!MenuViewportCavity || !Viewport3DActive) return;
+    W3dCavity& settings = Viewport3DActive->cavity;
+    PopupMenu& menu = *MenuViewportCavity;
+    menu.Clear();
+    menu.action = PickViewportCavity;
+    menu.AddCheck("Cavity", 3, &settings.on);
+    for (int i = W3dCavity::World; i <= W3dCavity::Both; ++i)
+        menu.Add(T(W3dCavity::SpaceName(i)), i)->green = settings.space == i;
+    menu.AddFloat("Ridge", 4, &settings.ridge, 0, 2.5f);
+    menu.AddFloat("Valley", 5, &settings.valley, 0, 2.5f);
+}
 static void LayoutActionRender(int aId) {
     if (!Viewport3DActive) return;
     switch (aId) {
@@ -4012,7 +4047,7 @@ static void LayoutActionDeletePicked(int id) {
     confirmPopup->Open(std::string(T("Delete the layout")) + " \"" + gLayoutToDelete + "\"?", LayoutDeleteConfirmed);
 }
 static void LayoutActionLayouts(int id) {
-    if (id == LAY_VIDEO) { NewVideoEditingProject(); return; }
+    if (id == LAY_VIDEO) { LayoutRequest(LayoutVideo); return; }
     if (id == LAY_DEFAULT) { LayoutRequest(std::string()); return; }
     if (id == LAY_SAVE) {
         // la ventanita del nombre (con uno que se pueda pisar si ya existe: "Layout 1", "Layout 2"...)
@@ -4264,7 +4299,7 @@ static void LayoutOpenMenuUVSnap(UVEditor* uv, int x, int y) {
     if (!gMenuUVSnap) { gMenuUVSnap = new PopupMenu(); gMenuUVSnap->action = LayoutActionUVSnapMove; }
     gMenuUVSnap->title = T("Snap");
     gMenuUVSnap->Clear();
-    gMenuUVSnap->AddCheck(T("Enable"), 0, &uv->uvSnapEnabled);
+    gMenuUVSnap->AddCheck(T("Enable"), 0, &uv->uvSnapEnabled)->shortcut = "@global.snap";
     MenuItem* closest = gMenuUVSnap->Add(T("Closest"), 1);
     closest->lineUp = true;
     closest->green = uv->uvSnapClosest;
@@ -4455,6 +4490,11 @@ static void LayoutSelectUVEditTexture(int id) {
     if (base && W3dTextureKey(base) == gUVTexEditOwner)
         gUVTexTarget->SelectEditTexture(m, id - 1);
 }
+static void LayoutUVProjectTexture(const std::string& path) {
+    if (gUVTexTarget && gUVTexTarget->uvMode==UVModeTexture)
+        gUVTexTarget->SelectEditTexture(NULL, -1);
+    UVSetTexProject(path);
+}
 static void LayoutUVTexturePicked(const std::string& file) {
     if (file.empty()) return;
     const std::string imported = W3dImportAsset(file, "textures");
@@ -4473,29 +4513,29 @@ static void LayoutUVTexturePicked(const std::string& file) {
     }
     W3dResourcesViewInvalidate();
     W3dResourceActivate(W3D_VIEW_TEXTURES, path);
-    UVSetTexProject(path);
+    LayoutUVProjectTexture(path);
     TextureRelease(texture);
     W3dTouchedChanges();
     g_redraw = true;
 }
 static void LayoutActionUVTex(int id) {
+    if (OpenTextureSource(id, LayoutUVProjectTexture)) return;
     if (id == 8998) {
         OpenFileBrowser(T("Load Texture"), T("Open"), ".png .jpg .jpeg .bmp .tga .gif .webp .w3dt", LayoutUVTexturePicked);
         g_redraw = true;
         return;
     }
-    if (id == 8999) { OpenNewTexturePopupForUV(); g_redraw = true; return; }
     if (id >= 9001) {                                   // textura del PROYECTO (por ruta)
         size_t k = (size_t)(id - 9001);
         if (k < gUVTexPaths.size()) {
             const std::string& path = gUVTexPaths[k];
-            UVSetTexProject(path);
+            LayoutUVProjectTexture(path);
             if (W3dViewRecInfo(W3D_VIEW_TEXTURES, path, NULL)) W3dResourceActivate(W3D_VIEW_TEXTURES, path);
         }
         g_redraw = true;
         return;
     }
-    UVSetTexProject(std::string());                    // parte del modelo: apaga el de proyecto
+    LayoutUVProjectTexture(std::string());                    // parte del modelo: apaga el de proyecto
     int view = -1;
     if (W3dResourceActive(&view, NULL) && view == W3D_VIEW_TEXTURES) W3dResourceDeactivate();
     if (!gUVTexMesh) return;
@@ -4628,38 +4668,34 @@ static void LayoutOpenMenuUVTex(UVEditor* uv, int x, int y, bool fromBarKeys = f
     if (!gMenuUVTex) gMenuUVTex = new PopupMenu();
     gMenuUVTex->Clear();
     gUVTexPaths.clear();
-    if (uv->uvMode == UVModeTexture) {
-        Texture* base = UVShownTexture(m);
-        if (!base) return;
-        gUVTexEditOwner = W3dTextureKey(base);
-        gMenuUVTex->gridCols = 0;
-        gMenuUVTex->title = T("Texture");
-        const int selected = uv->EditMixSlot(m);
-        gMenuUVTex->Add(std::string(T("Base Texture")) + "  " + TexEditLabel(base), 0, IconType::texture)->green = selected < 0;
+    gMenuUVTex->gridCols = 4;
+    gMenuUVTex->gridCell = 40 * GlobalScale;
+    AddTextureSources(gMenuUVTex, 8998);
+    Texture* base = uv->uvMode == UVModeTexture ? UVShownTexture(m) : NULL;
+    if (base) {
         const TextureModifierStack& stack = TexModsGet(base->path);
+        const int selected = uv->EditMixSlot(m);
+        PopupMenu* inputs = NULL;
         int mix = 0;
         for (size_t i = 0; i < stack.size(); ++i) {
             if (stack[i].type != TextureMix) continue;
             ++mix;
             if (stack[i].mixSource.empty()) continue;
+            if (!inputs) {
+                inputs = gMenuUVTex->AddFolder(T("Mix"));
+                inputs->action = LayoutSelectUVEditTexture;
+                gUVTexEditOwner = W3dTextureKey(base);
+                inputs->Add(std::string(T("Base Texture")) + "  " + TexEditLabel(base),
+                            0, IconType::texture)->green = selected < 0;
+            }
             const std::string& path = stack[i].mixSource;
-            const size_t slash = path.find_last_of("/\\");
             Texture* t = W3dLoadedTextureOf(path);
-            const std::string name = t ? TexEditLabel(t) : path.substr(slash == std::string::npos ? 0 : slash + 1);
+            const std::string name = t ? TexEditLabel(t) : path.substr(path.find_last_of("/\\") + 1);
             char number[24]; snprintf(number, sizeof number, "%d", mix);
-            gMenuUVTex->Add(std::string(T("Mix")) + " " + number + "  " + name,
-                            (int)i + 1, IconType::texture)->green = selected == (int)i;
+            inputs->Add(std::string(T("Mix")) + " " + number + "  " + name,
+                        (int)i + 1, IconType::texture)->green = selected == (int)i;
         }
-        gMenuUVTex->action = LayoutSelectUVEditTexture;
-        if (OpenMenu && OpenMenu != gMenuUVTex) OpenMenu->Close();
-        gMenuUVTex->Open(x, y, MenuScreenW, MenuScreenH);
-        OpenMenu = gMenuUVTex;
-        return;
     }
-    gMenuUVTex->gridCols = 4;
-    gMenuUVTex->gridCell = 40 * GlobalScale;
-    gMenuUVTex->Add(T("New Texture..."), 8999, IconType::plus);
-    gMenuUVTex->Add(T("Load Texture"), 8998, IconType::folder);
     const bool noProject = UVTexProjectPath().empty();
     gMenuUVTex->Add(T("Auto (active part)"), 9000)->green = noProject && UVTexOverridePart() < 0;
     // las TEXTURAS DISTINTAS del modelo (dedup por puntero). El id de cada opcion = la parte que la
@@ -5792,8 +5828,9 @@ static PopupMenu* gMenuFace   = NULL;
 // boton de transporte (y ya hizo la accion): el click no sigue al menu. Mismo patron que el Timeline
 // (Mover=resalta / Activar=dispara), que ya lo hacia bien.
 // true si el boton es del TRANSPORTE del modo juego (Stop/Play): accion DIRECTA, sin desplegable.
-static inline bool IsButtonTransport(const Button* b) {
-    return b && (b->role == BR_GameStop || b->role == BR_GamePlay);
+static inline bool IsDirect3DBarButton(const Button* b) {
+    return b && (b->role == BR_SelMode || b->role == BR_SelEdge || b->role == BR_SelFace ||
+                 b->role == BR_GameStop || b->role == BR_GamePlay || b->role == BR_AutoMerge);
 }
 
 // true si 'vp' es un viewport 3D cuyo FOCO DE BARRA (barFocusIndex) apunta a un boton de transporte
@@ -5805,7 +5842,7 @@ bool LayoutFocusInTransport(ViewportBase* vp) {
     if (!vp || !vp->isLeaf() || vp->ViewportKind() != 1) return false;
     int fi = vp->barFocusIndex;
     std::vector<Button*>& B = vp->BarButtons;
-    return (fi >= 0 && fi < (int)B.size() && B[fi]->visible && IsButtonTransport(B[fi]));
+    return (fi >= 0 && fi < (int)B.size() && B[fi]->visible && IsDirect3DBarButton(B[fi]));
 }
 
 // true si 'vp' es el editor UV con el foco de barra sobre "Edit" (BRUV_Edit): accion DIRECTA sin
@@ -5820,9 +5857,28 @@ bool LayoutFocusInUVEdit(ViewportBase* vp) {
             (B[fi]->role == BRUV_Edit || B[fi]->role == BRUV_SelMode || B[fi]->role == BRUV_SelEdge || B[fi]->role == BRUV_SelFace));
 }
 
-static bool LayoutTransportBar3D(ViewportBase* vp, int mx, int my) {
+static bool LayoutActivate3DBarButton(ViewportBase* vp, int mx, int my) {
     if (!vp || !vp->isLeaf() || vp->ViewportKind() != 1) return false;
     std::vector<Button*>& B = vp->BarButtons;
+    for (size_t i = 0; i < B.size(); ++i) {
+        Button* button = B[i];
+        if (!button->visible || !button->Contains(mx,my)) continue;
+        const int role = button->role;
+        if (role != BR_SelMode && role != BR_SelEdge && role != BR_SelFace) continue;
+        if (OpenMenu) OpenMenu->Close();
+        Viewport3DActive = static_cast<Viewport3D*>(vp);
+        LayoutActionSelMode(role == BR_SelMode ? SelVertex : role == BR_SelEdge ? SelEdge : SelFace);
+        g_redraw = true;
+        return true;
+    }
+    Button* bMerge = BarRoleBtn(B, BR_AutoMerge);
+    if (bMerge && bMerge->visible && bMerge->Contains(mx, my)) {
+        if (OpenMenu) OpenMenu->Close();
+        g_autoMerge = !g_autoMerge;
+        if (MenuMesh) LayoutSyncMeshAutoMerge();
+        g_redraw = true;
+        return true;
+    }
     Button* bs = BarRoleBtn(B, BR_GameStop);
     Button* bl = BarRoleBtn(B, BR_GamePlay);
     extern bool SimActive(); extern void SimStop();
@@ -5871,14 +5927,13 @@ bool LayoutOpenBarMenu(ViewportBase* vp, int mx, int my) {
     Viewport3DActive = (Viewport3D*)vp;
     if (SpatialAnimationBarClick(vp, mx, my)) return true;
     // (el transporte Stop/Play NO va aca: es accion directa y solo se dispara por click real ->
-    //  LayoutTransportBar3D, llamada desde el path del click. Ver el comentario de esa funcion.)
+    //  LayoutActivate3DBarButton, llamada desde el path del click. Ver el comentario de esa funcion.)
 
     PopupMenu* target = NULL;     // menu desplegable a abrir
     Button* button = NULL;        // su boton en la barra
     bool overlays  = false;       // el de overlays se abre distinto (flags)
     // botones por ROL (NO por indice): reordenar la barra (mover Orient, etc.) no rompe esto.
-    Button* bMode = BarRoleBtn(B, BR_Mode);   Button* bSelM = BarRoleBtn(B, BR_SelMode);
-    Button* bSelE = BarRoleBtn(B, BR_SelEdge); Button* bSelF = BarRoleBtn(B, BR_SelFace);
+    Button* bMode = BarRoleBtn(B, BR_Mode);
     Button* bPiv  = BarRoleBtn(B, BR_Pivot);  Button* bSel  = BarRoleBtn(B, BR_Select);
     Button* bAdd  = BarRoleBtn(B, BR_Add);    Button* bObj  = BarRoleBtn(B, BR_Object);
     Button* bOvl  = BarRoleBtn(B, BR_Overlays); Button* bRnd = BarRoleBtn(B, BR_Render);
@@ -5908,13 +5963,6 @@ bool LayoutOpenBarMenu(ViewportBase* vp, int mx, int my) {
         target = MenuMode; button = bMode;
         LayoutRebuildMenuMode();   // mode-aware: malla -> Paints ; armature -> Pose
         if (!MenuMode->action) MenuMode->action = LayoutActionMode;
-    } else if ((bSelM && bSelM->visible && bSelM->Contains(mx, my)) || (bSelE && bSelE->visible && bSelE->Contains(mx, my)) ||
-               (bSelF && bSelF->visible && bSelF->Contains(mx, my))) {
-        // VERTICE / ARISTA / CARA: un click cambia directo (sin menu)
-        if (OpenMenu) OpenMenu->Close();
-        LayoutActionSelMode((bSelE && bSelE->Contains(mx, my)) ? SelEdge : (bSelF && bSelF->Contains(mx, my)) ? SelFace : SelVertex);
-        g_redraw = true;
-        return true;
     } else if (bPiv && bPiv->visible && bPiv->Contains(mx, my)) {
         // Pivot: el menu se REARMA cada vez (marca el activo) -> via LayoutMenuPivot
         if (OpenMenu) OpenMenu->Close();
@@ -5935,6 +5983,7 @@ bool LayoutOpenBarMenu(ViewportBase* vp, int mx, int my) {
     } else if (MenuView && bView && bView->visible && bView->Contains(mx, my)) {
         target = MenuView; button = bView;   // "View" (antes de Select): submenu Viewpoint
         if (!MenuView->action) MenuView->action = LayoutActionView;
+        SyncViewportCavity();
         if (Viewport3DActive) SyncViewProjectionMenu(*Viewport3DActive);
         // refrescar el tilde de "Lock Orbit" con el estado del viewport activo (el menu se arma 1 sola vez)
         extern MenuItem* MenuItemLockOrbit;
@@ -5946,9 +5995,13 @@ bool LayoutOpenBarMenu(ViewportBase* vp, int mx, int my) {
         extern MenuItem* MenuItemQrAR;
         if (MenuItemQrAR) MenuItemQrAR->green = W3dArActive(Viewport3DActive);
     } else if (MenuSelect && bSel && bSel->visible && bSel->Contains(mx, my)) {
-        target = MenuSelect; button = bSel;
-        LayoutRebuildMenuSelect();   // mode-aware: agrega Loop Select en Edit (cara/borde)
-        if (!MenuSelect->action) MenuSelect->action = LayoutActionSelect;
+        button = bSel;
+        if (SpatialAnimationMode(vp)) target = SpatialAnimationSelectMenu(vp);
+        else {
+            target = MenuSelect;
+            LayoutRebuildMenuSelect();
+            if (!MenuSelect->action) MenuSelect->action = LayoutActionSelect;
+        }
     } else if (MenuAdd && bAdd && bAdd->visible && bAdd->Contains(mx, my)) {
         target = MenuAdd; button = bAdd;
         W3dPrefabMenuAddBuild(MenuPrefabsAdd);   // "Add > Prefab": los prefabs del proyecto de AHORA
@@ -6240,9 +6293,9 @@ static void LayoutChangeMenuBar(int dir) {
     vp->UpdateBar();           // recalcula sx/sy YA con el scroll antes del hit-test
     // Stop/Play son ACCION DIRECTA (sin desplegable): al aterrizar en ellos cerramos el menu que estuviera
     // abierto (Render, etc.) y dejamos SOLO el foco -> el bloque kind 1 de LayoutKeyPanelActive rutea OK a
-    // LayoutTransportBar3D. Antes LayoutOpenBarMenu no tenia rama de transporte -> devolvia false, el
+    // LayoutActivate3DBarButton. Antes LayoutOpenBarMenu no tenia rama de transporte -> devolvia false, el
     // menu de Render quedaba abierto y de Stop no se llegaba a Play.
-    if (IsButtonTransport(b)) { if (OpenMenu) OpenMenu->Close(); g_redraw = true; return; }
+    if (IsDirect3DBarButton(b)) { if (OpenMenu) OpenMenu->Close(); g_redraw = true; return; }
     LayoutOpenBarMenu(vp, b->sx + b->width / 2, b->sy + b->height / 2);
 }
 
@@ -6401,6 +6454,7 @@ void LayoutMenuArmEdit(int mx, int my) {
         gMenuArmEdit->Add(T("Move"), 604, (int)IconType::move)->shortcut = "@3d.move";
         gMenuArmEdit->Add(T("Rotate"), 605, (int)IconType::rotate)->shortcut = "@3d.rotate";
         gMenuArmEdit->Add(T("Scale"), 606, (int)IconType::scale)->shortcut = "@3d.scale";
+        gMenuArmEdit->Add(T("Snap"), 0, IconType::snap, LayoutSubmenuBoneSnap())->shortcut = "@global.menuSnap";
         gMenuArmEdit->Add(T("Duplicate"), 601, IconType::copy)->shortcut = "@3d.duplicate";
         gMenuArmEdit->Add(T("Delete"), 602)->shortcut = "@3d.delete";
         // Set Parent y Clear Parent: submenus de 2 opciones cada uno (Keep Offset/Connected y
@@ -6681,6 +6735,7 @@ PopupMenu* LayoutSubmenuEditVertex() {
 }
 void LayoutMenuEditContext(int mx, int my) {
     if (InteractionMode != EditMode) return;
+    if (BoneEditActive()) { LayoutMenuArmEdit(mx, my); return; }
     if (gCurveInEdit) { LayoutMenuCurveEdit(mx, my); return; }   // una curva: el menu Curve (puntos y manijas)
     PopupMenu* m = NormalEditActive() ? LayoutSubmenuNormals()
                  : (EditSelectMode == SelFace) ? LayoutSubmenuEditFace()
@@ -7976,17 +8031,23 @@ bool EditSlideKey(int which){
 // EL PANEL "Vertex Slide" (al confirmar un deslizar): lo que hace falta para REHACERLO con otras opciones (el factor,
 // Even, Flipped, Clamp, Correct UVs), en el espacio de la malla y desde como estaba antes
 struct SlideRedoRec {
-    Mesh* m; unsigned serial; int nV; bool valid;
+    Mesh* m; unsigned serial; bool valid;
+    MeshGeoUndo* beforeTopology;
+    bool autoMerge;
+    VertexAnimation* keyAnimation;
+    int keyFrame;
+    float mergeDistance;
     std::vector<int> editK; std::vector<Vector3> p0L, destL; std::vector<float> len; float len0;
     std::vector<int> uvAll; std::vector<GLfloat> uv0; std::vector<std::vector<std::pair<int,int> > > pairs;
-    SlideRedoRec() : m(NULL), serial(0), nV(0), valid(false), len0(0.0f) {}
+    SlideRedoRec() : m(NULL), serial(0), valid(false), beforeTopology(NULL), autoMerge(false), keyAnimation(NULL), keyFrame(0), mergeDistance(0.0f), len0(0.0f) {}
 };
 static SlideRedoRec gSlideRec;
 static void SlideRecCapture() {
     gSlideRec = SlideRedoRec();
     if (!gEVslide || !gEVmesh) return;
     SlideRedoRec& r = gSlideRec;
-    r.m = gEVmesh; r.serial = gEVmesh->serial; r.nV = gEVmesh->vertexSize;
+    r.m = gEVmesh; r.serial = gEVmesh->serial;
+    r.autoMerge = g_autoMerge; r.mergeDistance = g_autoMergeThreshold;
     bool any = false;
     for (size_t i = 0; i < gEVsnap.size(); i++) {
         const Vector3 d = (i < gEVslideDest.size()) ? gEVslideDest[i] : gEVsnap[i].world0;
@@ -8000,9 +8061,16 @@ static void SlideRecCapture() {
     gEVslideOpt.factor = gEVslideT;
     r.valid = true;
 }
+static void SlideCommitUV(const SlideRedoRec& r) {
+    if (!gEVslideOpt.correctUV || r.uvAll.empty()) return;
+    std::vector<char> changed(r.m->vertexSize, 0);
+    for (size_t i = 0; i < r.uvAll.size(); ++i) changed[r.uvAll[i]] = 1;
+    CommitUVEdit(r.m, changed);
+}
+
 void VertexSlideRedoApply() {
     SlideRedoRec& r = gSlideRec;
-    if (!r.valid || !r.m || !W3dObjectLive(r.m) || r.m->serial != r.serial || r.m->vertexSize != r.nV || !r.m->edit) { r.valid = false; return; }
+    if (!r.valid || !r.m || !W3dObjectLive(r.m) || r.m->serial != r.serial || !UndoRestoreAdjustableMeshGeo(r.m, r.beforeTopology) || !r.m->edit) { r.valid = false; return; }
     Mesh* m = r.m;
     EditMesh* e = m->edit;
     std::vector<float> fr(r.editK.size(), 0.0f);
@@ -8014,13 +8082,19 @@ void VertexSlideRedoApply() {
         const int k = r.editK[i];
         if (k < 0 || k * 3 + 2 >= (int)e->pos.size()) continue;
         float* pos = &e->pos[k*3];
-        movedVerts[k] = pos[0] != p.x || pos[1] != p.y || pos[2] != p.z;
+        movedVerts[k] = (p - r.p0L[i]).Dot(p - r.p0L[i]) > 0.0f;
         pos[0] = p.x; pos[1] = p.y; pos[2] = p.z;
     }
     e->PushPositions(); e->RefreshOverlay();
     m->ComputeBorders(false, false);
     SlideWriteUV(m, r.uvAll, r.uv0, r.pairs, fr, gEVslideOpt.correctUV);
-    if (W3dRecalcMovedNormals(m, movedVerts, true)) r.valid = false;
+    SlideCommitUV(r);
+    W3dRecalcMovedNormals(m, movedVerts, false);
+    if (r.autoMerge) MergeVertsEdit(m, 3, r.mergeDistance, Vector3(0,0,0), false);
+    if (r.keyAnimation) {
+        extern void VertexAnimRepeatPositionKey(Mesh*, VertexAnimation*, int);
+        VertexAnimRepeatPositionKey(m, r.keyAnimation, r.keyFrame);
+    }
     if (!m->modifiers.empty()) m->GenerateMeshModified();
     W3dMeshMarkEdited(m);
     g_redraw = true;
@@ -8062,11 +8136,24 @@ void EditXformConfirm(){
     const bool mergeGroup = g_autoMerge && gEVmesh;
     const bool normalGroup = gEVmesh && !g_w3dLockNormals;
     bool splitNormals = false;
-    if (akGroup || mergeGroup || normalGroup) UndoGroupStart();
+    const bool slide = gSlideRec.valid;
+    if (slide || akGroup || mergeGroup || normalGroup) UndoGroupStart();
     CurveBezXformEnd(true); // (curva de splines: su paso de undo, si el move cambio algo)
     UndoEditMoveConfirm(); // Ctrl+Z: el move PURO se acepto -> pushea el pendiente (NULL si fue extrude)
     if (gEVmesh){
         Mesh* m = gEVmesh;
+        if (slide) {
+            // Guarda las esquinas y la selección antes de que las normales o la soldadura cambien sus índices.
+            gSlideRec.beforeTopology = UndoCaptureAdjustableMeshGeo(m);
+            if (akGroup) {
+                VertexAnimationActive* va = FindTargetAnim(m);
+                if (va && va->currentAnim >= 0 && va->currentAnim < (int)m->animations.size()) {
+                    gSlideRec.keyAnimation = m->animations[va->currentAnim];
+                    gSlideRec.keyFrame = CurrentFrame;
+                }
+            }
+            SlideCommitUV(gSlideRec);
+        }
         // CONSERVA posRep (regroupPosRep=false): un move NO cambia la topologia, y si el snap dejo 2 verts
         // INDEPENDIENTES encimados, rederivar posRep por posicion los SOLDARIA (caras y edit desincronizados).
         m->ComputeBorders(false, false);      // posRep(conserva)/centerGeom/bordes; conserva el edit
@@ -8087,7 +8174,7 @@ void EditXformConfirm(){
             for (size_t i = 0; i < gEVprop.size(); ++i)
                 MarkMoved(*m->edit, gEVprop[i].editK, gEVprop[i].world0, movedVerts);
             // La extrusión ya guardó toda la geometría antes de crear la tapa.
-            splitNormals = W3dRecalcMovedNormals(m, movedVerts, !g_extrudeInProgress);
+            splitNormals = W3dRecalcMovedNormals(m, movedVerts, !g_extrudeInProgress && !slide);
         }
         // AUTO MERGE (opt-in, OFF por defecto): recien AHORA, si la fusion automatica esta activa, se sueldan los verts movidos
         // con cualquier vert a <= threshold. No-op si no hay nada cerca (MergeVertsEdit retorna sin tocar nada).
@@ -8101,7 +8188,7 @@ void EditXformConfirm(){
                 m->OrientFacesToward(fl, eye, fw, L.ortho);
             }
         }
-        if (g_autoMerge) MergeVertsEdit(m, 3 /*By Distance*/, g_autoMergeThreshold, Vector3(0,0,0));
+        if (g_autoMerge) MergeVertsEdit(m, 3 /*By Distance*/, g_autoMergeThreshold, Vector3(0,0,0), !slide);
         if (!m->modifiers.empty()) m->GenerateMeshModified(); // regen final (toma las normales recalculadas)
     }
     // AUTO KEY de VERTICES: con la vertex anim de ESTA malla activa en el timeline, confirmar
@@ -8110,16 +8197,14 @@ void EditXformConfirm(){
     { extern bool AutoKeyOn; extern void VertexAnimInsertKeyframe();
       if (AutoKeyOn && ActiveAnimKind == 3 && gEVmesh && (Mesh*)ActiveAnimMesh == gEVmesh)
           VertexAnimInsertKeyframe(); }
-    if (mergeGroup || splitNormals) UndoGroupSequentialEnd(); else if (akGroup || normalGroup) UndoGroupEnd();
+    if (slide || mergeGroup || splitNormals) UndoGroupSequentialEnd(); else if (akGroup || normalGroup) UndoGroupEnd();
     gEVsnap.clear(); gEVprop.clear(); gEVmesh = NULL;
     gEVslide = false; gEVslideCand.clear(); gEVslideDest.clear(); gEVslideCandK.clear(); gEVslideDestC.clear();
     gEVslideUVPairs.clear(); gEVslideUVAll.clear(); gEVslideUV0.clear();
     state = editNavigation;
-    // EL PANEL "Vertex Slide": el factor, Even, Flipped, Clamp y Correct UVs, rehaciendolo en vivo. No si
-    // el Auto Merge cambio la malla (los indices ya no son los mismos)
-    if (gSlideRec.valid && gSlideRec.m && gSlideRec.m->vertexSize == gSlideRec.nV && gSlideRec.m->edit) {
-        extern void OpenRedoVertexSlidePanel(Mesh*); OpenRedoVertexSlidePanel(gSlideRec.m);
-    } else gSlideRec.valid = false;
+    if (slide) {
+        OpenMeshOperationPanel(gSlideRec.m, RedoMeshPanel::VertexSlide, UndoLast());
+    }
     g_extrudeInProgress = false; // termino el transform
     // el motion del transform (controls.cpp) dejo ViewPortClickDown en true para CONGELAR el foco
     // en el viewport mientras dura el G/R/S. Al terminar por ESC/ENTER/boton de barra (sin un
@@ -8174,7 +8259,7 @@ void EditXformCancel(){
 // ====================================================================
 // menu de SNAP (shift+s, ): mueve seleccion / cursor 3D
 // ====================================================================
-static PopupMenu* gMenuSnap = NULL;
+
 
 static void ActionSnap(int aId) {
     switch (aId) {
@@ -8192,21 +8277,31 @@ static void ActionSnap(int aId) {
 // El menu Snap se usa standalone (Shift+S) Y como submenu del menu "Mesh" de Edit Mode. Ids 0-7 + accion
 // ActionSnap: como submenu del Mesh, LayoutActionMesh rutea esos mismos ids a ActionSnap (no chocan con el
 // resto del Mesh, que usa 100-102 y 361-364).
-PopupMenu* LayoutSubmenuSnap() {
-    if (!gMenuSnap) {
-        gMenuSnap = new PopupMenu();
-        gMenuSnap->title  = T("Snap");
-        gMenuSnap->action = ActionSnap;
-        gMenuSnap->Add(T("Selection to Grid"), 0);
-        gMenuSnap->Add(T("Selection to Cursor"), 1);
-        gMenuSnap->Add(T("Selection to Cursor (Keep Offset)"), 2);
-        gMenuSnap->Add(T("Selection to Active"), 3);
-        gMenuSnap->Add(T("Cursor to Selected"), 4);
-        gMenuSnap->Add(T("Cursor to World Origin"), 5);
-        gMenuSnap->Add(T("Cursor to Grid"), 6);
-        gMenuSnap->Add(T("Cursor to Active"), 7);
+static PopupMenu* BuildSnapMenu(bool cursorOnly) {
+    PopupMenu* menu = new PopupMenu();
+    menu->title = T("Snap");
+    menu->action = ActionSnap;
+    if (!cursorOnly) {
+        menu->Add(T("Selection to Grid"), 0);
+        menu->Add(T("Selection to Cursor"), 1);
+        menu->Add(T("Selection to Cursor (Keep Offset)"), 2);
+        menu->Add(T("Selection to Active"), 3);
     }
-    return gMenuSnap;
+    menu->Add(T("Cursor to Selected"), 4);
+    menu->Add(T("Cursor to World Origin"), 5);
+    menu->Add(T("Cursor to Grid"), 6);
+    menu->Add(T("Cursor to Active"), 7);
+    return menu;
+}
+
+PopupMenu* LayoutSubmenuSnap() {
+    static PopupMenu* menu = BuildSnapMenu(false);
+    return menu;
+}
+
+PopupMenu* LayoutSubmenuBoneSnap() {
+    static PopupMenu* menu = BuildSnapMenu(true);
+    return menu;
 }
 
 // El menú Malla comparte el menú Borrar con el atajo X.
@@ -8221,7 +8316,7 @@ void LayoutMenuSnap(int mx, int my) {
         return;
     }
     if (NormalEditActive()) return;
-    PopupMenu* m = LayoutSubmenuSnap();
+    PopupMenu* m = (InteractionMode == PoseMode || BoneEditActive()) ? LayoutSubmenuBoneSnap() : LayoutSubmenuSnap();
     m->Open(mx, my, MenuScreenW, MenuScreenH);
     OpenMenu = m;
 }
@@ -8808,9 +8903,9 @@ bool LayoutClickUI(int mx, int my) {
     if (LayoutDismissMenuOutside(mx, my)) return true;
     OutlinerNoteClick(mx, my);   // (antes de que un popup, un menu o un campo se queden con el click)
     // Las acciones de la barra pertenecen a la ultima operacion antes de cerrar su tarjeta.
-    if (TransformRedoOpen(NULL) && !LayoutMenuOpen()) {
+    if (ViewportOperationPanel::Current() && !LayoutMenuOpen()) {
         ViewportBase* owner = FindViewportUnderMouse(rootViewport,mx,my);
-        if (owner && TransformRedoOpen(owner) && owner->OnToolbar(mx,my))
+        if (owner && ViewportOperationPanel::Current(owner) && owner->OnToolbar(mx,my))
             return owner->ToolbarClick(mx,my);
     }
     if (PopUpActive && !(LayoutMenuOpen() && PopUpActive->MenuOnTop())) {
@@ -8887,7 +8982,7 @@ bool LayoutClickUI(int mx, int my) {
             // outliner: lo directo de su barra (el interruptor lista / cuadricula de la biblioteca)
         } else {
             // transporte (Stop/Play) SOLO por click real; si no fue transporte, abrir el menu
-            if (!LayoutTransportBar3D(under, mx, my)) LayoutOpenBarMenu(under, mx, my); // Select/Add/Object/Overlays
+            if (!LayoutActivate3DBarButton(under, mx, my)) LayoutOpenBarMenu(under, mx, my); // Select/Add/Object/Overlays
         }
         return true;
     }
@@ -9365,11 +9460,11 @@ bool LayoutKeyPanelActive(int key) {
         int fi = v3->barFocusIndex;
         // exige VISIBLE: si quedo un foco viejo sobre un Stop/Play ya oculto (al salir del modo juego se ponen
         // visible=false), NO enganchar -> cae al 'return false' y el 3D orbita/edita normal (sin tragar teclas).
-        if (fi >= 0 && fi < (int)B.size() && B[fi]->visible && IsButtonTransport(B[fi])) {
+        if (fi >= 0 && fi < (int)B.size() && B[fi]->visible && IsDirect3DBarButton(B[fi])) {
             switch (key) {
                 case LayoutKey::Left:   LayoutChangeMenuBar(-1); return true;
                 case LayoutKey::Right:  LayoutChangeMenuBar(+1); return true;
-                case LayoutKey::Enter:  LayoutTransportBar3D(v3, B[fi]->sx + B[fi]->width / 2, B[fi]->sy + B[fi]->height / 2); return true;
+                case LayoutKey::Enter:  LayoutActivate3DBarButton(v3, B[fi]->sx + B[fi]->width / 2, B[fi]->sy + B[fi]->height / 2); return true;
                 case LayoutKey::Cancel: v3->barFocusIndex = -1; g_redraw = true; return true;
             }
             return true;
@@ -9698,16 +9793,18 @@ void LayoutTimelineBarActivate() {
 // SDL_GetTicks; Symbian: User::NTickCount). Mide el TIEMPO ENTRE FRAMES REALES con promedio exponencial ->
 // g_currentFps = 1000/ms-por-frame. Refleja el costo REAL del frame en curso (liviano=UI/escena vacia -> fps
 // alto; pesado=skinning en play -> fps bajo): son valores CORRECTOS, no un bug, el numero sigue a lo que se dibuja.
+static unsigned long lastFPSFrame = 0;
+void LayoutFPSIdle() { lastFPSFrame = 0; }
+
 void LayoutTickFPS(unsigned long wallMs) {
-    static unsigned long lastFrame = 0;
-    static float frameMsProm = 0.0f; // ms por frame (promedio exponencial)
-    if (lastFrame == 0) { lastFrame = wallMs; return; } // 1er frame: sin delta todavia
-    unsigned long dt = wallMs - lastFrame;
-    lastFrame = wallMs;
-    // Render EVENT-DRIVEN: si nada cambia (quieto) NO se dibujan frames. Al retomar, el 1er frame trae un HUECO
-    // enorme (todo el tiempo quieto) que NO es "lento" -> no promediarlo (marcaria fps bajos falsos). Se deja
-    // g_currentFps en el ultimo valor ACTIVO (lo que rinde CUANDO dibuja). Un render continuo >=2.5fps no entra aca.
-    if (dt == 0 || dt > 400) return;
+    static float frameMsProm = 0.0f;
+    const unsigned long dt = wallMs - lastFPSFrame;
+    const bool first = lastFPSFrame == 0;
+    lastFPSFrame = wallMs;
+    if (first || !dt) return;
+#ifdef W3D_SYMBIAN
+    if (!PlayAnimation && dt > 400) return;
+#endif
     if (frameMsProm <= 0.0f) frameMsProm = (float)dt;
     else                     frameMsProm = frameMsProm * 0.8f + (float)dt * 0.2f; // suavizado: estable y responsivo
     g_currentFps = 1000.0f / frameMsProm;

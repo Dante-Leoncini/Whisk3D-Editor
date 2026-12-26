@@ -1,0 +1,52 @@
+# El desplegable crea en la ranura elegida, incluso sin editor UV.
+window 1350 820
+scale 1
+layoutdefault
+add cube
+matnew
+propstab 2
+tick
+propclick Material / Color
+menuitem New Texture...
+menuitem Load Texture
+key Escape
+fail propclick Material / Color | New Texture
+fail propclick Material / Color | Take photo
+fail propclick Material / Color | Load Texture
+propclick Material / Color
+menupick New Texture...
+key Down
+key Return
+tick
+propbutton Material / Color | texture.png
+propclick Shader
+menupick Special (PBR)
+tick
+propclick Material / Normal
+menupick New Texture...
+key Down
+key Return
+tick
+propbutton Material / Normal | texture_2.png
+propbutton Material / Color | texture.png
+propclick Material / Color
+menupick Load Texture
+key Escape
+propbutton Material / Color | texture.png
+
+# El + de la biblioteca crea directamente dentro de la carpeta elegida.
+outview library
+outgrid 0
+outmenu New Folder
+outwrite Fotos
+outmenu New Texture
+popupinfo active
+key Escape
+popupinfo none
+resource textures textures/texture_3.png exists 0
+outmenu New Texture
+key Down
+key Return
+tick
+recactive textures textures/texture_3.png
+outrow texture_3.png folder Fotos cursor 1

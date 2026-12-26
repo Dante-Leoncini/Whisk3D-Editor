@@ -3,6 +3,8 @@
 
 #include <vector>
 
+void W3dCameraPermissionNotice();
+
 enum W3dCameraStatus { W3dCameraPreview = 1, W3dCameraPicture, W3dCameraCanceled, W3dCameraDenied, W3dCameraError, W3dCameraSwitchFailed };
 
 struct W3dCameraSize {

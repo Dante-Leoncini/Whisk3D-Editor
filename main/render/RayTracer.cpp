@@ -21,6 +21,7 @@
 #include "objects/Mesh.h"
 #include "objects/Light.h"
 #include "objects/Materials.h"
+#include "importers/import_obj.h"
 #include "objects/Textures.h"
 #include "objects/Collection.h"      // SceneCollection
 #include "objects/Camera.h"          // CameraActive (mirar por la camara)
@@ -85,8 +86,9 @@ struct RTRng { unsigned int s; RTRng(unsigned int seed) : s(seed ? seed : 0x9E37
 // fl: LO QUE HACE EL OBJETO CON LA LUZ (Object::projectsShadow / bouncesLight / receivesShadow / catchesShadows). Un rayo de
 // SOMBRA solo ve lo que PROYECTA; un rayo de REBOTE (la luz indirecta, el reflejo) solo lo que REBOTA: lo demas le pasa
 // de largo, como si no estuviera. RECIBE: en su superficie las lamparas hacen sombra. Los rayos de la camara ven todo
-enum { RT_PROJECTS = 1, RT_BOUNCES = 2, RT_RECEIVES = 4, RT_DYNAMIC = 8, RT_BAKE_UV = 16, RT_NO_BAKE = 32, RT_ALL = 7 };
-struct RTTri { int v0, v1, v2; int mat, bakeUV; unsigned char fl; RTTri() : v0(0), v1(0), v2(0), mat(0), bakeUV(-1), fl(RT_ALL) {} };
+enum { RT_PROJECTS = 1, RT_BOUNCES = 2, RT_RECEIVES = 4, RT_DYNAMIC = 8, RT_MAP_UV = 16, RT_NO_BAKE = 32, RT_ALL = 7 };
+static const unsigned char RT_VERTEX_COLOR = 64;
+struct RTTri { int v0, v1, v2; int mat, uvSet; unsigned char fl; RTTri() : v0(0), v1(0), v2(0), mat(0), uvSet(-1), fl(RT_ALL) {} };
 // transparente: alpha = alpha del color x alpha de la textura (mezcla 0). Con mezcla ADITIVA (2) el color se SUMA
 // a lo de atras y no tapa nada. Lo transparente deja pasar la luz en proporcion: alpha 0 = no proyecta sombra.
 // metalico 0..1: esa fraccion del color es REFLEJO de la escena (teñido por el color del material), el resto difuso;
@@ -116,7 +118,7 @@ struct RTLight { RTV pos; RTV dir; bool directional, sun; float color[3]; float 
                // LUZ DE AREA (Light::area): alumbra hacia spotDir desde el rectangulo (o la elipse) de medios lados areaX /
                // areaY alrededor de pos (en el mundo, con la escala del objeto); areaS = su superficie en m2
                bool area, areaRound; RTV areaX, areaY; float areaS;
-               const void* source; };   // (la lampara de la escena: el horneado busca cual es el SOL)
+               const Light* source; };   // (la lampara de la escena: el horneado busca cual es el SOL)
 struct RTNode { float bmin[3], bmax[3]; int left, right; int first, count; };   // hoja: cantidad > 0
 // LAS CAUSTICAS: los FOTONES de un pase (PhotonsShoot). Cada uno es luz que paso doblada (o reflejada) por un vidrio
 // con IOR y cayo en una superficie: donde cayo, con cuanta luz (por canal) y la normal de esa cara. Van ordenados por
@@ -134,6 +136,7 @@ struct RTCaustics {
 
 struct RTScene {
     std::vector<float> pos, nrm, uv;      // por vertice (mundo)
+    std::vector<int> uvOffsets; // per non-default triangle, maps followed by the lighting layer
     std::vector<float> bakeUV;           // por triangulo, solo con un UV horneado distinto del UV base
     bool useBaked;
     std::vector<float> tan;               // por vertice: tangente de mundo (xyz) + mano (w); solo con normal map (sino 0)
@@ -155,7 +158,7 @@ struct RTScene {
     // BVH (UpdatePosesYLights) en vez de armar todo de nuevo
     struct Live { Mesh* m; int base, nV; float W[16]; unsigned pose; };
     std::vector<Live> live;
-    void Clear() { pos.clear(); nrm.clear(); uv.clear(); bakeUV.clear(); tan.clear(); tris.clear(); mats.clear(); texs.clear(); evaluatedTextures.clear(); lights.clear(); nodes.clear(); order.clear(); live.clear(); hasTransparent = false; caus = RTCaustics(); }
+    void Clear() { pos.clear(); nrm.clear(); uv.clear(); uvOffsets.clear(); bakeUV.clear(); tan.clear(); tris.clear(); mats.clear(); texs.clear(); evaluatedTextures.clear(); lights.clear(); nodes.clear(); order.clear(); live.clear(); hasTransparent = false; caus = RTCaustics(); }
 };
 
 static int AddRenderTexture(RTScene& scene, Texture* texture, bool filtered) {
@@ -438,6 +441,7 @@ static bool Trace(const RTScene& e, const RTV& o, const RTV& d, float tMin, floa
 //  armado de la escena desde los objetos del editor
 // ---------------------------------------------------------------------------
 static int MaterialIdx(RTScene& e, Material* mt, std::vector<Material*>& seen) {
+    if (e.useBaked) mt = Material::Display(mt);
     for (size_t i = 0; i < seen.size(); i++) if (seen[i] == mt) return (int)i;
     RTMaterial rm = {};
     rm.diffuse[0] = mt ? mt->diffuse[0] : 0.8f; rm.diffuse[1] = mt ? mt->diffuse[1] : 0.8f; rm.diffuse[2] = mt ? mt->diffuse[2] : 0.8f;
@@ -516,8 +520,12 @@ static void TangentsOf(RTScene& e, int v0, int v1, size_t t0, size_t t1) {
         const RTV p0 = V3(e.pos[(size_t)a*3], e.pos[(size_t)a*3+1], e.pos[(size_t)a*3+2]);
         const RTV p1 = V3(e.pos[(size_t)b*3], e.pos[(size_t)b*3+1], e.pos[(size_t)b*3+2]);
         const RTV p2 = V3(e.pos[(size_t)c*3], e.pos[(size_t)c*3+1], e.pos[(size_t)c*3+2]);
-        const float du1 = e.uv[(size_t)b*2] - e.uv[(size_t)a*2], dv1 = e.uv[(size_t)b*2+1] - e.uv[(size_t)a*2+1];
-        const float du2 = e.uv[(size_t)c*2] - e.uv[(size_t)a*2], dv2 = e.uv[(size_t)c*2+1] - e.uv[(size_t)a*2+1];
+        const int off=T.uvSet>=0 ? e.uvOffsets[T.uvSet+W3D_MAP_NORMAL] : -1;
+        const float* ua=off>=0 ? &e.bakeUV[off] : &e.uv[a*2];
+        const float* ub=off>=0 ? ua+2 : &e.uv[b*2];
+        const float* uc=off>=0 ? ua+4 : &e.uv[c*2];
+        const float du1=ub[0]-ua[0], dv1=ub[1]-ua[1];
+        const float du2=uc[0]-ua[0], dv2=uc[1]-ua[1];
         const float d = du1 * dv2 - du2 * dv1;
         if (d > -1e-9f && d < 1e-9f) continue;   // triangulo degenerado en UV
         const float r = 1.0f / d;
@@ -615,25 +623,56 @@ static void AddMesh(RTScene& e, Mesh* m, std::vector<Material*>& seen) {
         if (m->bouncesLight && !m->catchesShadows) fl |= RT_BOUNCES;
         if (m->receivesShadow) fl |= RT_RECEIVES;
         if (!m->isStatic) fl |= RT_DYNAMIC;
-        for (size_t t = trisPrev; t < e.tris.size(); t++) {
-            RTTri& tri = e.tris[t];
-            tri.fl = fl;
-            const RTMaterial& mat = e.mats[(size_t)tri.mat];
-            if (!mat.bakeTex) continue;
-            const GLfloat* bakeUV = m->UVOfLayer(mat.bakeUVLayer);
-            if (!bakeUV) bakeUV = m->uv;
-            // El cache generado solo lleva el UV activo, no las capas UV adicionales.
-            if ((gen && bakeUV != m->uv) || (!UV && !bakeUV)) {
-                tri.fl |= RT_NO_BAKE;
-                continue;
+        struct MapCoords { const float* uv[W3D_MAPS+1]; const GLubyte* colors; };
+        std::map<int,MapCoords> byMaterial;
+        for (size_t t = trisPrev; t < e.tris.size(); ++t) {
+            RTTri& tri=e.tris[t];
+            tri.fl=fl;
+            const RTMaterial& mat=e.mats[tri.mat];
+            if (!byMaterial.count(tri.mat)) {
+                MapCoords coords={};
+                if (seen[tri.mat] && seen[tri.mat]->vertexColor) coords.colors=m->MaterialColors(seen[tri.mat],gen);
+                const int textures[]={mat.tex,mat.nmTex,mat.emTex,mat.rugTex,mat.metTex,mat.alphaTex,mat.transTex,mat.iorTex};
+                for (int k=0;k<W3D_MAPS;++k)
+                    if (!gen && textures[k]>=0) coords.uv[k]=m->UVOfMap(seen[tri.mat],k);
+                if (mat.bakeTex) coords.uv[W3D_MAPS]=m->UVOfLayer(mat.bakeUVLayer);
+                byMaterial[tri.mat]=coords;
             }
-            if (gen || !bakeUV || UV == bakeUV) continue;
-            tri.fl |= RT_BAKE_UV;
-            tri.bakeUV = (int)e.bakeUV.size();
-            const int corners[] = {tri.v0 - base, tri.v1 - base, tri.v2 - base};
-            for (int v = 0; v < 3; ++v) {
-                const GLfloat* corner = bakeUV + corners[v] * 2;
-                e.bakeUV.insert(e.bakeUV.end(), corner, corner + 2);
+            const MapCoords& coords=byMaterial[tri.mat];
+            if (gen && mat.bakeTex && coords.uv[W3D_MAPS]!=m->uv) tri.fl|=RT_NO_BAKE;
+            const int corners[]={tri.v0-base,tri.v1-base,tri.v2-base};
+            // The optional attribute block is uploaded verbatim. Store one RGBA8
+            // word per corner so interpolation needs only three reads per hit.
+            if (coords.colors) {
+                tri.fl |= RT_MAP_UV | RT_VERTEX_COLOR;
+                tri.uvSet=(int)e.uvOffsets.size();
+                e.uvOffsets.resize(e.uvOffsets.size()+W3D_MAPS+2,-1);
+                const int start=(int)e.bakeUV.size();
+                e.uvOffsets[tri.uvSet+W3D_MAPS+1]=start;
+                e.bakeUV.resize(start+3);
+                for (int v=0;v<3;++v) {
+                    const GLubyte* c=coords.colors+4*corners[v];
+                    const uint32_t word=c[0] | (uint32_t(c[1])<<8) | (uint32_t(c[2])<<16) | (uint32_t(c[3])<<24);
+                    memcpy(&e.bakeUV[start+v],&word,sizeof(word));
+                }
+            }
+            if (gen) continue;
+            for (int k=0;k<=W3D_MAPS;++k) {
+                const float* uv=coords.uv[k];
+                if (!uv || uv==UV) continue;
+                if (tri.uvSet<0) {
+                    tri.fl|=RT_MAP_UV;
+                    tri.uvSet=(int)e.uvOffsets.size();
+                    e.uvOffsets.resize(e.uvOffsets.size()+W3D_MAPS+1,-1);
+                }
+                int& index=e.uvOffsets[tri.uvSet+k];
+                for (int prev=0;prev<k;++prev) if (coords.uv[prev]==uv) { index=e.uvOffsets[tri.uvSet+prev]; break; }
+                if (index>=0) continue;
+                index=(int)e.bakeUV.size();
+                for (int v=0;v<3;++v) {
+                    const float* pair=uv+corners[v]*2;
+                    e.bakeUV.insert(e.bakeUV.end(),pair,pair+2);
+                }
             }
         }
     }
@@ -667,7 +706,7 @@ static int g_rtLightSun = -1;
 static float g_rtSunLight[3] = { 0, 0, 0 };
 // LA SOMBRA DEL SOL CON SU COLOR: donde algo tapa al sol llega igual esta parte de su luz (el color de las sombras en
 // tiempo real por su intensidad). Asi la sombra horneada tiene el mismo tono que la de lo que se mueve sobre ella
-static float g_rtShadowColorSun[3] = { 0, 0, 0 };
+static float g_rtBakedShadowFloor[3] = { 0, 0, 0 };
 static void TraverseScene(RTScene& e, Object* o, std::vector<Material*>& seen, bool finalRender) {
     if (!o) return;
     if (o != (Object*)SceneCollection && (!o->visible || !o->renderable || !W3dStripVisible(o))) return;
@@ -693,11 +732,12 @@ static void AddLights(RTScene& e) {
     const Light* sun = SunOfScene(SceneCollection);
     for (size_t i = 0; i < Lights.size(); i++) {
         Light* l = Lights[i]; if (!l || !l->visible || !W3dStripVisibleBranch(l)) continue;
+        if (g_rtOnlyStatic && !l->isStatic) continue;
         RTLight L; Matrix4 W; l->GetWorldMatrix(W);
         L.pos = V3(W.m[12], W.m[13], W.m[14]);
         L.dir = Norm(V3(W.m[4], W.m[5], W.m[6]));   // el +Y local de la lampara apunta HACIA la luz (como GL_POSITION w=0)
         L.directional = l->directional;
-        L.sun = l == sun;
+        L.sun = l == sun && l->isStatic;   // only a baked sun has visibility stored in the lightmap
         for (int c = 0; c < 3; c++) { L.color[c] = l->diffuse[c] * (l->intensity > 0.0f ? l->intensity : 0.0f); L.ambient[c] = l->ambient[c]; }
         L.radius = l->rtRadius;
         L.rays   = (int)(l->rtRays + 0.5f); if (L.rays < 1) L.rays = g_rt.rays;   // 0 = el global de la pestania Render
@@ -766,11 +806,18 @@ struct RTJobProbe {
                        bounces(0), row(0) { o[0] = o[1] = o[2] = 0.0f; }
 };
 static RTJobProbe gProbe;
+static void WakeBakeSources() {
+    // Source materials may be asleep after reopening a project: only the baked output is drawn.
+    for (size_t i = (size_t)MaterialsBase(); i < Materials.size(); ++i)
+        if (Materials[i] && Materials[i]->bakedConfigured) TexturesWake(Materials[i]);
+    LoadAllPendingTextures();
+}
 static void ProbeBuildScene() {
     gProbe.e.Clear();
     g_rtOnlyStatic = true;    // (solo lo estatico ilumina la sonda / sale en el reflejo)
     g_rtForProbe = true;
-    BuildRTScene(gProbe.e);
+    if (gProbe.type == 1) WakeBakeSources();
+    BuildRTScene(gProbe.e, false, gProbe.type != 1);
     g_rtOnlyStatic = false; g_rtForProbe = false;
 }
 bool RTProbeActive() { return gProbe.type != 0 && !gProbe.ready; }
@@ -950,10 +997,123 @@ bool RTBakeProbes(const std::vector<float>& pos, int rays, std::vector<float>& s
 //  que el editor muestre el progreso
 // ---------------------------------------------------------------------------
 static void LightIn(const RTScene& e, const RTV& p, const RTV& n, const RTV& towardsCam, const float* alb, const RTMaterial& m, RTRng& rng, float* out,
-                    float* specOut = NULL, float shadowmask = 0.0f, float sunVisibility = 1.0f);
+                    float* specOut = NULL, float shadowmask = 0.0f, float sunVisibility = 1.0f, const RTV* geometric = NULL, bool bakeLocalShadows = false, float* localDirect = NULL);
 static inline RTV DirRandomSphere(RTRng& rng);
-struct RTBakeTexel { int idx; RTV p, n; };
+static inline void Sample(const RTTexture&, float, float, float*);
+
+struct BakeImage {
+    int index;
+    const float* uv;
+    BakeImage() : index(-1), uv(NULL) {}
+    void Read(const RTScene& scene, const int vi[3], const float b[3], float du, float dv, bool repeat, float out[4]) const {
+        if (index < 0 || !uv) return;
+        float u = du, v = dv;
+        for (int i=0; i<3; ++i) { u += b[i]*uv[2*vi[i]]; v += b[i]*uv[2*vi[i]+1]; }
+        const RTTexture& image = scene.texs[index];
+        if (!repeat) {
+            const float hx = 0.5f/image.w, hy = 0.5f/image.h;
+            u = (std::max)(hx,(std::min)(1.f-hx,u)); v = (std::max)(hy,(std::min)(1.f-hy,v));
+        }
+        Sample(image,u,v,out);
+    }
+};
+struct BakeMaterial {
+    Material* material;
+    BakeImage maps[W3D_MAPS];
+    std::vector<BakeImage> layers;
+    void Load(RTScene& scene, Mesh* mesh, Material* mat) {
+        material = mat;
+        for (int k=0; k<W3D_MAPS; ++k) {
+            Texture* tex = k==W3D_MAP_BASE ? (mat->textureOn ? mat->texture : NULL) :
+                           k==W3D_MAP_NORMAL ? (mat->normalMap ? mat->normalTexture : NULL) :
+                           mat->mapWithTexture[k] ? mat->mapTex[k] : NULL;
+            maps[k].index = tex ? AddRenderTexture(scene,tex,mat->filtered) : -1;
+            maps[k].uv = mesh->UVOfMap(mat,k);
+            if (!maps[k].uv) maps[k].uv = mesh->uv;
+        }
+        layers.resize(mat->layers.size());
+        for (size_t i=0; i<layers.size(); ++i) {
+            const TexLayer& l=mat->layers[i];
+            layers[i].index = l.on && l.tex && !l.baked && !l.shadowmask ? AddRenderTexture(scene,l.tex,mat->filtered) : -1;
+            layers[i].uv = mesh->UVOfLayer(l.uvMap);
+        }
+    }
+};
+
+static bool BakeTangent(const RTV p[3], const float* uv, const int vi[3], RTV normal, RTV& tangent, RTV& bitangent) {
+    if (!uv) return false;
+    const float u1=uv[2*vi[1]]-uv[2*vi[0]], u2=uv[2*vi[2]]-uv[2*vi[0]];
+    const float v1=uv[2*vi[1]+1]-uv[2*vi[0]+1], v2=uv[2*vi[2]+1]-uv[2*vi[0]+1];
+    const float det=u1*v2-u2*v1;
+    if (fabsf(det)<1e-10f) return false;
+    const RTV t=((p[1]-p[0])*v2-(p[2]-p[0])*v1)*(1.f/det);
+    tangent=Norm(t-normal*Dot(normal,t));
+    bitangent=Cross(normal,tangent)*(det<0.f ? -1.f : 1.f);
+    return Dot(tangent,tangent)>0.5f;
+}
+
+static void BakeSurface(const RTScene& scene, const BakeMaterial& source, const Mesh* mesh,
+                        const RTV p[3], RTV normal, const int vi[3], const float bary[3],
+                        const float* outputUV, RTBakeChannel channel, float rgba[4], float glow[3]) {
+    const Material& m=*source.material;
+    float sample[4]={1,1,1,1};
+    const float u=m.textureOffset[0], v=m.textureOffset[1];
+    rgba[3]=1.f;
+    if (channel==BakeNormal) {
+        sample[0]=sample[1]=0.5f;
+        source.maps[W3D_MAP_NORMAL].Read(scene,vi,bary,u,v,m.repeat,sample);
+        RTV n=Norm(V3(2*sample[0]-1,2*sample[1]-1,2*sample[2]-1));
+        RTV t,b,outT,outB;
+        if (source.maps[W3D_MAP_NORMAL].uv!=outputUV && BakeTangent(p,source.maps[W3D_MAP_NORMAL].uv,vi,normal,t,b) &&
+            BakeTangent(p,outputUV,vi,normal,outT,outB)) {
+            const RTV world=t*n.x+b*n.y+normal*n.z;
+            n=Norm(V3(Dot(world,outT),Dot(world,outB),Dot(world,normal)));
+        }
+        rgba[0]=0.5f+0.5f*n.x; rgba[1]=0.5f+0.5f*n.y; rgba[2]=0.5f+0.5f*n.z;
+        return;
+    }
+    if (channel==BakeMetallic || channel==BakeRoughness) {
+        sample[0]=channel==BakeMetallic ? m.rtMetallic : m.rtRoughness;
+        source.maps[channel==BakeMetallic ? W3D_MAP_METALLIC : W3D_MAP_ROUGHNESS].Read(scene,vi,bary,u,v,m.repeat,sample);
+        rgba[0]=rgba[1]=rgba[2]=sample[0]; return;
+    }
+    for (int k=0;k<3;++k) glow[k]=m.emission[k];
+    float em[4]={glow[0],glow[1],glow[2],1};
+    source.maps[W3D_MAP_EMISSION].Read(scene,vi,bary,u,v,m.repeat,em);
+    for (int k=0;k<3;++k) glow[k]=em[k]*m.emissionStrength;
+    if (channel==BakeEmission) { std::copy(glow,glow+3,rgba); return; }
+    source.maps[W3D_MAP_BASE].Read(scene,vi,bary,u,v,m.repeat,sample);
+    for (int k=0;k<4;++k) {
+        float vertex=1.f;
+        if (m.vertexColor && mesh->vertexColor) {
+            vertex=0.f;
+            for (int i=0;i<3;++i) vertex+=bary[i]*mesh->vertexColor[4*vi[i]+k]/255.f;
+        }
+        rgba[k]=m.diffuse[k]*sample[k]*vertex;
+    }
+    for (size_t i=0;i<source.layers.size();++i) {
+        if (source.layers[i].index<0) continue;
+        const TexLayer& l=m.layers[i]; float t[4]={1,1,1,1};
+        source.layers[i].Read(scene,vi,bary,0,0,m.repeat,t);
+        for (int k=0;k<3;++k) {
+            float& c=rgba[k];
+            switch (l.blend) {
+            case W3D_LAYER_MULTIPLY: c*=1+l.force*(t[k]-1); break;
+            case W3D_LAYER_MULTIPLY2X: c*=1+l.force*(2*t[k]-1); break;
+            case W3D_LAYER_ADD: c+=l.force*t[k]; break;
+            case W3D_LAYER_SUBTRACT: c-=l.force*t[k]; break;
+            case W3D_LAYER_SCREEN: c+=l.force*t[k]*(1-c); break;
+            default: c+=l.force*t[3]*(t[k]-c); break;
+            }
+        }
+    }
+}
+
+struct RTBakeTexel { int idx; RTV p, n, geometric; };
 struct RTBake {
+    RTBakeChannel channel;
+    std::vector<float> surface, alpha, glow;
+    std::vector<unsigned char> unlit;
     bool active; RTScene e; std::vector<RTBakeTexel> tx; size_t next; int w, h, samples;
     std::vector<float> light; std::vector<unsigned char> covered; RTRng rng;
     std::vector<float> ind, nrm;   // la luz INDIRECTA aparte (se suaviza al terminar) y la normal de cada texel
@@ -969,14 +1129,16 @@ struct RTBake {
     // que fraccion de toda su luz es esa (0..1)
     int sunIdx;
     std::vector<float> sunL, frac;
-    RTBake() : active(false), next(0), w(0), h(0), samples(16), rng(4242u), indirect(true), denoiser(true), bounces(3), bouncesPrev(0),
+    RTBake() : channel(BakeShadows), active(false), e(), next(0), w(0), h(0), samples(16), rng(4242u), indirect(true), denoiser(true), bounces(3), bouncesPrev(0),
                    noShadows(false), picker(false), shadowmask(false), sunIdx(-1) {}
 };
 static RTBake gBake;
+static int bakeLocalLightCount = 0;
+int RTBakeLocalLights() { return bakeLocalLightCount; }
 bool RTBakeActive() { return gBake.active; }
 void RTBakeCancel() {
     if (gBake.active) g_rt.bounces = gBake.bouncesPrev;   // (los rebotes del render de vuelta)
-    gBake.active = false; gBake.e.Clear(); gBake.tx.clear();
+    gBake = RTBake();
 }
 const std::vector<float>& RTBakeLight() { return gBake.light; }
 const std::vector<float>& RTBakeSun() { return gBake.frac; }
@@ -990,17 +1152,21 @@ static Light* SunOfScene(Object* o) {
     return NULL;
 }
 const std::vector<unsigned char>& RTCoveredBake() { return gBake.covered; }
+const std::vector<float>& RTBakeAlpha() { return gBake.alpha; }
 bool RTBakePicker() { return gBake.picker; }
 bool RTBakeShadowmask() { return gBake.shadowmask; }
 bool RTBakeBegin(Mesh* m, int uvLayer, int w, int h, int samples, std::string* reason, bool indirect, int bounces, bool denoiser,
-                 bool shadowmask) {
+                 bool shadowmask, RTBakeChannel channel, bool corners) {
     RTBakeCancel();
     if (!m || !m->vertex || !m->normals || !m->faces || m->facesSize < 3 || w < 1 || h < 1) { if (reason) *reason = "The mesh has no faces"; return false; }
     const GLfloat* uvs = m->UVOfLayer(uvLayer);
     if (!uvs) uvs = m->uv;
-    if (!uvs) { if (reason) *reason = "The mesh has no UV"; return false; }
+    if (!uvs && !corners) { if (reason) *reason = "The mesh has no UV"; return false; }
     g_rtOnlyStatic = true;
-    BuildRTScene(gBake.e, false, false);
+    const bool lighting = channel==BakeLitColor || channel==BakeShadows;
+    WakeBakeSources();
+    if (lighting) BuildRTScene(gBake.e, false, false);
+    gBake.channel=channel;
     g_rtOnlyStatic = false;
     gBake.w = w; gBake.h = h; gBake.samples = samples < 1 ? 1 : samples; gBake.next = 0;
     // LAS SOMBRAS BLANDAS (una lampara con radio: el sol de area, una lampara grande): cada rayo de sombra cae en un punto
@@ -1017,37 +1183,109 @@ bool RTBakeBegin(Mesh* m, int uvLayer, int w, int h, int samples, std::string* r
             gBake.directRays.push_back(((gBake.e.lights[i].radius > 0.0f || gBake.e.lights[i].area) && r < rs) ? rs : r);
         }
     }
-    gBake.indirect = indirect; gBake.denoiser = denoiser;
+    gBake.indirect = lighting && indirect; gBake.denoiser = lighting && denoiser;
     gBake.noShadows = !m->receivesShadow;
-    gBake.picker = m->catchesShadows;
+    gBake.picker = channel==BakeShadows && m->catchesShadows;
     gBake.shadowmask = shadowmask && !gBake.picker;   // (un captador de sombras hornea lo suyo)
     gBake.bounces = bounces < 1 ? 1 : (bounces > 8 ? 8 : bounces);
-    gBake.light.assign((size_t)w * h * 3, 0.0f);
-    gBake.ind.assign((size_t)w * h * 3, 0.0f);
-    gBake.sunL.assign((size_t)w * h, 0.0f);
-    gBake.frac.assign((size_t)w * h, 0.0f);
+    gBake.light.assign(lighting ? (size_t)w * h * 3 : 0, 0.0f);
+    gBake.ind.assign(lighting ? (size_t)w * h * 3 : 0, 0.0f);
+    gBake.sunL.assign(lighting ? (size_t)w * h : 0, 0.0f);
+    gBake.frac.assign(lighting ? (size_t)w * h : 0, 0.0f);
     gBake.sunIdx = -1;
     { const Light* sun = SunOfScene(SceneCollection);
       for (size_t i = 0; i < gBake.e.lights.size() && sun; i++) if (gBake.e.lights[i].source == sun) { gBake.sunIdx = (int)i; break; } }
+    bakeLocalLightCount = 0;
+    if (!corners && channel==BakeShadows && !gBake.shadowmask && !gBake.picker && gBake.sunIdx<0 && g_shadows.on) {
+        for (size_t i=0;i<gBake.e.lights.size();++i) {
+            const RTLight& l = gBake.e.lights[i];
+            if (!l.directional && !l.area && l.source->projectsShadow && l.source->shadowStrength>0.f)
+                ++bakeLocalLightCount;
+        }
+        if (bakeLocalLightCount>8) bakeLocalLightCount=0;
+    }
     // (con las sombras en tiempo real prendidas: la que llega igual es 1 - intensidad * (1 - color), como en el shader)
     { const float in = g_shadows.intensity < 0.0f ? 0.0f : (g_shadows.intensity > 1.0f ? 1.0f : g_shadows.intensity);
-      for (int c = 0; c < 3; c++) g_rtShadowColorSun[c] = g_shadows.on ? 1.0f - in * (1.0f - g_shadows.color[c]) : 0.0f; }
-    gBake.nrm.assign((size_t)w * h * 3, 0.0f);
+      for (int c = 0; c < 3; c++) g_rtBakedShadowFloor[c] = g_shadows.on ? 1.0f - in * (1.0f - g_shadows.color[c]) : 0.0f; }
+    gBake.nrm.assign(lighting ? (size_t)w * h * 3 : 0, 0.0f);
     gBake.covered.assign((size_t)w * h, 0);
+    std::map<Material*, BakeMaterial> sources;
+    size_t group=0, coveredCount=0;
+    // Padding can arrive before the triangle that actually covers the texel.
+    // Keep one surface sample and prefer the closest UV, irrespective of face order.
+    struct PaddingSample { float distance; size_t index; };
+    std::map<int,PaddingSample> padding;
+    // A texel can touch two triangle edges, but cannot store lighting for two face interiors.
+    std::vector<bool> interior(lighting && !corners ? (size_t)w*h : 0, false);
+    gBake.surface.assign(channel!=BakeShadows ? (size_t)w*h*3 : 0,0.f);
+    gBake.alpha.assign(channel!=BakeShadows ? (size_t)w*h : 0,1.f);
+    gBake.glow.assign(channel==BakeLitColor ? (size_t)w*h*3 : 0,0.f);
+    gBake.unlit.assign(channel==BakeLitColor ? (size_t)w*h : 0,0);
     Matrix4 W; m->GetWorldMatrix(W);
+    Matrix4 inverseWorld; Matrix4::InvertAffine(W,inverseWorld);
     // LOS TEXELS DE CADA TRIANGULO (la fila es v * alto, como la lee GL: la fila 0 es la de arriba de la imagen)
-    for (int t = 0; t + 2 < m->facesSize; t += 3) {
-        const int vi[3] = { (int)m->faces[t], (int)m->faces[t + 1], (int)m->faces[t + 2] };
+    size_t face=0, corner=0;
+    const int count=corners ? m->CountCorners() : m->facesSize/3;
+    for (int sample=0; sample<count; ++sample) {
+        int vi[3], t=3*sample;
+        if (corners) {
+            while (face<m->faces3d.size() && corner>=m->faces3d[face].idx.size()) { ++face; corner=0; }
+            if (face==m->faces3d.size()) break;
+            const MeshFace& f=m->faces3d[face];
+            const size_t n=f.idx.size(), j=corner++;
+            if (n<3) continue;
+            vi[0]=f.idx[j]; vi[1]=f.idx[(j+1)%n]; vi[2]=f.idx[(j+n-1)%n];
+            group=f.mat;
+        } else {
+            for (int k=0;k<3;++k) vi[k]=m->faces[t+k];
+            while (group<m->materialsGroup.size() && t>=m->materialsGroup[group].startDrawn+m->materialsGroup[group].indicesDrawnCount) ++group;
+        }
         float px[3], py[3]; RTV P[3], N[3]; bool ok = true;
         for (int k = 0; k < 3; k++) {
             if (vi[k] < 0 || vi[k] >= m->vertexSize) { ok = false; break; }
-            px[k] = uvs[vi[k] * 2] * (float)w; py[k] = uvs[vi[k] * 2 + 1] * (float)h;
+            if (!corners) { px[k]=uvs[vi[k]*2]*w; py[k]=uvs[vi[k]*2+1]*h; }
             const Vector3 wp = W * Vector3(m->vertex[vi[k] * 3], m->vertex[vi[k] * 3 + 1], m->vertex[vi[k] * 3 + 2]);
             P[k] = V3(wp.x, wp.y, wp.z);
             const float nx = m->normals[vi[k] * 3] / 127.0f, ny = m->normals[vi[k] * 3 + 1] / 127.0f, nz = m->normals[vi[k] * 3 + 2] / 127.0f;
-            N[k] = Norm(V3(W.m[0]*nx + W.m[4]*ny + W.m[8]*nz, W.m[1]*nx + W.m[5]*ny + W.m[9]*nz, W.m[2]*nx + W.m[6]*ny + W.m[10]*nz));
+            const float* inv = inverseWorld.m;
+            N[k] = Norm(V3(inv[0]*nx+inv[1]*ny+inv[2]*nz, inv[4]*nx+inv[5]*ny+inv[6]*nz, inv[8]*nx+inv[9]*ny+inv[10]*nz));
         }
         if (!ok) continue;
+        BakeMaterial* source=NULL;
+        if (channel!=BakeShadows) {
+            Material* mat=group<m->materialsGroup.size() ? m->materialsGroup[group].material : NULL;
+            if (!mat) mat=MaterialDefault;
+            if (!sources.count(mat)) sources[mat].Load(gBake.e,m,mat);
+            source=&sources[mat];
+        }
+        RTV geometric = Norm(Cross(P[1]-P[0],P[2]-P[0]));
+        if (Dot(geometric,N[0]+N[1]+N[2])<0) geometric=geometric*(-1.f);
+        auto record = [&](int id,float b0,float b1,float b2,size_t index) {
+            RTBakeTexel tt; tt.idx = id; tt.geometric = geometric;
+            tt.p = P[0] * b0 + P[1] * b1 + P[2] * b2;
+            tt.n = Norm(N[0] * b0 + N[1] * b1 + N[2] * b2);
+            if (source) {
+                const float bary[3]={b0,b1,b2}; float rgba[4], glow[3];
+                BakeSurface(gBake.e,*source,m,P,tt.n,vi,bary,uvs,channel,rgba,glow);
+                std::copy(rgba,rgba+3,&gBake.surface[(size_t)id*3]); gBake.alpha[id]=rgba[3];
+                if (channel==BakeLitColor) {
+                    std::copy(glow,glow+3,&gBake.glow[(size_t)id*3]);
+                    gBake.unlit[id]=!source->material->lighting;
+                }
+            }
+            if (!gBake.covered[id]) ++coveredCount;
+            if (lighting) {
+                if (index < gBake.tx.size()) gBake.tx[index] = tt;
+                else gBake.tx.push_back(tt);
+            }
+            gBake.covered[(size_t)id] = 1;
+            if (lighting) {
+                gBake.nrm[(size_t)id*3]=tt.n.x;
+                gBake.nrm[(size_t)id*3+1]=tt.n.y;
+                gBake.nrm[(size_t)id*3+2]=tt.n.z;
+            }
+        };
+        if (corners) { record(sample,1.f,0.f,0.f,gBake.tx.size()); continue; }
         const float den = (py[1] - py[2]) * (px[0] - px[2]) + (px[2] - px[1]) * (py[0] - py[2]);
         if (fabsf(den) < 1e-12f) continue;
         int x0 = (int)floorf((std::min)(px[0], (std::min)(px[1], px[2]))) - 1, x1 = (int)ceilf((std::max)(px[0], (std::max)(px[1], px[2]))) + 1;
@@ -1063,20 +1301,37 @@ bool RTBakeBegin(Mesh* m, int uvLayer, int w, int h, int samples, std::string* r
                 const float margin = -0.5f / (float)(w > h ? w : h) * 4.0f;
                 if (b0 < margin || b1 < margin || b2 < margin) continue;
                 const int id = y * w + x;
-                if (gBake.covered[(size_t)id]) continue;   // (el primer triangulo que lo toca)
+                if (lighting && b0 > 1e-5f && b1 > 1e-5f && b2 > 1e-5f) {
+                    if (interior[id]) {
+                        if (reason) *reason = "Overlapping bake UVs. Use Lightmap Pack on a separate UV map.";
+                        RTBakeCancel();
+                        return false;
+                    }
+                    interior[id] = true;
+                }
+                const bool inside = b0 >= 0 && b1 >= 0 && b2 >= 0;
+                size_t index = gBake.tx.size();
+                auto previous = padding.end();
+                if (gBake.covered[id]) {
+                    previous = padding.find(id);
+                    if (previous == padding.end()) continue;
+                    index = previous->second.index;
+                }
                 if (b0 < 0.0f) b0 = 0.0f; if (b1 < 0.0f) b1 = 0.0f; if (b2 < 0.0f) b2 = 0.0f;
                 const float sb = b0 + b1 + b2; b0 /= sb; b1 /= sb; b2 /= sb;
-                RTBakeTexel tt; tt.idx = id;
-                tt.p = P[0] * b0 + P[1] * b1 + P[2] * b2;
-                tt.n = Norm(N[0] * b0 + N[1] * b1 + N[2] * b2);
-                gBake.tx.push_back(tt);
-                gBake.covered[(size_t)id] = 1;
-                gBake.nrm[(size_t)id * 3] = tt.n.x; gBake.nrm[(size_t)id * 3 + 1] = tt.n.y; gBake.nrm[(size_t)id * 3 + 2] = tt.n.z;
+                if (!inside) {
+                    const float dx = b0*px[0] + b1*px[1] + b2*px[2] - cx;
+                    const float dy = b0*py[0] + b1*py[1] + b2*py[2] - cy;
+                    const float error = dx*dx + dy*dy;
+                    if (previous != padding.end() && error >= previous->second.distance) continue;
+                    padding[id] = PaddingSample{error,index};
+                } else if (previous != padding.end()) padding.erase(previous);
+                record(id,b0,b1,b2,index);
             }
     }
-    if (gBake.tx.empty()) { if (reason) *reason = "The UV does not cover the texture"; gBake.e.Clear(); return false; }
+    if (!coveredCount) { if (reason) *reason = "The UV does not cover the texture"; gBake.e.Clear(); return false; }
     w3dLogf("[horneado] %d texels (%dx%d), %d muestras, la escena estatica: %d triangulos, %d luces",
-            (int)gBake.tx.size(), w, h, gBake.samples, (int)gBake.e.tris.size(), (int)gBake.e.lights.size());
+            (int)coveredCount, w, h, gBake.samples, (int)gBake.e.tris.size(), (int)gBake.e.lights.size());
     // LOS REBOTES: mientras hornea, los del horneado (el primer rayo desde el texel ya es el primero). Al terminar vuelven
     gBake.bouncesPrev = g_rt.bounces;
     g_rt.bounces = gBake.bounces;
@@ -1095,10 +1350,10 @@ float RTBakeStep(int msBudget) {
     while (gBake.next < gBake.tx.size()) {
         const RTBakeTexel& T = gBake.tx[gBake.next++];
         for (size_t i = 0; i < gBake.e.lights.size(); i++) gBake.e.lights[i].rays = gBake.directRays[i];
-        float dir[3];
+        float dir[3], localDirect = 0.f;
         g_rtNoShadows = gBake.noShadows;
         g_rtLightSun = gBake.sunIdx; g_rtSunLight[0] = g_rtSunLight[1] = g_rtSunLight[2] = 0.0f;   // (el sol, aparte)
-        LightIn(gBake.e, T.p, T.n, T.n, one, white, gBake.rng, dir);
+        LightIn(gBake.e, T.p, T.n, T.n, one, white, gBake.rng, dir, NULL, 0, 1, &T.geometric, !gBake.picker && g_shadows.on, bakeLocalLightCount ? &localDirect : NULL);
         g_rtLightSun = -1;
         g_rtNoShadows = false;
         const float sunLum = g_rtSunLight[0] * 0.299f + g_rtSunLight[1] * 0.587f + g_rtSunLight[2] * 0.114f;
@@ -1110,7 +1365,7 @@ float RTBakeStep(int msBudget) {
             float sin[3];
             g_rtNoShadows = true;
             g_rtLightSun = gBake.sunIdx; g_rtSunLight[0] = g_rtSunLight[1] = g_rtSunLight[2] = 0.0f;
-            LightIn(gBake.e, T.p, T.n, T.n, one, white, gBake.rng, sin);
+            LightIn(gBake.e, T.p, T.n, T.n, one, white, gBake.rng, sin, NULL, 0, 1, &T.geometric);
             g_rtLightSun = -1;
             g_rtNoShadows = false;
             const float sunFree = g_rtSunLight[0] * 0.299f + g_rtSunLight[1] * 0.587f + g_rtSunLight[2] * 0.114f;
@@ -1121,7 +1376,7 @@ float RTBakeStep(int msBudget) {
             // Gris: la textura es blanca donde no le cae nada
             float sin[3];
             g_rtNoShadows = true;
-            LightIn(gBake.e, T.p, T.n, T.n, one, white, gBake.rng, sin);
+            LightIn(gBake.e, T.p, T.n, T.n, one, white, gBake.rng, sin, NULL, 0, 1, &T.geometric);
             g_rtNoShadows  = false;
             const float lc = dir[0] * 0.299f + dir[1] * 0.587f + dir[2] * 0.114f, ls = sin[0] * 0.299f + sin[1] * 0.587f + sin[2] * 0.114f;
             gBake.sunL[(size_t)T.idx] = (lc > 1e-5f) ? sunLum / lc : 0.0f;   // (el captador: que parte de su directa es del sol)
@@ -1157,7 +1412,7 @@ float RTBakeStep(int msBudget) {
         if (gBake.shadowmask) { out[0] = out[1] = out[2] = 0.0f; }   // (la directa va en tiempo real: solo la indirecta)
         else { out[0] = dir[0]; out[1] = dir[1]; out[2] = dir[2]; }
         oi[0] = ind[0] * k; oi[1] = ind[1] * k; oi[2] = ind[2] * k;
-        gBake.sunL[(size_t)T.idx] = gBake.shadowmask ? sunVis : sunLum;
+        gBake.sunL[(size_t)T.idx] = gBake.shadowmask ? sunVis : (bakeLocalLightCount ? localDirect : sunLum);
         if ((++done & 15) == 0 && (int)(w3dGetTicks() - t0) >= msBudget) break;
     }
     if (gBake.next >= gBake.tx.size()) {
@@ -1193,7 +1448,8 @@ float RTBakeStep(int msBudget) {
         // LA MASCARA DEL SOL: que fraccion de la luz de cada texel es la directa del sol (el captador ya la tiene)
         for (size_t i = 0; i < gBake.frac.size(); i++) {
             float f;
-            if (gBake.picker || gBake.shadowmask) f = gBake.sunL[i];   // (el captador ya la tiene; shadowmask: cuanto ve al sol)
+            if (bakeLocalLightCount) f = 0.5f*gBake.sunL[i]; // same linear 2x encoding as RGB
+            else if (gBake.picker || gBake.shadowmask) f = gBake.sunL[i];   // (el captador ya la tiene; shadowmask: cuanto ve al sol)
             else {
                 const float* l = &gBake.light[i * 3];
                 const float tot = l[0] * 0.299f + l[1] * 0.587f + l[2] * 0.114f;
@@ -1201,6 +1457,10 @@ float RTBakeStep(int msBudget) {
             }
             gBake.frac[i] = f < 0.0f ? 0.0f : (f > 1.0f ? 1.0f : f);
         }
+        if (gBake.channel==BakeLitColor) {
+            for (size_t i=0;i<gBake.light.size();++i)
+                gBake.light[i]=gBake.surface[i]*(gBake.unlit[i/3] ? 1.f : gBake.light[i])+gBake.glow[i];
+        } else if (gBake.channel!=BakeShadows) gBake.light.swap(gBake.surface);
         g_rt.bounces = gBake.bouncesPrev;
         gBake.active = false; gBake.e.Clear();
         return 1.0f;
@@ -1291,26 +1551,23 @@ static inline void Sample(const RTTexture& t, float u, float v, float* rgba) {
     rgba[0] = p[0] / 255.0f; rgba[1] = p[1] / 255.0f; rgba[2] = p[2] / 255.0f; rgba[3] = p[3] / 255.0f;
 }
 // el UV interpolado del impacto
-static inline void UVIn(const RTScene& e, const RTHit& h, float& u, float& v, bool moveTexture = true) {
-    const RTTri& T = e.tris[(size_t)h.tri]; const float b0 = 1.0f - h.b1 - h.b2;
-    u = e.uv[(size_t)T.v0*2]*b0 + e.uv[(size_t)T.v1*2]*h.b1 + e.uv[(size_t)T.v2*2]*h.b2;
-    v = e.uv[(size_t)T.v0*2+1]*b0 + e.uv[(size_t)T.v1*2+1]*h.b1 + e.uv[(size_t)T.v2*2+1]*h.b2;
-    if (moveTexture) {
-        const RTMaterial& m = e.mats[(size_t)T.mat];
-        u += m.textureOffset[0];
-        v += m.textureOffset[1];
+static inline void UVIn(const RTScene& e, const RTHit& h, float& u, float& v, int map = W3D_MAP_BASE) {
+    const RTTri& T=e.tris[h.tri];
+    const float b0=1.f-h.b1-h.b2;
+    const int off=T.uvSet>=0 ? e.uvOffsets[T.uvSet+map] : -1;
+    const float* a=off>=0 ? &e.bakeUV[off] : &e.uv[T.v0*2];
+    const float* b=off>=0 ? a+2 : &e.uv[T.v1*2];
+    const float* c=off>=0 ? a+4 : &e.uv[T.v2*2];
+    u=a[0]*b0+b[0]*h.b1+c[0]*h.b2;
+    v=a[1]*b0+b[1]*h.b1+c[1]*h.b2;
+    if (map<W3D_MAPS) {
+        u+=e.mats[T.mat].textureOffset[0];
+        v+=e.mats[T.mat].textureOffset[1];
     }
 }
 static inline void BakedLightIn(const RTScene& e, const RTHit& h, int tex, float* sample) {
-    const RTTri& T = e.tris[(size_t)h.tri];
-    float u, v;
-    if (T.bakeUV < 0) UVIn(e, h, u, v, false);
-    else {
-        const float* uv = &e.bakeUV[(size_t)T.bakeUV];
-        const float b0 = 1.0f - h.b1 - h.b2;
-        u = uv[0] * b0 + uv[2] * h.b1 + uv[4] * h.b2;
-        v = uv[1] * b0 + uv[3] * h.b1 + uv[5] * h.b2;
-    }
+    float u,v;
+    UVIn(e,h,u,v,W3D_MAPS);
     Sample(e.texs[(size_t)(tex - 1)], u, v, sample);
 }
 // el material EN ESE IMPACTO: los mapas en modo textura reemplazan a sus numeros (la emision, la rugosidad, el metalico
@@ -1318,16 +1575,27 @@ static inline void BakedLightIn(const RTScene& e, const RTHit& h, int tex, float
 static inline RTMaterial MaterialIn(const RTScene& e, const RTHit& h, const RTMaterial& m0) {
     RTMaterial m = m0;
     if (m.emTex < 0 && m.rugTex < 0 && m.metTex < 0 && m.alphaTex < 0 && m.transTex < 0 && m.iorTex < 0) return m;
-    float u, v, tx[4]; UVIn(e, h, u, v);
-    if (m.emTex >= 0) { Sample(e.texs[(size_t)m.emTex], u, v, tx); m.emission[0] = tx[0] * m.emK; m.emission[1] = tx[1] * m.emK; m.emission[2] = tx[2] * m.emK; }
-    if (m.rugTex >= 0) { Sample(e.texs[(size_t)m.rugTex], u, v, tx); m.roughness = tx[0]; }
-    if (m.metTex >= 0) { Sample(e.texs[(size_t)m.metTex], u, v, tx); m.metallic = tx[0]; }
-    if (m.alphaTex >= 0) { Sample(e.texs[(size_t)m.alphaTex], u, v, tx); m.alpha = (tx[3] < 0.999f) ? tx[3] : tx[0]; m.transparent = true; }
-    if (m.transTex >= 0) { Sample(e.texs[(size_t)m.transTex], u, v, tx); m.trans = tx[0]; }
-    if (m.iorTex >= 0) { Sample(e.texs[(size_t)m.iorTex], u, v, tx); m.ior = 1.0f + 2.0f * tx[0]; }
+    float u, v, tx[4];
+    if (m.emTex >= 0) { UVIn(e,h,u,v,W3D_MAP_EMISSION); Sample(e.texs[(size_t)m.emTex], u, v, tx); m.emission[0] = tx[0] * m.emK; m.emission[1] = tx[1] * m.emK; m.emission[2] = tx[2] * m.emK; }
+    if (m.rugTex >= 0) { UVIn(e,h,u,v,W3D_MAP_ROUGHNESS); Sample(e.texs[(size_t)m.rugTex], u, v, tx); m.roughness = tx[0]; }
+    if (m.metTex >= 0) { UVIn(e,h,u,v,W3D_MAP_METALLIC); Sample(e.texs[(size_t)m.metTex], u, v, tx); m.metallic = tx[0]; }
+    if (m.alphaTex >= 0) { UVIn(e,h,u,v,W3D_MAP_ALPHA); Sample(e.texs[(size_t)m.alphaTex], u, v, tx); m.alpha = (tx[3] < 0.999f) ? tx[3] : tx[0]; m.transparent = true; }
+    if (m.transTex >= 0) { UVIn(e,h,u,v,W3D_MAP_TRANSMISSION); Sample(e.texs[(size_t)m.transTex], u, v, tx); m.trans = tx[0]; }
+    if (m.iorTex >= 0) { UVIn(e,h,u,v,W3D_MAP_IOR); Sample(e.texs[(size_t)m.iorTex], u, v, tx); m.ior = 1.0f + 2.0f * tx[0]; }
     if (m.transTex >= 0 || m.iorTex >= 0) {   // (el reflejo de frente sale del IOR, como en MaterialIdx)
         const float q = (m.ior - 1.0f) / (m.ior + 1.0f);
         m.f0 = (m.ior > 1.0001f) ? q * q : (m.trans > 0.0f ? 0.0f : 0.04f);
+    }
+    if (e.tris[h.tri].fl & RT_VERTEX_COLOR) {
+        const RTTri& tri=e.tris[h.tri];
+        uint32_t words[3];
+        memcpy(words,&e.bakeUV[e.uvOffsets[tri.uvSet+W3D_MAPS+1]],sizeof(words));
+        const float b0=1.f-h.b1-h.b2;
+        for (int c=0;c<4;++c) {
+            const int shift=c*8;
+            const float value=(b0*((words[0]>>shift)&255)+h.b1*((words[1]>>shift)&255)+h.b2*((words[2]>>shift)&255))/255.f;
+            if (c<3) m.diffuse[c]*=value; else m.alpha*=value;
+        }
     }
     return m;
 }
@@ -1721,7 +1989,7 @@ static void PhotonsShoot(RTScene& e, int pass, bool preview, unsigned int seed) 
 // luz directa en el impacto (difuso: color x (ambiente + suma de luces visibles) + emision). 'alb' ya trae la textura.
 // specOut (puede ser NULL): ademas, SOLO el brillo de las lamparas (el VIDRIO lo muestra aunque no tenga difuso)
 static void LightIn(const RTScene& e, const RTV& p, const RTV& n, const RTV& towardsCam, const float* alb, const RTMaterial& m, RTRng& rng, float* out,
-                    float* specOut, float shadowmask, float sunVisibility) {
+                    float* specOut, float shadowmask, float sunVisibility, const RTV* geometric, bool bakeLocalShadows, float* localDirect) {
     if (specOut) specOut[0] = specOut[1] = specOut[2] = 0.0f;
     if (m.noLight) { out[0] = alb[0]; out[1] = alb[1]; out[2] = alb[2]; return; }   // "unlit": el color tal cual
     float light[3] = { 0, 0, 0 };
@@ -1736,7 +2004,7 @@ static void LightIn(const RTScene& e, const RTV& p, const RTV& n, const RTV& tow
     float expo = 2.0f / (rugA * rugA) - 2.0f; if (expo > 8192.0f) expo = 8192.0f;
     const float brightnessWeight = m.metallic + (1.0f - m.metallic) * m.f0;
     float colBrightness[3] = { m.metallic * alb[0] + (1.0f - m.metallic), m.metallic * alb[1] + (1.0f - m.metallic), m.metallic * alb[2] + (1.0f - m.metallic) };
-    const RTV po = p + n * 1e-3f;   // origen de los rayos de sombra, apenas afuera de la superficie
+    const RTV po = p + (geometric ? *geometric : n) * 1e-3f;   // origen de los rayos de sombra, apenas afuera de la superficie
     for (size_t i = 0; i < e.lights.size(); i++) {
         const RTLight& L = e.lights[i];
         for (int c = 0; c < 3; ++c) light[c] += L.ambient[c] * (1.0f - shadowmask);
@@ -1751,7 +2019,21 @@ static void LightIn(const RTScene& e, const RTV& p, const RTV& n, const RTV& tow
             for (int c = 0; c < 3; c++) { light[c] += L.color[c] * lambert[c] * att; brightness[c] += L.color[c] * spec[c] * att; }
             continue;
         }
-        for (int r = 0; r < nRays; r++) {
+        // Match the projected disk and the shadow controls used by the point-light atlas.
+        const bool mixedLocal = bakeLocalShadows && !L.directional;
+        const float strength = mixedLocal && L.source->projectsShadow
+            ? (std::max)(0.f,(std::min)(1.f,L.source->shadowStrength)) : 0.f;
+        const bool disk = mixedLocal && g_shadows.smooth && L.radius > 0.f;
+        RTV axisX, axisY;
+        float angle = 0.f;
+        if (disk) {
+            const RTV axis = Norm(po - L.pos);
+            axisX = Norm(Cross(fabsf(axis.y) < 0.9f ? V3(0,1,0) : V3(1,0,0),axis));
+            axisY = Cross(axis,axisX);
+            angle = rng.F() * 6.2831853f;
+        }
+        const int samples = mixedLocal && !disk ? 1 : nRays;
+        for (int r = 0; r < samples; r++) {
             RTV ldir; float dist;
             if (L.directional) {
                 ldir = L.dir;
@@ -1759,11 +2041,15 @@ static void LightIn(const RTScene& e, const RTV& p, const RTV& n, const RTV& tow
                 dist = 1e30f;
             } else {
                 RTV lp = L.pos;
-                if (L.radius > 0.0f) lp = lp + DirRandomSphere(rng) * L.radius;   // un punto de la esfera de la lampara
+                if (disk) {
+                    const float radial = L.radius * sqrtf((r + 0.5f) / samples);
+                    lp = lp + (axisX * cosf(angle) + axisY * sinf(angle)) * radial;
+                    angle += 2.3999632f;
+                } else if (!mixedLocal && L.radius > 0.0f) lp = lp + DirRandomSphere(rng) * L.radius;
                 const RTV a = lp - po; dist = Length(a); ldir = (dist > 1e-9f) ? a * (1.0f / dist) : n;
             }
             const float nl = Dot(n, ldir);
-            if (nl <= 0.0f) continue;
+            if (nl <= 0.0f || (geometric && Dot(*geometric,ldir)<=0.f)) continue;
             if (L.distance > 0.0f && dist >= L.distance) continue;   // (mas alla de su distancia no alumbra)
             float cone = 1.0f;   // (afuera del cono de un foco no llega luz; adentro, mas concentrada hacia el centro)
             if (L.spotCos > -1.0f) {
@@ -1780,7 +2066,14 @@ static void LightIn(const RTScene& e, const RTV& p, const RTV& n, const RTV& tow
                 for (int c = 0; c < 3; ++c)
                     vis3[c] = (1.0f - shadowmask) * vis3[c] + shadowmask * sunVisibility * moving[c];
                 visible = (vis3[0] + vis3[1] + vis3[2]) / 3.0f;
-            } else if (!g_rtNoShadows) visible = Visibility(e, po, ldir, dist, vis3);
+            } else if (!g_rtNoShadows && (!mixedLocal || strength > 0.f)) {
+                visible = Visibility(e, po, ldir, dist, vis3);
+                if (mixedLocal) {
+                    for (int c = 0; c < 3; c++)
+                        vis3[c] = 1.f - (1.f-vis3[c]) * strength * (1.f-g_rtBakedShadowFloor[c]);
+                    visible = (vis3[0]+vis3[1]+vis3[2]) / 3.f;
+                }
+            }
             const float vis = visible * cone;
             if (sunBake) covered += nl * (cone - vis);
             if (vis <= 0.0f) continue;
@@ -1793,12 +2086,14 @@ static void LightIn(const RTScene& e, const RTV& p, const RTV& n, const RTV& tow
         }
         // (la parte tapada del sol entra con el color de la sombra; la mascara del sol -g_rtSunLight- es solo la que llega)
         if (sunBake && covered > 0.0f)
-            for (int c = 0; c < 3; c++) light[c] += L.color[c] * covered / (float)nRays * g_rtShadowColorSun[c];
+            for (int c = 0; c < 3; c++) light[c] += L.color[c] * covered / (float)nRays * g_rtBakedShadowFloor[c];
         if (lambert[0] + lambert[1] + lambert[2] <= 0.0f && spec[0] + spec[1] + spec[2] <= 0.0f) continue;
-        for (int c = 0; c < 3; c++) { lambert[c] /= (float)nRays; spec[c] /= (float)nRays; }
+        for (int c = 0; c < 3; c++) { lambert[c] /= (float)samples; spec[c] /= (float)samples; }
         if (!L.directional) { const float dd = Length(L.pos - po); att = 1.0f / (L.attC + L.attL * dd + L.attQ * dd * dd); if (att > 1.0f) att = 1.0f;
             att *= WindowDistance(dd, L.distance); }
         for (int c = 0; c < 3; c++) { light[c] += L.color[c] * lambert[c] * att; brightness[c] += L.color[c] * spec[c] * att; }
+        if (localDirect && mixedLocal && strength>0.f)
+            *localDirect += att*(0.299f*L.color[0]*lambert[0] + 0.587f*L.color[1]*lambert[1] + 0.114f*L.color[2]*lambert[2]);
         if ((int)i == g_rtLightSun) for (int c = 0; c < 3; c++) g_rtSunLight[c] += L.color[c] * lambert[c] * att;
     }
     // LAS CAUSTICAS: la luz que llego doblada por un vidrio (los fotones de alrededor; ver PhotonsShoot)
@@ -1845,7 +2140,7 @@ static void Radiance(const RTScene& e, const RTV& o0, const RTV& d0, RTRng& rng,
             const RTV nSmooth = n;   // (la de antes del normal map: la usa el Fresnel)
             if (m.nmTex >= 0 && e.tan.size() >= e.pos.size() / 3 * 4) {
                 // NORMAL MAP: la normal de la textura (tangent-space) llevada al mundo con la base T/B/N del impacto
-                float u, v, tx[4]; UVIn(e, h, u, v); Sample(e.texs[(size_t)m.nmTex], u, v, tx);
+                float u, v, tx[4]; UVIn(e,h,u,v,W3D_MAP_NORMAL); Sample(e.texs[(size_t)m.nmTex], u, v, tx);
                 RTV Tg = V3(e.tan[(size_t)T.v0*4]*b0 + e.tan[(size_t)T.v1*4]*h.b1 + e.tan[(size_t)T.v2*4]*h.b2,
                             e.tan[(size_t)T.v0*4+1]*b0 + e.tan[(size_t)T.v1*4+1]*h.b1 + e.tan[(size_t)T.v2*4+1]*h.b2,
                             e.tan[(size_t)T.v0*4+2]*b0 + e.tan[(size_t)T.v1*4+2]*h.b1 + e.tan[(size_t)T.v2*4+2]*h.b2);
@@ -2100,7 +2395,10 @@ static bool SceneToGpu(const RTScene& e) {
     // Al final de BOrden, despues de los indices del BVH, van los offsets por triangulo
     // y sus UV horneados. RT_BAKE_UV indica cuando leerlos.
     if (!e.bakeUV.empty()) {
-        for (size_t t = 0; t < e.tris.size(); ++t) g.order.push_back(e.tris[t].bakeUV);
+        for (size_t t = 0; t < e.tris.size(); ++t) g.order.push_back(e.tris[t].uvSet);
+        const int dataStart=(int)(g.order.size()+e.uvOffsets.size());
+        for (size_t i=0;i<e.uvOffsets.size();++i)
+            g.order.push_back(e.uvOffsets[i]<0 ? -1 : dataStart+e.uvOffsets[i]);
         const size_t offset = g.order.size();
         g.order.resize(offset + e.bakeUV.size());
         memcpy(&g.order[offset], &e.bakeUV[0], e.bakeUV.size() * sizeof(float));

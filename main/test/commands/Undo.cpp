@@ -490,7 +490,7 @@ bool ScriptUndoCmd(const std::string& cmd, std::istringstream& ss, std::string& 
         UndoClear();
         {
             Mesh* m = (Mesh*)NewMesh(MeshType(MeshType::cube), NULL, false); m->SetNameObj("MallaPanel");
-            OpenRedoMeshPanel(m);
+            OpenMeshOperationPanel(m, RedoMeshPanel::Primitive, NULL);
             const bool opened = RedoMeshPanelActive();
             DtDelete(m);
             for (int k = 0; k < 105; k++) UndoCaptureSelection();

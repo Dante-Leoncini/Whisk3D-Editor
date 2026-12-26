@@ -71,6 +71,7 @@ public:
     Object* rootOf;
     UndoCmd() : rootOf(NULL) {}
     virtual ~UndoCmd() {}
+    virtual bool ContainsStep(const UndoCmd* step) const { return this == step; }
     virtual void Apply() = 0; // intercambia el estado guardado con el vivo (undo Y redo)
     // Una lista CORRIO SUS INDICES (se reordeno o se borro un elemento): los miembros que
     // guardan una POSICION en esa lista (un destino de rename, un indice suelto, o un vector
@@ -391,6 +392,10 @@ public:
         saved = cur;
         // el nombre de una capa / grupo / mesh part es dato de la MALLA: si es de un RECURSO
         // compartido, el Ctrl+Z tambien le llega a sus otros objetos (el tick lo publica)
+        if (dest.type==W3dRenameDest::LayerMesh && dest.which==W3dRenameDest::ColorLayer) {
+            extern void RenameObjectBakedColors(Mesh*,const std::string&,const std::string&);
+            RenameObjectBakedColors(static_cast<Mesh*>(dest.owner),cur,returns);
+        }
         if (dest.type == W3dRenameDest::LayerMesh || dest.type == W3dRenameDest::MeshPart)
             W3dMeshMarkEdited((Mesh*)dest.owner);
     }
@@ -422,6 +427,11 @@ class CompositeUndo : public ContainerUndo {
 protected:
     void Parts(std::vector<UndoCmd*>& out){ out = parts; }   // el reenvio de los virtuales lo hace ContainerUndo
 public:
+    bool ContainsStep(const UndoCmd* step) const {
+        for (size_t i = 0; i < parts.size(); ++i)
+            if (parts[i]->ContainsStep(step)) return true;
+        return this == step;
+    }
     CompositeUndo(bool sec = false) : sequential(sec), undone(false) {}
     ~CompositeUndo(){ for (size_t i = 0; i < parts.size(); i++) delete parts[i]; }
     void Add(UndoCmd* c){ if (c) parts.push_back(c); }
@@ -491,11 +501,16 @@ private:
     Object* active;
 public:
     SelectUndo() { sel = ObjSelects; active = ActiveObj; }
-    void Apply() {
-        std::vector<Object*> curSel = ObjSelects; Object* curAct = ActiveObj; // estado vivo
+protected:
+    void RestoreSelection() {
         for (size_t i = 0; i < ObjSelects.size(); i++) if (ObjSelects[i]) ObjSelects[i]->select = false;
         ObjSelects = sel; ActiveObj = active;
         for (size_t i = 0; i < ObjSelects.size(); i++) if (ObjSelects[i]) ObjSelects[i]->select = true;
+    }
+public:
+    void Apply() {
+        std::vector<Object*> curSel = ObjSelects; Object* curAct = ActiveObj;
+        RestoreSelection();
         sel = curSel; active = curAct; // guarda lo que estaba vivo (para rehacer)
     }
     W3D_UNDO_NO_INDICES // sel/activo: (a) punteros a Object (el arbol de escena no se indexa)
@@ -996,7 +1011,7 @@ public:
 static bool MaterialLive(const Material* m) {
     if (!m) return false;
     if (m == MaterialDefault) return true;
-    for (size_t i = 0; i < Materials.size(); i++) if (Materials[i] == m) return true;
+    for (size_t i = 0; i < Materials.size(); i++) if (Materials[i] == m || (Materials[i] && Materials[i]->baked.data == m)) return true;
     return false;
 }
 class CurveSettingsUndo : public UndoCmd {
@@ -1039,7 +1054,12 @@ class ColorUndo : public UndoCmd {
     GLfloat* t; GLfloat val[4];
 public:
     ColorUndo(GLfloat* target, const GLfloat* old) : t(target) { for (int i=0;i<4;i++) val[i]=old[i]; }
-    void Apply() { if (!t) return; for (int i=0;i<4;i++) { GLfloat c=t[i]; t[i]=val[i]; val[i]=c; } }
+    void Apply() {
+        if (!t) return;
+        for (int i = 0; i < 4; ++i) std::swap(t[i], val[i]);
+        RTInvalidate();
+        g_redraw = true;
+    }
     // t: (a) puntero al RGBA de un MATERIAL o de una LUZ; val[4]: (d) valores propios.
     // No se puede revalidar un GLfloat* pelado (no dice de quien es), asi que POR QUE ES SEGURO:
     //  - materiales: no se borran nunca (ver MaterialLive);
@@ -1061,7 +1081,7 @@ class MaterialModUndo : public UndoCmd {
     // b[10], o sea FUERA del arreglo, pisando el miembro de al lado (rmode), y Differs() comparaba
     // el bool basura de cb[10] (daba "cambio" un material que no cambio). GCC lo cantaba con
     // -Waggressive-loop-optimizations. Si se agrega un flag: sumarlo en Leer/Escribir y aca.
-    static const int NFLAGS = 17;
+    static const int NFLAGS = 19;
     Material* mat;
     bool b[NFLAGS]; int rmode; float shin; // rmode = reflectMode (era el bool chromeEquirect, ahora int de 3 modos)
     float glinea;                          // thicknessLine (px): viaja con el flag lineas
@@ -1070,16 +1090,16 @@ class MaterialModUndo : public UndoCmd {
     // LOS MAPAS: numero / textura y la capa UV de cada uno, sus numeros (rugosidad, metalico, alfa) y el IOR
     // (+ la fuerza de la emision: su fila de la tarjeta)
     // (+ la fuerza de la emision: su fila de la tarjeta, y la transmision, que ahora es un mapa como el IOR)
-    struct Maps { bool ct[W3D_MAPS]; int uv[W3D_MAPS]; float rug, met, alpha, ior, trans; float emK, snap;
+    struct Maps { bool ct[W3D_MAPS]; int uv[W3D_MAPS]; float rug, met, alpha, ior, trans; float emK;
         void Read(const Material* m) { for (int k = 0; k < W3D_MAPS; k++) { ct[k] = m->mapWithTexture[k]; uv[k] = m->uvMap[k]; }
                                        rug = m->rtRoughness; met = m->rtMetallic; alpha = m->diffuse[3]; ior = m->ior;
-                                       trans = m->transmission; emK = m->emissionStrength; snap = m->psxSnap; }
+                                       trans = m->transmission; emK = m->emissionStrength; }
         void Write(Material* m) const { for (int k = 0; k < W3D_MAPS; k++) { m->mapWithTexture[k] = ct[k]; m->uvMap[k] = uv[k]; }
                                            m->rtRoughness = rug; m->rtMetallic = met; m->diffuse[3] = alpha; m->ior = ior;
-                                           m->transmission = trans; m->emissionStrength = emK; m->psxSnap = snap; }
+                                           m->transmission = trans; m->emissionStrength = emK; }
         bool Equal(const Maps& o) const { for (int k = 0; k < W3D_MAPS; k++) if (ct[k] != o.ct[k] || uv[k] != o.uv[k]) return false;
                                            return rug == o.rug && met == o.met && alpha == o.alpha && ior == o.ior && trans == o.trans &&
-                                                  emK == o.emK && snap == o.snap; } };
+                                                  emK == o.emK; } };
     Maps maps;
     // LAS CAPAS DE TEXTURA (borrar, agregar, subir/bajar, la mezcla, la UV, el factor, prendida, la luz horneada): una copia
     // de la lista con su PROPIA referencia de cada textura (asi no se libera mientras el paso exista). Aplicar
@@ -1099,7 +1119,7 @@ class MaterialModUndo : public UndoCmd {
         bo[4]=s->lighting; bo[5]=s->repeat; bo[6]=s->uv8bit; bo[7]=s->culling;
         bo[8]=s->depth_test; bo[9]=s->chrome; bo[10]=s->lines; bo[11]=s->perPixel;
         bo[12]=s->lightIndirect; bo[13]=s->ssr;
-        bo[14]=s->fastShader; bo[15]=s->shaderOn; bo[16]=s->psxShader;
+        bo[14]=s->fastShader; bo[15]=s->shaderOn; bo[16]=s->psxShader; bo[17]=s->shaderSceneLighting; bo[18]=s->bakedEnabled;
         rm=s->reflectMode; sh=s->shininess; gl=s->thicknessLine; ac=s->alphaTest; mb=s->mixB;
     }
     static void Write(Material* s, const bool* bo, int rm, float sh, float gl, float ac, float mb) {
@@ -1107,7 +1127,7 @@ class MaterialModUndo : public UndoCmd {
         s->lighting=bo[4]; s->repeat=bo[5]; s->uv8bit=bo[6]; s->culling=bo[7];
         s->depth_test=bo[8]; s->chrome=bo[9]; s->lines=bo[10]; s->perPixel=bo[11];
         s->lightIndirect=bo[12]; s->ssr=bo[13];
-        s->fastShader=bo[14]; s->shaderOn=bo[15]; s->psxShader=bo[16];
+        s->fastShader=bo[14]; s->shaderOn=bo[15]; s->psxShader=bo[16]; s->shaderSceneLighting=bo[17]; s->bakedEnabled=bo[18];
         s->reflectMode=rm; s->shininess=sh; s->thicknessLine=gl; s->alphaTest=ac; s->mixB=mb;
     }
 public:
@@ -1144,6 +1164,9 @@ public:
             mat->shaderFile.swap(shaderFile);
         }
         mat->shaderValues.swap(shaderValues);
+        extern void PropsRebindMaterialPanels();
+        PropsRebindMaterialPanels();
+        RTInvalidate();
     }
     // b[NFLAGS] es un arreglo FIJO de flags del material, NO un vector paralelo a una lista.
     W3D_UNDO_NO_INDICES // mat: (a) Material* REVALIDADO al aplicar (MaterialLive); b/rmode/shin/glinea/acorte: (d) valores propios
@@ -1191,12 +1214,12 @@ struct DelEntry { Object* obj; Object* parent; int index; bool mine;
                   DelEntry() : obj(0), parent(0), index(0), mine(false) {} };
 // recolecta los "delete-roots": cada objeto SELECCIONADO y borrable (no-collection salvo incCol) cuyo
 // ancestro NO es tambien un delete-root. El subarbol se va con su root (no se recursea adentro).
-static void CollectDelete(Object* node, bool incCol, std::vector<DelEntry>& out) {
+static void CollectDelete(Object* node, bool incCol, std::vector<DelEntry>& out, unsigned firstCreated = 0) {
     for (int i = (int)node->Childrens.size()-1; i >= 0; i--) { // height->under: los indices quedan validos al sacar
         Object* c = node->Childrens[i];
-        bool deletable = c->select && (incCol || c->getType() != ObjectType::collection);
+        bool deletable = firstCreated ? c->serial >= firstCreated : c->select && (incCol || c->getType() != ObjectType::collection);
         if (deletable) { DelEntry e; e.obj = c; e.parent = node; e.index = i; out.push_back(e); }
-        else          CollectDelete(c, incCol, out);
+        else          CollectDelete(c, incCol, out, firstCreated);
     }
 }
 
@@ -1758,10 +1781,10 @@ public:
     // detachan ahora. El comando nace "en escena": su primer Aplicar (el Ctrl+Z) los detacha como
     // un borrado y el Ctrl+Y los devuelve. Las reps/refs se computan en ese primer Detachar.
     struct Creation {};
-    DeleteUndo(bool incCol, Creation) : repsReady(false), actPrev(NULL), camPrev(NULL), colPrev(NULL), inScene(true), freeing(false) {
+    DeleteUndo(bool incCol, Creation, unsigned firstCreated = 0) : repsReady(false), actPrev(NULL), camPrev(NULL), colPrev(NULL), inScene(true), freeing(false) {
         selPrev = ObjSelects; actPrev = ActiveObj; camPrev = CameraActive; colPrev = CollectionActive;
         animKindPrev = ActiveAnimKind; animArmPrev = ActiveAnimArm; animMeshPrev = ActiveAnimMesh;
-        if (SceneCollection) CollectDelete(SceneCollection, incCol, ents);
+        if (SceneCollection) CollectDelete(SceneCollection, incCol, ents, firstCreated);
         // lo que cuelga de cada raiz recien creada tambien es nuevo (ver 'creados')
         for (size_t i = 0; i < ents.size(); i++) {
             std::vector<Object*> stack(ents[i].obj->Childrens.begin(), ents[i].obj->Childrens.end());
@@ -4118,15 +4141,6 @@ void UndoCaptureRenames(const std::vector<W3dRenameDest>& destinations) {
     if (cmd->IsEmpty()) { delete cmd; return; }
     Push(cmd);
 }
-void UndoCancelMousePick(const void* step) {
-    if (!step || UndoLast() != step) return;
-    UndoCmd* pick = g_undo.back();
-    if (!dynamic_cast<SelectUndo*>(pick) && !dynamic_cast<SelectEditUndo*>(pick)) return;
-    if (!ActivateStepRoot(pick)) return;
-    g_undo.pop_back();
-    pick->Apply();
-    delete pick;
-}
 void UndoCaptureSelection()                  { Push(new SelectUndo()); }
 void UndoCaptureSelectionEdit(Mesh* m)       { if (m) Push(new SelectEditUndo(m)); }
 void UndoCaptureMaterial(Mesh* m, int idx)   { if (m) Push(new MaterialUndo(m, idx)); }
@@ -4139,7 +4153,7 @@ MeshGeoUndo* UndoCaptureAdjustableMeshGeo(Mesh* m) {
     return step;
 }
 bool UndoRestoreAdjustableMeshGeo(Mesh* m, MeshGeoUndo* step) {
-    if (!m || !step || UndoLast() != step || !step->IsFor(m)) return false;
+    if (!m || !step || g_undo.empty() || !g_undo.back()->ContainsStep(step) || !step->IsFor(m)) return false;
     step->Restore();
     return true;
 }
@@ -4178,6 +4192,69 @@ public:
     W3D_UNDO_NO_INDICES
     void UnlinkDetached(Object* deleted) { if (f.unlink) f.unlink(data, deleted); }
 };
+// Capture the import as one command, even when a file contains more clips than
+// the undo stack limit. Removing the clips before their objects preserves their bindings.
+class ModelImportUndo : public SelectUndo {
+public:
+    unsigned firstObject;
+    size_t firstScene;
+    int previousScene, kind;
+    Camera* camera;
+    Armature* armature;
+    Mesh* mesh;
+    bool game, restore;
+    ImportedAssets* assets;
+    ModelImportUndo() : firstObject(W3dObjectsSpawned()), firstScene(SceneAnimations.size()),
+        previousScene(ActiveSceneAnim), kind(ActiveAnimKind), camera(CameraActive),
+        armature(ActiveAnimArm), mesh(ActiveAnimMesh), game(AnimIsGame), restore(true),
+        assets(W3dBeginImportedAssets()) {}
+    void Apply() {
+        if (restore) {
+            RestoreSelection();
+            SetActiveScene(previousScene);
+            CameraActive=camera;
+            ActiveAnimKind=kind; ActiveAnimArm=armature; ActiveAnimMesh=mesh; AnimIsGame=game;
+            AnimLoadActiveRange();
+        }
+        restore=!restore;
+        g_redraw=true;
+    }
+    void UnlinkDetached(Object* deleted) {
+        SelectUndo::UnlinkDetached(deleted);
+        if ((Object*)camera==deleted) camera=NULL;
+        if ((Object*)armature==deleted) armature=NULL;
+        if ((Object*)mesh==deleted) mesh=NULL;
+    }
+    void RemapList(const W3dRenameDest& list,int a,int b) {
+        if (W3dSameList(list,W3dDestGlobal(W3dRenameDest::SceneAnimG,-1)))
+            RemapIndexSaved(previousScene,a,b);
+    }
+};
+ModelImportUndo* UndoBeginModelImport() {
+    InitSceneAnimations();
+    return new ModelImportUndo();
+}
+void UndoFinishModelImport(ModelImportUndo* before, bool success) {
+    UndoExternal ops;
+    ImportedAssets* assets=before->assets;
+    before->assets=NULL;
+    const bool assetsChanged=W3dFinishImportedAssets(assets,ops);
+    DeleteUndo* objects=new DeleteUndo(true,DeleteUndo::Creation(),before->firstObject);
+    if (objects->IsEmpty() && SceneAnimations.size()==before->firstScene && !assetsChanged) {
+        delete objects;
+        delete before;
+        return;
+    }
+    CompositeUndo* step=new CompositeUndo(true);
+    step->Add(before);
+    if (assetsChanged) step->Add(new ExternalUndo(ops,assets));
+    step->Add(objects);
+    for (size_t i=before->firstScene; i<SceneAnimations.size(); ++i)
+        step->Add(new SceneAnimListUndo(SceneAnimations[i],(int)i,true,NULL,NULL,-1));
+    if (success) Push(step);
+    else { step->Apply(); delete step; }
+}
+
 void UndoPushExternal(const UndoExternal& f, void* data) {
     Push(new ExternalUndo(f, data));
 }
@@ -4280,6 +4357,7 @@ void UndoCaptureColor(GLfloat* target, const GLfloat* old) {
         }
     }
     Push(new ColorUndo(target, old));
+    RTInvalidate();
 }
 
 // MODIFICACION de material (checkbox/shininess): pendiente -> snapshot al empezar a tocar, push al soltar.

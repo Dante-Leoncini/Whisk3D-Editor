@@ -985,6 +985,7 @@ Invalid size	Tamaño inválido
 Inverse Square	Cuadrado inverso
 Invert	Invertir
 Invert Colors	Invertir colores
+Select Intermediate Keyframes	Seleccionar nodos intermedios
 Invert Selection	Invertir selección
 Invert X	Invertir X
 Invert Y	Invertir Y
@@ -1438,10 +1439,16 @@ Open without saving	Abrir sin guardar
 Open...	Abrir...
 OpenGL ES 1.1: the GPU and the CPU compute them (not real time)	OpenGL ES 1.1: las calculan la GPU y la CPU (no en tiempo real)
 Opening camera	Abriendo cámara
+Compiling shaders...	Compilando shaders...
+PSX snap	Snap PSX
+Dithering	Dithering
+Affine textures	Texturas afines
+Adaptive texture correction	Corrección adaptativa de texturas
 Opening project...	Abriendo proyecto...
 Operation	Operación
 Optimize Vertex Groups	Optimizar Grupos de Vértices
 Options	Opciones
+Orbit	Orbitar
 Orbit locked	Órbita bloqueada
 Orbit unlocked	Órbita desbloqueada
 Orbital	Orbital
@@ -1805,6 +1812,7 @@ Scenes	Escenas
 Screen	Trama
 Screen (lightens)	Trama (aclara)
 Screen Rect	Recorte
+Screen space	Pantalla
 Screen Space Reflections	Reflejos en pantalla
 Screw	Tornillo
 Script	Script
@@ -2085,6 +2093,8 @@ The Object tab shows the BASE transform (the one that gets saved). Constraints m
 The Script object '%s' no longer exists: it was migrated to an empty object with its scripts. Its hardcoded physics (speed/gravity/limits) is NOT migrated.	El objeto Script '%s' ya no existe: se migró a un objeto vacío con sus scripts. Su física hardcodeada (velocidad/gravedad/límites) NO se migra.
 The UI scene '%s' could not be read: the project opens without it and I will NOT save over it (see whisk3d.log)	La escena UI '%s' no se pudo leer: el proyecto abre sin ella y NO lo voy a guardar encima (ver whisk3d.log)
 The UI scene '%s' is missing: the project opens without it and I will NOT save over it (see whisk3d.log)	Falta la escena UI '%s': el proyecto abre sin ella y NO lo voy a guardar encima (ver whisk3d.log)
+Select the original material to rebake into this color texture	Seleccioná el material original para volver a hornear en esta textura de color.
+Overlapping bake UVs. Use Lightmap Pack on a separate UV map.	Las UV de horneado se superponen. Usá Empaquetar Lightmap en una capa UV aparte.
 The UV does not cover the texture	La UV no cae en la textura
 The armature has its own clips	El armature tiene clips propios
 The button's function failed	Falló la función del botón
@@ -2630,6 +2640,7 @@ B-Spline	B-spline
 Gaussian Blur	Desenfoque gaussiano
 Sharpen	Aguzar
 Pixelate	Pixelar
+Pixelate render	Pixelar render
 Block Size	Tamaño del bloque
 Blend Mode	Modo de mezcla
 Soft Light	Luz suave
@@ -2803,3 +2814,37 @@ New sound created	Se creó un sonido nuevo
 Apply as New Sound	Aplicar como sonido nuevo
 Outgoing Speed	Velocidad de salida
 Incoming Speed	Velocidad de entrada
+
+Nothing	Nada
+Separate shadows	Separar sombras
+Choose a shadow texture	Elegí una textura de sombras
+Choose a different texture for each output	Elegí una textura distinta para cada salida
+Bake in progress	Horneado en curso
+Could not copy the shared mesh	No se pudo copiar la malla compartida
+Unlit	Sin iluminación
+Project color	Proyectar color
+Equirectangular	Equirectangular
+Spherical	Esférica
+Photo	Foto
+Shadow opacity	Opacidad de sombra
+Baked material	Material Horneado
+Choose a bake texture separate from the original material	Elegí una textura de destino que no use el material original
+Use baked material	Usar material horneado
+
+New face corner color	Nueva capa por esquina de cara
+New vertex color	Nueva capa por vértice
+Baked color	Color horneado
+Choose a color layer separate from the original material	Elegí una capa de color distinta de la que usa el material original
+Choose a color layer	Elegí una capa de color
+Color layer changed during bake	La capa de color cambió durante el horneado
+
+Choose a shadow output	Elegí dónde hornear las sombras
+Choose a different color layer for each output	Elegí una capa de color distinta para cada canal
+Choose a bake output	Elegí un destino para el horneado
+Delete Modifier	Borrar modificador
+Path Speed	Velocidad de trayectoria
+Path speed modifier added	Modificador de velocidad de trayectoria agregado
+
+Render resolution	Resolución de render
+Preview / game resolution	Resolución de vista y juego
+Shared storage	Almacenamiento compartido

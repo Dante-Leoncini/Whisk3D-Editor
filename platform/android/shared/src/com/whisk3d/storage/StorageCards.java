@@ -86,6 +86,18 @@ public final class StorageCards {
         return entries.toArray(new String[entries.size()]);
     }
 
+    public static String cardDocumentId(Context context, File directory) {
+        File folder = canonical(directory);
+        for (File card : cards(context).keySet()) {
+            String base = card.getPath(), path = folder.getPath();
+            if (path.equals(base) || path.startsWith(base + "/")) {
+                String volume = card.equals(canonical(Environment.getExternalStorageDirectory())) ? "primary" : card.getName();
+                return volume + ":" + (path.equals(base) ? "" : path.substring(base.length() + 1));
+            }
+        }
+        return null;
+    }
+
     /** DocumentsUI uses volume-id:relative/path for both primary storage and cards. */
     public static File document(Context context, String id) {
         if (id == null) return null;

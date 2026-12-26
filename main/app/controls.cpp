@@ -9,6 +9,8 @@
 #include "edit/BrushEngine.h"
 // (el click de otra cosa con el pincel de seleccion prendido: lo termina y el click sigue su camino)
 static bool CircleSelectEndOutside() { if (CircleSelectActive()) CircleSelectEnd(); return false; }
+#include "ViewPorts/PoseTransform.h"
+#include "edit/BoneEdit.h"
 #include "ui/ViewPorts/Gizmo.h"   // GizmoDown: click/tap sobre el gizmo de mover
 extern bool g_viewEditMode;   // toggle "vista" tactil (ViewPort3D_Toolbar): en pintura, el dedo navega en vez de pintar
 #include "ViewPorts/Pick3D.h"
@@ -221,10 +223,14 @@ static ViewportBase* g_transformToolbarTouch = NULL;
 static ViewportBase* g_redoToolbarFinger = NULL;
 static int g_redoToolbarX = 0, g_redoToolbarStartX = 0;
 static bool g_redoToolbarMoved = false;
-static ViewportBase* RedoToolbarAt(int mx,int my) {
-    if (!TransformRedoOpen(NULL)) return NULL;
-    ViewportBase* vp = FindViewportUnderMouse(rootViewport,mx,my);
-    return vp && TransformRedoOpen(vp) && vp->OnToolbar(mx,my) ? vp : NULL;
+static bool OperationToolbarOwner(ViewportBase* vp) {
+    return vp && (ViewportOperationPanel::Current(vp) ||
+                  (!PopUpActive && vp == Viewport3DActive && (LoopCutActive() || KnifeActive())));
+}
+static ViewportBase* OperationToolbarAt(int mx, int my) {
+    if (!ViewportOperationPanel::Current() && !LoopCutActive() && !KnifeActive()) return NULL;
+    ViewportBase* vp = FindViewportUnderMouse(rootViewport, mx, my);
+    return OperationToolbarOwner(vp) && vp->OnToolbar(mx, my) ? vp : NULL;
 }
 static int g_transformToolbarLastX = 0;
 
@@ -280,16 +286,25 @@ static void VibrateLongPress() {
 static IDE* g_ideGestureVp = NULL;
 static bool g_outGrab = false;
 static bool g_contentTapTouch = false;   // el toque de contenido pendiente es de un DEDO (el mouse no agarra asi)
-// El primer toque puede ser una selección pendiente o un clic ya resuelto en el gizmo.
-static ViewportBase* lastMeshTapView = NULL;
-static Uint32 lastMeshTapTime = 0;
-static const Uint32 meshDoubleTapMs = 400;
-static int lastMeshTapX, lastMeshTapY, lastMeshTapMode;
-static unsigned lastMeshTapObject;
-static Uint32 lastMeshTapDevice;
-static int lastMeshTapGizmoMode = -1;
-static const void* lastMousePick = NULL; // selección ya aplicada por el primer clic de mouse
-static bool secondMeshTap = false;
+// El doble toque sobre un objeto sin modo de edición permite encuadrarlo.
+static ViewportBase* lastFocusTapView = NULL;
+static Uint32 lastFocusTapTime = 0;
+static const Uint32 focusDoubleTapMs = 400;
+static int lastFocusTapX, lastFocusTapY;
+static unsigned lastFocusTapObject;
+#ifdef __ANDROID__
+int g_androidDoubleTapSlopPx = 0; // ViewConfiguration, in touchscreen pixels
+#endif
+static bool NearLastFocusTap(int x, int y) {
+    const int dx = x - lastFocusTapX, dy = y - lastFocusTapY;
+#ifdef __ANDROID__
+    if (g_androidDoubleTapSlopPx > 0)
+        return (float)dx * dx + (float)dy * dy <= (float)g_androidDoubleTapSlopPx * g_androidDoubleTapSlopPx;
+#endif
+    return abs(dx) + abs(dy) < 12 * GlobalScale;
+}
+static int lastFocusTapGizmoMode = -1;
+static bool secondFocusTap = false;
 static Uint32 g_lastTapTicks = 0;
 static int g_lastTapX = -1000, g_lastTapY = -1000;
 
@@ -584,23 +599,7 @@ static UVEditor* StartUVTouch(int mx, int my) {
     return uv;
 }
 
-// Defer a simple pick until a second tap can no longer use the current selection.
-static void CommitMeshTap() {
-    ViewportBase* view = lastMeshTapView;
-    lastMeshTapView = NULL;
-    if (!view || lastMousePick || lastMeshTapGizmoMode >= 0 || InteractionMode != lastMeshTapMode || state != editNavigation ||
-        (ActiveObj ? ActiveObj->serial : 0) != lastMeshTapObject ||
-        PopUpActive || LayoutMenuOpen() || LShiftPressed || LCtrlPressed || LAltPressed) return;
-    view->button_left();
-    ViewportTap3D(static_cast<Viewport3D*>(view), lastMeshTapX, lastMeshTapY, false);
-    g_redraw = true;
-}
-
 void ControlsTick() {
-    if (lastMeshTapView && !lastMousePick && lastMeshTapGizmoMode < 0) {
-        if (SDL_GetTicks() - lastMeshTapTime >= meshDoubleTapMs) CommitMeshTap();
-        else g_redraw = true;
-    }
     KeyboardPad::RepeatTick();
     InertiaTick();
     PanelBounceTick();
@@ -890,7 +889,7 @@ ViewportBase* SimGameViewport() {
 // proyecto libera el layout anterior, cambiar el tipo de un viewport lo reemplaza) se sueltan
 // (LayoutTree.h). El gesto se pierde; el puntero colgado seria un crash al levantar el dedo.
 static void ControlsForgetViewport(ViewportBase* vp) {
-    if (lastMeshTapView == vp) lastMeshTapView = NULL;
+    if (lastFocusTapView == vp) lastFocusTapView = NULL;
     if (g_scrollView == vp)    g_scrollView = NULL;
     if (g_inVp == vp)          InertiaStop();
     if (g_panelBounce == vp)   g_panelBounce = NULL;
@@ -1036,8 +1035,8 @@ static bool g_dismissingTransformPad = false;
 void InputUserSDL3(SDL_Event &e){
     // el LAPIZ (presion / inclinacion / goma) llega por otro lado (XInput2): se lee antes de cada evento del mouse
     if (e.type == SDL_MOUSEMOTION || e.type == SDL_MOUSEBUTTONDOWN || e.type == SDL_MOUSEBUTTONUP) { extern void W3dPenPoll(); W3dPenPoll(); }
-    if (lastMeshTapView && (e.type == SDL_KEYDOWN || e.type == SDL_MOUSEWHEEL ||
-        (e.type == SDL_MOUSEBUTTONDOWN && e.button.button != SDL_BUTTON_LEFT))) CommitMeshTap();
+    if (lastFocusTapView && (e.type == SDL_KEYDOWN || e.type == SDL_MOUSEWHEEL ||
+        (e.type == SDL_MOUSEBUTTONDOWN && e.button.button != SDL_BUTTON_LEFT))) lastFocusTapView = NULL;
     if (EyedropEvent(e)) return;
 #ifdef W3D_MCP
     if (W3dHistoryActive()) W3dHistoryEvent(e);   // ANTES de procesarlo: lo que hay debajo del click
@@ -1059,7 +1058,7 @@ void InputUserSDL3(SDL_Event &e){
         PropertiesListScrollStop();
         EndUVXformTouch();
         g_uvTouchPending = NULL;
-        lastMeshTapView = NULL;
+        lastFocusTapView = NULL;
         g_twoFingersTicks = g_lastTap2Ticks = 0;
         g_lastTap2View = NULL;
         LayoutPropertyArrowRelease();
@@ -1091,6 +1090,15 @@ void InputUserSDL3(SDL_Event &e){
             g_lastFingerTicks = SDL_GetTicks();
             if (DispatchEyedropFinger(e)) return;
             if (fingers.size() == 1 && (g_menuDismissButtons & SDL_BUTTON_LMASK)) break;
+            if (fingers.size() == 1 && !g_popupOpenedByMouseDown && !LayoutMenuOpen()) {
+                int mx, my; FingerPix(e.tfinger, mx, my);
+                if (ViewportBase* owner = OperationToolbarAt(mx,my)) {
+                    g_redoToolbarFinger = owner;
+                    g_redoToolbarX = g_redoToolbarStartX = mx;
+                    g_redoToolbarMoved = false;
+                    break;
+                }
+            }
             // POPUP activo (explorador, etc): lo maneja el DEDO directo (la sintesis de mouse de SDL se
             // desincroniza). 1 dedo = click del popup; si Click devuelve false (afuera) se cierra.
             if (PopUpActive && !g_popupOpenedByMouseDown &&
@@ -1101,12 +1109,6 @@ void InputUserSDL3(SDL_Event &e){
                 if (g_popupOpenedByMouseDown) { g_popupOpenedByMouseDown = false; break; }
                 int mx, my; FingerPix(e.tfinger, mx, my);
                 if (LayoutDismissMenuOutside(mx, my)) break;
-                if (ViewportBase* owner = RedoToolbarAt(mx,my)) {
-                    g_redoToolbarFinger = owner;
-                    g_redoToolbarX = g_redoToolbarStartX = mx;
-                    g_redoToolbarMoved = false;
-                    break;
-                }
                 if (PopUpActive->NoModal() && !PopUpActive->Contains(mx, my)) {
                     // popup NO modal (Buscar del IDE): el toque de afuera es del viewport y el popup sigue abierto
                 } else {
@@ -1130,8 +1132,8 @@ void InputUserSDL3(SDL_Event &e){
                 break;
             }
             if (fingers.size() >= 2) {
-                lastMeshTapView = NULL;
-                secondMeshTap = false;
+                lastFocusTapView = NULL;
+                secondFocusTap = false;
                 // 2do dedo -> arranca el gesto de 2 dedos: cortamos el orbit/drag del mouse (1 dedo
                 // sintetizado) y cancelamos el gesto de 1 dedo a medio decidir (tap/scroll/slider).
                 if (g_popupFinger) { if (PopUpActive) PopUpActive->Release(); g_popupFinger = false; }
@@ -1191,7 +1193,7 @@ void InputUserSDL3(SDL_Event &e){
                 ViewportBase* owner = g_redoToolbarFinger;
                 g_redoToolbarFinger = NULL;
                 int mx,my; FingerPix(e.tfinger,mx,my);
-                if (!g_redoToolbarMoved && RedoToolbarAt(mx,my) == owner)
+                if (!g_redoToolbarMoved && OperationToolbarAt(mx,my) == owner)
                     owner->ToolbarClick(mx,my);
                 leftMouseDown = ViewPortClickDown = false;
                 break;
@@ -1244,7 +1246,7 @@ void InputUserSDL3(SDL_Event &e){
             fingers[e.tfinger.fingerId] = FingerIn(e.tfinger.x, e.tfinger.y);
             if (DispatchEyedropFinger(e)) return;
             if (g_redoToolbarFinger) {
-                if (!TransformRedoOpen(g_redoToolbarFinger)) { g_redoToolbarFinger = NULL; break; }
+                if (!OperationToolbarOwner(g_redoToolbarFinger)) { g_redoToolbarFinger = NULL; break; }
                 int mx,my; FingerPix(e.tfinger,mx,my);
                 if (abs(mx-g_redoToolbarStartX) >= 8*GlobalScale) g_redoToolbarMoved = true;
                 if (g_redoToolbarMoved) {
@@ -1411,7 +1413,7 @@ void InputUserSDL3(SDL_Event &e){
     if (PopUpActive && e.type == SDL_EVENT_MOUSE_BUTTON_DOWN && e.button.which == SDL_TOUCH_MOUSEID &&
         PopUpActive->ClosesWithViewport() && !PopUpActive->Dragging() &&
         !PopUpActive->Contains((int)e.button.x, (int)e.button.y) &&
-        !RedoToolbarAt((int)e.button.x,(int)e.button.y))
+        !OperationToolbarAt((int)e.button.x,(int)e.button.y))
         PopUpActive->Close();
     // (un popup NO MODAL -Buscar del IDE, el teclado de Whisk3D escribiendo en el IDE- deja pasar el toque de AFUERA:
     //  es del viewport de abajo, como si el popup no estuviera. Sin esto, con el teclado abierto no se podia tocar el
@@ -1490,6 +1492,8 @@ void InputUserSDL3(SDL_Event &e){
         int mx = e.motion.x;
         int my = e.motion.y;
         { extern bool g_cursorIsFinger; g_cursorIsFinger = (e.motion.which == SDL_TOUCH_MOUSEID); }   // (ver CheckWarpMouseInViewport)
+        if (leftMouseDown && e.motion.which != SDL_TOUCH_MOUSEID &&
+            SpatialAnimationMouseHandleMotion(viewPortActive, mx, my)) return;
         if (g_transformToolbarTouch && e.motion.which == SDL_TOUCH_MOUSEID) {
             if (g_tapMoved && mx != g_transformToolbarLastX) {
                 g_transformToolbarTouch->ToolbarScrollBy(mx - g_transformToolbarLastX);
@@ -1534,7 +1538,7 @@ void InputUserSDL3(SDL_Event &e){
         NotificationsMotion(mx, my);
 
         // loop cut en curso: el motion maneja el preview (sigue la arista) o el slide
-        if (LoopCutActive()) { LoopCutMotion(mx, my); return; }
+        if (LoopCutActive() && !OperationToolbarAt(mx,my)) { LoopCutMotion(mx, my); return; }
         // cuchillo: el enganche sigue al mouse (y la navegacion sigue andando: no se corta aca). Sobre las BARRAS no
         // (el dedo que va a tocar "Siguiente punto" no tiene que mover el punto candidato), ni con el monitor prendido
         // en el tactil (el dedo navega)
@@ -1608,7 +1612,14 @@ void InputUserSDL3(SDL_Event &e){
                     g_view3dTapPending = false;
                     // Arrastre sobre una manija del gizmo: recien ahora se agarra, desde el punto del down, y en este
                     // mismo movimiento ya sigue al dedo: el objeto gira (o se mueve, o escala) justo al pasar el umbral
-                    if (!LAltPressed && SpatialAnimationDrag(g_barTapView,g_tapStartX,g_tapStartY,true)) { ViewPortClickDown=true;SpatialAnimationMotion(g_barTapView,mx,my);SaveMousePos();return; }
+                    if (!LAltPressed && SpatialAnimationDrag(g_barTapView, g_tapStartX, g_tapStartY, true)) {
+                        ViewPortClickDown = true;
+                        if (e.motion.which != SDL_TOUCH_MOUSEID &&
+                            SpatialAnimationMouseHandleMotion(g_barTapView, mx, my)) return;
+                        SpatialAnimationMotion(g_barTapView, mx, my);
+                        SaveMousePos();
+                        return;
+                    }
                     if (!LAltPressed && GizmoDown(g_barTapView, g_tapStartX, g_tapStartY)) {
                         ViewPortClickDown = true; GizmoMotion((Viewport3D*)g_barTapView, mx, my); SaveMousePos(); return;
                     }
@@ -1789,7 +1800,7 @@ void InputUserSDL3(SDL_Event &e){
         // el viewport donde empezo el gesto aunque el dedo (o los dedos) salgan de el. Con el mouse el cursor se envuelve
         // en el borde; el dedo no se puede teletransportar. (Un toque nuevo elige su viewport al apoyarse)
         const bool fingerRested = (e.motion.which == SDL_TOUCH_MOUSEID) && (leftMouseDown || middleMouseDown || !fingers.empty());
-        if (!ViewPortClickDown && !fingerRested){
+        if (!ViewPortClickDown && !fingerRested && state != rotation){
             // NO perder el foco al cruzar un GAP/SEPARADOR: si el mouse virtual (touch) cae entre viewports
             // FindViewportUnderMouse devuelve NULL. Antes eso dejaba viewPortActive=NULL y, con ViewPortClickDown
             // trabado, el 'if (!viewPortActive) return' de mas abajo bloqueaba TODOS los clicks (no se podia
@@ -1819,7 +1830,14 @@ void InputUserSDL3(SDL_Event &e){
         }
 
         // GIZMO: el punto agarrado sigue al puntero en ABSOLUTO (GizmoMotion): envolver el cursor lo haria saltar
-        if (GizmoDragging() || Gizmo2DDragging()) { ViewPortClickDown = true; }
+        if (GizmoDragging() || Gizmo2DDragging()) {
+            ViewPortClickDown = true;
+            if (GizmoDragging() && state == rotation && axisSelect == OrbitalAxis &&
+                !SpatialAnimationMoving(viewPortActive) && e.motion.which != SDL_TOUCH_MOUSEID) {
+                CheckWarpMouseInViewport(mx, my, viewPortActive);
+                GizmoRebaseOrbitalCursor(lastMouseX, lastMouseY);
+            }
+        }
         else if ((leftMouseDown || middleMouseDown) && viewPortActive && !viewPortActive->NoWrapCursor() &&
                  !(leftMouseDown && BrushCloneSourceMode() && PaintBarBlendOn(viewPortActive))) {
             CheckWarpMouseInViewport(mx, my, viewPortActive);
@@ -2003,6 +2021,13 @@ void InputUserSDL3(SDL_Event &e){
             SaveMousePos();
             return;
         }
+        if ((LoopCutActive() || KnifeActive()) && e.button.button == SDL_BUTTON_LEFT) {
+            const int mx = (int)e.button.x, my = (int)e.button.y;
+            if (ViewportBase* vp = OperationToolbarAt(mx, my)) {
+                if (e.button.which != SDL_TOUCH_MOUSEID) vp->ToolbarClick(mx, my);
+                return;
+            }
+        }
         // cuchillo: izq pone un punto, der cancela (la rueda y el boton del medio siguen navegando). Sobre las barras
         // (el tilde, "Siguiente punto", la cruz) el click es de la barra. Con el DEDO el toque NO pone el punto: lo mueve
         // (el candidato, que se ve), y "Siguiente punto" lo fija; con el monitor prendido el dedo navega la vista.
@@ -2100,17 +2125,13 @@ void InputUserSDL3(SDL_Event &e){
             // sintetiza este mouse-down ANTES de pushear el SDL_FINGERDOWN -> en este punto 'fingers'
             // todavia esta VACIO y chequearlo hacia caer el touch al flujo de mouse (clickeaba al apoyar).
             bool isTouch = (e.button.which == SDL_TOUCH_MOUSEID);
-            const bool nearbyTap = SDL_GetTicks() - lastMeshTapTime < meshDoubleTapMs &&
-                abs(e.button.x - lastMeshTapX) + abs(e.button.y - lastMeshTapY) < 12 * GlobalScale;
-            // El adaptador de mouse de los equipos sin SDL sólo entrega clics individuales.
-            const bool doubleClick = (isTouch || W3dEventMouse()) ? nearbyTap : e.button.clicks >= 2;
-            secondMeshTap = lastMeshTapView && e.button.which == lastMeshTapDevice &&
-                lastMeshTapView == FindViewportUnderMouse(rootViewport, e.button.x, e.button.y) &&
-                !LShiftPressed && !LCtrlPressed && !LAltPressed && lastMeshTapMode == InteractionMode &&
-                (ActiveObj ? ActiveObj->serial : 0) == lastMeshTapObject &&
-                doubleClick && (!lastMousePick || UndoLast() == lastMousePick);
-            if (secondMeshTap) lastMeshTapView = NULL;
-            else CommitMeshTap();
+            const Uint32 pressedAt = e.button.timestamp ? e.button.timestamp : SDL_GetTicks();
+            secondFocusTap = isTouch && lastFocusTapView && pressedAt - lastFocusTapTime < focusDoubleTapMs &&
+                NearLastFocusTap(e.button.x, e.button.y) &&
+                lastFocusTapView == FindViewportUnderMouse(rootViewport, e.button.x, e.button.y) &&
+                !LShiftPressed && !LCtrlPressed && !LAltPressed && InteractionMode == ObjectMode &&
+                (ActiveObj ? ActiveObj->serial : 0) == lastFocusTapObject;
+            lastFocusTapView = NULL;
             g_lastDownTouch = isTouch;   // el arrastre que sigue es de un dedo (el 3D orbita con 1 dedo)
             // gesto NUEVO: limpiar lo que quedo del anterior (scroll lockeado, tap a medio decidir, slider)
             g_fingerScrolling = false; g_scrollView = NULL; g_slideNum = false; g_tabSlide = NULL;
@@ -2197,10 +2218,17 @@ void InputUserSDL3(SDL_Event &e){
                             g_tapStartY = my;
                         }
                     }
-                    // fuera de la barra: nada en el down; el arrastre del dedo mueve el transform
+                    if (!g_transformToolbarTouch && vpDown == Viewport3DActive && axisSelect == OrbitalAxis &&
+                        state == rotation && !LayoutMenuOpen() && !PopUpActive) {
+                        if (g_poseMode) PoseRebasePointer(e.button.x, e.button.y);
+                        else if (BoneXformMode()) BoneRebasePointer(e.button.x, e.button.y);
+                    }
                 }
-                // durante un transform (mover/rotar/escalar, o ubicar un duplicado) el CLICK de mouse
-                // CONFIRMA, este donde este (incluso sobre la barra/menu): la UI no lo consume
+                else if (state == rotation && vpDown && vpDown == Viewport3DActive &&
+                         !clickInPopup && !LayoutMenuOpen() && vpDown->OnToolbar(e.button.x, e.button.y)) {
+                    vpDown->ToolbarClick(e.button.x, e.button.y);
+                }
+                // Un clic sobre el contenido confirma el transform.
                 else if (g_poseMode){ extern void PoseXformConfirm(); PoseXformConfirm(); }
                 // ...salvo sobre la BARRA DE INFLUENCIA del proportional editing: ahi el click arma el arrastre del radio
                 else if (vpDown && vpDown->ViewportKind() == 1 && vpDown->BrushBarClick((int)e.button.x, (int)e.button.y)) {}
@@ -2425,6 +2453,7 @@ void InputUserSDL3(SDL_Event &e){
                 ViewportBase* vpX = (viewPortActive && viewPortActive->XformInProgress()) ? viewPortActive
                                   : (vpRight && vpRight->XformInProgress()) ? vpRight : NULL;
                 if (vpX) { vpX->XformCancel(); g_redraw = true; SaveMousePos(); return; }
+                if (SpatialAnimationTimingContext(vpRight,e.button.x,e.button.y)) { g_redraw = true; SaveMousePos(); return; }
                 // SIN transform en curso: el derecho VA AL VIEWPORT (button_right). Hasta ahora no
                 // se ruteaba nunca y UVEditor::button_right ("el derecho coloca el CURSOR 2D en el
                 // mouse") era CODIGO MUERTO: el pivote "3D Cursor" del UV y medio menu Cursor eran
@@ -2717,45 +2746,35 @@ void InputUserSDL3(SDL_Event &e){
                 // Un arrastre rapido puede terminar durante la espera para un segundo dedo.
                 if (!touch || (!g_tapMoved && abs(mx-g_tapStartX) + abs(my-g_tapStartY) <= 8 * GlobalScale)) {
                     const bool unmodified = !LShiftPressed && !LCtrlPressed && !LAltPressed;
-                    if(SpatialAnimationMode(h)){
-                        secondMeshTap=false;viewPortActive=h;Viewport3DActive=(Viewport3D*)h;
-                        ViewportTap3D((Viewport3D*)h,mx,my,false);
-                    } else if (unmodified && secondMeshTap) {
-                        secondMeshTap = false;
-                        if (lastMousePick) UndoCancelMousePick(lastMousePick);
-                        if (lastMeshTapGizmoMode >= 0) GizmoSetMode(lastMeshTapGizmoMode);
-                        ViewportTap3D(static_cast<Viewport3D*>(h), mx, my, true);
+                    Viewport3D* view = static_cast<Viewport3D*>(h);
+                    if (SpatialAnimationMode(h)) {
+                        viewPortActive = h;
+                        ViewportTap3D(view, mx, my);
+                    } else if (touch && unmodified && secondFocusTap && InteractionMode == ObjectMode &&
+                               ActiveObj && ActiveObj->serial == lastFocusTapObject) {
+                        if (lastFocusTapGizmoMode >= 0) GizmoSetMode(lastFocusTapGizmoMode);
+                        view->FocusObject();
+                        g_redraw = true;
                     } else {
                         const int tool = GizmoMode();
                         const bool gizmo = unmodified && GizmoTouch(h, g_tapStartX, g_tapStartY);
                         if (gizmo) {
                             viewPortActive = h;
-                            Viewport3DActive = static_cast<Viewport3D*>(h);
+                            Viewport3DActive = view;
+                        } else {
+                            if (touch) h->button_left();
+                            ViewportTap3D(view, mx, my);
                         }
-                        if (unmodified && (InteractionMode == ObjectMode ||
-                            (InteractionMode == EditMode && g_editMesh && ActiveObj && ActiveObj->getType() == ObjectType::mesh &&
-                             !GuidedUnClickActive() && !PickPathGuided()))) {
-                            lastMousePick = NULL;
-                            if (!touch && !gizmo && !UndoHasRedo()) {
-                                // El clic simple responde al soltar. Si SDL reconoce el doble,
-                                // se recupera la selección anterior al primero, incluso sobre el fondo.
-                                const void* before = UndoLast();
-                                ViewportTap3D(static_cast<Viewport3D*>(h), mx, my, false);
-                                lastMousePick = UndoLast();
-                                if (lastMousePick == before) { SaveMousePos(); return; }
+                        if (touch && unmodified && InteractionMode == ObjectMode && ActiveObj && ActiveObj->select) {
+                            const ObjectType type = ActiveObj->getType();
+                            if (type != ObjectType::mesh && type != ObjectType::curve && type != ObjectType::armature) {
+                                lastFocusTapView = h;
+                                lastFocusTapObject = ActiveObj->serial;
+                                lastFocusTapGizmoMode = gizmo ? tool : -1;
+                                lastFocusTapTime = e.button.timestamp ? e.button.timestamp : SDL_GetTicks();
+                                lastFocusTapX = mx;
+                                lastFocusTapY = my;
                             }
-                            lastMeshTapView = h;
-                            lastMeshTapMode = InteractionMode;
-                            lastMeshTapObject = ActiveObj ? ActiveObj->serial : 0;
-                            lastMeshTapDevice = e.button.which;
-                            lastMeshTapGizmoMode = gizmo ? tool : -1;
-                            lastMeshTapTime = SDL_GetTicks();
-                            lastMeshTapX = mx;
-                            lastMeshTapY = my;
-                            g_redraw = true;
-                        } else if (!gizmo) {
-                            h->button_left();
-                            ViewportTap3D(static_cast<Viewport3D*>(h), mx, my, false);
                         }
                     }
                 }
@@ -3090,7 +3109,12 @@ void InputUserSDL3(SDL_Event &e){
             //   2) El editor UV enfocado conmuta edicion de textura en su propio viewport.
             //   3) malla/esqueleto activo -> Object <-> Edit/Pose Mode (LayoutToggleEditMode).
             //   4) nada de eso           -> cicla el viewport activo (borde verde).
-            if (LShiftPressed) { SnapToggle(); shortcutMenu = true; }
+            if (LShiftPressed) {
+                if (focusUV) {
+                    if (!LayoutMenuOpen()) viewPortActive->event_key_down(W3dK_TAB,e.key.repeat != 0);
+                } else if (!e.key.repeat) SnapToggle();
+                shortcutMenu = true;
+            }
             else if (!UVEditorTakeTab(viewPortActive)) {
                 if (!LayoutToggleEditMode()) LayoutCycleActiveViewport(+1);
                 shortcutMenu = true;   // consumida aca: no se re-rutea al viewport

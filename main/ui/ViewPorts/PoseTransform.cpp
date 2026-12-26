@@ -40,6 +40,7 @@
 #include "WhiskUI/theme/colors.h"     // ColorID
 #include "w3dlog.h"         // las notificaciones tambien van al log
 #include "ViewPorts/PoseTransform.h"
+#include "edit/BoneEdit.h"
 
 // ===== POSE MODE: transform interactivo de huesos (G/R/S) UNIFICADO con el estado de Object Mode =====
 // Los huesos se transforman 1:1 con los objetos: usa el MISMO `estado` (translacion/rotacion/EditScale) +
@@ -136,7 +137,7 @@ extern bool NumInputActive();
 // transform 3D (PoseXformStart) y el 2D del UV editor (Pose2DStart). false si no hay seleccion.
 static bool PoseSnapshotSelection(Armature* a){
     std::vector<int> sel;
-    for (size_t i = 0; i < a->bones.size(); i++){ W3dBone& b = a->bones[i]; if (b.select || (int)i == a->activeBone) sel.push_back((int)i); }
+    for (size_t i = 0; i < a->bones.size(); i++){ W3dBone& b = a->bones[i]; if (b.select || b.selHead || b.selTail || (int)i == a->activeBone) sel.push_back((int)i); }
     if (sel.empty()) return false;
     std::vector<char> isSel(a->bones.size(), 0); for (size_t k=0;k<sel.size();k++) isSel[sel[k]]=1;
     g_poseSnap.clear();
@@ -173,6 +174,7 @@ void PoseXformStart(int mode){
     g_poseNum = false; g_poseNumV = 0.0f; NumInputReset();
 }
 // llamada desde event_mouse_motion: acumula el delta de mouse y re-aplica desde el snapshot (absoluto -> sin drift)
+void PoseRebasePointer(int x, int y) { g_poseLastX = x; g_poseLastY = y; }
 void PoseXformMotion(int mx, int my){
     Armature* a = ActivePoseArm(); if (!a || !g_poseMode) return;
     if (NumInputActive()){ g_poseLastX = mx; g_poseLastY = my; return; } // tipeando un valor exacto: el mouse no interfiere
@@ -241,6 +243,11 @@ static void PoseApply(Armature* a){
         gAngleTransform  = ang;
         Vector3 axisNode = axFree ? PoseDirW2N(g_poseW2N, PoseCam(2)) : PoseAxisNode(a, ax); // libre = forward de camara (trackball)
         Matrix4 R = Quaternion::FromAxisAngle(axisNode, ang).ToMatrix();
+        if (axisSelect == OrbitalAxis && !g_poseNum) {
+            const Quaternion yaw = Quaternion::FromAxisAngle(PoseDirW2N(g_poseW2N, PoseCam(1)), g_poseAccX * 0.1f);
+            const Quaternion pitch = Quaternion::FromAxisAngle(PoseDirW2N(g_poseW2N, PoseCam(0)), g_poseAccY * 0.1f);
+            R = (yaw * pitch).ToMatrix();
+        }
         Delta = PMatTrans(g_posePivotNode) * R * PMatTrans(g_posePivotNode * -1.0f);
     } else {                      // ---- SCALE alrededor del pivote compartido ----
         float f = g_poseNum ? g_poseNumV : (1.0f + g_poseAccX * 0.01f);
@@ -330,10 +337,16 @@ void PoseCyclePlane(int axis){ // Shift+X/Y/Z: constriñe al PLANO (los otros do
     g_poseAccX = 0.0f; g_poseAccY = 0.0f; g_poseLastX = lastMouseX; g_poseLastY = lastMouseY; g_poseNum = false; NumInputReset(); g_poseTrackCap = false;
     Armature* a = ActivePoseArm(); if (a) PoseApply(a);
 }
-void PoseCycleOrient(){ // "R de nuevo": cicla la orientacion del eje actual (Global->Local->View)
+void PoseCycleOrient(bool orbitalOnly){ // "R de nuevo": cicla la orientacion del eje actual (Global->Local->View)
     if (!g_poseMode) return;
-    transformOrientation = (transformOrientation==GlobalOrient)?LocalOrient:(transformOrientation==LocalOrient)?ViewOrient:GlobalOrient;
-    g_poseAccX = 0.0f; g_poseAccY = 0.0f; g_poseLastX = lastMouseX; g_poseLastY = lastMouseY; g_poseTrackCap = false;
+    if (orbitalOnly || axisSelect == ViewAxis || axisSelect == XYZ || axisSelect == OrbitalAxis)
+        axisSelect = axisSelect == OrbitalAxis ? ViewAxis : OrbitalAxis;
+    else
+        transformOrientation = (transformOrientation==GlobalOrient)?LocalOrient:(transformOrientation==LocalOrient)?ViewOrient:GlobalOrient;
+    g_poseNum = false;
+    NumInputReset();
+    g_poseAccX = g_poseAccY = 0.0f;
+    g_poseTrackCap = false;
     Armature* a = ActivePoseArm(); if (a) PoseApply(a);
 }
 // EJES de la pose en MUNDO, para que la GUIA (DrawLineAxisWorld) dibuje EXACTAMENTE el mismo eje con el que se
@@ -365,14 +378,32 @@ float PoseHeaderValue(){
 }
 // 'canales' = mascara KfChannelLoc/Rot/Scl del menu desplegable de Insert Keyframe (0 = los tres)
 void PoseSelectBone(Armature* arm, int bone, bool extend) {
-    if (!extend)
-        for (size_t i = 0; i < arm->bones.size(); ++i) arm->bones[i].select = false;
+    // (las puntas se limpian junto al hueso: BoneSelClear/BoneSelBone son LA seleccion de Edit Mode)
+    if (!extend) BoneSelClear(arm);
     if (bone >= 0 && bone < (int)arm->bones.size()) {
         const bool selected = !(extend && arm->bones[bone].select);
-        arm->bones[bone].select = selected;
+        BoneSelBone(arm, bone, selected);
         arm->activeBone = selected ? bone : -1;
         if (selected) AnimSelPoseClip(arm);
     } else if (!extend) arm->activeBone = -1;
+    g_redraw = true;
+}
+
+// Click en Pose Mode con VERTICES: igual que Edit Mode (BonePickEdit), pero sobre las puntas de la POSE (poseHead/
+// poseTail, lo que se ve). Las puntas ganan (radio 12 px); si ninguna cae cerca, el cuerpo (PickBone). Una punta
+// compartida (head del hijo == tail del padre) se selecciona UNA sola: BoneSelTip sincroniza la soldada.
+void PoseClickSelect(Viewport3D* vp, Armature* a, float lmx, float lmy, bool shift){
+    if (!vp || !a) return;
+    int mask = 3;
+    int b = BonePick3D(vp, a, lmx, lmy, &mask);
+    if (!shift) BoneSelClear(a);
+    if (b >= 0 && b < (int)a->bones.size()){
+        const bool already = (mask == 3) ? a->bones[b].select : (mask == 1) ? a->bones[b].selHead : a->bones[b].selTail;
+        const bool nv = !(shift && already);
+        if (mask == 3) BoneSelBone(a, b, nv); else BoneSelTip(a, b, mask, nv);
+        a->activeBone = nv ? b : -1;
+        if (nv) AnimSelPoseClip(a);
+    } else if (!shift) a->activeBone = -1;
     g_redraw = true;
 }
 

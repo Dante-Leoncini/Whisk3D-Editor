@@ -378,7 +378,10 @@ static std::string Asset(CtxSave* cx, std::string& diskPath) {
     if (diskPath.empty()) return diskPath;
     if (gDry || !cx->esc) return diskPath;   // (en seco: la ruta tal cual esta en memoria)
     { std::string png;   // textura interna que solo vive en memoria (generada / pintada sin guardar): sus bytes
-      if (TexEditBytesToSave(diskPath, png)) { cx->esc->AddBytes(diskPath, png, true); return diskPath; } }
+      if (TexEditBytesToSave(diskPath, png)) {
+          if (!cx->esc->Has(diskPath)) cx->esc->AddBytes(diskPath, png, true);
+          return diskPath;
+      } }
     const std::string prev = diskPath;
     const std::string e = cx->esc->Ingest(diskPath, NULL, gWho);
     // (un archivo de DISCO que entro adentro recien ahora -un proyecto que no se habia guardado-: su origen, para
@@ -819,6 +822,182 @@ static std::string MatTextureBase(CtxSave* cx, Material* mt) {
     return Asset(cx, *p);
 }
 
+static void WriteMaterialRecord(std::string& s, CtxSave* cx, Material* mt, bool embedded) {
+    s += "{";
+    if (!embedded) {
+        s += " \"name\": "; JEsc(s, mt->name);
+        if (!mt->folder.empty()) { s += ", \"folder\": "; JEsc(s, W3dCosmeticPathJson(mt->folder)); }
+        s += ",";
+    }
+    s += "\n      \"diffuse\": ["; JNum(s, mt->diffuse[0]); s += ", "; JNum(s, mt->diffuse[1]);
+    s += ", "; JNum(s, mt->diffuse[2]); s += ", "; JNum(s, mt->diffuse[3]); s += "]";
+    s += ",\n      \"specular\": ["; JNum(s, mt->specular[0]); s += ", "; JNum(s, mt->specular[1]);
+    s += ", "; JNum(s, mt->specular[2]); s += ", "; JNum(s, mt->specular[3]); s += "]";
+    s += ",\n      \"emission\": ["; JNum(s, mt->emission[0]); s += ", "; JNum(s, mt->emission[1]);
+    s += ", "; JNum(s, mt->emission[2]); s += ", "; JNum(s, mt->emission[3]); s += "]";
+    s += ",\n      \"ambient\": ["; JNum(s, mt->ambient[0]); s += ", "; JNum(s, mt->ambient[1]);
+    s += ", "; JNum(s, mt->ambient[2]); s += ", "; JNum(s, mt->ambient[3]); s += "]";
+    s += ",\n      \"brightness\": "; JNum(s, mt->shininess);
+    s += ", \"interpolation\": "; JNum(s, (float)mt->interpolation);
+    s += ", \"reflectionMode\": "; JNum(s, (float)mt->reflectMode);
+    if (mt->reflectionProbe) s += ", \"reflectionProbe\": true";
+    // TRAZADO DE RAYOS: solo si se apartan del default (0.5 / 0), mismo criterio que decal
+    if (mt->rtRoughness != 0.5f) { s += ", \"roughness\": "; JNum(s, mt->rtRoughness); }
+    if (mt->rtMetallic != 0.0f)  { s += ", \"metallic\": ";  JNum(s, mt->rtMetallic); }
+    // DECAL / mezcla: se escriben SOLO si se apartan del default, asi un proyecto que no los
+    // usa guarda exactamente el mismo texto de siempre (los diffs del .w3d siguen legibles).
+    if (mt->depth_bias != 0.0f) { s += ", \"depthBias\": "; JNum(s, mt->depth_bias); }
+    if (mt->bias_meters != 0.0f) { s += ", \"biasMeters\": "; JNum(s, mt->bias_meters); }
+    if (mt->alphaTest != 0.0f)  { s += ", \"alphaCut\": ";        JNum(s, mt->alphaTest); }
+    if (mt->order_pass != 0)  { s += ", \"passOrder\": ";      JNum(s, (float)mt->order_pass); }
+    if (mt->mix != 0)        { s += ", \"mix\": ";           JNum(s, (float)mt->mix); }
+    s += mt->perPixel ? ", \"perPixelLight\": true" : ", \"perPixelLight\": false";
+    if (mt->lightIndirect) s += ", \"indirectLight\": true";   // (la luz de una sonda por vertice en el pipeline fijo)
+    if (mt->ssr) s += ", \"screenReflections\": true";   // (reflejos en pantalla: solo si estan prendidos)
+    // LINEAS (aristas por material): solo si esta prendido (mismo criterio que decal)
+    if (mt->lines) {
+        s += ", \"lines\": true";
+        if (mt->thicknessLine != 1.0f) { s += ", \"lineThickness\": "; JNum(s, mt->thicknessLine); }
+    }
+    s += ",\n      \"flags\": {";
+    s += " \"texture\": ";     s += mt->textureOn   ? "true" : "false";
+    s += ", \"filtered\": ";   s += mt->filtered    ? "true" : "false";
+    s += ", \"repeat\": ";    s += mt->repeat      ? "true" : "false";
+    s += ", \"transparent\": "; s += mt->transparent ? "true" : "false";
+    s += ", \"light\": ";        s += mt->lighting    ? "true" : "false";
+    if (mt->bakedLitColor) s += ", \"bakedLitColor\": true";
+    if (mt->namedVertexColor) s += ", \"namedVertexColor\": true";
+    s += ", \"vertexColor\": "; s += mt->vertexColor ? "true" : "false";
+    s += ", \"culling\": ";    s += mt->culling     ? "true" : "false";
+    s += ", \"depth\": "; s += mt->depth_test ? "true" : "false";
+    s += ", \"depthWrite\": "; s += mt->depth_write ? "true" : "false";
+    s += ", \"reflection\": ";    s += mt->chrome      ? "true" : "false";
+    s += ", \"normalMap\": ";  s += mt->normalMap   ? "true" : "false";
+    s += ", \"uv8bit\": ";     s += mt->uv8bit      ? "true" : "false";
+    s += " }";
+    std::string tex = MatTextureBase(cx, mt);
+    if (!tex.empty()) { s += ",\n      \"texture\": "; JEsc(s, tex); }
+    // un material HUERFANO recien abierto tiene sus texturas DORMIDAS (import_obj.h): sus rutas
+    // estan ahi, no en los Texture*. Se ingieren por referencia, como la base de la cola.
+    AsleepTex* dz = AsleepTexturesOf(mt);
+    std::string nrm = MatTexture(cx, mt->normalTexture);
+    if (nrm.empty() && dz && !dz->normal.empty()) nrm = Asset(cx, dz->normal);
+    if (!nrm.empty()) { s += ",\n      \"normalTexture\": "; JEsc(s, nrm); }
+    // LA TEXTURA B (Material::textureB): la RAMPA del toon. La mezcla de texturas de antes ahora es una capa con la
+    // mezcla Mix y su factor (al abrir, import_w3d la convierte); una que quedo de una sesion vieja se guarda igual
+    std::string tb = MatTexture(cx, mt->textureB);
+    if (tb.empty() && dz && !dz->texB.empty()) tb = Asset(cx, dz->texB);
+    if (!tb.empty()) { s += ",\n      \"textureB\": "; JEsc(s, tb); s += ", \"mixB\": "; JNum(s, mt->mixB); }
+    // LOS MAPAS (W3dMatMap): la capa UV de cada uno, si es numero o textura y la textura de los del trazado de
+    // rayos (la base y el normal map ya van arriba). Solo los que no son el default
+    {
+        std::string ms;
+        for (int k = 0; k < W3D_MAPS; k++) {
+            std::string tx;
+            if (k >= W3D_MAP_EMISSION) {
+                tx = MatTexture(cx, mt->mapTex[k]);
+                if (tx.empty() && dz && !dz->maps[k].empty()) tx = Asset(cx, dz->maps[k]);
+            }
+            if (tx.empty() && !mt->mapWithTexture[k] && mt->uvMap[k] == 0) continue;
+            ms += ms.empty() ? "\n        " : ",\n        ";
+            ms += "{ \"map\": \""; ms += W3dMatMapKey(k); ms += "\"";
+            if (mt->uvMap[k] != 0) { ms += ", \"uv\": "; JNum(ms, (float)mt->uvMap[k]); }
+            if (mt->mapWithTexture[k]) ms += ", \"withTexture\": true";
+            if (!tx.empty()) { ms += ", \"texture\": "; JEsc(ms, tx); }
+            ms += " }";
+        }
+        if (!ms.empty()) { s += ",\n      \"maps\": ["; s += ms; s += " ]"; }
+        if (mt->ior < 0.9999f || mt->ior > 1.0001f) { s += ",\n      \"ior\": "; JNum(s, mt->ior); }     // (1 = sin refraccion)
+        if (mt->transmission > 0.0f) { s += ",\n      \"transmission\": "; JNum(s, mt->transmission); }   // (0 = nada de vidrio)
+    }
+    // LA FUERZA DE LA EMISION (formato/material-animado.md): solo si no es el default
+    if (mt->emissionStrength != 1.0f) { s += ",\n      \"emissionStrength\": "; JNum(s, mt->emissionStrength); }
+    if (mt->textureOffset[0] != 0.0f || mt->textureOffset[1] != 0.0f) {
+        s += ",\n      \"textureOffset\": [";
+        JNum(s, mt->textureOffset[0]); s += ", "; JNum(s, mt->textureOffset[1]); s += "]";
+    }
+    // SHADER ESCRITO (objects/WrittenShader.h): el archivo (la entrada "shaders/x.glsl" o una ruta del disco) y el tilde
+    if (mt->psxShader) s += ",\n      \"shaderModel\": \"psx\"";
+    else if (mt->fastShader) s += ",\n      \"shaderModel\": \"fast\"";
+    if (!mt->shaderFile.empty()) {
+        // (uno del disco -el de un proyecto que todavia no se habia guardado- entra al .w3d como las texturas, y el
+        //  material y el IDE pasan a usar la entrada)
+        const std::string prev = mt->shaderFile;
+        const std::string ref = Asset(cx, mt->shaderFile);
+        if (mt->shaderFile != prev) { extern void IDEFileMoved(const std::string&, const std::string&); IDEFileMoved(prev, mt->shaderFile); }
+        s += ",\n      \"shader\": "; JEsc(s, ref);
+    }
+    if (mt->shaderSceneLighting) s += ", \"shaderSceneLighting\": true";
+    if (mt->shaderOn) s += ",\n      \"shaderOn\": true";
+    if (!mt->shaderValues.empty()) {
+        bool first=true;
+        for (W3dShaderValues::iterator it=mt->shaderValues.begin();it!=mt->shaderValues.end();++it) {
+            if (!it->second.explicitValue) continue;
+            s += first ? ",\n      \"shaderInputs\": [" : ", ";
+            first=false;
+            s += "{\"name\":"; JEsc(s,it->first);
+            s += ",\"type\":"; JInt(s,it->second.type);
+            W3dShaderValue& v=it->second;
+            if (v.type==W3dShaderTexture) {
+                s += ",\"texture\":"; JEsc(s,v.texture ? MatTexture(cx,v.texture) : Asset(cx,v.path));
+            } else {
+                s += ",\"value\":[";
+                for (int k=0;k<4;k++) { if (k) s+=','; JNum(s,v.value[k]); }
+                s += ']';
+            }
+            s += '}';
+        }
+        if (!first) s += ']';
+    }
+    // SOMBREADO TOON: la textureB es la rampa (solo si no es el default, como el resto de lo opcional)
+    if (mt->toon != 0) { s += ",\n      \"toon\": "; JNum(s, (float)mt->toon); }
+    if (mt->outline > 0.0f) { s += ",\n      \"outline\": "; JNum(s, mt->outline); }
+    // capas de textura EXTRA (multi-pass): su textura y como se mezcla con lo de abajo (las
+    // dormidas eran las primeras del material: van adelante, como cuando despiertan)
+    if (!mt->layers.empty() || (dz && !dz->layers.empty())) {
+        s += ",\n      \"layers\": [";
+        bool first = true;
+        const size_t nDorm = dz ? dz->layers.size() : 0;
+        for (size_t c = 0; c < nDorm + mt->layers.size(); c++) {
+            const bool asleep = c < nDorm;
+            std::string ct = asleep ? Asset(cx, dz->layers[c].texture) : MatTexture(cx, mt->layers[c - nDorm].tex);
+            if (ct.empty()) continue;
+            const int mix     = asleep ? dz->layers[c].mix : mt->layers[c - nDorm].blend;
+            const int uvLayer = asleep ? dz->layers[c].uv : mt->layers[c - nDorm].uvMap;
+            const bool on = asleep ? dz->layers[c].on : mt->layers[c - nDorm].on;
+            const float force = asleep ? dz->layers[c].force : mt->layers[c - nDorm].force;
+            const bool baked = asleep ? dz->layers[c].baked : mt->layers[c - nDorm].baked;
+            // (la mascara vive en el alfa de la textura: una EXTERNA horneada y sin guardar todavia tiene la imagen de
+            //  antes en el disco, sin alfa; la marca va recien cuando se guarde la textura)
+            const Texture* tLayer = asleep ? NULL : mt->layers[c - nDorm].tex;
+            const bool savedAlpha = !(tLayer && TexEditIsExternal(tLayer) && TexEditUnsaved(tLayer));
+            const bool maskSun = asleep ? dz->layers[c].maskSun : savedAlpha && mt->layers[c-nDorm].maskSun;
+            const int localLights = asleep ? dz->layers[c].localDirectLights : (savedAlpha ? mt->layers[c-nDorm].localDirectLights : 0);
+            if (!first) s += ",";
+            first = false;
+            s += " { \"texture\": "; JEsc(s, ct);
+            s += ", \"mix\": "; JNum(s, (float)mix);
+            if (uvLayer != 0) { s += ", \"uv\": "; JNum(s, (float)uvLayer); }   // solo si no es la base (diffs estables)
+            if (force != 1.0f) { s += ", \"force\": "; JNum(s, force); }       // el factor de la mezcla (ausente = 1)
+            if (baked) s += ", \"baked\": true";   // (la luz horneada: el material sin luz de tiempo real)
+            if (baked && localLights > 0) { s += ", \"localDirectLights\": "; JNum(s, (float)localLights); }
+            if (baked && maskSun) s += ", \"sunMask\": true";   // (su alfa: cuanto de la luz es del sol)
+            {   // (las SOMBRAS del sol en el alfa + la INDIRECTA, con la luz de tiempo real: TexLayer::shadowmask)
+                const bool smk = asleep ? dz->layers[c].shadowmask : mt->layers[c - nDorm].shadowmask;
+                if (baked && smk) s += ", \"shadowmask\": true";
+            }
+            s += ", \"on\": "; s += on ? "true" : "false"; s += " }";
+        }
+        s += " ]";
+    }
+    if (!embedded && mt->bakedConfigured) {
+        if (!mt->bakedEnabled) s += ", \"bakedEnabled\": false";
+        s += ", \"bakedShader\": ";
+        WriteMaterialRecord(s, cx, mt->baked.data, true);
+    }
+    s += " }";
+}
+
 static void WriteMaterials(std::string& s, CtxSave* cx) {
     if (gMats.empty()) return;
     // un material ANIMADO se guarda en su REPOSO (el valor del frame de inicio de la animacion que lo poso), no en la
@@ -829,167 +1008,7 @@ static void WriteMaterials(std::string& s, CtxSave* cx) {
     for (size_t i = 0; i < gMats.size(); i++) {
         Material* mt = gMats[i];
         gWho = "material \"" + mt->name + "\"";
-        s += "    { \"name\": "; JEsc(s, mt->name);
-        // CARPETA cosmetica del outliner por recursos: solo si tiene (sin carpeta, el texto de siempre)
-        if (!mt->folder.empty()) { s += ", \"folder\": "; JEsc(s, W3dCosmeticPathJson(mt->folder)); }
-        s += ",\n      \"diffuse\": ["; JNum(s, mt->diffuse[0]); s += ", "; JNum(s, mt->diffuse[1]);
-        s += ", "; JNum(s, mt->diffuse[2]); s += ", "; JNum(s, mt->diffuse[3]); s += "]";
-        s += ",\n      \"specular\": ["; JNum(s, mt->specular[0]); s += ", "; JNum(s, mt->specular[1]);
-        s += ", "; JNum(s, mt->specular[2]); s += ", "; JNum(s, mt->specular[3]); s += "]";
-        s += ",\n      \"emission\": ["; JNum(s, mt->emission[0]); s += ", "; JNum(s, mt->emission[1]);
-        s += ", "; JNum(s, mt->emission[2]); s += ", "; JNum(s, mt->emission[3]); s += "]";
-        s += ",\n      \"ambient\": ["; JNum(s, mt->ambient[0]); s += ", "; JNum(s, mt->ambient[1]);
-        s += ", "; JNum(s, mt->ambient[2]); s += ", "; JNum(s, mt->ambient[3]); s += "]";
-        s += ",\n      \"brightness\": "; JNum(s, mt->shininess);
-        s += ", \"interpolation\": "; JNum(s, (float)mt->interpolation);
-        s += ", \"reflectionMode\": "; JNum(s, (float)mt->reflectMode);
-        if (mt->reflectionProbe) s += ", \"reflectionProbe\": true";
-        // TRAZADO DE RAYOS: solo si se apartan del default (0.5 / 0), mismo criterio que decal
-        if (mt->rtRoughness != 0.5f) { s += ", \"roughness\": "; JNum(s, mt->rtRoughness); }
-        if (mt->rtMetallic != 0.0f)  { s += ", \"metallic\": ";  JNum(s, mt->rtMetallic); }
-        // DECAL / mezcla: se escriben SOLO si se apartan del default, asi un proyecto que no los
-        // usa guarda exactamente el mismo texto de siempre (los diffs del .w3d siguen legibles).
-        if (mt->depth_bias != 0.0f) { s += ", \"depthBias\": "; JNum(s, mt->depth_bias); }
-        if (mt->bias_meters != 0.0f) { s += ", \"biasMeters\": "; JNum(s, mt->bias_meters); }
-        if (mt->alphaTest != 0.0f)  { s += ", \"alphaCut\": ";        JNum(s, mt->alphaTest); }
-        if (mt->order_pass != 0)  { s += ", \"passOrder\": ";      JNum(s, (float)mt->order_pass); }
-        if (mt->mix != 0)        { s += ", \"mix\": ";           JNum(s, (float)mt->mix); }
-        if (mt->perPixel) s += ", \"perPixelLight\": true";   // (sombreado por pixel: solo si esta prendido)
-        if (mt->lightIndirect) s += ", \"indirectLight\": true";   // (la luz de una sonda por vertice en el pipeline fijo)
-        if (mt->ssr) s += ", \"screenReflections\": true";   // (reflejos en pantalla: solo si estan prendidos)
-        // LINEAS (aristas por material): solo si esta prendido (mismo criterio que decal)
-        if (mt->lines) {
-            s += ", \"lines\": true";
-            if (mt->thicknessLine != 1.0f) { s += ", \"lineThickness\": "; JNum(s, mt->thicknessLine); }
-        }
-        s += ",\n      \"flags\": {";
-        s += " \"texture\": ";     s += mt->textureOn   ? "true" : "false";
-        s += ", \"filtered\": ";   s += mt->filtered    ? "true" : "false";
-        s += ", \"repeat\": ";    s += mt->repeat      ? "true" : "false";
-        s += ", \"transparent\": "; s += mt->transparent ? "true" : "false";
-        s += ", \"light\": ";        s += mt->lighting    ? "true" : "false";
-        s += ", \"vertexColor\": "; s += mt->vertexColor ? "true" : "false";
-        s += ", \"culling\": ";    s += mt->culling     ? "true" : "false";
-        s += ", \"depth\": "; s += mt->depth_test ? "true" : "false";
-        s += ", \"depthWrite\": "; s += mt->depth_write ? "true" : "false";
-        s += ", \"reflection\": ";    s += mt->chrome      ? "true" : "false";
-        s += ", \"normalMap\": ";  s += mt->normalMap   ? "true" : "false";
-        s += ", \"uv8bit\": ";     s += mt->uv8bit      ? "true" : "false";
-        s += " }";
-        std::string tex = MatTextureBase(cx, mt);
-        if (!tex.empty()) { s += ",\n      \"texture\": "; JEsc(s, tex); }
-        // un material HUERFANO recien abierto tiene sus texturas DORMIDAS (import_obj.h): sus rutas
-        // estan ahi, no en los Texture*. Se ingieren por referencia, como la base de la cola.
-        AsleepTex* dz = AsleepTexturesOf(mt);
-        std::string nrm = MatTexture(cx, mt->normalTexture);
-        if (nrm.empty() && dz && !dz->normal.empty()) nrm = Asset(cx, dz->normal);
-        if (!nrm.empty()) { s += ",\n      \"normalTexture\": "; JEsc(s, nrm); }
-        // LA TEXTURA B (Material::textureB): la RAMPA del toon. La mezcla de texturas de antes ahora es una capa con la
-        // mezcla Mix y su factor (al abrir, import_w3d la convierte); una que quedo de una sesion vieja se guarda igual
-        std::string tb = MatTexture(cx, mt->textureB);
-        if (tb.empty() && dz && !dz->texB.empty()) tb = Asset(cx, dz->texB);
-        if (!tb.empty()) { s += ",\n      \"textureB\": "; JEsc(s, tb); s += ", \"mixB\": "; JNum(s, mt->mixB); }
-        // LOS MAPAS (W3dMatMap): la capa UV de cada uno, si es numero o textura y la textura de los del trazado de
-        // rayos (la base y el normal map ya van arriba). Solo los que no son el default
-        {
-            std::string ms;
-            for (int k = 0; k < W3D_MAPS; k++) {
-                std::string tx;
-                if (k >= W3D_MAP_EMISSION) {
-                    tx = MatTexture(cx, mt->mapTex[k]);
-                    if (tx.empty() && dz && !dz->maps[k].empty()) tx = Asset(cx, dz->maps[k]);
-                }
-                if (tx.empty() && !mt->mapWithTexture[k] && mt->uvMap[k] == 0) continue;
-                ms += ms.empty() ? "\n        " : ",\n        ";
-                ms += "{ \"map\": \""; ms += W3dMatMapKey(k); ms += "\"";
-                if (mt->uvMap[k] != 0) { ms += ", \"uv\": "; JNum(ms, (float)mt->uvMap[k]); }
-                if (mt->mapWithTexture[k]) ms += ", \"withTexture\": true";
-                if (!tx.empty()) { ms += ", \"texture\": "; JEsc(ms, tx); }
-                ms += " }";
-            }
-            if (!ms.empty()) { s += ",\n      \"maps\": ["; s += ms; s += " ]"; }
-            if (mt->ior < 0.9999f || mt->ior > 1.0001f) { s += ",\n      \"ior\": "; JNum(s, mt->ior); }     // (1 = sin refraccion)
-            if (mt->transmission > 0.0f) { s += ",\n      \"transmission\": "; JNum(s, mt->transmission); }   // (0 = nada de vidrio)
-        }
-        // LA FUERZA DE LA EMISION (formato/material-animado.md): solo si no es el default
-        if (mt->emissionStrength != 1.0f) { s += ",\n      \"emissionStrength\": "; JNum(s, mt->emissionStrength); }
-        if (mt->textureOffset[0] != 0.0f || mt->textureOffset[1] != 0.0f) {
-            s += ",\n      \"textureOffset\": [";
-            JNum(s, mt->textureOffset[0]); s += ", "; JNum(s, mt->textureOffset[1]); s += "]";
-        }
-        // SHADER ESCRITO (objects/WrittenShader.h): el archivo (la entrada "shaders/x.glsl" o una ruta del disco) y el tilde
-        if (mt->psxShader) s += ",\n      \"shaderModel\": \"psx\"";
-        else if (mt->fastShader) s += ",\n      \"shaderModel\": \"fast\"";
-        if (mt->psxSnap != 1.0f) { s += ",\n      \"psxSnap\": "; JNum(s, mt->psxSnap); }
-        if (!mt->shaderFile.empty()) {
-            // (uno del disco -el de un proyecto que todavia no se habia guardado- entra al .w3d como las texturas, y el
-            //  material y el IDE pasan a usar la entrada)
-            const std::string prev = mt->shaderFile;
-            const std::string ref = Asset(cx, mt->shaderFile);
-            if (mt->shaderFile != prev) { extern void IDEFileMoved(const std::string&, const std::string&); IDEFileMoved(prev, mt->shaderFile); }
-            s += ",\n      \"shader\": "; JEsc(s, ref);
-        }
-        if (mt->shaderOn) s += ",\n      \"shaderOn\": true";
-        if (!mt->shaderValues.empty()) {
-            bool first=true;
-            for (W3dShaderValues::iterator it=mt->shaderValues.begin();it!=mt->shaderValues.end();++it) {
-                if (!it->second.explicitValue) continue;
-                s += first ? ",\n      \"shaderInputs\": [" : ", ";
-                first=false;
-                s += "{\"name\":"; JEsc(s,it->first);
-                s += ",\"type\":"; JInt(s,it->second.type);
-                W3dShaderValue& v=it->second;
-                if (v.type==W3dShaderTexture) {
-                    s += ",\"texture\":"; JEsc(s,v.texture ? MatTexture(cx,v.texture) : Asset(cx,v.path));
-                } else {
-                    s += ",\"value\":[";
-                    for (int k=0;k<4;k++) { if (k) s+=','; JNum(s,v.value[k]); }
-                    s += ']';
-                }
-                s += '}';
-            }
-            if (!first) s += ']';
-        }
-        // SOMBREADO TOON: la textureB es la rampa (solo si no es el default, como el resto de lo opcional)
-        if (mt->toon != 0) { s += ",\n      \"toon\": "; JNum(s, (float)mt->toon); }
-        if (mt->outline > 0.0f) { s += ",\n      \"outline\": "; JNum(s, mt->outline); }
-        // capas de textura EXTRA (multi-pass): su textura y como se mezcla con lo de abajo (las
-        // dormidas eran las primeras del material: van adelante, como cuando despiertan)
-        if (!mt->layers.empty() || (dz && !dz->layers.empty())) {
-            s += ",\n      \"layers\": [";
-            bool first = true;
-            const size_t nDorm = dz ? dz->layers.size() : 0;
-            for (size_t c = 0; c < nDorm + mt->layers.size(); c++) {
-                const bool asleep = c < nDorm;
-                std::string ct = asleep ? Asset(cx, dz->layers[c].texture) : MatTexture(cx, mt->layers[c - nDorm].tex);
-                if (ct.empty()) continue;
-                const int mix     = asleep ? dz->layers[c].mix : mt->layers[c - nDorm].blend;
-                const int uvLayer = asleep ? dz->layers[c].uv : mt->layers[c - nDorm].uvMap;
-                const bool on = asleep ? dz->layers[c].on : mt->layers[c - nDorm].on;
-                const float force = asleep ? dz->layers[c].force : mt->layers[c - nDorm].force;
-                const bool baked = asleep ? dz->layers[c].baked : mt->layers[c - nDorm].baked;
-                // (la mascara vive en el alfa de la textura: una EXTERNA horneada y sin guardar todavia tiene la imagen de
-                //  antes en el disco, sin alfa; la marca va recien cuando se guarde la textura)
-                const Texture* tLayer = asleep ? NULL : mt->layers[c - nDorm].tex;
-                const bool maskSun = asleep ? dz->layers[c].maskSun
-                                                : (mt->layers[c - nDorm].maskSun && !(tLayer && TexEditIsExternal(tLayer) && TexEditUnsaved(tLayer)));
-                if (!first) s += ",";
-                first = false;
-                s += " { \"texture\": "; JEsc(s, ct);
-                s += ", \"mix\": "; JNum(s, (float)mix);
-                if (uvLayer != 0) { s += ", \"uv\": "; JNum(s, (float)uvLayer); }   // solo si no es la base (diffs estables)
-                if (force != 1.0f) { s += ", \"force\": "; JNum(s, force); }       // el factor de la mezcla (ausente = 1)
-                if (baked) s += ", \"baked\": true";   // (la luz horneada: el material sin luz de tiempo real)
-                if (baked && maskSun) s += ", \"sunMask\": true";   // (su alfa: cuanto de la luz es del sol)
-                {   // (las SOMBRAS del sol en el alfa + la INDIRECTA, con la luz de tiempo real: TexLayer::shadowmask)
-                    const bool smk = asleep ? dz->layers[c].shadowmask : mt->layers[c - nDorm].shadowmask;
-                    if (baked && smk) s += ", \"shadowmask\": true";
-                }
-                s += ", \"on\": "; s += on ? "true" : "false"; s += " }";
-            }
-            s += " ]";
-        }
-        s += " }";
+        WriteMaterialRecord(s, cx, mt, false);
         if (i + 1 < gMats.size()) s += ",";
         s += "\n";
     }
@@ -1175,6 +1194,10 @@ static void LayoutWriteNode(std::string& s, ViewportBase* v, int ind) {
         JSang(s, ind + 1); s += "rotQY: "; JNum(s, v3->viewRot.y); s += "\n";
         JSang(s, ind + 1); s += "rotQZ: "; JNum(s, v3->viewRot.z); s += "\n";
         JSang(s, ind + 1); s += "rotQW: "; JNum(s, v3->viewRot.w); s += "\n";
+        if (v3->cavity.on) { JSang(s, ind + 1); s += "cavity: true\n"; }
+        if (v3->cavity.space != W3dCavity::World) { JSang(s, ind + 1); s += "cavitySpace: "; JNum(s, v3->cavity.space); s += "\n"; }
+        if (v3->cavity.ridge != 1) { JSang(s, ind + 1); s += "cavityRidge: "; JNum(s, v3->cavity.ridge); s += "\n"; }
+        if (v3->cavity.valley != 1) { JSang(s, ind + 1); s += "cavityValley: "; JNum(s, v3->cavity.valley); s += "\n"; }
         if (v3->ViewFromCameraActive && W3dStripAny()) {
             JSang(s, ind + 1); s += "ViewFromCameraActive: true\n";
         }
@@ -1532,6 +1555,11 @@ static void WriteRender(std::string& s, CtxSave* cx) {
     if (r.audioKbps != d.audioKbps) E::F(c, "audioKbps", r.audioKbps);
     if (r.videoCodec != d.videoCodec) E::I(c, "videoCodec", r.videoCodec);
     if (r.videoKbps != d.videoKbps) E::F(c, "videoKbps", r.videoKbps);
+    if (r.psxDithering != d.psxDithering) E::B(c, "psxDithering", r.psxDithering);
+    if (r.psxAffineTextures != d.psxAffineTextures) E::B(c, "psxAffineTextures", r.psxAffineTextures);
+    if (r.psxTextureCorrection != d.psxTextureCorrection) E::B(c, "psxTextureCorrection", r.psxTextureCorrection);
+    if (r.psxSnap != d.psxSnap) E::F(c, "psxSnap", r.psxSnap);
+    if (r.pixelScale != d.pixelScale) E::I(c, "pixelScale", (int)r.pixelScale);
     if (r.antialias != d.antialias) E::I(c, "antialias", r.antialias);
     // EL FONDO (antes no se guardaba: volvia a negro al abrir): el color, color o textura 360, la rotacion y las texturas
     // que se usaron de fondo (la pista animable de QUE fondo las nombra por su lugar en esta lista)
@@ -1550,6 +1578,7 @@ static void WriteRender(std::string& s, CtxSave* cx) {
           c += ", \"shadowSplits\": ["; JNum(c, so.cuts[0]); c += ", "; JNum(c, so.cuts[1]); c += ", "; JNum(c, so.cuts[2]); c += "]"; }
       if (so.border != sd.border) E::F(c, "shadowBorder", so.border);
       if (so.blur != sd.blur) E::F(c, "shadowBlur", so.blur);
+      if (so.previewResolution != sd.previewResolution) E::I(c, "shadowPreviewResolution", so.previewResolution);
       if (so.resolution != sd.resolution) E::I(c, "shadowResolution", so.resolution);
       if (so.smooth != sd.smooth) E::B(c, "softShadows", so.smooth);
       if (so.intensity != sd.intensity) E::F(c, "shadowIntensity", so.intensity);
@@ -2463,6 +2492,7 @@ static void WriteObject(std::string& s, Object* o, int ind, CtxSave* cx, bool* f
             JNum(s, l->attConstant); s += ", "; JNum(s, l->attLinear); s += ", "; JNum(s, l->attQuadratic); s += "]";
         }
         // (el radio SIEMPRE: sin la clave se lee 0, como los proyectos de antes)
+        if (l->shadowStrength != 1.f) { s += ",\n"; JSang(s,ind+1); s += "\"shadowStrength\": "; JNum(s,l->shadowStrength); }
         { s += ",\n"; JSang(s, ind + 1); s += "\"rtRadius\": "; JNum(s, l->rtRadius); }
         if (l->rtRays > 0.0f) { s += ",\n"; JSang(s, ind + 1); s += "\"rtRays\": "; JNum(s, l->rtRays); }
         if (l->intensity != 1.0f) { s += ",\n"; JSang(s, ind + 1); s += "\"intensity\": "; JNum(s, l->intensity); }
@@ -2990,6 +3020,16 @@ static void WriteObject(std::string& s, Object* o, int ind, CtxSave* cx, bool* f
           } }
         // el UV PERSONALIZADO de los mapas de sus materiales (Mesh::uvPersonal): material, mapa y la capa UV por nombre
         // (por NOMBRE de su capa UV, o un INDICE propio)
+        if (!m->bakeLayerTargets.empty()) {
+            s += ",\n"; JSang(s,ind+1); s += "\"bakeLayerTargets\": {";
+            bool first=true;
+            for (const auto& pair : m->bakeLayerTargets) {
+                if (!first) s += ", ";
+                JEsc(s,pair.first); s += ": "; JEsc(s,pair.second); first=false;
+            }
+            s += "}";
+        }
+        if (!m->bakedColorLayer.empty()) { s += ",\n"; JSang(s, ind + 1); s += "\"bakedColorLayer\": "; JEsc(s,m->bakedColorLayer); }
         if (!m->uvPersonal.empty() || !m->uvPersonalIdx.empty()) {
             s += ",\n"; JSang(s, ind + 1); s += "\"uvMaterials\": [";
             bool first = true;
@@ -3870,8 +3910,75 @@ bool W3dClipboardCopy(const std::vector<Object*>& objs, const std::string& folde
     return !cx.error;
 }
 
+#if defined(__ANDROID__) && !defined(W3D_ANDROID_OLD)
+#include <SDL2/SDL.h>
+#include <jni.h>
+#include <unistd.h>
+
+static SDL_atomic_t cardFolderResult;
+static std::string cardPendingPath, cardOriginalPath;
+static unsigned cardRootSerial;
+
+extern "C" JNIEXPORT void JNICALL Java_com_whisk3d_Whisk3DActivity_nativeCardFolderResult(JNIEnv*, jclass, jboolean granted) {
+    SDL_AtomicSet(&cardFolderResult, granted ? 1 : -1);
+}
+
+static jbyteArray CardPathBytes(JNIEnv* env, const std::string& path) {
+    jbyteArray bytes = env->NewByteArray(path.size());
+    if (bytes) env->SetByteArrayRegion(bytes, 0, path.size(), reinterpret_cast<const jbyte*>(path.data()));
+    return bytes;
+}
+
+// Prepare returns 0 for a native save, 1 for a card folder grant, 2 for a pending picker,
+// or 3 for a card grant with a private working copy that must also be updated.
+static int AndroidCardCall(const std::string& path, const std::string* archive) {
+    JNIEnv* env = static_cast<JNIEnv*>(SDL_AndroidGetJNIEnv());
+    if (!env || env->PushLocalFrame(8) < 0) return -1;
+    jobject activity = static_cast<jobject>(SDL_AndroidGetActivity());
+    int result = -1;
+    if (activity) {
+        jclass cls = env->GetObjectClass(activity);
+        jmethodID method = archive ? env->GetMethodID(cls, "w3dCommitCardSave", "([B[B)Z")
+                                   : env->GetMethodID(cls, "w3dPrepareCardSave", "([B)I");
+        if (method) {
+            jbyteArray target = CardPathBytes(env, path);
+            if (archive) {
+                jbyteArray file = CardPathBytes(env, *archive);
+                if (target && file) result = env->CallBooleanMethod(activity, method, target, file) ? 1 : -1;
+            } else if (target) result = env->CallIntMethod(activity, method, target);
+        }
+    }
+    if (env->ExceptionCheck()) { env->ExceptionDescribe(); env->ExceptionClear(); result = -1; }
+    env->PopLocalFrame(NULL);
+    return result;
+}
+#endif
+
 bool SaveW3D(const std::string& path) {
     if (!SceneCollection) return false;
+#if defined(__ANDROID__) && !defined(W3D_ANDROID_OLD)
+    std::string cardStage;
+    const int cardMode = AndroidCardCall(path, NULL);
+    if (cardMode == 2) {
+        cardPendingPath = path;
+        cardOriginalPath = w3dPath;
+        cardRootSerial = SceneCollection->serial;
+        return false;
+    }
+    if (cardMode < 0) { Notify(T("Could not save project"), true); return false; }
+    if (cardMode == 1 || cardMode == 3) {
+        const char* folder = SDL_AndroidGetInternalStoragePath();
+        if (!folder) return false;
+        cardStage = std::string(folder) + "/card-save-XXXXXX";
+        int fd = mkstemp(&cardStage[0]);
+        if (fd < 0) { Notify(T("Could not save project"), true); return false; }
+        close(fd);
+    }
+    struct CardCleanup {
+        std::string& file;
+        ~CardCleanup() { if (!file.empty()) remove(file.c_str()); }
+    } cardCleanup = {cardStage};
+#endif
     // ---- CON EL PLAY ANDANDO: la ESTRUCTURA del usuario ------------------------------------------
     //  Jugando, lo que un script destruyo esta DESCOLGADO hasta el Stop y lo que instanciar() creo son nodos
     //  reales que el Stop borra. Guardar asi perdia para siempre los objetos destruidos y escribia los creados.
@@ -3934,6 +4041,9 @@ bool SaveW3D(const std::string& path) {
     // ------------------------------------------------------------------
     W3dContainerWriter esc;
     esc.Start(path, W3dContainerReader());
+#if defined(__ANDROID__) && !defined(W3D_ANDROID_OLD)
+    if (!cardStage.empty()) esc.SetTemporaryBase(cardStage);
+#endif
     gEsc = &esc;
     gWho.clear();
     g_w3dRefEmit = W3dRefEmit;      // el .w3dui emite nombres de entrada (ver UI2DFormat.h)
@@ -4243,6 +4353,9 @@ bool SaveW3D(const std::string& path) {
     // ==================================================================
     {
         std::string tmpZip = path + kTmpSuffix;
+#if defined(__ANDROID__) && !defined(W3D_ANDROID_OLD)
+        if (!cardStage.empty()) tmpZip = cardStage;
+#endif
         bool ok = !cx.error;
         if (ok && !esc.AddBytes("project.json", s)) ok = false;
         // estilo OpenDocument: "mimetype" (que Write() manda primera) y el
@@ -4295,7 +4408,16 @@ bool SaveW3D(const std::string& path) {
         bool wasMounted = W3dContainerHasMounted();
         const bool inMemory = W3dContainerInMemory();
         if (!inMemory) W3dContainerUnmount();
-        if (!RenameOver(tmpZip, path)) {
+        bool replaced;
+#if defined(__ANDROID__) && !defined(W3D_ANDROID_OLD)
+        if (!cardStage.empty()) {
+            replaced = AndroidCardCall(path, &cardStage) == 1;
+            if (replaced && cardMode == 3) replaced = RenameOver(cardStage, path);
+        }
+        else
+#endif
+            replaced = RenameOver(tmpZip, path);
+        if (!replaced) {
             remove(tmpZip.c_str());
             if (wasMounted && !inMemory) W3dContainerMount(w3dPath);   // volver a lo que habia
             Notify(std::string(T("Save: could not replace the file (the previous version was kept):")) + " " + Base(path), true);
@@ -4383,6 +4505,19 @@ static void SavePendingNow() {
         ProjectSyncFields();
     }
 }
+
+#if defined(__ANDROID__) && !defined(W3D_ANDROID_OLD)
+void W3dPollCardSave() {
+    const int granted = SDL_AtomicSet(&cardFolderResult, 0);
+    if (!granted) return;
+    std::string path;
+    path.swap(cardPendingPath);
+    if (granted < 0 || path.empty() || !SceneCollection ||
+            SceneCollection->serial != cardRootSerial || w3dPath != cardOriginalPath) return;
+    g_savePending = path;
+    SavePendingNow();
+}
+#endif
 
 // El explorador (modo elegir carpeta) devuelve una CARPETA ("Usar carpeta actual") o un
 // .w3d existente (sobrescribir). W3dOutputPath arma la ruta final en los dos casos:

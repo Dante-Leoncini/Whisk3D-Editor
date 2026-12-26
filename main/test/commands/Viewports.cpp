@@ -1420,6 +1420,11 @@ bool ScriptViewportsCmd(const std::string& cmd, std::istringstream& ss, std::str
         int v = 1; ss >> v;
         const bool has = (state != editNavigation) || EditXformActive();
         printf("      [xformactivo] %d (estado %d)\n", (int)has, state);
+        std::string axis;
+        if (ss >> axis && axis == "orbital" && (state != rotation || axisSelect != OrbitalAxis)) {
+            err = "xformactive: expected orbital rotation";
+            return false;
+        }
         if ((int)has != (v != 0)) { err = "xformactive: no es lo esperado"; return false; }
         return true;
     }

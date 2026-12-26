@@ -47,6 +47,7 @@
     #include <windows.h>
 #endif
 #include "Outliner.h"
+#include "ViewPorts/PopUp/NewTexturePopup.h"
 #include "ViewPorts/StripEditor.h"
 #include "io/StripMedia.h"
 #include "io/ResourceData.h"    // W3dBytesText (el tamano de cada recurso, la fila de memoria)
@@ -689,11 +690,14 @@ static PopupMenu* gNewMenu = NULL;                  // el "+": nueva escena / ju
 static PopupMenu* gMenuFilter = NULL;
 static PopupMenu* gMenuUnlink = NULL;              // submenu de la vista: las librerias a desvincular
 static Outliner* gSelectionLibrary = NULL;
+static Outliner* gNewTextureLibrary = NULL;
+static std::string gNewTextureFolder;
 static Outliner*  gMenuOf = NULL;                  // el outliner que abrio el menu
 static std::vector<std::string> gMoveFolders;      // id del menu Mover - 101 -> carpeta
 
 // el outliner que abrio un menu se borro (cambio de tipo, abrir un proyecto): se olvida
 static void ForgetOutliner(ViewportBase* dead) {
+    if (dead == gNewTextureLibrary) gNewTextureLibrary = NULL;
     if (dead == gSelectionLibrary) gSelectionLibrary = NULL;
     if ((ViewportBase*)gMenuOf == dead) {
         gMenuOf = NULL;
@@ -1192,7 +1196,23 @@ static void BuildMenuSelection(Outliner* o) {
 }
 
 // ---- "+": las raices nuevas (RaicesEditor) + carpeta y material de la biblioteca ----
-enum { NEW_FOLDER = 4100, NEW_MATERIAL };
+enum { NEW_FOLDER = 4100, NEW_MATERIAL, NEW_TEXTURE };
+static void LibraryTextureCreated(const std::string& path) {
+    Outliner* o = gNewTextureLibrary;
+    gNewTextureLibrary = NULL;
+    if (!o || !o->InLibrary() || o->ViewReadOnly()) return;
+    if (!gNewTextureFolder.empty()) W3dViewRecMove(W3D_VIEW_TEXTURES, path, gNewTextureFolder);
+    if (o->filter >= 0 && o->filter != W3D_VIEW_TEXTURES) o->ChangeFilter(-1);
+    if (o->grid && o->folderGrid != gNewTextureFolder) o->EnterFolderGrid(gNewTextureFolder);
+    for (std::string f = gNewTextureFolder; !f.empty(); f = W3dFolderParent(f)) o->collapsed.erase(f);
+    OutRowRec row;
+    row.type = W3D_VIEW_TEXTURES;
+    row.id = path;
+    row.key = W3dBibKey(row.type, path);
+    o->SelectionOnly(row);
+    o->PickRow(row, true);
+    o->lastContentRows = -1;
+}
 static void NewPickedAction(int id) {
     Outliner* o = gMenuOf;
     if (id == REC_IMPORT && o && !o->ViewReadOnly()) {
@@ -1203,6 +1223,12 @@ static void NewPickedAction(int id) {
         if (!o) return;
         if (o->view == OUT_VIEW_SCENE || o->ViewReadOnly()) o->ChangeView(OUT_VIEW_LIBRARY);
         o->ActionNewFolder();
+        return;
+    }
+    if (id == NEW_TEXTURE && o && o->InLibrary() && !o->ViewReadOnly()) {
+        gNewTextureLibrary = o;
+        gNewTextureFolder = LibraryTargetFolder(o);
+        OpenNewTexturePopup(LibraryTextureCreated);
         return;
     }
     if (id == NEW_MATERIAL) {
@@ -1265,6 +1291,7 @@ bool Outliner::OpenMenuButton(int idx) {
         if (InLibrary() && !ViewReadOnly()) gNewMenu->Add(T("Import"), REC_IMPORT, IconType::folder);
         gNewMenu->Add(T("New Folder"), NEW_FOLDER, IconType::folder);
         gNewMenu->Add(T("New Material"), NEW_MATERIAL, IconType::material);
+        if (InLibrary() && !ViewReadOnly()) gNewMenu->Add(T("New Texture"), NEW_TEXTURE, IconType::texture);
         gNewMenu->title = T("Add");   // el boton es un icono sin texto -> el menu lleva titulo (en el idioma de ahora)
         OpenUnder(gNewMenu, b);
         return true;

@@ -22,8 +22,9 @@
     native <methods>;
 }
 
+# JNI necesita el nombre y la firma de estos métodos Java. R8 puede optimizar sus cuerpos.
 # --- SDL: lo que llama src/core/android/SDL_android.c ---
--keep,includedescriptorclasses class org.libsdl.app.SDLActivity {
+-keep,allowoptimization,includedescriptorclasses class org.libsdl.app.SDLActivity {
     java.lang.String clipboardGetText();
     boolean clipboardHasText();
     void clipboardSetText(java.lang.String);
@@ -56,7 +57,7 @@
     int showToast(java.lang.String, int, int, int, int);
     boolean supportsRelativeMouse();
 }
--keep,includedescriptorclasses class org.libsdl.app.SDLAudioManager {
+-keep,allowoptimization,includedescriptorclasses class org.libsdl.app.SDLAudioManager {
     void audioClose();
     int[] audioOpen(int, int, int, int, int);
     void audioSetThreadPriority(boolean, int);
@@ -71,14 +72,14 @@
     int[] getAudioInputDevices();
     int[] getAudioOutputDevices();
 }
--keep,includedescriptorclasses class org.libsdl.app.SDLControllerManager {
+-keep,allowoptimization,includedescriptorclasses class org.libsdl.app.SDLControllerManager {
     void hapticRun(int, float, int);
     void hapticStop(int);
     void pollHapticDevices();
     void pollInputDevices();
 }
 # --- SDL: lo que llama src/hidapi/android/hid.cpp (joysticks por USB / Bluetooth) ---
--keep,includedescriptorclasses class org.libsdl.app.HIDDeviceManager {
+-keep,allowoptimization,includedescriptorclasses class org.libsdl.app.HIDDeviceManager {
     boolean initialize(boolean, boolean);
     boolean openDevice(int);
     int sendOutputReport(int, byte[]);
@@ -92,8 +93,12 @@
 #     hasNotch: main/app/W3dKeyboard.cpp   -   vibrate: libs/Whisk3DCore/input/W3dVibrate.cpp
 #     (los nombres tienen que ser los de Whisk3DActivity.java: si se renombran alla, aca tambien; lo verifica
 #      tools/android_jni_check.py despues de cada bundleRelease)
--keep,includedescriptorclasses class com.whisk3d.Whisk3DActivity {
+-keep,allowoptimization,includedescriptorclasses class com.whisk3d.Whisk3DActivity {
     java.lang.String[] w3dStorageBookmarks();
+    boolean w3dBrowseFolder(byte[], boolean, int);
+    void w3dCameraPermissionMessage();
+    int w3dPrepareCardSave(byte[]);
+    boolean w3dCommitCardSave(byte[], byte[]);
     boolean videoOpen(java.lang.String, int, int, int, int);
     boolean videoFrame(byte[], int, int);
     boolean videoClose(java.lang.String, int);

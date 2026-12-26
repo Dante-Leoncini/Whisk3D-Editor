@@ -7,6 +7,7 @@
 #include "ViewPorts/TransformUI.h"
 #include "ViewPorts/W3dInput.h"
 #include "ViewPorts/NumInput.h"
+#include "ViewPorts/Notifications.h"
 #include "ViewPorts/LayoutTree.h"
 #include "ViewPorts/Gizmo.h"
 #include "ViewPorts/Pick3D.h"
@@ -55,6 +56,9 @@ enum {
     SelectionToCursor,
     CursorToSelection,
     SnapEnable,
+    AllKeys,
+    NoKeys,
+    IntermediateKeys,
     Property = 820,
     AxisLocks = 824,
     Interp = 830,
@@ -113,8 +117,9 @@ struct SparsePositionAxis {
 };
 struct TimingTarget {
     SpatialCurveRef ref;
-    int left, sides;
-    keyFrame original[2];  // sólo se captura al empezar el gesto
+    int start, end, sides;
+    bool hadModifier;
+    float original[2];
 };
 struct State {
     bool curveMode, navigate, moving, direct, touchAnchored, touchRelative;
@@ -132,8 +137,9 @@ struct State {
     } channels[3];
     unsigned int objectSerial;
     int groups, operation, axis, mx, my, lastX, lastY;
+    int wrapOffsetX = 0, wrapOffsetY = 0;
     double tapTime;
-    int tapX, tapY;
+    int tapX, tapY, tapProperty, tapStartFrame, tapEndFrame;
     Vector3 pivot, delta, rotateAxis;
     float angle, factor;
     std::vector<HandleRef> handles;
@@ -142,7 +148,7 @@ struct State {
     std::vector<TimingTarget> timingTargets;
     State()
         : curveMode(false), navigate(false), moving(false), direct(false), touchAnchored(false), touchRelative(false), touchX(0), touchY(0), touchAngle(0), touchFactor(1), object(NULL), objectTarget(false), objectFrame(0), channels(), objectSerial(0), groups(1), operation(0), axis(-1), mx(0),
-          my(0), lastX(0), lastY(0), tapTime(-1000), tapX(0), tapY(0), angle(0), factor(1) {}
+          my(0), lastX(0), lastY(0), tapTime(-1000), tapX(0), tapY(0), tapProperty(-1), tapStartFrame(0), tapEndFrame(0), angle(0), factor(1) {}
 };
 std::map<const ViewportBase *, State> &States() {
     static std::map<const ViewportBase *, State> states;
@@ -160,22 +166,40 @@ void TimingTargets(const ViewportBase *view, const State &st, std::vector<Timing
     if (!SpatialAnimationCanEdit(view) || ActiveObj->serial != st.objectSerial) return;
     std::vector<SpatialCurveRef> refs;
     SpatialObjectCurves(ActiveObj, refs);
-    for (size_t c = 0; c < refs.size(); ++c) {
-        const SpatialCurveRef& ref = refs[c];
-        if (!(st.groups & (1 << (ref.group-AnimPosition)))) continue;
-        const AnimProperty *ap = SpatialResolveCurve(ref);
-        if (!ap || ap->keyframes.size() < 2) continue;
-        bool selected = SpatialKeySelected(ref,ap->keyframes.Frame(0));
-        for (size_t k = 1; k < ap->keyframes.size(); ++k) {
-            const bool nextSelected = SpatialKeySelected(ref,ap->keyframes.Frame(k));
-            const int sides = (selected ? 1 : 0) | (nextSelected ? 2 : 0);
-            selected = nextSelected;
-            if (!sides || (st.curveMode && sides != 3) || !AnimationHasTangent(*ap,(int)k-1)) continue;
-            TimingTarget target;
-            target.ref = ref; target.left = (int)k-1; target.sides = sides;
-            out.push_back(target);
+    // A spatial node is the union of the keys on its axes. The interval must
+    // be identical even for an axis that has no key at either boundary.
+    for (int group = AnimPosition; group <= AnimScale; ++group) {
+        if (!(st.groups & (1 << (group - AnimPosition)))) continue;
+        std::map<int, bool> selected;
+        for (size_t c = 0; c < refs.size(); ++c) {
+            if (refs[c].group != group) continue;
+            const AnimProperty* ap = SpatialResolveCurve(refs[c]);
+            if (!ap) continue;
+            for (size_t k = 0; k < ap->keyframes.size(); ++k) {
+                int f = ap->keyframes.Frame(k);
+                bool& isSelected = selected[f];
+                isSelected = isSelected || SpatialKeySelected(refs[c], f);
+            }
+        }
+        if (selected.empty()) continue;
+        std::map<int,bool>::const_iterator left = selected.begin(), right = left;
+        for (++right; right != selected.end(); ++left, ++right) {
+            int sides = (left->second ? 1 : 0) | (right->second ? 2 : 0);
+            if (!sides || (st.curveMode && sides != 3)) continue;
+            for (size_t c = 0; c < refs.size(); ++c) {
+                if (refs[c].group != group) continue;
+                TimingTarget target = {refs[c], left->first, right->first, sides, false, {1,1}};
+                out.push_back(target);
+            }
         }
     }
+}
+int TimingModifier(const AnimProperty& ap, const TimingTarget& target) {
+    for (size_t i = 0; i < ap.mods.size(); ++i) {
+        const KfModifier& m = ap.mods[i];
+        if (m.type == KfModPathSpeed && m.start == target.start && m.end == target.end) return (int)i;
+    }
+    return -1;
 }
 bool PathKeySelected(const Path &path, int frame) {
     for (size_t c = 0; c < path.channels.size(); ++c)
@@ -252,6 +276,16 @@ bool Project(ViewportBase *view, const Vector3 &world, float &x, float &y) {
     x = world.x * ed->lastEsc + ed->lastFx;
     y = world.y * ed->lastEsc + ed->lastFy;
     return true;
+}
+// Inverse of the monotone speed map. Keep the original geometry samples in
+// the polyline even if several of them pass between two display frames.
+float GeometrySampleFrame(const KfModifier& m, int sample, int steps) {
+    if (sample == steps) return m.end;
+    const double odds = double(sample) / (steps - sample);
+    const double d = m.startSpeed - m.endSpeed*odds;
+    const double root = sqrt(d*d + 4.0*odds);
+    const double z = d > 0 ? 2.0*odds/(root+d) : (root-d)*0.5;
+    return (float)(m.start + (m.end-m.start)*(z/(1.0+z)));
 }
 void Build(ViewportBase *view, const State &st, Geometry &geo, bool sample = true) {
     const bool twoD = view->ViewportKind() == 6;
@@ -349,9 +383,23 @@ void Build(ViewportBase *view, const State &st, Geometry &geo, bool sample = tru
                     Sample prev;
                     prev.frame = start;
                     prev.world = World(p,start);
-                    for (int j = 1; j <= steps; ++j) {
+                    const KfModifier* speed = NULL;
+                    for (size_t i = 0; i < p.curves[0]->mods.size(); ++i) {
+                        const KfModifier& m = p.curves[0]->mods[i];
+                        if (m.type == KfModPathSpeed && m.active && m.start == start && m.end == end &&
+                            (m.startSpeed != 1.0f || m.endSpeed != 1.0f)) { speed = &m; break; }
+                    }
+                    int geometrySample = 1;
+                    float geometryFrame = speed ? GeometrySampleFrame(*speed,1,steps) : end;
+                    for (int j = 1; j <= steps;) {
                         Sample next;
-                        next.frame = start + (end - start) * j / steps;
+                        const float tick = (float)(start + (double(end) - start) * j / steps);
+                        next.frame = (std::min)(tick, geometryFrame);
+                        if (speed && next.frame == geometryFrame && geometrySample < steps)
+                            geometryFrame = GeometrySampleFrame(*speed,++geometrySample,steps);
+                        const bool tickEnd = next.frame == tick;
+                        if (tickEnd) ++j;
+                        if (next.frame <= prev.frame) continue;
                         next.world = World(p, next.frame);
                         Segment seg;
                         seg.path = index;
@@ -360,7 +408,7 @@ void Build(ViewportBase *view, const State &st, Geometry &geo, bool sample = tru
                         seg.keyInterval = k;
                         seg.bright = bright;
                         seg.selected = selected;
-                        bright = !bright;
+                        if (tickEnd) bright = !bright;
                         geo.segments.push_back(seg);
                         prev = next;
                     }
@@ -414,12 +462,13 @@ bool ProjectControl(ViewportBase *view, const Geometry &geo, const SpatialPoint 
     }
     return true;
 }
-int PickPoint(ViewportBase *view, const State &st, const Geometry &geo, int mx, int my) {
+int PickPoint(ViewportBase *view, const State &st, const Geometry &geo, int mx, int my, bool keysOnly = false) {
     const float x = mx - view->x, y = my - view->y;
     float best = HitRadius() * HitRadius();
     int picked = -1;
     for (size_t i = 0; i < geo.points.size(); ++i) {
         const SpatialPoint &p = geo.points[i];
+        if (keysOnly && p.side) continue;
         float px, py;
         if (!ProjectControl(view, geo, p, px, py))
             continue;
@@ -473,6 +522,46 @@ void AppendKeys(const Path &path, int frame, std::vector<SpatialKeyRef> &keys) {
         k.frame = frame;
         keys.push_back(k);
     }
+}
+// A path node can be keyed on only one axis. Use the union of the channel frames.
+void AppendIntermediateKeys(const Path& path, int a, int b, std::vector<SpatialKeyRef>& keys) {
+    if (a > b) std::swap(a,b);
+    for (size_t i = 0; i < path.frames.size(); ++i) {
+        const int f = path.frames[i];
+        if (a < f && f < b) AppendKeys(path,f,keys);
+    }
+}
+void SelectPointRange(State& st, const Path& path, int frame) {
+    std::vector<SpatialKeyRef> keys;
+    for (size_t c = 0; c < path.channels.size(); ++c) {
+        int anchor;
+        if (!SpatialActiveFrame(path.channels[c],anchor)) continue;
+        AppendIntermediateKeys(path,anchor,frame,keys);
+        break;
+    }
+    AppendKeys(path,frame,keys); // The clicked node remains the active end in both directions.
+    st.objectTarget = st.curveMode = false;
+    st.handles.clear();
+    SpatialSelectKeys(keys,true,false);
+}
+void SelectIntermediateKeys(ViewportBase* view, State& st) {
+    Geometry geo;
+    Build(view,st,geo,false);
+    std::vector<SpatialKeyRef> keys;
+    for (size_t p = 0; p < geo.paths.size(); ++p) {
+        const Path& path = geo.paths[p];
+        size_t first = path.frames.size(), last = 0;
+        for (size_t i = 0; i < path.frames.size(); ++i) {
+            if (!PathKeySelected(path,path.frames[i])) continue;
+            if (first == path.frames.size()) first = i;
+            last = i;
+        }
+        if (first < last) AppendIntermediateKeys(path,path.frames[first],path.frames[last],keys);
+    }
+    if (keys.empty()) return;
+    st.handles.clear();
+    st.objectTarget = st.curveMode = false;
+    SpatialSelectKeys(keys,true,false,false);
 }
 void SelectPoint(State &st, const Path &path, const SpatialPoint &point, bool extend, bool toggle) {
     SpatialUseSelection();
@@ -595,11 +684,14 @@ void DeleteKeys(ViewportBase *view, State &st) {
     SpatialClearSelection();
     Changed();
 }
-void Dot(float x, float y, float r, bool diamond) {
-    float a[] = {x - r, y - (diamond ? 0 : r), x + (diamond ? 0 : r),  y - r,
-                 x + r, y + (diamond ? 0 : r), x + (diamond ? 0 : -r), y + r,
-                 x - r, y - (diamond ? 0 : r)};
-    gfx::VertexPointer2f(0, a);
+void KeyDiamond(float x, float y, float r) {
+    const float vertices[] = {x-r, y, x, y-r, x+r, y, x-r, y, x+r, y, x, y+r};
+    gfx::VertexPointer2f(0, vertices);
+    gfx::DrawTrianglesArray(6);
+}
+void CursorSquare(float x, float y, float r) {
+    const float vertices[] = {x-r, y-r, x+r, y-r, x+r, y+r, x-r, y+r, x-r, y-r};
+    gfx::VertexPointer2f(0, vertices);
     gfx::DrawLineStrip(5);
 }
 bool LineQuad(float x, float y, float xx, float yy, float width, float *vertices) {
@@ -720,7 +812,8 @@ const char *SpatialAnimationTimingLabel(const ViewportBase *view, int side) {
         ? (side == 0 ? "Outgoing Speed" : "Incoming Speed")
         : (side == 0 ? "Start Speed" : "End Speed");
 }
-float SpatialAnimationTimingValue(const ViewportBase *view, int side) {
+float SpatialAnimationTimingValue(const ViewportBase *view, int side, bool* modified) {
+    if (modified) *modified = false;
     const State *st = Find(view);
     if (!st || side < 0 || side > 1) return 0.0f;
     std::vector<TimingTarget> targets;
@@ -731,7 +824,9 @@ float SpatialAnimationTimingValue(const ViewportBase *view, int side) {
         if (!(targets[i].sides & (1 << side))) continue;
         const AnimProperty* ap = SpatialResolveCurve(targets[i].ref);
         if (!ap) continue;
-        sum += AnimationTangentSpeed(*ap,targets[i].left,side);
+        const int m = TimingModifier(*ap, targets[i]);
+        if (modified && m >= 0) *modified = true;
+        sum += m < 0 ? 1.0f : (side ? ap->mods[m].endSpeed : ap->mods[m].startSpeed);
         ++count;
     }
     return count ? sum / count : 0.0f;
@@ -745,27 +840,42 @@ bool SpatialAnimationTimingBegin(ViewportBase *view) {
     for (size_t i = 0; i < st->timingTargets.size(); ++i) {
         TimingTarget& target = st->timingTargets[i];
         const AnimProperty* ap = SpatialResolveCurve(target.ref);
-        target.original[0] = ap->keyframes.Key(target.left);
-        target.original[1] = ap->keyframes.Key(target.left+1);
+        const int m = ap ? TimingModifier(*ap, target) : -1;
+        target.hadModifier = m >= 0;
+        if (m >= 0) {
+            target.original[0] = ap->mods[m].startSpeed;
+            target.original[1] = ap->mods[m].endSpeed;
+        }
     }
     UndoKeyframesStart();
     return true;
 }
 void SpatialAnimationTimingSet(ViewportBase *view, int side, float value) {
     State *st = Find(view);
-    if (!st || side < 0 || side > 1) return;
+    if (!st || side < 0 || side > 1 || !std::isfinite(value)) return;
     const bool single = st->timingTargets.empty();
     if (single && !SpatialAnimationTimingBegin(view)) return;
-    bool changed = false;
+    value = (std::max)(0.0f, value);
+    bool changed = false, added = false;
     for (size_t i = 0; i < st->timingTargets.size(); ++i) {
-        TimingTarget &target = st->timingTargets[i];
+        const TimingTarget& target = st->timingTargets[i];
         if (!(target.sides & (1 << side))) continue;
         AnimProperty* ap = SpatialResolveCurve(target.ref,true);
-        if (!ap || target.left+1 >= (int)ap->keyframes.size() ||
-            ap->keyframes.Frame(target.left) != target.original[0].frame ||
-            ap->keyframes.Frame(target.left+1) != target.original[1].frame) continue;
-        if (AnimationSetTangentSpeed(*ap,target.left,side,value)) changed = true;
+        if (!ap) continue;
+        int index = TimingModifier(*ap, target);
+        if (index < 0) {
+            if (value == 1.0f) continue;
+            KfModifier m(KfModPathSpeed);
+            m.start = target.start;
+            m.end = target.end;
+            index = (int)ap->mods.size();
+            ap->mods.push_back(m);
+            added = true;
+        }
+        float& speed = side ? ap->mods[index].endSpeed : ap->mods[index].startSpeed;
+        if (speed != value) { speed = value; changed = true; }
     }
+    if (added) Notify(T("Path speed modifier added"), false);
     if (changed) Changed();
     if (single) SpatialAnimationTimingEnd(view);
 }
@@ -776,14 +886,46 @@ void SpatialAnimationTimingEnd(ViewportBase *view, bool cancel) {
         for (size_t i = 0; i < st->timingTargets.size(); ++i) {
             const TimingTarget& target = st->timingTargets[i];
             AnimProperty* ap = SpatialResolveCurve(target.ref,true);
-            if (!ap || target.left+1 >= (int)ap->keyframes.size()) continue;
-            for (int end = 0; end < 2; ++end)
-                if (ap->keyframes.Frame(target.left+end) == target.original[end].frame)
-                    ap->keyframes[target.left+end] = target.original[end];
+            const int m = ap ? TimingModifier(*ap, target) : -1;
+            if (m < 0) continue;
+            if (!target.hadModifier) ap->mods.erase(ap->mods.begin()+m);
+            else {
+                ap->mods[m].startSpeed = target.original[0];
+                ap->mods[m].endSpeed = target.original[1];
+            }
         }
     st->timingTargets.clear();
     UndoKeyframesConfirm();
     Changed();
+}
+static void RemoveTimingModifier(int side) {
+    ViewportBase* view = viewPortActive;
+    if (!SpatialAnimationTimingBegin(view)) return;
+    const std::vector<TimingTarget>& targets = Find(view)->timingTargets;
+    for (size_t i = 0; i < targets.size(); ++i) {
+        if (!(targets[i].sides & (1 << side))) continue;
+        AnimProperty* ap = SpatialResolveCurve(targets[i].ref, true);
+        const int m = ap ? TimingModifier(*ap, targets[i]) : -1;
+        if (m >= 0) ap->mods.erase(ap->mods.begin()+m);
+    }
+    SpatialAnimationTimingEnd(view);
+}
+bool SpatialAnimationTimingContext(ViewportBase* view, int mx, int my) {
+    if (!view || !SpatialAnimationMode(view) || !view->OnBrushBar(mx,my)) return false;
+    int side = SpatialAnimationTimingSideAt(view,mx);
+    bool modified = false;
+    SpatialAnimationTimingValue(view, side, &modified);
+    if (!modified) return false;
+    static PopupMenu menu;
+    if (OpenMenu) OpenMenu->Close();
+    menu.Clear();
+    menu.title = T("Path Speed");
+    menu.action = RemoveTimingModifier;
+    menu.Add(T("Delete Modifier"),side,IconType::trash);
+    viewPortActive = view;
+    menu.Open(mx,my,MenuScreenW,MenuScreenH);
+    OpenMenu = &menu;
+    return true;
 }
 bool SpatialAnimationFocus(ViewportBase *view) {
     State *st = Find(view);
@@ -882,19 +1024,6 @@ void SpatialAnimationRender(ViewportBase *view) {
                 gfx::VertexPointer2f(0, &line[0]);
                 gfx::DrawTrianglesArray((int)(line.size() / 2));
             }
-    // Los puntos de control se dibujan al final, sobre los keyframes y el gizmo.
-    for (size_t i = 0; i < geo.points.size(); ++i) {
-        const SpatialPoint &p = geo.points[i];
-        if (p.side) continue;
-        float x, y;
-        if (!ProjectControl(view, geo, p, x, y))
-            continue;
-        if (p.selected)
-            gfx::Color4f(.3f, 1, .35f, 1);
-        else
-            gfx::Color4f(.95f, .95f, .95f, 1);
-        Dot(x, y, 5.0f * GlobalScale, true);
-    }
     for (size_t i = 0; i < geo.points.size(); ++i) {
         const SpatialPoint &p = geo.points[i];
         if (!p.side) continue;
@@ -928,8 +1057,23 @@ void SpatialAnimationRender(ViewportBase *view) {
         if (nearest < 1e30f && nearest > 9.0f*GlobalScale*GlobalScale) {
             gfx::Color4f(1,.88f,.55f,1);
             HandleLine(hx,hy,px,py,(float)GlobalScale);
-            Dot(px,py,3.0f*GlobalScale,false);
+            CursorSquare(px, py, 3.0f * GlobalScale);
         }
+    }
+    // Las claves cubren incluso las manijas de otras curvas y la guía de arrastre.
+    for (size_t i = 0; i < geo.points.size(); ++i) {
+        const SpatialPoint &p = geo.points[i];
+        if (p.side) continue;
+        float x, y;
+        if (!ProjectControl(view, geo, p, x, y))
+            continue;
+        gfx::Color4f(.05f, .05f, .05f, 1);
+        KeyDiamond(x, y, 6.0f * GlobalScale);
+        if (p.selected)
+            gfx::Color4f(.3f, 1, .35f, 1);
+        else
+            gfx::Color4f(.95f, .95f, .95f, 1);
+        KeyDiamond(x, y, 5.0f * GlobalScale);
     }
     gfx::LineWidth(1);
     gfx::Enable(gfx::Texture2D);
@@ -1120,6 +1264,7 @@ void SpatialAnimationStart(ViewportBase *view, int mode, int mx, int my, int axi
     State *st = Find(view);
     if (!st || st->moving || (mode != 2 && axis >= 0 && axis < 3 && view->animationAxisLocked[axis]))
         return;
+    st->tapTime = -1000;
     if (mode == 2 && axis < 0 && view->ViewportKind() == 1) {
         int normal = -1, count = 0;
         for (int i=0;i<3;++i) if (view->animationAxisLocked[i]) { normal=i; ++count; }
@@ -1143,6 +1288,7 @@ void SpatialAnimationStart(ViewportBase *view, int mode, int mx, int my, int axi
     st->touchAnchored = st->touchRelative = false;
     st->operation = mode;
     st->axis = axis;
+    st->wrapOffsetX = st->wrapOffsetY = 0;
     st->mx = st->lastX = mx;
     st->my = st->lastY = my;
     st->pivot = pivot;
@@ -1442,6 +1588,17 @@ static bool PointerMotion(ViewportBase *view, int mx, int my, bool relative) {
 bool SpatialAnimationMotion(ViewportBase *view, int mx, int my) {
     return PointerMotion(view,mx,my,false);
 }
+bool SpatialAnimationMouseHandleMotion(ViewportBase *view, int mx, int my) {
+    State *st = Find(view);
+    if (!st || view->ViewportKind() != 1 || !st->direct || st->handles.empty())
+        return false;
+    // Keep the projected drag in continuous screen coordinates across cursor warps.
+    PointerMotion(view, mx + st->wrapOffsetX, my + st->wrapOffsetY, false);
+    CheckWarpMouseInViewport(mx, my, view);
+    st->wrapOffsetX += mx - lastMouseX;
+    st->wrapOffsetY += my - lastMouseY;
+    return true;
+}
 void SpatialAnimationTouchAnchor(ViewportBase *view, int mx, int my) {
     State *st = Find(view);
     if (!st || !st->moving || st->direct) return;
@@ -1582,8 +1739,47 @@ bool SpatialAnimationTap(ViewportBase *view, int mx, int my) {
     Geometry geo;
     Build(view, *st, geo);
     selectionView = view;
-    // Un toque sobre una clave o una manija siempre selecciona ese control.
-    // El doble toque sobre un tramo queda reservado para insertar una clave nueva.
+    const double now = (double)w3dGetTicks();
+    const bool plainTap = !LShiftPressed && !LCtrlPressed && !LAltPressed;
+    const bool repeat = plainTap && st->curveMode && st->tapTime >= 0 &&
+        now >= st->tapTime && now - st->tapTime < 400 &&
+        abs(st->tapX - mx) + abs(st->tapY - my) < HitRadius() * 2;
+    st->tapTime = -1000;
+    float frame = 0;
+    int seg = -1;
+    if (repeat) {
+        // Al seleccionar un tramo aparece el gizmo en su centro, debajo del segundo toque.
+        seg = PickSegment(view, geo, mx, my, frame);
+        if (seg >= 0) {
+            const Segment &segment = geo.segments[seg];
+            const Path &path = geo.paths[segment.path];
+            const int f = (int)floorf(frame + 0.5f);
+            if (segment.selected && path.prop == st->tapProperty &&
+                path.frames[segment.keyInterval] == st->tapStartFrame &&
+                path.frames[segment.keyInterval + 1] == st->tapEndFrame &&
+                st->tapStartFrame < f && f < st->tapEndFrame) {
+                std::vector<SpatialKeyRef> keys;
+                UndoKeyframesStart();
+                Insert(path, f, keys);
+                UndoKeyframesConfirm();
+                if (!keys.empty()) {
+                    st->handles.clear();
+                    st->curveMode = false;
+                    SpatialSelectKeys(keys, false, false);
+                    Changed();
+                    return true;
+                }
+            }
+        }
+    }
+    if (LCtrlPressed) {
+        const int key = PickPoint(view,*st,geo,mx,my,true);
+        if (key >= 0) {
+            const SpatialPoint& point = geo.points[key];
+            SelectPointRange(*st,geo.paths[point.path],point.frame);
+            return true;
+        }
+    }
     if (st->objectTarget && TapSpatialGizmo(view,mx,my)) return true;
     const int k = PickPoint(view, *st, geo, mx, my);
     if (k >= 0) {
@@ -1591,34 +1787,12 @@ bool SpatialAnimationTap(ViewportBase *view, int mx, int my) {
         if (!p.side && p.selected && !st->curveMode && st->handles.empty() &&
             TapSpatialGizmo(view,mx,my)) return true;
         SelectPoint(*st, geo.paths[p.path], p, LShiftPressed, LShiftPressed);
-        st->tapTime = -1000;
         return true;
     }
     if (TapSpatialGizmo(view,mx,my)) return true;
     if (SelectObjectUnderPointer(view, *st, mx, my)) return true;
     if (!LShiftPressed) st->objectTarget = false;
-    const double now = (double)w3dGetTicks();
-    const bool dbl =
-        now > 0 && now - st->tapTime < 400 && abs(st->tapX - mx) + abs(st->tapY - my) < (int)(HitRadius() * 2);
-    st->tapTime = now;
-    st->tapX = mx;
-    st->tapY = my;
-    float frame = 0;
-    int seg = PickSegment(view, geo, mx, my, frame);
-    if (dbl && seg >= 0) {
-        std::vector<SpatialKeyRef> keys;
-        UndoKeyframesStart();
-        Insert(geo.paths[geo.segments[seg].path], (int)floorf(frame + 0.5f), keys);
-        UndoKeyframesConfirm();
-        if (!keys.empty()) {
-            st->handles.clear();
-            st->curveMode = false;
-            SpatialSelectKeys(keys, false, false);
-            Changed();
-            st->tapTime = -1000;
-            return true;
-        }
-    }
+    if (!repeat) seg = PickSegment(view, geo, mx, my, frame);
     if (seg >= 0) {
         const Segment &segment = geo.segments[seg];
         const Path &path = geo.paths[segment.path];
@@ -1628,6 +1802,14 @@ bool SpatialAnimationTap(ViewportBase *view, int mx, int my) {
         st->handles.clear();
         st->objectTarget = false;
         st->curveMode = true;
+        if (plainTap) {
+            st->tapTime = now;
+            st->tapX = mx;
+            st->tapY = my;
+            st->tapProperty = path.prop;
+            st->tapStartFrame = path.frames[segment.keyInterval];
+            st->tapEndFrame = path.frames[segment.keyInterval + 1];
+        }
         SpatialSelectKeys(keys, LShiftPressed, LShiftPressed && segment.selected);
         return true;
     }
@@ -1905,7 +2087,7 @@ bool SpatialAnimationToolbarSync(ViewportBase *view) {
     }
     Vector3 pivot;
     const bool selected = SpatialAnimationPivot(view, pivot);
-    const bool redo = TransformRedoOpen(view);
+    const bool redo = ViewportOperationPanel::Current(view);
     const float *green = ColorList[(int)ColorID::accent];
     const float *white = ColorList[(int)ColorID::white];
     for (size_t i = 0; i < view->ToolButtons.size(); ++i) {
@@ -1992,6 +2174,17 @@ static void SpatialCursorSnap(ViewportBase *view, State &st, bool cursorToSelect
     g_prop.on = proportional;
 }
 static void SpatialContextAction(int role) { SpatialAnimationToolbarAction(viewPortActive, role); }
+PopupMenu* SpatialAnimationSelectMenu(ViewportBase* view) {
+    static PopupMenu menu;
+    viewPortActive = view;
+    menu.Clear();
+    menu.title = T("Select");
+    menu.action = SpatialContextAction;
+    menu.Add(T("All"),AllKeys);
+    menu.Add(T("None"),NoKeys);
+    menu.Add(T("Select Intermediate Keyframes"),IntermediateKeys)->shortcut = "Ctrl Click";
+    return &menu;
+}
 static PopupMenu *SpatialSnapSubmenu(ViewportBase *view) {
     static PopupMenu menu;
     static bool selectionAvailable;
@@ -2020,10 +2213,7 @@ bool SpatialAnimationToolbarAction(ViewportBase *view, int role) {
     State *st = SpatialAnimationMode(view) ? Find(view) : NULL;
     if (!st)
         return false;
-    if (TransformRedoOpen(view) && (role == TBR_Accept || role == TBR_Cancel)) {
-        TransformRedoButton(role == TBR_Accept); return true;
-    }
-    if (TransformRedoOpen(view)) TransformRedoClose();
+    if (ViewportOperationPanel::ToolbarAction(view, role)) return true;
     if (role == TBR_Accept) { view->XformConfirm(); return true; }
     if (role == TBR_Cancel) { view->XformCancel(); return true; }
     if (role >= TBR_AxisX && role <= TBR_AxisZ) {
@@ -2033,7 +2223,15 @@ bool SpatialAnimationToolbarAction(ViewportBase *view, int role) {
         return true;
     selectionView = view;
     SpatialUseSelection();
-    if (role == Undo || role == Redo) {
+    if (role == IntermediateKeys) {
+        SelectIntermediateKeys(view,*st);
+    } else if (role == AllKeys) {
+        SelectAll(view,*st);
+    } else if (role == NoKeys) {
+        st->objectTarget = false;
+        st->handles.clear();
+        SpatialClearSelection();
+    } else if (role == Undo || role == Redo) {
         if (role == Undo)
             UndoUndo();
         else
@@ -2132,6 +2330,7 @@ bool SpatialSnapTarget(Viewport3D *view, int mx, int my, bool keyframes, Vector3
     return best < r * r && view->ProjectPoint(target, sx, sy);
 }
 void SpatialAnimationContextMenu(ViewportBase *view, int mx, int my) {
+    if (SpatialAnimationTimingContext(view,mx,my)) return;
     if (!SpatialAnimationMode(view))
         return;
     static PopupMenu menu;
@@ -2143,6 +2342,7 @@ void SpatialAnimationContextMenu(ViewportBase *view, int mx, int my) {
     menu.Add(T("Redo"), Redo, IconType::redo);
     menu.Add(T("Curve"), SelectCurve, IconType::curve)->lineUp = true;
     menu.Add(T("Keyframe"), SelectKey, IconType::keyframe);
+    menu.Add(T("Select"),0,IconType::selection,SpatialAnimationSelectMenu(view));
     menu.Add(T("Move"), Move, IconType::move)->lineUp = true;
     menu.Add(T("Rotate"), Rotate, IconType::rotate);
     menu.Add(T("Scale"), Scale, IconType::scale);

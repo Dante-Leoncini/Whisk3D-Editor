@@ -4,14 +4,34 @@ import android.content.Intent;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
-import android.os.Environment;
-import android.provider.Settings;
 
 import org.libsdl.app.SDLActivity;
 
 // Actividad principal de Whisk3D. Extiende SDLActivity (SDL2). Antes de arrancar,
 // SDL carga las librerias nativas que devuelve getLibraries(): libSDL2.so + libmain.so.
 public class Whisk3DActivity extends SDLActivity {
+    private final CardProjectSave cardSave = new CardProjectSave(this);
+    static native void nativeCardFolderResult(boolean granted);
+    public int w3dPrepareCardSave(byte[] path) {
+        return cardSave.prepare(new java.io.File(new String(path, java.nio.charset.StandardCharsets.UTF_8)));
+    }
+    public boolean w3dCommitCardSave(byte[] path, byte[] archive) {
+        return cardSave.commit(new java.io.File(new String(path, java.nio.charset.StandardCharsets.UTF_8)),
+                new java.io.File(new String(archive, java.nio.charset.StandardCharsets.UTF_8)));
+    }
+    @Override protected void onActivityResult(int request, int result, Intent data) {
+        if (request == EditorPermissions.FILE_SETTINGS) editorPermissions.settingsResult();
+        else if (request == CardProjectSave.PICK_FOLDER) cardSave.result(result, data);
+        else super.onActivityResult(request, result, data);
+    }
+
+    private final EditorPermissions editorPermissions = new EditorPermissions(this);
+    static native void nativeStorageGranted(int token);
+    public boolean w3dBrowseFolder(byte[] path, boolean write, int token) {
+        return editorPermissions.browse(new String(path, java.nio.charset.StandardCharsets.UTF_8), write, token);
+    }
+    public void w3dCameraPermissionMessage() { editorPermissions.explain(false); }
+
     public String[] w3dStorageBookmarks() {
         return com.whisk3d.storage.StorageCards.bookmarks(this);
     }
@@ -30,6 +50,7 @@ public class Whisk3DActivity extends SDLActivity {
     }
 
     @Override public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
+        if (code == EditorPermissions.FILE_PERMISSION) { editorPermissions.permissionResult(); return; }
         if (!com.whisk3d.camera.TextureCameraPreview.permissionResult(this, code, results))
             super.onRequestPermissionsResult(code, permissions, results);
     }
@@ -50,85 +71,46 @@ public class Whisk3DActivity extends SDLActivity {
         };
     }
 
-    // La RUTA del proyecto .w3d a abrir, como argv[1] del main nativo (el mismo
-    // flujo que el doble click en PC: constructor.cpp -> w3dPath -> OpenW3D).
-    // Llega por el extra "w3d" (adb / otras apps) o por un VIEW del gestor de
-    // archivos (file:// directo; content:// de DocumentsUI se traduce a ruta real,
-    // legible gracias al permiso All Files Access de abajo).
-    @Override
-    protected String[] getArguments() {
-        Intent it = getIntent();
-        if (it != null) {
-            String extra = it.getStringExtra("w3d");
-            if (extra != null && !extra.isEmpty()) return new String[]{ extra };
-            Uri d = it.getData();
-            if (d != null) {
-                if ("file".equals(d.getScheme()) && d.getPath() != null)
-                    return new String[]{ d.getPath() };
-                if ("content".equals(d.getScheme())) {
-                    // Lo IMPORTANTE es conseguir la RUTA REAL del archivo: un .w3d
-                    // de texto referencia archivos HERMANOS (w3dui, lua, obj) y esos
-                    // solo estan al lado del ORIGINAL. La copia a cache es el ultimo
-                    // recurso (con el v2 empaquetado alcanza; con el texto viejo no).
-                    android.util.Log.i("Whisk3D", "VIEW uri: " + d);
-                    // 1) DocumentsUI: document/primary:Download/x.w3d
-                    String p = d.getLastPathSegment(); // ya viene decodificado
-                    if ("com.android.externalstorage.documents".equals(d.getAuthority())) {
-                        java.io.File file = com.whisk3d.storage.StorageCards.document(this, p);
-                        if (file != null) return new String[]{ file.getPath() };
-                    }
-                    // 2) MediaStore y varios gestores: la columna _data ES la ruta
-                    try {
-                        android.database.Cursor c = getContentResolver().query(
-                                d, new String[]{ "_data" }, null, null, null);
-                        if (c != null) {
-                            String path = null;
-                            if (c.moveToFirst()) {
-                                int col = c.getColumnIndex("_data");
-                                if (col >= 0) path = c.getString(col);
-                            }
-                            c.close();
-                            if (path != null && new java.io.File(path).canRead())
-                                return new String[]{ path };
-                        }
-                    } catch (Exception e) { /* el proveedor no expone _data */ }
-                    // 3) proveedores que EMBEBEN la ruta en la URI (Files de Google:
-                    //    .../2/storage/emulated/0/Download/x.w3d, o .../sdcard/...)
-                    String up = d.getPath();
-                    if (up != null) {
-                        int i2 = up.indexOf("/storage/");
-                        if (i2 < 0) { i2 = up.indexOf("/sdcard/"); }
-                        if (i2 >= 0) {
-                            String path = up.substring(i2);
-                            if (new java.io.File(path).canRead()) return new String[]{ path };
-                        }
-                    }
-                    // 4) ultimo recurso: COPIAR el contenido a la cache. Solo viaja
-                    //    ESTE archivo: un w3d v2 EMPAQUETADO abre completo; un texto
-                    //    viejo pierde sus archivos hermanos.
-                    try {
-                        java.io.InputStream in = getContentResolver().openInputStream(d);
-                        if (in != null) {
-                            java.io.File f = new java.io.File(getCacheDir(), "abierto.w3d");
-                            java.io.OutputStream out = new java.io.FileOutputStream(f);
-                            byte[] buf = new byte[65536];
-                            int n;
-                            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
-                            out.close();
-                            in.close();
-                            return new String[]{ f.getAbsolutePath() };
-                        }
-                    } catch (Exception e) { /* sin permiso o stream roto: escena default */ }
-                }
-            }
+    private final java.util.concurrent.ExecutorService projectReader =
+            java.util.concurrent.Executors.newSingleThreadExecutor();
+    private static native void nativeOpenProject(byte[] path);
+
+    // Direct command-line launches (adb) still pass the project to SDL main.
+    @Override protected String[] getArguments() {
+        Intent intent = getIntent();
+        if (intent != null && (intent.getData() == null || !Intent.ACTION_VIEW.equals(intent.getAction()))) {
+            String path = intent.getStringExtra("w3d");
+            if (path != null && !path.isEmpty()) return new String[]{path};
+            Uri uri = intent.getData();
+            if (uri != null && "file".equals(uri.getScheme()) && uri.getPath() != null)
+                return new String[]{uri.getPath()};
         }
         return new String[0];
     }
 
-    // Android 11+ (API 30): el almacenamiento es "scoped". Los permisos de media solo dan imagenes/videos, asi
-    // que el file browser interno (opendir/fopen) NO podia leer los modelos .obj/.w3d ni sus texturas. "All files
-    // access" (MANAGE_EXTERNAL_STORAGE) habilita leer/escribir CUALQUIER archivo, como en Android <=10, sin tener
-    // que reescribir el browser con SAF. Se pide una sola vez: si no esta otorgado, se abre la pantalla de Settings.
+    private void openViewedProject(Intent intent) {
+        if (mBrokenLibraries || intent == null || !Intent.ACTION_VIEW.equals(intent.getAction())) return;
+        final Uri uri = intent.getData();
+        final String type = intent.getType();
+        if (uri == null) return;
+        projectReader.execute(() -> {
+            try {
+                String path = ProjectDocument.resolve(this, uri, type);
+                if (!isDestroyed()) nativeOpenProject(path.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            } catch (Exception e) {
+                android.util.Log.w("Whisk3D", "Could not open project document", e);
+                runOnUiThread(() -> android.widget.Toast.makeText(this,
+                        R.string.project_open_error, android.widget.Toast.LENGTH_LONG).show());
+            }
+        });
+    }
+
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        openViewedProject(intent);
+    }
+
     // la PANTALLA tiene recorte (notch / camara)? Lo pregunta el codigo nativo (W3dKeyboard.cpp) al arrancar: sin notch
     // la app va en pantalla completa (la barra de arriba ocupa espacio valioso); con notch se deja la barra, que es
     // donde esta la camara. Antes de Android 9 no hay API de recortes -> pantalla completa.
@@ -156,6 +138,7 @@ public class Whisk3DActivity extends SDLActivity {
     // termina el proceso (despues de que Android termine de destruirla)
     @Override
     protected void onDestroy() {
+        projectReader.shutdownNow();
         super.onDestroy();
         if (isFinishing()) {
             new android.os.Handler(android.os.Looper.getMainLooper()).post(new Runnable() {
@@ -192,6 +175,7 @@ public class Whisk3DActivity extends SDLActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        openViewedProject(getIntent());
         watchKeyboard();
         // Android 10+: sin la capa semitransparente de "contraste" que el sistema pone sobre la barra de navegacion
         // (con el tema claro salia blanquecina). El fondo de las barras es el negro de la ventana (styles.xml). La de
@@ -216,19 +200,6 @@ public class Whisk3DActivity extends SDLActivity {
                         return wi;
                     }
                 });
-            }
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            if (!Environment.isExternalStorageManager()) {
-                try {
-                    Intent i = new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
-                                          Uri.parse("package:" + getPackageName()));
-                    startActivity(i);
-                } catch (Exception e) {
-                    // fallback: la lista general de "acceso a todos los archivos" (algunos OEM no tienen la per-app)
-                    try { startActivity(new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)); }
-                    catch (Exception e2) { /* sin la pantalla de settings: el usuario lo activa a mano */ }
-                }
             }
         }
     }

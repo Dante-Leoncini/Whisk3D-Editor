@@ -1,3 +1,4 @@
+#include "objects/Curve.h"
 #include "ViewPorts/SpatialAnimation.h"
 #include "edit/NormalEdit.h"
 #include "io/StripMedia.h"
@@ -29,6 +30,7 @@
 #include <stdlib.h>   // getenv (debug de oclusion)
 #include "WhiskUI/render/UIOverlay.h"   // la UI 2D dibujada sobre el viewport (simula la ventana)   // T(): los textos salen en el idioma del sistema
 #include "ViewPorts/ViewPort3D.h"
+#include "ViewPorts/PoseTransform.h"
 #include "Undo.h" // Ctrl+Z: confirmar transform
 #include "objects/CameraBase.h" // camara base del core (la vista)
 #include "w3dTexture.h" // w3dEngine::SavePNG (render a PNG)
@@ -176,6 +178,7 @@ MenuItem* MenuItemQrAR = NULL;
 PopupMenu* MenuViewpoint = NULL; // submenu de View: Camera/Top/Bottom/Front/Back/Right/Left (numpad)
 PopupMenu* MenuCameras = NULL;   // submenu de View: Set Active Object as Camera / Active Camera
 PopupMenu* MenuOverlays = NULL;  // overlays del viewport (checkboxes)
+PopupMenu* MenuViewportCavity = NULL;
 PopupMenu* MenuRender = NULL;    // modo de vista: Render/Material/Solid/Wireframe
 // la Z apretada SIN transform: al soltarla cicla el modo de vista; si se repite (mantenida) abre el menu de los modos
 static bool g_zViewHeld = false;
@@ -211,6 +214,8 @@ Viewport3D::Viewport3D(Vector3 pos){
     BarCreate();
     // El rol identifica el boton aunque cambie el orden visible de la barra.
     Button* b;
+    b = new Button(T("Stop")); b->role = BR_GameStop; b->visible = false; BarButtons.push_back(b);
+    b = new Button(T("Play")); b->role = BR_GamePlay;  b->visible = false; BarButtons.push_back(b);
     b = new Button(T("Object"), (int)IconType::object); b->role = BR_Mode;
         b->dropdown = true; b->visible = false; BarButtons.push_back(b); // solo si el activo es malla
     SpatialAnimationCreateBar(this);
@@ -239,6 +244,8 @@ Viewport3D::Viewport3D(Vector3 pos){
     b = new Button("", (int)IconType::curve); b->role = BR_Proportional;    // PROPORTIONAL EDITING (O): la curva, verde si ON
         b->help = "Proportional Editing";
         b->dropdown = true; BarButtons.push_back(b);
+    b = new Button("", IconType::autoMerge); b->role = BR_AutoMerge; b->help = "Auto Merge";
+    b->visible = false; BarButtons.push_back(b);
     // "Select" y "Add" son ICONOS sin texto (el titulo va en el menu desplegable): el texto
     // "Seleccionar"/"Anadir" comia ancho de barra (escaso, sobre todo en el N95).
     b = new Button("", IconType::selection); b->role = BR_Select; b->dropdown = true; b->help = "Select"; BarButtons.push_back(b);
@@ -261,10 +268,6 @@ Viewport3D::Viewport3D(Vector3 pos){
     // Nueva escena, Nuevo juego, Nuevo prefab). El icono lo pone W3dRootsButtonSync segun el tipo
     b = new Button("", (int)IconType::camera); b->role = BR_Root; b->dropdown = true; b->caretMenu = true;
         BarButtons.push_back(b);
-    // MODO JUEGO: transporte minimo (visible SOLO con la animacion "Juego" activa).
-    // Sin ellos, un layout con solo el viewport 3D no tenia forma de pausar/parar.
-    b = new Button(T("Stop")); b->role = BR_GameStop; b->visible = false; BarButtons.push_back(b);
-    b = new Button(T("Play")); b->role = BR_GamePlay;  b->visible = false; BarButtons.push_back(b);
     barAlpha = 0.5f; // en el 3D la barra deja ver la escena detras
     // barra de HERRAMIENTAS (abajo): MISMOS Button que la barra de arriba. El mecanismo (layout/
     // scroll/hit/render) es el COMPARTIDO de ViewportBase (ToolbarBase.cpp); la visibilidad/colores
@@ -278,6 +281,7 @@ Viewport3D::Viewport3D(Vector3 pos){
     b->visible = false; b->help = "Lock the camera to the view"; ToolButtons.push_back(b);
     b = new Button("", (int)IconType::notifOk);    b->role = TBR_Accept;  b->centered = true; ToolButtons.push_back(b);
     b = new Button("", (int)IconType::notifError); b->role = TBR_Cancel; b->centered = true; ToolButtons.push_back(b);
+    b = new Button(T("Orbit")); b->role = TBR_Orbit; b->centered = true; b->visible = false; ToolButtons.push_back(b);
     // "Repeat" (solo en extrude): acepta el extrude y vuelve a extruir la seleccion, sin buscar el boton Extrude.
     b = new Button(T("Repeat")); b->role = TBR_Repeat; b->centered = true; ToolButtons.push_back(b);
     b = new Button(T("Next point")); b->role = TBR_KnifeNext; b->centered = true; b->visible = false; ToolButtons.push_back(b);
@@ -437,6 +441,7 @@ Viewport3D::Viewport3D(Vector3 pos){
         MenuPose = new PopupMenu(); MenuPose->title = T("Pose");
         MenuPose->Add(T("Insert Keyframe"), 500, IconType::armature, MenuInsertKey)->shortcut = "@3d.keyframe"; // submenu de canales
         MenuPose->Add(T("Transform"), 0, IconType::move, MenuTransform); // Move(G)/Rotate(R)/Scale(S) -> ids 100/101/102
+        MenuPose->Add(T("Snap"), 0, IconType::snap, LayoutSubmenuBoneSnap())->shortcut = "@global.menuSnap";
         // Clear Transform: resetea la pose de los huesos SELECCIONADOS a rest. All (T+R+S) / Translation / Rotation / Scale.
         static PopupMenu* MenuClearPose = NULL;
         MenuClearPose = new PopupMenu();
@@ -491,6 +496,8 @@ Viewport3D::Viewport3D(Vector3 pos){
         MenuView = new PopupMenu(); MenuView->title = T("View");
         if (W3dArSupported()) MenuItemQrAR = MenuView->Add(T("Augmented Reality"), 424, IconType::camera);
         MenuView->Add(T("Cameras"),   0, -1, MenuCameras);   // abre submenu (antes de Viewpoint)
+        MenuViewportCavity = new PopupMenu();
+        MenuView->Add("Cavity", 0, -1, MenuViewportCavity);
         MenuView->Add(T("Viewpoint"), 0, -1, MenuViewpoint); // abre submenu
         MenuView->Add(T("Frame Selected"), 420)->shortcut = "@3d.focus"; // enfocar la seleccion (FocusObject)
         MenuItemLocalView = MenuView->Add(T("Local View"), 422); // aisla la seleccion en ESTE viewport (tilde = activo)
@@ -2565,7 +2572,9 @@ static bool WP3DPrepareOcclusion(Viewport3D* vp, bool forStroke) {
         WPOcclusionClear();
         pending = true;
     }
-    if (g_wpViewMoving && !forStroke && now - lastMotion < 120u) {
+    // Vertex paint markers use the current view's face IDs, even between orbit events.
+    const bool needVertexMarks = InteractionMode == VertexPaint && BrushGet().marks != MarksOff && !EyedropActive();
+    if (g_wpViewMoving && !forStroke && !needVertexMarks && now - lastMotion < 120u) {
         g_redraw = true;
         return false;
     }
@@ -2772,11 +2781,14 @@ static void WP3DRenderBrush(Viewport3D* vp) {
     WP3DPaintTick(vp);
     if (!WP3DPaintMode()) return;
     const bool sculpt = InteractionMode == SculptMode;
-    if (sculpt && g_viewEditMode) return;
     // CON EL CUENTAGOTAS ARMADO (Ctrl) no van las ayudas del cursor: el circulo, el texel, las marcas... las tomaba
     // como color
     if (EyedropActive()) return;
     const float alphaPreview = WP3DPreviewAlphaRadius();
+    // Al navegar en escultura se oculta el cursor sobre la malla. El radio de la barra
+    // se muestra aparte, en el centro, aunque el dedo esté fuera del lienzo.
+    const bool sculptNavigation = sculpt && g_viewEditMode;
+    if (sculptNavigation && alphaPreview <= 0.0f) return;
     namespace gfx = w3dEngine;
     // DOS COSAS DISTINTAS, con reglas distintas:
     //  - el CIRCULO es el cursor del pincel: sigue al mouse y solo se ve con el mouse sobre el
@@ -2787,7 +2799,7 @@ static void WP3DRenderBrush(Viewport3D* vp) {
     int mx = (g_wpCursorX >= 0) ? g_wpCursorX : (int)lastMouseX;   // cursor VIVO (o el ultimo click)
     int my = (g_wpCursorY >= 0) ? g_wpCursorY : (int)lastMouseY;
     const bool cursorInside =
-        !PopUpActive && !LayoutMenuOpen() &&
+        !sculptNavigation && !PopUpActive && !LayoutMenuOpen() &&
         mx >= vp->x && mx < vp->x + vp->width && my >= vp->y && my < vp->y + vp->height &&
         !vp->OnBar(mx, my) && !vp->OnToolbar(mx, my) && !vp->OnBrushBar(mx, my);
     int ccx = mx, ccy = my;
@@ -3344,6 +3356,9 @@ void Viewport3D::Render() {
         if (Viewport3DActive == this) { g_renderFaces = statTrisFrame; g_renderDraws = statDrawsFrame; } }
       g_prof.scene += W3dNowMs() - _tScn0; } // profiler: escena (skinning + modelos)
 
+    if ((drawMode == RenderType::Solid || drawMode == RenderType::MaterialPreview) && cavity.Active())
+        W3dCavityScreen(x, glY, width, height, cavity, 1, SceneCollection);
+
     if (temporal) {
         w3dEngine::MatrixMode(w3dEngine::Projection); w3dEngine::LoadMatrix(projectionBeforeAA.m);
         w3dEngine::MatrixMode(w3dEngine::ModelView);
@@ -3401,6 +3416,23 @@ void Viewport3D::Render() {
     if (drawMode == RenderType::Rendered && g_rt.on && ovl && !NormalEditPreviewing()) RTGizmosOnTop(SceneCollection);
     // el VELO de "solo lo seleccionado" de la pintura: contra el z de la escena (antes de lo que lo pisa)
     if (!onlyScene) WP3DVeil3D(this);
+
+    if (ovl && showCurves && InteractionMode == EditMode && ActiveObj && ActiveObj->getType() == ObjectType::curve) {
+        Curve* curve = static_cast<Curve*>(ActiveObj);
+        if (curve->editing && curve->visible && curve->edit) {
+            Matrix4 world;
+            curve->GetWorldMatrix(world);
+            w3dEngine::PushMatrix();
+            w3dEngine::MultMatrix(world.m);
+            curve->RenderWireOverlay();
+            w3dEngine::PopMatrix();
+            const bool previousXray = g_xray;
+            g_xray = true;
+            curve->edit->Render();
+            g_xray = previousXray;
+            w3dEngine::Enable(w3dEngine::DepthTest);
+        }
+    }
 
     // huesos encima de todo (ignoran z-buffer). Es OVERLAY del editor: se apaga con "Show Overlays",
     // con su propio toggle "Armature" del menu de overlays, o jugando (ovl ya corta por modo juego).
@@ -3614,13 +3646,13 @@ void Viewport3D::RenderArmaturesOnTop(Object* node){
                 Vector3 T = editArm ? b.tail : b.poseTail;
                 std::vector<GLfloat>* dst = &buf;
                 if (poseMode || editArm){
-                    if ((int)i == arm->activeBone) dst = &bufAct;   // activo = blanco
+                    if ((int)i == arm->activeBone && (b.select || !(b.selHead || b.selTail))) dst = &bufAct;   // activo = blanco
                     else if (b.select)             dst = &bufSel;   // seleccionado = verde
                     // sino queda en buf (azul, ver mas abajo)
                 }
                 dst->push_back(H.x); dst->push_back(H.y); dst->push_back(H.z);
                 dst->push_back(T.x); dst->push_back(T.y); dst->push_back(T.z);
-                if (editArm){ // agarraderos: un punto por punta. Se resalta CADA punta seleccionada
+                if (editArm || poseMode){ // agarraderos: un punto por punta. Se resalta CADA punta seleccionada
                     // (seleccion por puntas ): hueso entero = las dos prendidas.
                     std::vector<GLfloat>& PH = b.selHead ? ptsSel : pts;
                     PH.push_back(H.x); PH.push_back(H.y); PH.push_back(H.z);
@@ -3937,11 +3969,11 @@ bool RasterFXAA() {
            w3dEngine::PassesWithShader() && !W3dRenderFinalWithAlpha();
 }
 
-RasterTileLayout RasterTiles(int width, int height, int outW, int outH, int samples, bool screen, bool fxaa) {
+RasterTileLayout RasterTiles(int width, int height, int outW, int outH, int samples, bool screen, bool fxaa, bool cavity) {
     const int capW = width > 0 ? (std::max)(1, width / samples) : outW;
     const int capH = height > 0 ? (std::max)(1, height / samples) : outH;
     // Give screen reads neighboring samples without exceeding the framebuffer.
-    const int margin = (std::max)(screen ? (outH + 15) / 16 : 0, fxaa ? (int)W3dFXAAPadding : 0);
+    const int margin = (std::max)(cavity ? 82 : 0, (std::max)(screen ? (outH + 15) / 16 : 0, fxaa ? (int)W3dFXAAPadding : 0));
     const int padX = outW > capW ? (std::min)(margin, capW / 4) : 0;
     const int padY = outH > capH ? (std::min)(margin, capH / 4) : 0;
     RasterTileLayout tiles = { (std::min)(outW, capW - 2 * padX),
@@ -3952,7 +3984,7 @@ RasterTileLayout RasterTiles(int width, int height, int outW, int outH, int samp
 
 int Viewport3D::NeededTiles(int outW, int outH) const {
     if (outW <= 0 || outH <= 0) return 0;
-    const RasterTileLayout tiles = RasterTiles(width, height, outW, outH, SuperSampled(), NeedsScreenTiles(), RasterFXAA());
+    const RasterTileLayout tiles = RasterTiles(width, height, outW, outH, SuperSampled(), NeedsScreenTiles(), RasterFXAA(), false);
     return ((outW + tiles.width - 1) / tiles.width) * ((outH + tiles.height - 1) / tiles.height);
 }
 
@@ -4195,6 +4227,37 @@ void Viewport3D::PostPreviousData(int glY) {
     gfx::MatrixMode(gfx::ModelView); gfx::LoadIdentity();
     gfx::Invalidate();
 }
+// Reframe the current camera projection to the post rectangle. On ES2 the depth replay
+// then uses exactly the same rays as the cropped image.
+static bool CavityInCamera(void* ctx, const W3dPostEffect& e, unsigned char* rgba) {
+    namespace gfx = w3dEngine;
+    Viewport3D* vp = (Viewport3D*)ctx;
+    const int x = gPostRect[0], y = gPostRect[1], w = gPostRect[2], h = gPostRect[3];
+    float p[16];
+    gfx::GetMatrix(gfx::Projection, p);
+    gfx::MatrixMode(gfx::Projection);
+    gfx::PushMatrix();
+    gfx::LoadIdentity();
+    gfx::Translatef((2.f * (gPostVp[0] - x) + vp->width - w) / w, (2.f * (gPostVp[1] - y) + vp->height - h) / h, 0);
+    gfx::Scalef((float)vp->width / w, (float)vp->height / h, 1);
+    gfx::MultMatrix(p);
+    gfx::MatrixMode(gfx::ModelView);
+    gfx::PushMatrix();
+    gfx::LoadIdentity();
+    vp->UpdateViewOrbit();
+    const bool ok = W3dCavityScreen(x, y, w, h, W3dPostCavitySettings(e), rgba ? -1 : 1, SceneCollection);
+    if (ok && rgba) {
+        std::vector<unsigned char> mask((size_t)w * h * 4);
+        gfx::ReadPixelsRGBA(x, y, w, h, &mask[0]);
+        GiveTurnRows(&mask[0], w, h);
+        W3dApplyCavityMask(rgba, &mask[0], w, h, NULL);
+    }
+    gfx::MatrixMode(gfx::Projection);
+    gfx::PopMatrix();
+    gfx::MatrixMode(gfx::ModelView);
+    gfx::PopMatrix();
+    return ok;
+}
 void Viewport3D::RunPostProcess(int glY) {
     namespace gfx = w3dEngine;
     extern int CurrentFrame;
@@ -4208,7 +4271,7 @@ void Viewport3D::RunPostProcess(int glY) {
     gPostVp[0] = x; gPostVp[1] = glY; gPostVp[2] = width; gPostVp[3] = height;
     gPostRect[0] = rx; gPostRect[1] = ry; gPostRect[2] = w; gPostRect[3] = h;
     gfx::Viewport(rx, ry, w, h);
-    const bool gpu = W3dPostGPU(rx, ry, w, h, PostDataCB, this, FarPost(), seed);
+    const bool gpu = W3dPostGPU(rx, ry, w, h, PostDataCB, this, FarPost(), seed,CavityInCamera);
     gfx::Viewport(x, glY, width, height);
     if (gpu) {
         gfx::Disable(gfx::ScissorTest);
@@ -4244,7 +4307,7 @@ void Viewport3D::RunPostProcess(int glY) {
         for (size_t i = 0; i < prof.size(); i++) prof[i] = n0 + (1.0f - aux[i * 4] / 255.0f) * range;   // (la niebla: blanco cerca)
         profP = &prof[0];
     }
-    W3dPostCPU(&img[0], w, h, profP, vecP, seed, true);
+    W3dPostCPU(&img[0], w, h, profP, vecP, seed, true,NULL,CavityInCamera,this);
     // la imagen de vuelta, en una textura del tamanio de la vista (potencia de 2: el N95)
     static unsigned int tex = 0; static int tw = 0, th = 0;
     int pw = 64, ph = 64; while (pw < w) pw <<= 1; while (ph < h) ph <<= 1;
@@ -4313,23 +4376,44 @@ bool Viewport3D::RenderABuffer(int outW, int outH, RenderType::Enum pass, std::v
     W3dCollectStripes j; j.s = &output; j.w = outW;
     return RenderStripes(outW, outH, pass, W3dCollectStripes::Fn, &j, progBase, progTotal);
 }
+namespace {
+struct CavityStripes {
+    unsigned char* rgba;
+    const unsigned char* matte;
+    int width;
+
+    static bool Apply(void* ctx, const unsigned char* mask, int firstRow, int rowCount) {
+        CavityStripes& output = *static_cast<CavityStripes*>(ctx);
+        const size_t offset = (size_t)firstRow * output.width * 4;
+        W3dApplyCavityMask(output.rgba + offset, mask, output.width, rowCount,
+                           output.matte ? output.matte + offset : NULL);
+        return true;
+    }
+};
+}
+
+bool Viewport3D::ApplyFileCavity(int w, int h, unsigned char* rgba, const W3dCavity& settings, const unsigned char* matte) {
+    CavityStripes output = {rgba, matte, w};
+    return RenderStripes(w, h, RenderType::Rendered, CavityStripes::Apply, &output, 0, 0, &settings);
+}
+
 // LAS FRANJAS: la imagen de outW x outH se dibuja por TILES (puede ser mas grande que la ventana) y se entrega de a
 // FRANJAS de arriba hacia abajo (una fila de tiles), con sus filas al derecho. Quien la recibe puede escribirla al
 // archivo y soltarla: asi la imagen entera no esta nunca en memoria (el N95 y el N8 renderizan en 4K escribiendo en la
 // tarjeta). false si fn falla (la escritura) o no hay escena
-bool Viewport3D::RenderStripes(int outW, int outH, RenderType::Enum pass, W3dStripeFn fn, void* ctx, int progBase, int progTotal){
+bool Viewport3D::RenderStripes(int outW, int outH, RenderType::Enum pass, W3dStripeFn fn, void* ctx, int progBase, int progTotal, const W3dCavity* cavityMask){
     if (outW <= 0 || outH <= 0 || !SceneCollection || !fn) return false;
 
     // tope de tile = lo que entra seguro en el framebuffer (el viewport ya entra en la ventana). Con ANTIALIASING ('S'
     // muestras por lado; no en los vectores, que son datos) cada tile se dibuja S veces mas grande y se promedia
-    const int S = (pass == RenderType::Vectors) ? 1 : SuperSampled();
+    const int S = (cavityMask || pass == RenderType::Vectors) ? 1 : SuperSampled();
     const bool imageFinal = pass == RenderType::Rendered;
     const bool jittered = rasterJitter[0] != 0.0f || rasterJitter[1] != 0.0f;
     const bool aaPadding = imageFinal && RasterFXAA();
-    bool fxaa = aaPadding && !rasterTemporalBlend;
+    bool fxaa = aaPadding && !rasterTemporalBlend && !cavityMask;
     extern bool W3dRenderCleanVideoAlpha();
     const bool transparentBackground = imageFinal && W3dRenderCleanVideoAlpha();
-    const RasterTileLayout tiles = RasterTiles(width, height, outW, outH, S, imageFinal && NeedsScreenTiles(), aaPadding);
+    const RasterTileLayout tiles = RasterTiles(width, height, outW, outH, S, imageFinal && NeedsScreenTiles(), aaPadding, cavityMask != NULL);
     const int tileW = tiles.width, tileH = tiles.height;
     const int rasterMaxW = (std::min)(outW, tileW + 2 * tiles.padX);
     const int rasterMaxH = (std::min)(outH, tileH + 2 * tiles.padY);
@@ -4489,6 +4573,12 @@ bool Viewport3D::RenderStripes(int outW, int outH, RenderType::Enum pass, W3dStr
             g_w3dScreenShaderFrame = previousFrame;
             }
 
+            if (cavityMask != NULL &&
+                !W3dCavityScreen(0, 0, rw*S, rh*S, *cavityMask, -S, SceneCollection)) {
+                if (outsideTile) W3dOutsideScreenFinish();
+                ok = false;
+                break;
+            }
             if (fxaa && !W3dFXAAScreen(0, 0, rw, rh, g_render.antialias != W3dRenderOpt::FXAAFast)) {
                 w3dLogfW("[render] FXAA could not filter the render tile");
                 fxaa = false;
@@ -4527,7 +4617,7 @@ bool Viewport3D::RenderStripes(int outW, int outH, RenderType::Enum pass, W3dStr
                 lastProgress = now;
             }
         }
-        if (!fn(ctx, stripe, up, th)) ok = false;
+        if (ok && !fn(ctx, stripe, up, th)) ok = false;
     }
 
     // restaurar el estado del viewport (los flags de pase se re-setean solos en el proximo Render,
@@ -5084,7 +5174,7 @@ void Viewport3D::RenderUI() {
             // ===== MODO JUEGO (sim corriendo): barra MINIMA. Se puede: parar/
             // pausar/reanudar, y los menus View (cambiar camara) / Overlays /
             // Render. Nada de editar. Con STOP la interfaz vuelve a la normal. =====
-            static const int kHide[] = { BR_Mode, BR_SelMode, BR_SelEdge, BR_SelFace, BR_Pivot, BR_Orient, BR_Snap, BR_Proportional,
+            static const int kHide[] = { BR_Mode, BR_SelMode, BR_SelEdge, BR_SelFace, BR_Pivot, BR_Orient, BR_Snap, BR_Proportional, BR_AutoMerge,
                                             BR_Select, BR_Add, BR_Mesh, BR_Normals, BR_Animation, BR_Object, BR_UV, BR_Root };
             for (size_t i = 0; i < sizeof(kHide) / sizeof(kHide[0]); i++) {
                 Button* bo = BarRoleBtn(BarButtons, kHide[i]);
@@ -5113,8 +5203,8 @@ void Viewport3D::RenderUI() {
             { Button* bt;   // sin sim: barra normal; el Play queda si estamos en "Juego"
               if ((bt = BarRoleBtn(BarButtons, BR_GameStop)))  bt->visible = false;
               if ((bt = BarRoleBtn(BarButtons, BR_GamePlay))) {
-                  bt->visible = AnimIsGame;
-                  bt->text = T("Play");
+                  bt->visible = AnimIsGame || PlayAnimation;
+                  bt->text = T(PlayAnimation ? "Pause" : "Play");
                   bt->tint = NULL; bt->textColor = NULL;
               } }
             bool isMesh = ActiveObj && ActiveObj->getType() == ObjectType::mesh;
@@ -5206,6 +5296,10 @@ void Viewport3D::RenderUI() {
                 const bool snap = SnapEnabled();
                 bSnap->tint = snap ? snapGreen : NULL;
                 bSnap->textColor = snap ? acc : NULL;
+                Button* merge = BarRoleBtn(BarButtons, BR_AutoMerge);
+                merge->visible = editGeometry;
+                merge->tint = g_autoMerge ? snapGreen : NULL;
+                merge->textColor = g_autoMerge ? acc : NULL;
             }
             // PINTURA DE TEXTURA: el diskette (la textura pintada vive en RAM hasta guardarla); con "*" pendiente, verde
             { Button* bTG = BarRoleBtn(BarButtons, BR_TexSave);
@@ -5236,7 +5330,7 @@ void Viewport3D::RenderUI() {
                     BarButtons[i]->icon = showOverlays ? (int)IconType::visible : (int)IconType::hidden;
             if (SpatialAnimationMode(this)) {
                 if (bMode) { bMode->text = T("Animation"); bMode->icon = IconType::interp_bezier; }
-                const int hide[] = { BR_Add, BR_Object, BR_Mesh, BR_Animation, BR_UV, BR_Orient, BR_Pivot, BR_Select };
+                const int hide[] = { BR_Add, BR_Object, BR_Mesh, BR_Animation, BR_UV, BR_Orient, BR_Pivot };
                 for (size_t i=0; i<sizeof hide/sizeof hide[0]; ++i) { Button* b=BarRoleBtn(BarButtons,hide[i]); if(b)b->visible=false; }
             }
             SpatialAnimationBarSync(this);
@@ -5770,9 +5864,10 @@ void Viewport3D::event_mouse_motion(int mx, int my){
                     RotateFromView(mx, my); // trackball (ramifica a edit adentro)
                 } else if (axisSelect == OrbitalAxis) {
                     gTrackballCap = false;   // orbital: izq/der=camUp, arr/ab=camRight
-                    if (edit) EditXformRotOrbital(dx, dy);
-                    else if (cameraTransform) RotateOrbital(cameraDx, cameraDy);
-                    else RotateOrbital(dx, dy);
+                    const int dragX = mx - lastMouseX;
+                    const int dragY = my - lastMouseY;
+                    if (edit) EditXformRotOrbital(dragX, dragY);
+                    else RotateOrbital(dragX, dragY);
                 } else {
                     gTrackballCap = false;   // constreñido a un eje: incremental
                     if (edit) EditXformRotAxis(dx, dy);
@@ -6410,7 +6505,7 @@ void Viewport3D::event_key_down(int keyCode, bool repeat){
                     break;
                 }
                 // POSE MODE: R rota los huesos seleccionados; R de nuevo (ya rotando) cicla la orientacion View->Global->Local.
-                if (InteractionMode == PoseMode){ extern int g_poseMode; extern void PoseXformStart(int); extern void PoseCycleOrient(); extern void PoseClearTransform(int);
+                if (InteractionMode == PoseMode){ extern int g_poseMode; extern void PoseXformStart(int); extern void PoseClearTransform(int);
                     if (LAltPressed) PoseClearTransform(2);                       // Alt+R: Clear Rotation
                     else if (g_poseMode == 2) PoseCycleOrient(); else PoseXformStart(2); break; }
                 // R arranca la rotacion (trackball); R de nuevo alterna

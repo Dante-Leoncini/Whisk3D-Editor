@@ -8,4 +8,6 @@
 // nodo. Sin Lcl degenerado, sin figure-scale, sin reconstruccion de biped: mapea al FK ESTANDAR del core (Y-up).
 bool ImportGLTF(const std::string& filepath);
 
+bool ImportGLTF(const std::string& filepath, bool forLibrary);
+
 #endif // IMPORT_GLTF_H

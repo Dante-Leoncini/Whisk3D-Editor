@@ -1,3 +1,5 @@
+#include "ViewPorts/PopUp/ViewportOperationPanel.h"
+#include "ViewPorts/PopUp/PhotoTexturePopup.h"
 #include "edit/NormalEdit.h"
 #include "ViewPorts/NumInput.h"
 // Comandos de harness para las capturas de los tutoriales (ver W3dCaptures.h y tools/capturas/README.md).
@@ -117,6 +119,7 @@ namespace {
     // que les dejo el ultimo dibujado (sin esto, el primer click no le acertaba a la esquina: sx/sy en 0)
     void Frame() {
         if (!rootViewport) return;
+        W3dPhotoTextureTick();
         // como el loop del editor (main.cpp): los keyframes se aplican al cuadro actual. Sin esto, un click en los
         // numeros de la Linea de tiempo cambiaba el cuadro pero el objeto seguia con la pose del cuadro anterior (y una
         // S despues escalaba esa pose). Solo trabaja al cambiar de cuadro
@@ -360,7 +363,7 @@ namespace {
                     const int xRight = P->x + P->PosX + borderGS * 2 + g->width - bordersGS;
                     for (size_t j = 0; j < g->properties.size(); j++) {
                         PropertieBase* prop = g->properties[j];
-                        const int hRow = prop->Resize(g->width);
+                        const int hRow = g->ResizeRow(prop);
                         if (hRow > 0) {
                             const int endValue   = xRight - (g->keyBtnCol > 0 ? g->keyBtnCol : 0);
                             const int startValue = x0 + g->colLabel;
@@ -468,7 +471,7 @@ namespace {
             r += " [" + g->name + "]";
             if (!g->open) { r += " cerrada"; continue; }
             for (size_t j = 0; j < g->properties.size(); j++)
-                if (g->properties[j]->Resize(g->width) > 0) r += " '" + g->properties[j]->name + "'";
+                if (g->ResizeRow(g->properties[j]) > 0) r += " '" + g->properties[j]->name + "'";
         }
         return r + ")";
     }
@@ -481,12 +484,27 @@ namespace {
             if (!g->visible) continue;
             const int hCab = borderGS + RowHeightGS + gapGS;
             const int x0 = P->x + P->PosX + borderGS;
-            if (g->open) {
+            // Existing scripts address the original shader by bare row name. Both cards have a Shader row.
+            const bool searchCard = g != P->propBakedCard || name == P->propBakedMaterial->name ||
+                                    name.find(" / ") != std::string::npos;
+            if (g->open && searchCard) {
                 int yRow = yCursor + hCab;
                 const int xRight = P->x + P->PosX + borderGS * 2 + g->width - bordersGS;
                 for (size_t j = 0; j < g->properties.size(); j++) {
                     PropertieBase* prop = g->properties[j];
-                    const int hRow = prop->Resize(g->width);
+                    const int hRow = g->ResizeRow(prop);
+                    if (hRow > 0 && prop->GetType() == PropertyType::Button) {
+                        PropButton* row = static_cast<PropButton*>(prop);
+                        for (int k = 0; k < row->nExtras; ++k) {
+                            Button* extra = row->extras[k];
+                            const std::string label = prop->name + " | " + T(extra->help.c_str());
+                            if (!extra->visible || (name != label && name != g->name + " / " + label)) continue;
+                            x = P->x + P->PosX + borderGS*2 + row->ExtraX(k) + extra->width/2;
+                            y = yRow + RowHeightGS/2;
+                            if (out) *out = prop;
+                            return y >= P->y && y < P->y + P->height;
+                        }
+                    }
                     if (hRow > 0 && prop->GetType() == PropertyType::List) {
                         PropListMeshParts* list = static_cast<PropListMeshParts*>(prop);
                         if (list->buttonsSide) for (int k = 0; k < list->SideCount(); k++) {
@@ -507,7 +525,7 @@ namespace {
                             return y >= P->y && y < P->y + P->height;
                         }
                     }
-                    if (hRow > 0 && prop->name == name) {
+                    if (hRow > 0 && (prop->name == name || g->name + " / " + prop->name == name)) {
                         const int endValue = xRight - (g->keyBtnCol > 0 ? g->keyBtnCol : 0);
                         x = (x0 + g->colLabel + endValue) / 2; y = yRow + hRow / 2;
                         if (out) *out = prop;
@@ -734,7 +752,8 @@ bool W3dCapturesCmd(const std::string& cmd, std::istringstream& ss, std::string&
     // opciones de la operacion en curso, por el mismo camino que un dedo de verdad
     if (cmd == "tbtap") {
         std::string r; ss >> r;
-        const int role = r == "accept" ? TBR_Accept : r == "cancel" ? TBR_Cancel : r == "individual" ? TBR_InsetIndividual :
+        const int role = r == "orbit" ? TBR_Orbit : r == "axisx" ? TBR_AxisX :
+                         r == "accept" ? TBR_Accept : r == "cancel" ? TBR_Cancel : r == "individual" ? TBR_InsetIndividual :
                          r == "boundary" ? TBR_InsetBoundary : r == "outset" ? TBR_InsetOutset : r == "depth" ? TBR_InsetDepth :
                          r == "segless" ? TBR_BevelSegLess : r == "segmore" ? TBR_BevelSegMore : r == "vertices" ? TBR_BevelVertices : -1;
         Viewport3D* v3 = (Viewport3D*)TypeLeaf(rootViewport, 1);
@@ -968,6 +987,22 @@ bool W3dCapturesCmd(const std::string& cmd, std::istringstream& ss, std::string&
         if (v < 0 || v > 3) { err = "pivot: uso: pivot <0..3>"; return false; }
         g_transformPivot = v;
         g_redraw = true; Frame();
+        return true;
+    }
+    if (cmd == "worldclick" || cmd == "checkcursor3d") {
+        Vector3 point;
+        if (!(ss >> point.x >> point.y >> point.z)) { err = cmd + ": faltan las coordenadas"; return false; }
+        if (cmd == "checkcursor3d") {
+            const Vector3& actual = cursor3D.pos;
+            printf("      [cursor3d] (%g, %g, %g)\n", actual.x, actual.y, actual.z);
+            if ((actual - point).LengthSq() < 1e-8f) return true;
+            err = "el cursor no coincide con el punto esperado"; return false;
+        }
+        Frame();
+        Viewport3D* vp = static_cast<Viewport3D*>(TypeLeaf(rootViewport, 1));
+        float px, py;
+        if (!vp || !vp->ProjectPoint(point, px, py)) { err = "worldclick: punto fuera de vista"; return false; }
+        ClickIn(vp->x + (int)(px + 0.5f), vp->y + (int)(py + 0.5f), 1);
         return true;
     }
     // 'cursor3d <x> <y> <z>': lleva el cursor 3D a ese punto (como el iman, sin pasar por el menu)
@@ -3293,16 +3328,22 @@ bool W3dCapturesCmd(const std::string& cmd, std::istringstream& ss, std::string&
         }
         return true;
     }
-    if (cmd == "quadpanelrow") {
+    if (cmd == "quadpanelrow" || cmd == "meshpanelrow") {
         int row = -1; ss >> row;
         Frame();
-        PopUpBase* panel = PopUpActive;
-        if (!panel || panel->name != "Triangles to Quads" || row < 0 || row >= 9) {
-            err = "quadpanelrow: falta el panel abierto o la fila 0 a 8";
-            return false;
+        ViewportOperationPanel* panel = ViewportOperationPanel::Current();
+        if (!panel || !panel->group || row < 0 || row >= (int)panel->group->properties.size() ||
+            (cmd == "quadpanelrow" && panel->group->name != T("Triangles to Quads"))) {
+            err = "meshpanelrow: no se encuentra la fila"; return false;
         }
+        if (panel->Collapsed()) {
+            panel->Click(panel->x + borderGS, panel->y + RowHeightGS/2);
+            Frame();
+        }
+        panel->dz.ToView(panel->group->RowTop(row), RowHeightGS);
+        Frame();
         const int x = panel->x + panel->popUpWindow->width * 4/5;
-        const int y = panel->y + borderGS + (row+1)*(RowHeightGS + gapGS) + RowHeightGS/2;
+        const int y = panel->y + panel->group->RowTop(row) - panel->dz.scroll + RowHeightGS/2;
         Moved(0, 0, x, y, gMouseX, gMouseY); gMouseX = x; gMouseY = y;
         SendButton(0, SDL_BUTTON_LEFT, true, x, y);
         SendButton(0, SDL_BUTTON_LEFT, false, x, y);
@@ -3359,8 +3400,14 @@ bool W3dCapturesCmd(const std::string& cmd, std::istringstream& ss, std::string&
         if (want < 0) { err = "selmodebar: vertex | edge | face"; return false; }
         Button* b = BarRoleBtn(vp->BarButtons, roles[want]);
         if (!b || !b->visible) { err = "selmodebar: el boton no esta en la barra"; return false; }
-        extern bool LayoutOpenBarMenu(ViewportBase* vp, int mx, int my);
-        LayoutOpenBarMenu(vp, b->sx + b->width / 2, b->sy + b->height / 2);
+        viewPortActive = vp;
+        const int adjacent = want == 0 ? 1 : want - 1;
+        const int previousMode = EditSelectMode;
+        vp->barFocusIndex = BarRoleIdx(vp->BarButtons, roles[adjacent]);
+        const int key = adjacent < want ? LayoutKey::Right : LayoutKey::Left;
+        if (!LayoutKeyPanelActive(key) || vp->barFocusIndex != BarRoleIdx(vp->BarButtons, roles[want]) ||
+            EditSelectMode != previousMode) { err = "selmodebar: la flecha debe mover solo el foco"; return false; }
+        if (!LayoutKeyPanelActive(LayoutKey::Enter)) { err = "selmodebar: el foco no recibe OK"; return false; }
         if (rootViewport) rootViewport->Render();   // (el verde lo pone RenderUI)
         int green = -1, nGreen = 0;
         for (int i = 0; i < 3; i++) { Button* x = BarRoleBtn(vp->BarButtons, roles[i]); if (x && x->tint) { green = i; nGreen++; } }
@@ -3618,7 +3665,7 @@ bool W3dCapturesCmd(const std::string& cmd, std::istringstream& ss, std::string&
         return true;
     }
     // 'propclick <fila en ingles>' o 'propclick <lista> | <boton lateral>'.
-    if (cmd == "propclick") {
+    if (cmd == "propclick" || cmd == "propuvclick" || cmd == "propvertexclick") {
         const std::string query = Rest(ss);
         const size_t sep = query.find(" | ");
         const std::string t = sep == std::string::npos ? std::string(T(query.c_str())) :
@@ -3637,10 +3684,21 @@ bool W3dCapturesCmd(const std::string& cmd, std::istringstream& ss, std::string&
         if (!RowProperties(t, x, y, &row)) { err = "propclick: no se ve la fila '" + t + "' en Propiedades" + VisibleRows(); return false; }
         // una fila de MAPA del material (su numero o su textura en el medio, los botones chicos a la derecha): el click,
         // sobre el boton grande (como proprightclick)
-        if (row && row->GetType() == PropertyType::Button && P) {
+        if (sep == std::string::npos && row && row->GetType() == PropertyType::Button && P) {
             PropButton* pb = (PropButton*)row;
             if (pb->withLabel && pb->nExtras > 0 && pb->colExtras > pb->colPrefix)
                 x = P->x + P->PosX + borderGS * 2 + (pb->ColButton() + pb->colExtras) / 2;
+        }
+        if (cmd == "propuvclick" || cmd == "propvertexclick") {
+            if (!P || !row || row->GetType()!=PropertyType::Button) { err="propuvclick: falta la fila"; return false; }
+            PropButton* button=static_cast<PropButton*>(row);
+            if (!button->nExtras) { err="propuvclick: falta el selector UV"; return false; }
+            int side=button->nExtras-1;
+            if (cmd=="propvertexclick") {
+                while (side>=0 && button->extras[side]->help!="Vertex Color") --side;
+                if (side<0) { err="propvertexclick: falta el selector de color"; return false; }
+            }
+            x=P->x+P->PosX+borderGS*2+button->ExtraX(side)+button->extras[side]->width/2;
         }
         ClickIn(x, y, 1);
         return true;
@@ -4112,64 +4170,53 @@ bool W3dCapturesCmd(const std::string& cmd, std::istringstream& ss, std::string&
         const Vector3 position = selected->pos;
         extern void LayoutSetSelMode(int);
         extern void LayoutModePick(int);
+        // Send both input sources over the mesh, the background and a transform handle.
         for (bool touch : {false, true}) {
-            auto doubleGizmo = [&]() {
-                Frame();
-                if (!GizmoHandleInScreen(vp, GizmoAxisX, px, py)) return false;
-                x = vp->x + (int)(px + 0.5f); y = vp->y + (int)(py + 0.5f);
-                if (touch) { tap(true); tap(true); }
-                else ClickIn(x, y, 2);
-                return GizmoMode() == GizmoModeMove && ActiveObj == selected && !GizmoDragging();
-            };
-            if (!doubleGizmo() || InteractionMode != EditMode || !g_editMesh) {
-                err = "el doble clic/toque en la manija no entró en edición conservando la herramienta"; return false;
-            }
-            LayoutSetSelMode(SelVertex);
-            Mesh* mesh = static_cast<Mesh*>(g_editMesh);
-            mesh->EnsureEdit();
-            mesh->edit->SelectAll(true);
-            for (int mode : {SelEdge, SelFace, SelVertex}) {
-                if (!doubleGizmo() || InteractionMode != EditMode || EditSelectMode != mode) {
-                    err = "el doble clic/toque en la manija no alternó vértices, bordes y caras"; return false;
-                }
-            }
-            LayoutModePick(ObjectMode);
-        }
-        // La misma operación sobre geometría y sobre el fondo, con las manijas ocultas.
-        g_gizmoOn = false;
-        SDL_Delay(510);
-        for (bool touch : {false, true}) {
-            for (bool background : {false, true}) {
-                Frame();
-                if (!vp->ProjectPoint(selected->GetGlobalPositionBase(), px, py)) {
-                    err = "la malla de prueba no está en la vista"; return false;
-                }
-                x = vp->x + (background ? vp->width / 8 : (int)px);
-                y = vp->y + (background ? vp->height / 3 : (int)py);
-                auto doubleTap = [&]() { if (touch) { tap(true); tap(true); } else ClickIn(x,y,2); };
-                doubleTap();
-                if (InteractionMode != EditMode || ActiveObj != selected || !g_editMesh) {
-                    err = "el doble clic/toque fuera del gizmo no editó la malla activa"; return false;
-                }
-                LayoutSetSelMode(SelVertex);
-                Mesh* mesh = static_cast<Mesh*>(g_editMesh);
-                mesh->EnsureEdit(); mesh->edit->SelectAll(true);
-                for (int mode : {SelEdge, SelFace, SelVertex}) {
-                    doubleTap();
-                    const std::vector<unsigned char>& selection = mode == SelEdge ? mesh->edit->edgeSel :
-                        mode == SelFace ? mesh->edit->faceSel : mesh->edit->vertSel;
-                    if (EditSelectMode != mode || selection.empty() || std::find(selection.begin(), selection.end(), 0) != selection.end()) {
-                        err = "el doble clic/toque fuera del gizmo no convirtió la selección"; return false;
+            for (int target = 0; target < 3; ++target) {
+                g_gizmoOn = target == 2;
+                const int modes[] = {ObjectMode, EditMode, NormalEditModeItem};
+                for (int mode : modes) {
+                    LayoutModePick(ObjectMode);
+                    selected->Select();
+                    LayoutModePick(mode);
+                    for (int selection : {SelVertex, SelEdge, SelFace}) {
+                        if (mode == ObjectMode && selection != SelVertex) continue;
+                        if (mode != ObjectMode) {
+                            LayoutSetSelMode(selection);
+                            Mesh* mesh = static_cast<Mesh*>(g_editMesh);
+                            mesh->EnsureEdit();
+                            mesh->edit->SelectAll(true);
+                        }
+                        GizmoSetMode(GizmoModeMove);
+                        Frame();
+                        if (target == 2) {
+                            if (!GizmoHandleInScreen(vp, GizmoAxisX, px, py)) {
+                                err = "meshtapmodes: falta la manija"; return false;
+                            }
+                        } else if (!vp->ProjectPoint(selected->GetGlobalPositionBase(), px, py)) {
+                            err = "meshtapmodes: la malla está fuera de la vista"; return false;
+                        }
+                        x = vp->x + (target == 1 ? vp->width/8 : (int)(px+0.5f));
+                        y = vp->y + (target == 1 ? vp->height/3 : (int)(py+0.5f));
+                        if (touch) { tap(true); tap(true); }
+                        else ClickIn(x, y, 2);
+                        if (InteractionMode != (mode == ObjectMode ? ObjectMode : EditMode) ||
+                            (mode != ObjectMode && EditSelectMode != selection) ||
+                            NormalEditActive() != (mode == NormalEditModeItem)) {
+                            err = touch ? "el doble toque cambió de modo" : "el doble clic cambió de modo";
+                            return false;
+                        }
                     }
                 }
-                LayoutModePick(ObjectMode);
             }
         }
+        LayoutModePick(ObjectMode);
+        selected->Select();
+        GizmoSetMode(GizmoModeMove);
         g_gizmoOn = true;
         const void* undo = UndoLast();
         const int nextTools[] = { GizmoModeRotate, GizmoModeScale, GizmoModeMove };
         for (int tool : nextTools) {
-            SDL_Delay(425); // Tres toques simples independientes.
             Frame();
             const int handle = GizmoMode() == GizmoModeRotate ? GizmoFree : GizmoCenter;
             if (!GizmoHandleInScreen(vp, handle, px, py)) { err = "meshtapmodes: falta el centro del gizmo"; return false; }
@@ -4182,50 +4229,9 @@ bool W3dCapturesCmd(const std::string& cmd, std::istringstream& ss, std::string&
         }
         x = vp->x + vp->width / 8;
         y = vp->y + vp->height / 3;
-        SDL_Delay(510); // Dejar pasar el filtro de eventos de mouse sintetizados tras un toque.
-        tap(false); tap(false);
-        if (InteractionMode != ObjectMode || GizmoMode() != GizmoModeMove) {
-            err = "meshtapmodes: un clic de mouse fuera del gizmo cambio de modo"; return false;
-        }
-        selected->Select();
         tap(true);
-        if (!selected || !selected->select) { err = "el primer toque cambió la selección antes de tiempo"; return false; }
-        SDL_Delay(425);
-        ControlsTick();
-        if (selected->select) { err = "el toque simple pendiente no deseleccionó al vencer el plazo"; return false; }
-        selected->Select();
-        tap(true);
-        if (InteractionMode != ObjectMode || GizmoMode() != GizmoModeMove || !ActiveObj || !ActiveObj->select) {
-            err = "meshtapmodes: un clic simple o doble de mouse cambio de modo sobre la malla"; return false;
-        }
-        x += 2;
-        tap(true);
-        if (ActiveObj != selected) { err = "el doble toque cambió el objeto activo"; return false; }
-        if (InteractionMode != EditMode) { err = "el doble toque no entro en edicion"; return false; }
-        LayoutSetSelMode(SelVertex);
-        Mesh* mesh = static_cast<Mesh*>(g_editMesh);
-        mesh->EnsureEdit();
-        mesh->edit->SelectAll(true);
-        Frame();
-        if (!GizmoHandleInScreen(vp, GizmoCenter, px, py)) { err = "falta el gizmo de edicion"; return false; }
-        x = vp->x + (int)(px + 0.5f); y = vp->y + (int)(py + 0.5f);
-        tap(true);
-        if (GizmoMode() != GizmoModeRotate || InteractionMode != EditMode || EditSelectMode != SelVertex) {
-            err = "el toque del gizmo en edicion no cambio de herramienta"; return false;
-        }
-        x = vp->x + vp->width / 8;
-        y = vp->y + vp->height / 3;
-        for (int normals = 0; normals <= 1; ++normals) {
-            if (normals) LayoutModePick(NormalEditModeItem);
-            LayoutSetSelMode(SelVertex);
-            const int modes[] = { SelEdge, SelFace, SelVertex };
-            for (int mode : modes) {
-                const int tool = GizmoMode();
-                tap(true); tap(true);
-                if (EditSelectMode != mode || NormalEditActive() != (normals != 0) || GizmoMode() != tool) {
-                    err = "el doble toque no cambio al modo de seleccion esperado"; return false;
-                }
-            }
+        if (selected->select || InteractionMode != ObjectMode) {
+            err = "el toque simple en el fondo debe deseleccionar al levantar el dedo"; return false;
         }
         return true;
     }
@@ -5033,7 +5039,7 @@ bool W3dCapturesCmd(const std::string& cmd, std::istringstream& ss, std::string&
     //    gridmenu hover <celda>        el mouse pasa por esa celda
     //    gridmenu click <celda>        un click en esa celda
     //    gridmenu sub <titulo|none>    ASSERT: el submenu abierto (su titulo) o ninguno
-    //    gridmenu thumbs <n|more>      ASSERT: cuantas celdas del submenu abierto tienen su vista previa (unos cuadros despues)
+    //    gridmenu thumbs <n|more>      ASSERT: cuantas celdas del menu o submenu visible tienen su vista previa (unos cuadros despues)
     if (cmd == "gridmenu") {
         extern PopupMenu* OpenMenu;
         std::string sub, arg; ss >> sub >> arg;
@@ -5063,8 +5069,7 @@ bool W3dCapturesCmd(const std::string& cmd, std::istringstream& ss, std::string&
             return true;
         }
         if (sub == "thumbs") {
-            PopupMenu* sm = (m->openSubmenu && m->openSubmenu->open) ? m->openSubmenu : NULL;
-            if (!sm) { err = "gridmenu thumbs: no hay submenu abierto"; return false; }
+            PopupMenu* sm = (m->openSubmenu && m->openSubmenu->open) ? m->openSubmenu : m;
             int n = 0;
             for (int f = 0; f < 30; f++) {   // (se cargan de a poco, unas por cuadro)
                 g_redraw = true; Frame();
@@ -5303,13 +5308,18 @@ bool W3dCapturesCmd(const std::string& cmd, std::istringstream& ss, std::string&
             Button* b = BarRoleBtn(uv->BarButtons, BRUV_Texture);
             if (!b || !b->visible) { err = "uvmix: no se ve el selector al editar"; return false; }
             ClickIn(b->sx + b->width / 2, b->sy + b->height / 2, 1);
-            if (!LayoutMenuOpen() || OpenMenu->items.size() != 3 || choice < 0 || choice >= 3) {
-                err = "uvmix: se esperaba solo base y dos entradas"; return false;
+            PopupMenu* menu = LayoutMenuOpen() ? OpenMenu : NULL;
+            if (menu) for (size_t i=0; i<menu->items.size(); ++i) {
+                if (menu->items[i]->text != T("Mix") || !menu->items[i]->submenu) continue;
+                menu->selectIndex=(int)i;
+                menu->Enter();
+                break;
             }
-            OpenMenu->selectIndex = choice;
-            PopupMenu* menu = OpenMenu;
-            const int id = menu->Enter();
-            if (id >= 0) menu->Run(id);
+            if (!menu || !menu->openSubmenu || menu->openSubmenu->items.size()!=3 || choice<0 || choice>=3) {
+                err = "uvmix: faltan la base y las dos entradas de mezcla"; return false;
+            }
+            menu->openSubmenu->selectIndex=choice;
+            menu->Enter();
             if (uv->EditMixSlot(mesh) == choice - 1) return true;
             err = "uvmix: no cambió la entrada"; return false;
         }
@@ -6080,11 +6090,28 @@ bool W3dCapturesCmd(const std::string& cmd, std::istringstream& ss, std::string&
             if (n == "syncSelection") return &u->syncSelection;
             if (n == "repeatTexture") return &u->repeatTexture;
             if (n == "unfilteredTexture") return &u->unfilteredTexture;
+            if (n == "snap3D") return &g_snap.enabled;
             if (n == "snapEnabled") return &u->uvSnapEnabled;
             if (n == "snapClosest") return &u->uvSnapClosest;
             if (n == "onlySelected") return &u->uvOnlySel;
             if (n == "showHidden") return &u->uvShowHidden;
             return NULL; } };
+        if (a == "accentat") {
+            float u, v; int expected;
+            if (!(ss >> u >> v >> expected)) { err = "uvopt accentat: U V 0|1"; return false; }
+            int x, y; UVScreenOfUV(uv,u,v,x,y);
+            uv->Render();
+            unsigned char pixels[5*5*4];
+            w3dEngine::ReadPixelsRGBA(x-2,W3dScreenHeight-y-3,5,5,pixels);
+            // El tema de prueba usa verde. El antialiasing mezcla las líneas de un píxel con el fondo.
+            for (size_t i = 0; i < sizeof pixels; i += 4) {
+                if (pixels[i+1] < pixels[i]+60 || pixels[i+1] < pixels[i+2]+60) continue;
+                if (expected) return true;
+                err = "uvopt accentat: elemento sin seleccionar resaltado"; return false;
+            }
+            if (!expected) return true;
+            err = "uvopt accentat: falta el resaltado UV"; return false;
+        }
         if (a == "snapTarget" || a == "snapTargetIs") {
             int target = -1; ss >> target;
             if (target < UVEditor::SnapVertex || target > UVEditor::SnapTexelCenters) {
@@ -6121,11 +6148,18 @@ bool W3dCapturesCmd(const std::string& cmd, std::istringstream& ss, std::string&
             if (!b || !b->visible) { err = "uvopt press: el boton '" + w + "' no se ve"; return false; }
             uv->ToolbarActionRole(role); Frame(); return true;
         }
-        // 'uvopt bar <mode|add|uv|snap|vert|edge|face|select>': pulsa ese botón de la barra superior.
+        if (a == "textureis") {
+            std::string name; ss >> name;
+            Mesh* mesh=ActiveObj && ActiveObj->getType()==ObjectType::mesh ? (Mesh*)ActiveObj : NULL;
+            Texture* target=uv->EditTexture(mesh);
+            if (target && W3dTextureKey(target)==W3dTextureKey("textures/"+name)) return true;
+            err="uvopt: textura activa inesperada"; return false;
+        }
+        // 'uvopt bar <texture|mode|add|uv|snap|vert|edge|face|select>': pulsa ese botón de la barra superior.
         if (a == "bar") {
             std::string w; ss >> w;
             uv->SyncBar(); uv->UpdateBar();
-            const int role = (w == "mode") ? BRUV_Mode : (w == "add") ? BRUV_Add : (w == "uv") ? BRUV_UV : (w == "snap") ? BRUV_Snap : (w == "vert") ? BRUV_SelMode :
+            const int role = (w == "texture") ? BRUV_Texture : (w == "mode") ? BRUV_Mode : (w == "add") ? BRUV_Add : (w == "uv") ? BRUV_UV : (w == "snap") ? BRUV_Snap : (w == "vert") ? BRUV_SelMode :
                              (w == "edge") ? BRUV_SelEdge : (w == "face") ? BRUV_SelFace : (w == "select") ? BRUV_Select : -1;
             Button* b = (role < 0) ? NULL : BarRoleBtn(uv->BarButtons, role);
             if (!b || !b->visible) { err = "uvopt bar: el boton '" + w + "' no se ve"; return false; }

@@ -1395,6 +1395,7 @@ Opening project...	Abrindo projeto...
 Operation	Operação
 Optimize Vertex Groups	Otimizar Grupos de Vértices
 Options	Opções
+Orbit	Orbitar
 Orbit locked	Órbita bloqueada
 Orbit unlocked	Órbita desbloqueada
 Orbital	Orbital
@@ -2512,3 +2513,4 @@ New sound created	Novo som criado
 Apply as New Sound	Aplicar como novo som
 Outgoing Speed	Velocidade de saída
 Incoming Speed	Velocidade de entrada
+Photo	Foto

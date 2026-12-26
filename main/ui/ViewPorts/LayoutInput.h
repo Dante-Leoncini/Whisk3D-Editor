@@ -195,7 +195,7 @@ bool EditXformActive();              // hay un transform de malla en curso
 void EditXformSnapshot();            // snapshot de la seleccion (lo llaman los starters G/R/S)
 void ClipMirrorReset();              // (def. en MeshEdit.cpp) olvida los verts "pegados" al plano del mirror clipping
 // (def. en MeshEdit.cpp) MERGE de la seleccion: 0 At Center, 1 At Cursor (cursorLocal), 2 Collapse, 3 By Distance(<dist)
-void MergeVertsEdit(Mesh* m, int mode, float dist, const Vector3& cursorLocal);
+void MergeVertsEdit(Mesh* m, int mode, float dist, const Vector3& cursorLocal, bool captureUndo = true);
 void EditXformRestart();          // restaura al snapshot (cambio de eje X/Y/Z)
 void EditXformConfirm();          // fija: recalcula bordes + normales de lo movido (salvo Mesh > Normals > Lock Normals)
 void EditXformCancel();           // descarta: restaura el snapshot
@@ -302,6 +302,7 @@ PopupMenu* LayoutSubmenuEditTransform(bool includeSlide);
 void LayoutMenuArmEdit(int mx, int my);
 // submenus reutilizables para embeber en los menus de barra construidos en ViewPort3D.cpp
 // (el menu "Mesh" de Edit Mode: Transform arriba, Snap y Delete; y el menu Object: Set/Clear Parent):
+PopupMenu* LayoutSubmenuBoneSnap();
 PopupMenu* LayoutSubmenuSnap();        // Snap (cursor/seleccion) -> menu Mesh
 PopupMenu* LayoutSubmenuDelete();      // Delete (vertices/aristas/caras/loops) -> menu Mesh
 PopupMenu* LayoutSubmenuMerge();       // Merge (At Center/Cursor/Collapse/By Distance) -> menu Mesh
@@ -331,6 +332,7 @@ void LayoutRenderMenu(int screenW, int screenH);
 
 // FPS: llamar 1x por frame con el reloj de pared en ms (cada plataforma el suyo)
 void LayoutTickFPS(unsigned long wallMs);
+void LayoutFPSIdle();
 
 // Tab: alterna Object<->Edit Mode si el activo es una malla (true si alterno)
 bool LayoutToggleEditMode();

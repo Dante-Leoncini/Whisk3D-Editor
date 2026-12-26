@@ -81,7 +81,7 @@ enum BarRole3D {
     BR_Root,         // la ESCENA 3D o el PREFAB que se edita (W3dRoots.h): su menu cambia de raiz / crea otra
     BR_TexSave,      // PINTURA DE TEXTURA: guardar la textura pintada (Guardar / Guardar como / dentro o fuera del w3d)
     BR_SelEdge, BR_SelFace,  // el selector de VERTICE / ARISTA / CARA es un boton alargado de 3 (BR_SelMode = el de vertice)
-    BR_Normals
+    BR_Normals, BR_AutoMerge
 };
 // roles de la barra de HERRAMIENTAS (abajo) del 3D. TBR_Hist+i = boton i del historial de acciones.
 enum ToolbarRole3D {
@@ -98,7 +98,7 @@ enum ToolbarRole3D {
     TBR_BevelSegLess, TBR_BevelSegMore, TBR_BevelVertices,                           // segmentos - / + y V
     TBR_KnifeNext = 135, // el CUCHILLO con el dedo: fija el punto candidato y prepara el siguiente
     TBR_CameraLock = 136,
-    TBR_SculptBrush, TBR_SculptDyntopo, TBR_SculptSettings,
+    TBR_SculptBrush, TBR_SculptDyntopo, TBR_SculptSettings, TBR_Orbit,
     TBR_Hist = 110 // .. TBR_Hist+7
 };
 // (BarRoleBtn / BarRoleIdx se declaran en ViewPorts.h: los usan todas las barras, no solo la del 3D)
@@ -203,6 +203,7 @@ class Viewport3D : public ViewportBase, public WithBorder {
         bool clearScreen;
         bool lockOrbit; // "Lock Orbit": si ON, TODO lo que orbita (mouse/touch/flechas) PANEA en su lugar
                         // (el orbital nunca gira). Para usar el viewport como tablero 2D. El zoom no cambia.
+        W3dCavity cavity;
         RenderType view;
 
         GLfloat viewFov;   // campo vertical (grados) de este viewport, independiente de la camara
@@ -261,7 +262,8 @@ class Viewport3D : public ViewportBase, public WithBorder {
                            int progBase = 0, int progTotal = 0);
         // LAS FRANJAS (ver el .cpp): la imagen de arriba hacia abajo, de a una fila de tiles, a 'fn' (sin la imagen entera)
         bool RenderStripes(int outW, int outH, RenderType::Enum pass, W3dStripeFn fn, void* ctx,
-                           int progBase = 0, int progTotal = 0);
+                           int progBase = 0, int progTotal = 0, const W3dCavity* cavityMask = NULL);
+        bool ApplyFileCavity(int w,int h,unsigned char* rgba,const W3dCavity& settings,const unsigned char* matte);
         // la matriz PROYECCION x VISTA de la imagen entera de outW x outH de RenderAPNG (desde la camara activa si hay)
         void LensImage(bool& ortho, float& fov, float& n, float& f) const;   // el lente del render (la camara activa)
         void MatrixImage(int outW, int outH, float* VP16);

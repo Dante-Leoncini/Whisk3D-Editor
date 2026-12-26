@@ -5,7 +5,8 @@
 #include "io/GeneratedTexture.h"
 #include "io/EditedTexture.h"     // TexEditCreate: la textura nueva vive en memoria hasta que se guarda
 #include "objects/Textures.h"
-#include "ui/ViewPorts/UVEditor.h" // UVSetTexProject: el UV editor la muestra
+#include "io/ProjectChanges.h"
+#include "io/ProjectResources.h"
 #include <stdio.h>
 #include <string.h>
 #include <math.h>
@@ -169,7 +170,6 @@ std::string W3dCreateTextureProject(const std::string& name, int type, int w, in
     if (w < 1 || h < 1 || w > 8192 || h > 8192) { msg = "New Texture: invalid size"; return std::string(); }
     std::vector<unsigned char> px; W3dGenerateTexture(type, w, h, color, alpha, px);
     const std::string path = W3dCreateTextureProjectFromPixels(name, px, w, h, alpha, msg);
-    if (!path.empty()) UVSetTexProject(path);
     return path;
 }
 
@@ -179,6 +179,8 @@ std::string W3dCreateTextureProjectFromPixels(const std::string& name, const std
     // Textura de proyecto en memoria, disponible para todos los editores.
     Texture* t = TexEditCreate(name, rgba, w, h, alpha);
     if (!t) { msg = "New Texture: could not load"; return std::string(); }
+    W3dResourcesViewInvalidate();
+    W3dTouchedChanges();
     msg.clear();
     return t->path;
 }

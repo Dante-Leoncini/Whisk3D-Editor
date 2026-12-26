@@ -1,4 +1,4 @@
-# La barra lista solo la base y las dos entradas Mix. La primera entrada está
+# El selector incluye la base y las dos entradas de mezcla. La primera entrada está
 # desplazada, escalada e invertida, para distinguir lienzo y fuente al pintar.
 add cube
 selobj Cubo.001
@@ -29,4 +29,27 @@ uvmix pick 0
 uvkeypad preview 0.5 0.5 128 128 128
 uvmix toggle
 uvkeypad preview 0.75 0.5 239 191 127
+# Cambiar desde una entrada de mezcla a otra textura del proyecto.
+uvmix pick 1
+uvopt bar texture
+menupick uv_mix_other.png*
+uvopt uvmodeis texture
+uvopt textureis uv_mix_other.png
+uvkeypad preview 0.5 0.5 16 64 128
+uvkeypad cursor 0.5 0.5
+uvkeypad down
+uvkeypad up
+uvkeypad preview 0.5 0.5 255 0 0
+undo
+uvkeypad preview 0.5 0.5 16 64 128
+uvopt bar texture
+menupick uv_mix_base.png*
+uvopt textureis uv_mix_base.png
 uvstencilscale
+# El mismo selector también funciona con la geometría en edición.
+uvopt mode edit
+uvopt bar texture
+menupick uv_mix_other.png*
+uvopt uvmodeis edit
+uvopt modeis edit
+uvopt textureis uv_mix_other.png

@@ -998,6 +998,45 @@ static bool CmdHierLib(std::istringstream& ss, std::string& err) {
     return true;
 }
 
+// All component curves must resolve and use the interpolation from the glTF sampler.
+static bool CheckClipChannels(std::istringstream& ss, std::string& err) {
+    std::string owner,name;
+    int linear,step;
+    if (!(ss >> owner >> name >> linear >> step)) { err="clipchannels: owner clip linear step"; return false; }
+    Object* root=ObjectActiveRoot(owner);
+    if (!root) { err="clipchannels: missing owner "+owner; return false; }
+    std::vector<const std::vector<AnimProperty>*> tracks;
+    if (root->getType()==ObjectType::armature) {
+        Armature* arm=static_cast<Armature*>(root);
+        for (size_t i=0;i<arm->animations.size();++i) {
+            const SkeletalAnimation* clip=arm->animations[i];
+            if (clip->name!=name) continue;
+            for (size_t t=0;t<clip->tracks.size();++t)
+                tracks.push_back(&clip->tracks[t].Properties);
+        }
+    } else {
+        const W3dClipHier* clip=W3dHierClip(root,name);
+        if (!clip) { err="clipchannels: missing hierarchy clip "+name; return false; }
+        for (size_t t=0;t<clip->tracks.size();++t) {
+            const W3dHierTrack& track=clip->tracks[t];
+            if (track.path.empty() || !W3dHierNode(root,track.path)) { err="clipchannels: unresolved "+track.path; return false; }
+            tracks.push_back(&track.props);
+        }
+    }
+    for (size_t t=0;t<tracks.size();++t) for (size_t c=0;c<tracks[t]->size();++c) {
+        const W3dKeys& keys=(*tracks[t])[c].keyframes;
+        if (keys.empty()) { err="clipchannels: empty curve"; return false; }
+        const int mode=keys[0].Interpolation;
+        for (size_t k=1;k<keys.size();++k) if (keys[k].Interpolation!=mode) { err="clipchannels: inconsistent interpolation"; return false; }
+        if (mode==KfLinear) --linear;
+        else if (mode==KfConstant) --step;
+        else { err="clipchannels: unexpected interpolation"; return false; }
+    }
+    if (!tracks.empty() && linear==0 && step==0) return true;
+    err="clipchannels: missing or extra curves in "+name;
+    return false;
+}
+
 static bool CmdHierInfo(std::istringstream& ss, std::string& err) {
     std::string on; ss >> on;
     Object* o = ObjectActiveRoot(on);
@@ -2228,6 +2267,7 @@ bool W3dTestsScenesCmd(const std::string& cmd, std::istringstream& ss, std::stri
     if (cmd == "animactive")      return CmdAnimActive(ss, err);
     if (cmd == "clipname")      return CmdClipName(ss, err);
     if (cmd == "hierlib")          return CmdHierLib(ss, err);
+    if (cmd == "clipchannels")     return CheckClipChannels(ss, err);
     if (cmd == "hierinfo")         return CmdHierInfo(ss, err);
     if (cmd == "hierpath")         return CmdHierPath(ss, err);
     if (cmd == "hiernode")         return CmdHierNode(ss, err);

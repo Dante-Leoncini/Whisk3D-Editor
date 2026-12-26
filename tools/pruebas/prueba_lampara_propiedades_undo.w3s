@@ -1,0 +1,112 @@
+# Una edición del panel de Luz ocupa un paso, incluso si cambió varias veces al arrastrar.
+window 1500 1200
+scale 2
+layoutdefault
+addlight
+objname OtraLampara
+addlight
+objname LamparaPrueba
+propstab 2
+tick
+propvalue 1 Intensity
+propclick Intensity
+text 3.5
+key Return
+propvalue 3.5 Intensity
+keyreal props Ctrl+Z
+propvalue 1 Intensity
+keyreal props Ctrl+Y
+propvalue 3.5 Intensity
+propdrag 60 Radius
+fail propvalue 0.2 Radius
+keyreal props Ctrl+Z
+propvalue 0.2 Radius
+propclick Ignore order
+propvalue 0 Ignore order
+keyreal props Ctrl+Z
+propvalue 1 Ignore order
+propclick Type
+menupick Sun
+tick
+propvalue 0.4 Angle
+propclick Angle
+text 10
+key Return
+keyreal props Ctrl+Z
+tick
+propvalue 0.4 Angle
+keyreal props Ctrl+Y
+tick
+propvalue 10 Angle
+keyreal props Ctrl+Z
+keyreal props Ctrl+Z
+tick
+propvalue 0.2 Radius
+propclick Type
+menupick Spot
+tick
+propvalue 45 Spot Cutoff
+keyreal props Ctrl+Z
+keyreal props Ctrl+Y
+tick
+propvalue 45 Spot Cutoff
+propvalue 8 Spot Exponent
+# Al cambiar la selección el paso sigue perteneciendo a la lámpara original.
+propclick Intensity
+text 7
+key Return
+selobj OtraLampara
+keyreal 3d Ctrl+Z
+selobj LamparaPrueba
+propstab 2
+tick
+propvalue 3.5 Intensity
+propclick Type
+menupick Area
+tick
+propclick Shape
+menupick Rectangle
+tick
+propvalue 1 Size Y
+propclick Size Y
+text 4
+key Return
+keyreal props Ctrl+Z
+propvalue 1 Size Y
+keyreal props Ctrl+Z
+tick
+fail propvalue 1 Size Y
+keyreal props Ctrl+Y
+tick
+propvalue 1 Size Y
+keyreal props Ctrl+Z
+keyreal props Ctrl+Z
+tick
+propvalue 45 Spot Cutoff
+propclick GL Light
+text 7
+key Return
+propvalue 7 GL Light
+keyreal props Ctrl+Z
+tick
+fail propvalue 7 GL Light
+keyreal props Ctrl+Y
+tick
+propvalue 7 GL Light
+keyreal props Ctrl+Z
+tick
+propclick Intensity
+text 3.5
+key Return
+propclick Intensity
+text 5
+key Escape
+keyreal props Ctrl+Y
+tick
+propvalue 7 GL Light
+propfingerdrag -48 Shadow opacity
+fail propvalue 1 Shadow opacity
+keyreal props Ctrl+Z
+propvalue 1 Shadow opacity
+keyreal props Ctrl+Y
+propvalue 0.52 Shadow opacity

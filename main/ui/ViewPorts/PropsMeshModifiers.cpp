@@ -1,3 +1,4 @@
+#include "ViewPorts/TextureSourceMenu.h"
 #include "Properties.h"
 #include "PropertiesInternal.h"
 
@@ -222,6 +223,7 @@ static void DisplaceTextureFilePicked(const std::string& path) {
 }
 
 static void PickDisplaceTexture(int id) {
+    if (OpenTextureSource(id, DisplaceTextureFilePicked)) return;
     Modifier* mod = ActiveDisplace();
     if (!mod) return;
     if (id == 1) {
@@ -247,7 +249,8 @@ static void OpenDisplaceTexture() {
     PickerGrid(menu);
     const std::string current = W3dTextureKey(W3dDisplaceTexturePath(*mod));
     menu->Add(T("None"), 0, IconType::close)->green = current.empty();
-    menu->Add(T("Load Texture"), 1, IconType::archive);
+    g_displacePickerSerial = mod->serial.v;
+    AddTextureSources(menu, 1);
     std::vector<W3dResourceItem> textures;
     W3dViewRecList(W3D_VIEW_TEXTURES, textures);
     g_displaceTextureKeys.clear();

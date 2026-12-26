@@ -29,25 +29,42 @@ static void ActionBlur() { g_shadows.blur = (gBlurPct < 0.0f ? 0.0f : gBlurPct) 
 static void ActionInt() { g_shadows.intensity = (gIntPct < 0.0f ? 0.0f : gIntPct) * 0.01f; g_redraw = true; }
 // LA RESOLUCION: un desplegable con las de siempre (texeles de cada cascada)
 static PopupMenu* gMenuRes = NULL;
-static const int kRes[] = { 256, 512, 1024, 2048, 4096, 8192 };
+static const int kRes[] = { 128, 256, 512, 1024, 2048, 4096, 8192 };
 static const int kResCount = sizeof(kRes) / sizeof(kRes[0]);
+static bool previewMenu = false;
 static void ActionPickedRes(int id) {
-    if (id < 0 || id >= kResCount) return;
-    g_shadows.resolution = kRes[id];
+    if (previewMenu && id == kResCount) g_shadows.previewResolution = 0;
+    else if (id >= 0 && id < kResCount) {
+        int& resolution = previewMenu ? g_shadows.previewResolution : g_shadows.resolution;
+        resolution = kRes[id];
+    }
     g_redraw = true;
 }
-static void ActionMenuRes() {
-    if (!PropsActive || !PropsActive->propShadowRes) return;
-    if (!gMenuRes) { gMenuRes = new PopupMenu(); gMenuRes->action = ActionPickedRes; }
-    gMenuRes->Clear();
-    gMenuRes->title = T("Resolution");
-    for (int i = 0; i < kResCount; i++) {
-        char b[16]; snprintf(b, sizeof(b), "%d", kRes[i]);
-        MenuItem* it = gMenuRes->Add(b, i);
-        if (it) it->green = (g_shadows.resolution == kRes[i]);
+static void OpenResolution(bool preview) {
+    if (!PropsActive) return;
+    previewMenu = preview;
+    PropButton* row = preview ? PropsActive->propShadowPreviewRes : PropsActive->propShadowRes;
+    if (!gMenuRes) {
+        gMenuRes = new PopupMenu();
+        gMenuRes->action = ActionPickedRes;
     }
-    PropsOpenMenuUnderButton(gMenuRes, PropsActive->propShadowRes->button);
+    gMenuRes->Clear();
+    gMenuRes->title = row->name;
+    const int value = preview ? g_shadows.previewResolution : g_shadows.resolution;
+    if (preview) {
+        MenuItem* item = gMenuRes->Add(T("Match render"), kResCount);
+        if (item) item->green = value == 0;
+    }
+    for (int i = 0; i < kResCount; ++i) {
+        char label[16];
+        snprintf(label, sizeof(label), "%d", kRes[i]);
+        MenuItem* item = gMenuRes->Add(label, i);
+        if (item) item->green = value == kRes[i];
+    }
+    PropsOpenMenuUnderButton(gMenuRes, row->button);
 }
+static void ActionMenuRes() { OpenResolution(false); }
+static void ActionMenuPreviewRes() { OpenResolution(true); }
 
 static PropFloat* RowMeters(const char* name, float min, float max) {
     PropFloat* f = new PropFloat(T(name), "m");
@@ -90,12 +107,17 @@ void PropsShadowsBuild(Properties* p) {
     p->propShadowBlur->fineStep = 5.0f; p->propShadowBlur->thickStep = 25.0f; p->propShadowBlur->dragStep = 0.5f;
     p->propShadowBlur->onChange = ActionBlur;
     p->propShadows->properties.push_back(p->propShadowBlur);
-    p->propShadowRes = new PropButton(T("Resolution"));
+    p->propShadowRes = new PropButton(T("Render resolution"));
     p->propShadowRes->withLabel = true;
     p->propShadowRes->button->dropdown = true;
     p->propShadowRes->action = ActionMenuRes;
     p->propShadowRes->inColumn = true;   // (alineado con los numeros de la tarjeta)
     p->propShadows->properties.push_back(p->propShadowRes);
+    p->propShadowPreviewRes = new PropButton(T("Preview / game resolution"));
+    p->propShadowPreviewRes->withLabel = p->propShadowPreviewRes->inColumn = true;
+    p->propShadowPreviewRes->button->dropdown = true;
+    p->propShadowPreviewRes->action = ActionMenuPreviewRes;
+    p->propShadows->properties.push_back(p->propShadowPreviewRes);
     p->propShadowSoft = new PropBool(T("Soft shadows"));
     p->propShadowSoft->onChange = Change;
     p->propShadows->properties.push_back(p->propShadowSoft);
@@ -152,10 +174,14 @@ void PropsShadowsUpdate(Properties* p, bool visible) {
     Bind(p->propShadowInt, on ? &gIntPct : NULL);
     if (p->propShadowColor && p->propShadowColor->value != (on ? g_shadows.color : NULL)) { p->propShadowColor->value = on ? g_shadows.color : NULL; PropsLayoutDirty(); }
     Bind(p->propShadowBias, on ? &g_shadows.bias : NULL);
-    if (p->propShadowRes) {
-        if (p->propShadowRes->hidden != !on) { p->propShadowRes->hidden = !on; PropsLayoutDirty(); }
-        char b[16]; snprintf(b, sizeof(b), "%d", g_shadows.resolution);
-        if (p->propShadowRes->button->text != b) { p->propShadowRes->button->text = b; g_redraw = true; }
+    PropButton* rows[]={p->propShadowRes,p->propShadowPreviewRes};
+    const int resolutions[]={g_shadows.resolution,g_shadows.previewResolution};
+    for (int i=0;i<2;++i) {
+        PropButton* row=rows[i];
+        if (row->hidden!=!on) { row->hidden=!on; PropsLayoutDirty(); }
+        char b[16]; snprintf(b,sizeof(b),"%d",resolutions[i]);
+        const std::string label=resolutions[i]>0 ? b : T("Match render");
+        if (row->button->text!=label) { row->button->text=label; g_redraw=true; }
     }
     // El aviso distingue la falta de una fuente compatible del renderizador fijo.
     if (p->propShadowState) {

@@ -185,9 +185,8 @@ void PhotoTexturePopup::Tick() {
         selected = OutputSize;
         return;
     }
-    if (event.status != W3dCameraCanceled) {
-        Notify(T(event.status == W3dCameraDenied ? "Camera permission was denied" : "Could not capture photo"), true);
-    }
+    if (event.status == W3dCameraDenied) W3dCameraPermissionNotice();
+    else if (event.status != W3dCameraCanceled) Notify(T("Could not capture photo"), true);
     Close();
 }
 

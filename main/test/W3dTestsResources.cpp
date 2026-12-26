@@ -1000,7 +1000,7 @@ static bool CmdRedoPanel(std::istringstream& ss, std::string& err) {
     Viewport3DActive = (Viewport3D*)v;   // el panel recuerda el 3D ACTIVO como su creador
     Mesh* m = (Mesh*)NewMesh(MeshType::cube, NULL, false);
     if (!m) { err = "redopanel: NewMesh devolvio NULL"; return false; }
-    OpenRedoMeshPanel(m);
+    OpenMeshOperationPanel(m, RedoMeshPanel::Primitive, NULL);
     if (!RedoMeshPanelActive()) { err = "redopanel: el panel no se abrio"; return false; }
     printf("      [redopanel] cubo nuevo + panel Add abierto sobre el primer 3D\n");
     return true;

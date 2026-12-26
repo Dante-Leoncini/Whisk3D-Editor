@@ -1,0 +1,54 @@
+# La barra tactil de rotacion en objeto, componentes de malla y huesos.
+window 1100 800
+scale 1
+layoutdefault
+viewtouch 1
+add cube
+keyreal 3d R
+tbtap orbit
+xformactive 1 orbital
+fail tbtap axisx
+tbtap orbit
+tbtap axisx
+tbtap orbit
+xformactive 1 orbital
+tbtap cancel
+xformactive 0
+modemenu edit
+selmode vertex
+select all
+keyreal 3d R
+tbtap orbit
+xformactive 1 orbital
+tbtap accept
+selmode edge
+select all
+keyreal 3d R
+tbtap orbit
+xformactive 1 orbital
+tbtap cancel
+selmode face
+select all
+keyreal 3d R
+tbtap orbit
+xformactive 1 orbital
+tbtap cancel
+modemenu object
+addarmature
+modemenu edit
+keyreal 3d A
+xformactive 0
+keyreal 3d R
+xformactive 1
+tbtap orbit
+xformactive 1 orbital
+tbtap cancel
+modemenu object
+modemenu pose
+keyreal 3d A
+xformactive 0
+keyreal 3d R
+xformactive 1
+tbtap orbit
+xformactive 1 orbital
+tbtap cancel

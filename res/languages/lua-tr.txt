@@ -78,7 +78,7 @@ getVelocity	getVelocity(obj, vx [, vy, vz])	Ona bir hız verirsin, motor da onu 
 importW3D	importW3D(path) -> obj | nil	Oyun çalışırken sahneye başka bir .w3d dosyası ekler.
 info	info(msg)	Günlüğe bilgi, uyarı ya da hata mesajları yazar. error script'i durdurmaz.
 inside	inside(area, x [, y])	Bir öğeyi başka bir öğenin içinde tutma ya da bir noktanın içeride olup olmadığını sorma.
-instantiate	instantiate(prefab [, x, y, z [, rotY [, parent]]]) -> obj | nil	O konumda bir prefab'ın kopyasını oluşturur (rotY derece cinsinden). "Libreria/Escena", bağlı bir kütüphanedekini oluşturur. parent verilirse o nesneye bağlı olur (konumu ve dönüşü ona göre).
+instantiate	instantiate(prefab [, x, y, z [, rotZ [, parent]]]) -> obj | nil	O konumda bir prefab'ın kopyasını oluşturur (rotZ derece cinsinden). "Libreria/Escena", bağlı bir kütüphanedekini oluşturur. parent verilirse o nesneye bağlı olur (konumu ve dönüşü ona göre).
 isDebug	isDebug()	Yalnızca hata ayıklama sürümlerinde görünen mesajlar.
 isLoaded	isLoaded(obj) -> bool	O bölümün yüklenip yüklenmediği.
 isMuted	isMuted()	Genel sessize alma.

@@ -13,6 +13,7 @@
 
 class Mesh; // pick UV (la seleccion vive en Mesh::uvSelVert)
 class Texture;
+void CommitUVEdit(Mesh* mesh, const std::vector<char>& changed);
 
 // ROLES estables de los botones de la barra del UV editor. El dispatch (LayoutClickBarUV) y la
 // visibilidad (SyncBar) los buscan por ROL (BarRoleBtn), NO por indice -> agregar/reordenar
@@ -213,7 +214,7 @@ class UVEditor : public ViewportBase, public WithBorder, public Gizmo2DClient {
         // La malla va por SERIAL (Object::serial), NO por puntero: borrar una malla y crear otra
         // recicla la direccion y "filtroMesh == m" daba TRUE para una malla distinta -> el UV se
         // quedaba con la seleccion inicializada para la malla vieja y no re-inicializaba nada.
-        unsigned nextFilter;
+        unsigned nextFilter, shownFilter;
         unsigned filterSerial;
         bool     filterSync;
 

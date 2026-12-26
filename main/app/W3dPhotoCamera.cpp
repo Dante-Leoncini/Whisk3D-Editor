@@ -26,6 +26,9 @@ bool previewSession = false;
 W3dCameraEvent result;
 #if defined(__ANDROID__) || defined(W3D_LINUX_WEBCAM)
 std::mutex mutex;
+#ifdef W3D_LINUX_WEBCAM
+bool captureNextFrame = false; // protected by mutex
+#endif
 #endif
 
 void Swap(W3dCameraEvent& a, W3dCameraEvent& b) {
@@ -45,6 +48,12 @@ void W3dCameraSubmit(int session, W3dCameraEvent& event) {
 #endif
     if (session <= 0 || session != currentSession) return;
     if (pending && result.status != W3dCameraPreview) return;
+#ifdef W3D_LINUX_WEBCAM
+    if (captureNextFrame && event.status == W3dCameraPreview) {
+        event.status = W3dCameraPicture;
+        captureNextFrame = false;
+    }
+#endif
     Swap(event, result);
     pending = true;
 #if defined(__ANDROID__) || defined(W3D_LINUX_WEBCAM)
@@ -66,6 +75,24 @@ bool W3dCameraPoll(int session, W3dCameraEvent& event) {
     Swap(result, event);
     pending = false;
     return true;
+}
+
+void W3dCameraPermissionNotice() {
+#if defined(__ANDROID__) && !defined(W3D_ANDROID_OLD)
+    JNIEnv* env = static_cast<JNIEnv*>(SDL_AndroidGetJNIEnv());
+    if (env && env->PushLocalFrame(4) == 0) {
+        jobject activity = static_cast<jobject>(SDL_AndroidGetActivity());
+        jclass cls = activity ? env->GetObjectClass(activity) : NULL;
+        jmethodID method = cls ? env->GetMethodID(cls, "w3dCameraPermissionMessage", "()V") : NULL;
+        if (method) env->CallVoidMethod(activity, method);
+        const bool shown = method && !env->ExceptionCheck();
+        if (env->ExceptionCheck()) env->ExceptionClear();
+        env->PopLocalFrame(NULL);
+        if (shown) return;
+    }
+#endif
+    extern void Notify(const std::string&, bool);
+    Notify(T("Camera permission was denied"), true);
 }
 
 #if defined(__ANDROID__)
@@ -349,7 +376,7 @@ EM_JS(int, CameraWebMaxEdge, (), {
 #endif
 
 bool W3dCameraAvailable() {
-#if defined(__ANDROID__) || defined(__EMSCRIPTEN__) || defined(W3D_SYMBIAN)
+#if defined(__ANDROID__) || defined(__EMSCRIPTEN__) || defined(W3D_SYMBIAN) || defined(W3D_LINUX_WEBCAM)
     return true;
 #else
     return false;
@@ -359,7 +386,7 @@ bool W3dCameraAvailable() {
 bool W3dCameraLiveInEditor() {
 #if defined(__EMSCRIPTEN__)
     return CameraWebLive() != 0;
-#elif defined(W3D_SYMBIAN)
+#elif defined(W3D_SYMBIAN) || defined(W3D_LINUX_WEBCAM)
     return true;
 #else
     return false;
@@ -382,6 +409,9 @@ int W3dCameraOpen(bool previewOnly) {
 #endif
         currentSession = session;
         previewSession = previewOnly;
+#ifdef W3D_LINUX_WEBCAM
+        captureNextFrame = false;
+#endif
         pending = false;
         W3dCameraEvent empty;
         Swap(result, empty);
@@ -393,7 +423,7 @@ int W3dCameraOpen(bool previewOnly) {
 #elif defined(W3D_SYMBIAN)
     W3dSymbianCameraOpen(session, previewOnly);
 #elif defined(W3D_LINUX_WEBCAM)
-    if (previewOnly) W3dWebcamOpen(session);
+    W3dWebcamOpen(session);
 #else
     (void)previewOnly;
 #endif
@@ -418,7 +448,7 @@ void W3dCameraClose(int session) {
     if (wasPreview) AndroidPreview(-session);
     else AndroidCamera(-session);
 #elif defined(W3D_LINUX_WEBCAM)
-    if (wasPreview) W3dWebcamClose();
+    W3dWebcamClose();
 #elif defined(__EMSCRIPTEN__)
     CameraWebClose(session);
 #elif defined(W3D_SYMBIAN)
@@ -432,6 +462,9 @@ void W3dCameraCapture(int session) {
     CameraWebCapture(session);
 #elif defined(W3D_SYMBIAN)
     W3dSymbianCameraCapture(session);
+#elif defined(W3D_LINUX_WEBCAM)
+    std::lock_guard<std::mutex> lock(mutex);
+    if (session > 0 && session == currentSession && !previewSession) captureNextFrame = true;
 #else
     (void)session;
 #endif
@@ -468,6 +501,8 @@ void W3dCameraSizes(int width, int height, std::vector<W3dCameraSize>& sizes) {
 #ifdef W3D_SYMBIAN
     (void)width; (void)height;
     W3dSymbianCameraSizes(sizes);
+#elif defined(W3D_LINUX_WEBCAM)
+    if (width > 0 && height > 0) sizes.push_back(W3dCameraSize(width, height));
 #else
     if (width < 1 || height < 1) return;
     const int edges[] = { 640, 1280, 1920, 2560, 3840 };

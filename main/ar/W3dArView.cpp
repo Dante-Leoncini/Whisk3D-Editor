@@ -84,8 +84,8 @@ void W3dArUpdate(const Viewport3D* vp) {
     W3dCameraEvent event;
     if (!W3dCameraPoll(session, event)) return;
     if (event.status != W3dCameraPreview) {
-        if (event.status != W3dCameraCanceled)
-            Notify(T(event.status == W3dCameraDenied ? "Camera permission was denied" : "Could not open AR camera"), true);
+        if (event.status == W3dCameraDenied) W3dCameraPermissionNotice();
+        else if (event.status != W3dCameraCanceled) Notify(T("Could not open AR camera"), true);
         W3dArStop();
         return;
     }

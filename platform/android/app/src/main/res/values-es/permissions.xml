@@ -1,0 +1,5 @@
+<resources>
+    <string name="file_permission_needed">Hace falta permiso para abrir o guardar proyectos, imágenes, sonidos y otros recursos en el almacenamiento compartido.</string>
+    <string name="camera_permission_needed">Hace falta permiso para usar la cámara.</string>
+    <string name="open_app_settings">Abrir ajustes</string>
+</resources>

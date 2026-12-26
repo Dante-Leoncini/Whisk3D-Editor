@@ -1328,6 +1328,7 @@ Opening project...	Открытие проекта...
 Operation	Операция
 Optimize Vertex Groups	Оптимизировать группы вершин
 Options	Параметры
+Orbit	Вращать по орбите
 Orbit locked	Орбита заблокирована
 Orbit unlocked	Орбита разблокирована
 Orbital	Орбитальный

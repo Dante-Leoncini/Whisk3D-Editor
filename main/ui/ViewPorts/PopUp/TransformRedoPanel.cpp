@@ -8,6 +8,7 @@
 #include "w3dGraphics.h"
 #include "W3dLang.h"
 #include "TransformRedoPanel.h"
+#include "NumPad.h"
 #include "WhiskUI/Propieties/PropFloat.h"
 #include "WhiskUI/Propieties/PropBool.h"
 #include "WhiskUI/Propieties/PropButton.h"
@@ -56,10 +57,14 @@ bool TransformRedoOpen(const ViewportBase* vp) { return gTR && PopUpActive == gT
 int  TransformRedoType() { return (gTR && PopUpActive == gTR) ? gOp.type : -1; }
 void TransformRedoClose() { if (gTR && PopUpActive == gTR) gTR->Close(); }
 static void ForgetViewport(ViewportBase* vp) {
-    if (vp != gTRvp) return;
-    TransformRedoClose();
-    gTRvp = NULL;
-    gOp.valid = false;
+    if (gTR && gTR->OwnedBy(vp)) {
+        delete gTR;
+        gTR = NULL;
+    }
+    if (vp == gTRvp) {
+        gTRvp = NULL;
+        gOp.valid = false;
+    }
 }
 static void HookUndo() { if (!gTRReapplying) TransformRedoClose(); }   // Ctrl+Z / Ctrl+Y: el panel ya no vale
 
@@ -269,13 +274,45 @@ static const char* OrientName(int o) { return (o == LocalOrient) ? "Local" : (o 
 static const char* AxisName(int e) {
     switch (e) { case X: return "X"; case Y: return "Y"; case Z: return "Z"; case OrbitalAxis: return "Free"; default: return "View"; }
 }
-TransformRedoPanel::TransformRedoPanel()
-    : listOpen(0), listSel(0), list(NULL), frame(NULL) {
-    list  = new Card();
-    frame = new Card();
-    Build();
+static ViewportOperationPanel* activeOperationPanel = NULL;
+ViewportOperationPanel::ViewportOperationPanel(ViewportBase* viewport, int width)
+    : owner(viewport), panelWidth(width), list(new Card()), frame(new Card()) {
+    activeOperationPanel = this;
 }
-TransformRedoPanel::~TransformRedoPanel() { delete group; delete list; delete frame; }
+ViewportOperationPanel::~ViewportOperationPanel() {
+    NumPad* pad = dynamic_cast<NumPad*>(PopUpActive);
+    if (pad && pad->prevPopup == this) {
+        pad->prevPopup = NULL;
+        pad->Key(LayoutKey::Cancel);
+    }
+    if (g_propFloatEditing && group && group->IndexOf(g_propFloatEditing) >= 0) NumEditCancel();
+    if (PopUpActive == this) PopUpActive = NULL;
+    if (activeOperationPanel == this) activeOperationPanel = NULL;
+    delete group;
+    delete list;
+    delete frame;
+}
+ViewportOperationPanel* ViewportOperationPanel::Current(const ViewportBase* viewport) {
+    return activeOperationPanel && PopUpActive == activeOperationPanel &&
+           (!viewport || activeOperationPanel->OwnedBy(viewport)) ? activeOperationPanel : NULL;
+}
+bool ViewportOperationPanel::ToolbarAction(ViewportBase* viewport, int role) {
+    if (!Current(viewport)) return false;
+    if (role == TBR_Cancel) CancelActive();
+    else if (role == TBR_Accept) AcceptActive();
+    else return false;
+    return true;
+}
+void ViewportOperationPanel::AcceptActive() {
+    ViewportOperationPanel* panel = Current();
+    if (!panel) return;
+    if (g_propFloatEditing && panel->group->IndexOf(g_propFloatEditing) >= 0) NumEditCommit();
+    if (panel == Current()) panel->Close();
+}
+void ViewportOperationPanel::CancelActive() { if (Current()) Current()->CancelOperation(); }
+void TransformRedoPanel::CancelOperation() { Cancel_(); }
+TransformRedoPanel::TransformRedoPanel() : ViewportOperationPanel(gTRvp, 220), listOpen(0), listSel(0) { Build(); }
+TransformRedoPanel::~TransformRedoPanel() {}
 
 void TransformRedoPanel::Build() {
     // (nace PLEGADO: solo la flecha y el titulo -ver RedoCollapse en RedoMeshPanel.cpp-; al rearmarse queda como estaba)
@@ -330,38 +367,40 @@ void TransformRedoPanel::Build() {
             group->properties.push_back(cn);
         }
     }
-    PropButtonRow* b = new PropButtonRow();
-    b->Add(T("Cancel"), Cancel_);
-    b->Add(T("Accept"), Accept_);
-    b->active = 1;
-    group->properties.push_back(b);
-    group->selectIndex = 0;
+    AddActions();
     ResizeGroup();
     Relocate();
 }
-void TransformRedoPanel::ResizeGroup() {
-    int w = 220 * GlobalScale;
-    if (gTRvp && w > gTRvp->width - gapGS * 4) w = gTRvp->width - gapGS * 4;
-    if (w < 120 * GlobalScale) w = 120 * GlobalScale;
+void ViewportOperationPanel::AddActions() {
+    PropButtonRow* b = new PropButtonRow();
+    b->Add(T("Cancel"), CancelActive);
+    b->Add(T("Accept"), AcceptActive);
+    b->active = 1;
+    group->properties.push_back(b);
+    group->selectIndex = 0;
+}
+void ViewportOperationPanel::ResizeGroup() {
+    const int maxWidth = (owner ? owner->width : MenuScreenW) - gapGS * 4;
+    const int w = std::max(1, std::min(panelWidth * GlobalScale, maxWidth));
     group->Resize(w, 0);
-    int height = group->height;
-    if (listOpen) { int lx, ly, lw, lh; ListRect(lx, ly, lw, lh); if (ly + lh + borderGS > height) height = ly + lh + borderGS; }
+    int top = 0, height = group->height;
+    ChoiceExtent(top, height);
     dz.Measure(height);                      // mas de media pantalla: se ve la mitad y se desplaza
-    if (gTRvp) {
-        const int available = gTRvp->height - gTRvp->BarTopOffset() -
-            gTRvp->ToolbarHeight() - gTRvp->BrushBarHeight() - gapGS * 3;
+    if (owner) {
+        const int available = owner->height - owner->BarTopOffset() -
+            owner->ToolbarHeight() - owner->BrushBarHeight() - gapGS * 3;
         if (available > 0 && dz.visible > available) { dz.visible = available; dz.Limit(); }
     }
     popUpWindow->Resize(w, dz.visible);
 }
-void TransformRedoPanel::Relocate() {   // abajo a la izquierda, encima de las filas de herramientas
+void ViewportOperationPanel::Relocate() {   // abajo a la izquierda, encima de las filas de herramientas
     const int height = dz.visible;
-    if (!gTRvp) { x = gapGS * 2; y = MenuScreenH - height - gapGS * 2; return; }
-    x = gTRvp->x + gapGS * 2;
-    y = gTRvp->y + gTRvp->height - gTRvp->ToolbarHeight() - gTRvp->BrushBarHeight() - height - gapGS * 2;
+    if (!owner) { x = gapGS * 2; y = MenuScreenH - height - gapGS * 2; return; }
+    x = owner->x + gapGS * 2;
+    y = owner->y + owner->height - owner->ToolbarHeight() - owner->BrushBarHeight() - height - gapGS * 2;
     if (PopUpActive && PopUpActive != this && PopUpActive->y < y + height + gapGS * 2)
         y = PopUpActive->y - height - gapGS * 2;   // el teclado numerico abierto encima: el panel sube
-    if (y < gTRvp->y + gTRvp->BarTopOffset() + gapGS) y = gTRvp->y + gTRvp->BarTopOffset() + gapGS;
+    if (y < owner->y + owner->BarTopOffset() + gapGS) y = owner->y + owner->BarTopOffset() + gapGS;
     if (x < gapGS) x = gapGS;
 }
 int TransformRedoPanel::ListCount() const { return (listOpen == 1) ? 2 : (listOpen == 2) ? PropTypes : 0; }
@@ -378,12 +417,18 @@ void TransformRedoPanel::ListRect(int& lx, int& ly, int& lw, int& lh) const {
     if (ly < 0) ly = rowTop + RowHeightGS + gapGS;
 }
 
-void TransformRedoPanel::Render() {
+void TransformRedoPanel::ChoiceExtent(int& top, int& bottom) const {
+    if (!listOpen) return;
+    int lx, ly, lw, lh;
+    ListRect(lx, ly, lw, lh);
+    top = std::min(top, ly - dz.scroll);
+    bottom = std::max(bottom, ly + lh + borderGS);
+}
+void ViewportOperationPanel::Render() {
     if (!group) return;
     ResizeGroup(); Relocate();
-    // la lista hacia arriba puede salirse del rect de la tarjeta: la ventana del popup la abarca
-    int top = 0;
-    if (listOpen) { int lx, ly, lw, lh; ListRect(lx, ly, lw, lh); if (ly - dz.scroll < top) top = ly - dz.scroll; }
+    int top = 0, bottom = group->height;
+    ChoiceExtent(top, bottom);
     const int y0 = y; y += top; popUpWindow->Resize(popUpWindow->width, popUpWindow->height - top);
     initView();
     // ARRASTRANDO un valor: la tarjeta translucida (se ve detras el cambio) y la fila que se edita opaca, al final
@@ -406,6 +451,21 @@ void TransformRedoPanel::Render() {
         list->Resize(2 * GlobalScale, height); list->RenderObject(false);
     }
     w3dEngine::PopMatrix();
+    DrawChoices();
+    w3dEngine::PopMatrix();
+    w3dEngine::g_alphaColor = 1.0f;
+    if (rowDrag >= 0) {
+        w3dEngine::PushMatrix();
+        w3dEngine::Translatef(0, (GLfloat)(-top - dz.scroll), 0);   // (la misma base que el grupo)
+        group->RenderRow(rowDrag);
+        w3dEngine::PopMatrix();
+    }
+    endView();
+    y = y0;
+}
+
+void TransformRedoPanel::DrawChoices() {
+    const float* green = ColorList[static_cast<int>(ColorID::accent)];
     if (listOpen) {
         int lx, ly, lw, lh; ListRect(lx, ly, lw, lh);
         w3dEngine::PushMatrix();
@@ -431,16 +491,6 @@ void TransformRedoPanel::Render() {
         }
         w3dEngine::PopMatrix();
     }
-    w3dEngine::PopMatrix();
-    w3dEngine::g_alphaColor = 1.0f;
-    if (rowDrag >= 0) {
-        w3dEngine::PushMatrix();
-        w3dEngine::Translatef(0, (GLfloat)(-top - dz.scroll), 0);   // (la misma base que el grupo)
-        group->RenderRow(rowDrag);
-        w3dEngine::PopMatrix();
-    }
-    endView();
-    y = y0;
 }
 
 static void PickFromList(int which, int i) {
@@ -460,6 +510,10 @@ bool TransformRedoPanel::Click(int mx, int my) {
         }
         g_redraw = true;
     }
+    return ViewportOperationPanel::Click(mx, my);
+}
+bool ViewportOperationPanel::Click(int mx, int my) {
+    const int myL = my - y + dz.scroll;
     if (!Contains(mx, my)) return false;   // afuera: el panel se cierra (acepta) y el click sigue al viewport
     // el TITULO pliega / despliega la tarjeta
     if (myL < borderGS + RowHeightGS + gapGS) { group->open = !group->open; dz.scroll = 0; g_redraw = true; return true; }
@@ -472,13 +526,6 @@ bool TransformRedoPanel::Click(int mx, int my) {
 // el click sobre una fila. onlyBuild: un valor numerico queda listo para arrastrar y nada mas (el resto espera a
 // saber si el gesto es un toque o un desplazamiento)
 bool TransformRedoPanel::Key(int key) {
-    if (!group) return true;
-    // PLEGADO: OK / derecha lo despliega, C lo cierra; lo demas sigue de largo (se sigue trabajando)
-    if (!group->open && !listOpen) {
-        if (key == LayoutKey::Enter || key == LayoutKey::Right) { group->open = true; g_redraw = true; return true; }
-        if (key == LayoutKey::Cancel) { Close(); return true; }
-        return false;
-    }
     if (listOpen) {
         const int nl = ListCount();
         switch (key) {
@@ -491,12 +538,26 @@ bool TransformRedoPanel::Key(int key) {
         g_redraw = true;
         return true;
     }
-    if (key == LayoutKey::Cancel) { Accept_(); return true; }   // Esc / Supr / C del telefono: cierra aceptando (solo Cancelar deshace)
+    return ViewportOperationPanel::Key(key);
+}
+bool ViewportOperationPanel::Key(int key) {
+    if (!group) return true;
+    // PLEGADO: OK / derecha lo despliega, C lo cierra; lo demas sigue de largo (se sigue trabajando)
+    if (!group->open) {
+        if (key == LayoutKey::Enter || key == LayoutKey::Right) { group->open = true; g_redraw = true; return true; }
+        if (key == LayoutKey::Cancel) { Close(); return true; }
+        return false;
+    }
+    if (key == LayoutKey::Cancel) { Close(); return true; }   // Esc / Supr / C del telefono: cierra aceptando (solo Cancelar deshace)
     if (!KeyRows(key)) g_redraw = true;
     return true;
 }
 void TransformRedoPanel::Close() {
     listOpen = 0;
+    ViewportOperationPanel::Close();
+}
+void ViewportOperationPanel::Close() {
+    if (g_propFloatEditing && group && group->IndexOf(g_propFloatEditing) >= 0) NumEditCancel();
     g_activeTextField = NULL;
     PopUpBase::Close();
     g_redraw = true;

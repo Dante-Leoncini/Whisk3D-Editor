@@ -25,6 +25,7 @@
 #include "Undo.h"      // Ctrl+Z: capturar transform / limpiar al borrar
 #include "ViewPorts/LayoutInput.h" // SNAP en modo objeto (SnapFindTarget, g_snap, enums)
 #include "ViewPorts/ViewPort3D.h"
+#include "edit/BoneEdit.h"
 #include "edit/Modifier.h" // deep-copy de modificadores al duplicar
 #include "edit/MeshEdit.h" // Separate: CompactLayers (cirugia del mesh nuevo)
 #include "objects/Camera.h"   // AnimFov: fov/ortografica de la camara (animables)
@@ -1537,6 +1538,8 @@ Object* W3dDuplicateOne(Object* src, bool linked) {
         for (size_t i = 0; i < m->colorLayers.size(); i++)  d->colorLayers.push_back(new ColorLayer(*m->colorLayers[i]));
         for (size_t i = 0; i < m->vertexGroups.size(); i++) d->vertexGroups.push_back(new VertexGroup(*m->vertexGroups[i]));
         for (size_t i = 0; i < m->uvGroups.size(); i++)     d->uvGroups.push_back(new UVGroup(*m->uvGroups[i]));
+        d->bakeLayerTargets = m->bakeLayerTargets;
+        d->bakedColorLayer = m->bakedColorLayer;
         d->uvActiveMap = m->uvActiveMap; d->activeColor = m->activeColor; d->activeGroup = m->activeGroup;
         d->uvActiveGroup = m->uvActiveGroup;
         d->vertCtrlPoint = m->vertCtrlPoint; // vertice-render -> control-point (skinning / weight paint)
@@ -1572,6 +1575,9 @@ Object* W3dDuplicateOne(Object* src, bool linked) {
             // el resto de las propiedades editables tambien viajan (antes el
             // duplicado volvia a los defaults: direccional/atenuacion/spot)
             l->directional = sl->directional;
+            l->rtRadius = sl->rtRadius;
+            l->rtRays = sl->rtRays;
+            l->shadowStrength = sl->shadowStrength;
             l->attConstant = sl->attConstant; l->attLinear = sl->attLinear; l->attQuadratic = sl->attQuadratic;
             l->spotCutoff = sl->spotCutoff; l->spotExponent = sl->spotExponent; l->intensity = sl->intensity; l->distance = sl->distance;
             l->area = sl->area; l->areaShape = sl->areaShape; l->areaSizeX = sl->areaSizeX; l->areaSizeY = sl->areaSizeY;   // (la de area)
@@ -1772,6 +1778,8 @@ Object* W3dDuplicateOne(Object* src, bool linked) {
         d->textureBackground = sb->textureBackground;
         d->borderTexX = sb->borderTexX; d->borderTexY = sb->borderTexY;
         d->borderScaleTex = sb->borderScaleTex;
+        d->filtered = sb->filtered;
+        for (int i = 0; i < 4; ++i) d->iconUV[i] = sb->iconUV[i];
         for (int i = 0; i < 4; i++) {
             d->backgroundColor[i] = sb->backgroundColor[i];
             d->textColor[i]       = sb->textColor[i];
@@ -3402,6 +3410,11 @@ int ForgetOriginSelected() {
 //  honesto (ahi es donde el cursor puede devolverlo), y no toca ningun archivo.
 // ----------------------------------------------------------------------------
 void SnapCursorToSelected() {
+    if (InteractionMode == PoseMode || BoneEditActive()) {
+        if (ActiveObj && ActiveObj->getType() == ObjectType::armature)
+            BoneSelectionCenterWorld(static_cast<Armature*>(ActiveObj), false, cursor3D.pos);
+        return;
+    }
     // Edit Mode: el cursor al CENTRO de los sub-elementos seleccionados de la malla
     // (mismo calculo que el foco; en mundo via LocalToWorldBase). Da igual vertex/edge/face.
     if (InteractionMode == EditMode && g_editMesh) {
@@ -3421,6 +3434,11 @@ void SnapCursorToSelected() {
 }
 
 void SnapCursorToActive() {
+    if (InteractionMode == PoseMode || BoneEditActive()) {
+        if (ActiveObj && ActiveObj->getType() == ObjectType::armature)
+            BoneSelectionCenterWorld(static_cast<Armature*>(ActiveObj), true, cursor3D.pos);
+        return;
+    }
     // Edit Mode: por ahora el centro de la seleccion de la malla (igual que Selected).
     // TODO: el sub-elemento ACTIVO exacto (vertice/arista/cara activa) cuando este.
     if (InteractionMode == EditMode && g_editMesh) {

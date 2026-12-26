@@ -612,8 +612,16 @@ bool ScriptMaterialsCmd(const std::string& cmd, std::istringstream& ss, std::str
         return true;
     }
     if (cmd == "matlayer") {
-        std::string name, sub; ss >> name >> sub;
+        std::string name, sub;
+        ss >> std::ws;
+        if (ss.peek() == '"') { ss.get(); std::getline(ss, name, '"'); }
+        else ss >> name;
+        ss >> sub;
         Material* mt = FindMaterialByName(name);
+        if (sub == "baked") {
+            mt = mt && mt->bakedConfigured ? mt->baked.data : NULL;
+            ss >> sub;
+        }
         if (!mt) { err = "matlayer: no existe el material '" + name + "'"; return false; }
         if (sub == "add") {
             std::string path; ss >> path;
@@ -807,9 +815,11 @@ bool ScriptMaterialsCmd(const std::string& cmd, std::istringstream& ss, std::str
         Properties* P = ScriptProps();
         if (!P) { err = "propcard: sin panel de propiedades"; return false; }
         GroupPropertie* g = (which == "file") ? P->propFile : (which == "render") ? P->propRender
-                          : (which == "shadows") ? P->propShadows : NULL;
+                          : (which == "shadows") ? P->propShadows : (which == "material") ? P->propMaterial
+                          : (which == "baked") ? P->propBakedCard : (which == "parts") ? P->propMeshParts : (which == "bake") ? P->propBake : NULL;
         if (!g) { err = "propcard: tarjeta desconocida (archivo|render|sombras)"; return false; }
         g->open = (open != 0);
+        extern void PropsLayoutDirty(); PropsLayoutDirty();
         return true;
     }
     // ---- matnew : material NUEVO (propio) para la parte 0 de la malla activa (como el boton New del panel) ----

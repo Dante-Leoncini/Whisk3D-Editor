@@ -687,6 +687,24 @@ bool ScriptTopologyCmd(const std::string& cmd, std::istringstream& ss, std::stri
         const Vector3 pb = Wm * Vector3(e->pos[(size_t)b*3], e->pos[(size_t)b*3+1], e->pos[(size_t)b*3+2]);
         float ax, ay, bx, by;
         if (!vp->ProjectPoint(pa, ax, ay) || !vp->ProjectPoint(pb, bx, by)) { err = "slidetest: los vertices no proyectan"; return false; }
+        m->PopulateLayers();
+        VertexSlideCurrentOptions().correctUV = true;
+        const bool amPrev = g_autoMerge;
+        vp->Render();
+        Button* mergeButton = BarRoleBtn(vp->BarButtons, BR_AutoMerge);
+        if (!mergeButton || !mergeButton->visible || mergeButton->icon != IconType::autoMerge) {
+            err = "slidetest: falta el botón de autofusión"; return false;
+        }
+        vp->barFocusIndex = BarRoleIdx(vp->BarButtons, BR_AutoMerge);
+        vp->UpdateBar();
+        for (int toggle = 0; toggle < 2; ++toggle) {
+            const bool before = g_autoMerge;
+            LayoutClickUI(mergeButton->sx + mergeButton->width/2, mergeButton->sy + mergeButton->height/2);
+            vp->Render();
+            if (before == g_autoMerge || (mergeButton->tint != NULL) != g_autoMerge) {
+                err = "slidetest: el botón no conmutó o no reflejó el estado"; return false;
+            }
+        }
         const int posPrev = SL::Positions(m);      // ANTES de deslizar: si se mide despues ya estan encimadas
         LayoutSlideVerticesEdit();
         { const bool started = EditSlideActive() && EditXformActive();
@@ -702,7 +720,26 @@ bool ScriptTopologyCmd(const std::string& cmd, std::istringstream& ss, std::stri
                  t, e->pos[(size_t)a*3], e->pos[(size_t)a*3+1], e->pos[(size_t)a*3+2], (t > 0.99f && onTop) ? "OK" : "MAL");
           if (!(t > 0.99f && onTop)) ok = false; }
         // confirmar CON Auto Merge: se sueldan y la topologia se simplifica
-        extern bool g_autoMerge; const bool amPrev = g_autoMerge; g_autoMerge = true;
+        typedef std::vector<std::vector<float> > FaceCorners;
+        const auto corners = [](const Mesh* mesh) {
+            FaceCorners result;
+            for (size_t f = 0; f < mesh->faces3d.size(); ++f) {
+                std::vector<float> face;
+                const std::vector<int>& ring = mesh->faces3d[f].idx;
+                for (size_t c = 0; c < ring.size(); ++c) {
+                    const int v = ring[c];
+                    const int prev = ring[(c + ring.size() - 1) % ring.size()];
+                    if (memcmp(mesh->vertex + v*3, mesh->vertex + prev*3, 3*sizeof(float)) == 0) continue;
+                    for (int axis = 0; axis < 3; ++axis) face.push_back(mesh->vertex[v*3+axis]);
+                    face.push_back(mesh->uv[v*2]);
+                    face.push_back(mesh->uv[v*2+1]);
+                }
+                result.push_back(face);
+            }
+            return result;
+        };
+        const FaceCorners preview = corners(m);
+        g_autoMerge = true;
         EditXformConfirm();
         g_autoMerge = amPrev;
         { const int posAfter = SL::Positions(m);
@@ -714,6 +751,19 @@ bool ScriptTopologyCmd(const std::string& cmd, std::istringstream& ss, std::stri
           printf("      [slidetest] Auto Merge al confirmar: posiciones %d -> %d (esp -1), caras %d tris + %d quads (esp 2+4), sana=%d, slide apagado=%d -> %s\n",
                  posPrev, posAfter, tris, quads, SL::Sane(m) ? 1 : 0, EditSlideActive() ? 0 : 1, good ? "OK" : "MAL");
           if (!good) ok = false; }
+        if (!RedoMeshPanelActive() || corners(m) != preview) {
+            err = "slidetest: la fusión perdió las UV de la vista previa o la tarjeta"; return false;
+        }
+        VertexSlideCurrentOptions().factor = 0.5f;
+        VertexSlideRedoApply();
+        if (m->edit->NumVerts() != 8 || SL::Positions(m) != 8) {
+            err = "slidetest: al bajar el factor no volvió el vértice"; return false;
+        }
+        VertexSlideCurrentOptions().factor = 1.0f;
+        VertexSlideRedoApply();
+        if (m->edit->NumVerts() != 7 || corners(m) != preview) {
+            err = "slidetest: al volver a 100% no recuperó la fusión con sus UV"; return false;
+        }
         // Ctrl+Z: la geometria vuelve Y la malla EDITABLE tiene que volver con ella (el reporte era que
         // el mesh editable quedaba viejo hasta mover un vertice).
         { int steps = 0;
@@ -730,7 +780,7 @@ bool ScriptTopologyCmd(const std::string& cmd, std::istringstream& ss, std::stri
                       if (dx*dx + dy*dy + dz*dz < 1e-6f) has = true; }
                   if (!has) outside++; }
               if (outside > 0) editSane = false; }
-          const bool good = posU == 8 && quadsU == 6 && editSane;
+          const bool good = steps == 1 && posU == 8 && quadsU == 6 && editSane;
           printf("      [slidetest] Ctrl+Z (%d pasos): posiciones=%d quads=%d, editable con %d verts sincronizada=%d (esp 8 / 6 / si) -> %s\n",
                  steps, posU, quadsU, eu ? eu->NumVerts() : -1, editSane ? 1 : 0, good ? "OK" : "MAL");
           if (!good) ok = false; }
@@ -746,6 +796,15 @@ bool ScriptTopologyCmd(const std::string& cmd, std::istringstream& ss, std::stri
           printf("      [slidetest] G=mover G-G=slide G-G-G=mover otra vez: %d/%d/%d, Esc cierra=%d -> %s\n",
                  g1?1:0, g2?1:0, g3?1:0, EditXformActive()?0:1, good ? "OK" : "MAL");
           if (!good) ok = false; }
+        UndoRedo();
+        m->EnsureEdit();
+        if (!m->edit || m->edit->NumVerts() != 7 || corners(m) != preview) {
+            err = "slidetest: rehacer no recuperó la topología y las UV"; return false;
+        }
+        m->ApplyLayersToRender();
+        if (corners(m) != preview) {
+            err = "slidetest: la capa UV guardada difiere de la vista previa"; return false;
+        }
         W3dRunCommand("mode object", e2);
         UndoClear();
         if (!ok) { err = "slidetest: ver los MAL de arriba"; return false; }

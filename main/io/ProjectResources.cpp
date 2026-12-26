@@ -6,6 +6,7 @@
 // ============================================================================
 #include "io/PrefabsEditor.h"
 #include "io/ProjectResources.h"
+#include "objects/Curve.h"
 #include "io/TextureModifiers.h"
 #include "io/AudioModifiers.h"
 #include "objects/ReflectionProbe.h"     // la sonda de reflejo: usuaria de su imagen 360
@@ -414,7 +415,7 @@ static void UsersMaterials(std::map<const Material*, int>& count) {
     }
     const std::vector<MeshResource*>& reg = W3dMeshesRegistry();
     for (size_t i = 0; i < reg.size(); i++) {
-        if (useMesh[reg[i]] > 0) continue;
+        if (reg[i]->deleted || useMesh[reg[i]] > 0) continue;
         // huerfana: sus materiales (resueltos aunque no este cargada; se cachean en el recurso)
         if (reg[i]->materials.empty() && !reg[i]->entry.empty() && !gUnreadableMats.count(reg[i]->serial))
             if (!W3dMeshResourceMaterials(reg[i], NULL)) gUnreadableMats.insert(reg[i]->serial);
@@ -836,14 +837,22 @@ static std::string FontSibling(const std::string& key) {
     for (size_t i = 0; i < gEntriesTex.size(); i++) if (KeyTexture(gEntriesTex[i]) == h) return h;
     return std::string();
 }
+// Both shader configurations own texture references, including when the baked preview is off.
+static std::vector<Material*> TextureSurfaces() {
+    std::vector<Material*> surfaces(Materials);
+    for (size_t i=0; i<Materials.size(); ++i)
+        if (Materials[i] && Materials[i]->baked.data) surfaces.push_back(Materials[i]->baked.data);
+    return surfaces;
+}
 static void UsersTextures(std::map<std::string, TexUse>& use, bool withObjects) {
     std::vector<std::string> mixInputs;
     TexModsListInputs(mixInputs);
     for (size_t i = 0; i < mixInputs.size(); ++i) ++use[KeyTexture(mixInputs[i])].users;
     // materiales -> que claves usan
     std::map<const Material*, std::set<std::string> > byMat;
-    for (size_t i = 0; i < Materials.size(); i++) {
-        const Material* m = Materials[i];
+    const std::vector<Material*> surfaces = TextureSurfaces();
+    for (size_t i = 0; i < surfaces.size(); i++) {
+        const Material* m = surfaces[i];
         if (!m || !m->lib.empty()) continue;   // (uno de una LIBRERIA: sus texturas son de ella)
         std::set<std::string>& s = byMat[m];
         if (m->texture && !m->texture->path.empty()) s.insert(KeyTexture(m->texture->path));
@@ -975,10 +984,11 @@ static Texture* LoadedTextureOf(const std::string& key) {
 static bool EntryTextureTaken(const std::string& e) {
     if (W3dContainerExists(e) && !gPurgedTex.count(e)) return true;
     if (LoadedTextureOf(e)) return true;
-    for (size_t i = 0; i < Materials.size(); i++) {
-        const std::string p = Materials[i] ? PendingTextureOf(Materials[i]) : std::string();
+    const std::vector<Material*> surfaces = TextureSurfaces();
+    for (size_t i = 0; i < surfaces.size(); i++) {
+        const std::string p = surfaces[i] ? PendingTextureOf(surfaces[i]) : std::string();
         if (!p.empty() && KeyTexture(p) == e) return true;
-        std::vector<std::string*> rd; PathsAsleep(Materials[i], rd);
+        std::vector<std::string*> rd; PathsAsleep(surfaces[i], rd);
         for (size_t k = 0; k < rd.size(); k++) if (KeyTexture(*rd[k]) == e) return true;
     }
     return false;
@@ -1105,13 +1115,14 @@ static std::string MoveSourceJson(const std::string& oldPng, const std::string& 
 static void ChangeTexturePath(Texture* t, const std::string& old, const std::string& newValue) {
     TexModsRename(old, newValue);
     if (t) TextureRename(t, newValue);
-    for (size_t i = 0; i < Materials.size(); i++) {
-        std::string* p = Materials[i] ? PendingTextureRefOf(Materials[i]) : NULL;
+    const std::vector<Material*> surfaces = TextureSurfaces();
+    for (size_t i = 0; i < surfaces.size(); i++) {
+        std::string* p = surfaces[i] ? PendingTextureRefOf(surfaces[i]) : NULL;
         if (p) RenamePath(*p, old, newValue);
-        std::vector<std::string*> rd; PathsAsleep(Materials[i], rd);   // (normal map y capas dormidas)
+        std::vector<std::string*> rd; PathsAsleep(surfaces[i], rd);   // (normal map y capas dormidas)
         for (size_t k = 0; k < rd.size(); k++) RenamePath(*rd[k], old, newValue);
-        if (Materials[i])
-            for (W3dShaderValues::iterator v=Materials[i]->shaderValues.begin();v!=Materials[i]->shaderValues.end();++v)
+        if (surfaces[i])
+            for (W3dShaderValues::iterator v=surfaces[i]->shaderValues.begin();v!=surfaces[i]->shaderValues.end();++v)
                 if (v->second.type==W3dShaderTexture) RenamePath(v->second.path,old,newValue);
     }
     { std::vector<Object*> roots; W3dLiveRoots(roots);   // (las escenas/prefabs que no se miran tambien)
@@ -1398,6 +1409,144 @@ static void RestoreEntry(RetainedEntry* r) {
     w3dLogf("[biblioteca] entrada repuesta por el undo: %s (%u bytes)", r->entry.c_str(), (unsigned)r->bytes.size());
     std::vector<unsigned char>().swap(r->bytes);   // (ya esta en el overlay: otro guardado la vuelve a retener)
     W3dResourcesViewInvalidate();                  // el listado del contenedor cambio
+}
+
+// Import can reuse an image by content, including one hidden by an earlier undo.
+std::string W3dImportTextureBytes(const std::string& name, const std::vector<unsigned char>& bytes) {
+    const std::string key=W3dImportAssetBytes(name,"textures",bytes);
+    gPurgedTex.erase(key);
+    return key;
+}
+static void VisibleTextureEntries(std::vector<std::string>& entries) {
+    W3dContainerListFolder("textures/",entries);
+    for (size_t i=entries.size(); i-- > 0;)
+        if (gPurgedTex.count(entries[i])) entries.erase(entries.begin()+i);
+}
+struct ImportedAssets {
+    size_t firstMaterial;
+    unsigned firstObject;
+    int lastMeshSerial;
+    std::set<std::string> previousAnimSets;
+    std::vector<Object*> owners;
+    std::vector<int> hiddenMeshes;
+    std::vector<W3dAnimSetRow> hiddenAnimSets;
+    std::vector<RetainedEntry*> animEntries;
+    std::vector<std::string> previousEntries;
+    std::vector<Material*> materials;
+    std::vector<std::string> pending;
+    std::vector<RetainedEntry*> textures;
+    bool live;
+    ImportedAssets() : firstMaterial(Materials.size()), firstObject(W3dObjectsSpawned()), lastMeshSerial(0), live(true) {
+        VisibleTextureEntries(previousEntries);
+        const std::vector<MeshResource*>& meshes=W3dMeshesRegistry();
+        for (size_t i=0;i<meshes.size();++i) lastMeshSerial=(std::max)(lastMeshSerial,meshes[i]->serial);
+        const std::vector<W3dAnimSetRow>& sets=W3dAnimSetsRegistry();
+        for (size_t i=0;i<sets.size();++i) previousAnimSets.insert(sets[i].name);
+    }
+    ~ImportedAssets() {
+        for (size_t i=0;i<textures.size();++i) ReleaseEntry(textures[i]);
+        for (size_t i=0;i<animEntries.size();++i) ReleaseEntry(animEntries[i]);
+    }
+};
+ImportedAssets* W3dBeginImportedAssets() { return new ImportedAssets(); }
+// Mesh resources and animation-library rows may first be registered by Save, long
+// after the import. Resolve them from their original owners after those leave the tree.
+static void HideImportedGeometry(ImportedAssets* u) {
+    std::set<std::string> clips;
+    for (size_t i=0;i<u->owners.size();++i) {
+        Object* o=u->owners[i];
+        if (o->getType()==ObjectType::mesh) {
+            MeshResource* r=static_cast<Mesh*>(o)->mesh;
+            if (r && !r->deleted && r->serial>u->lastMeshSerial && !W3dMeshResourceUsersInScene(r)) {
+                r->deleted=true;
+                u->hiddenMeshes.push_back(r->serial);
+            }
+        }
+        if (o->getType()==ObjectType::armature) clips.insert(static_cast<Armature*>(o)->animSetName);
+        if (o->clipsHier) clips.insert(o->clipsHier->animset);
+    }
+    if (clips.empty()) return;
+    std::vector<W3dAnimSetRow> rows=W3dAnimSetsRegistry();
+    for (size_t i=rows.size();i-- > 0;) {
+        const W3dAnimSetRow& row=rows[i];
+        if (!clips.count(row.name) || u->previousAnimSets.count(row.name) || W3dAnimSetUsers(NULL,row.name,NULL)) continue;
+        u->hiddenAnimSets.push_back(row);
+        u->animEntries.push_back(RetainEntry(row.entry));
+        gPurgedArch.insert(row.entry);
+        rows.erase(rows.begin()+i);
+    }
+    if (!u->hiddenAnimSets.empty()) W3dAnimSetsRegistrySet(rows);
+}
+static void RestoreImportedGeometry(ImportedAssets* u) {
+    for (size_t i=0;i<u->hiddenMeshes.size();++i) {
+        MeshResource* r=W3dMeshResourceBySerial(u->hiddenMeshes[i]);
+        if (r) r->deleted=false;
+    }
+    u->hiddenMeshes.clear();
+    if (u->hiddenAnimSets.empty()) return;
+    std::vector<W3dAnimSetRow> rows=W3dAnimSetsRegistry();
+    for (size_t i=u->hiddenAnimSets.size();i-- > 0;) {
+        RestoreEntry(u->animEntries[i]);
+        ReleaseEntry(u->animEntries[i]);
+        gPurgedArch.erase(u->hiddenAnimSets[i].entry);
+        rows.push_back(u->hiddenAnimSets[i]);
+    }
+    W3dAnimSetsRegistrySet(rows);
+    u->hiddenAnimSets.clear();
+    u->animEntries.clear();
+}
+static void SwapImportedAssets(void* data) {
+    ImportedAssets* u=static_cast<ImportedAssets*>(data);
+    if (u->live) {
+        HideImportedGeometry(u);
+        for (size_t i=0;i<u->materials.size();++i) {
+            u->pending[i]=TakePendingTexture(u->materials[i]);
+            MaterialPurge(u->materials[i]);
+        }
+        for (size_t i=0;i<u->textures.size();++i) {
+            const std::string& key=u->textures[i]->entry;
+            gPurgedTex.insert(key);
+            for (Texture* t=LoadedTextureOf(key); t; t=LoadedTextureOf(key))
+                if (!PurgeTextureLoaded(t)) break;
+        }
+    } else {
+        RestoreImportedGeometry(u);
+        for (size_t i=0;i<u->textures.size();++i) {
+            RestoreEntry(u->textures[i]);
+            gPurgedTex.erase(u->textures[i]->entry);
+        }
+        for (size_t i=0;i<u->materials.size();++i) {
+            MaterialRevive(u->materials[i]);
+            if (!u->pending[i].empty()) EnqueueTexture(u->materials[i],u->pending[i]);
+        }
+    }
+    u->live=!u->live;
+    W3dResourcesViewInvalidate();
+}
+static void UnlinkImportedOwner(void* data,Object* deleted) {
+    std::vector<Object*>& owners=static_cast<ImportedAssets*>(data)->owners;
+    owners.erase(std::remove(owners.begin(),owners.end(),deleted),owners.end());
+}
+static void FreeImportedAssets(void* data) { delete static_cast<ImportedAssets*>(data); }
+bool W3dFinishImportedAssets(ImportedAssets* u, UndoExternal& ops) {
+    std::vector<std::string> now;
+    VisibleTextureEntries(now);
+    for (size_t i=0;i<now.size();++i)
+        if (!std::binary_search(u->previousEntries.begin(),u->previousEntries.end(),now[i]))
+            u->textures.push_back(RetainEntry(now[i]));
+    std::vector<std::string>().swap(u->previousEntries);
+    for (size_t i=u->firstMaterial;i<Materials.size();++i) u->materials.push_back(Materials[i]);
+    u->pending.resize(u->materials.size());
+    std::vector<Object*> objects;
+    CollectObjects(SceneCollection,objects);
+    for (size_t i=0;i<objects.size();++i) {
+        Object* o=objects[i];
+        if (o->serial>=u->firstObject && (o->getType()==ObjectType::mesh || o->getType()==ObjectType::armature || o->clipsHier))
+            u->owners.push_back(o);
+    }
+    if (u->owners.empty() && u->materials.empty() && u->textures.empty()) { delete u; return false; }
+    ops.apply=SwapImportedAssets; ops.free=FreeImportedAssets; ops.unlink=UnlinkImportedOwner;
+    return true;
 }
 
 // el PASO de dentro/fuera: 'de' es la ruta de ahora, 'a' la otra; 'aOutside' = 'a' es la de disco. 'ret' = su
@@ -2055,8 +2204,9 @@ public:
         UndoRemovedTex* u = new UndoRemovedTex();
         u->key = id; u->removed = false;
         u->ret = RetainEntry(id);
-        for (size_t i = 0; i < Materials.size(); i++) {
-            Material* m = Materials[i];
+        const std::vector<Material*> surfaces = TextureSurfaces();
+        for (size_t i = 0; i < surfaces.size(); i++) {
+            Material* m = surfaces[i];
             if (!m) continue;
             RemovedTexMat x; x.m = m;
             if (m->texture && KeyTexture(m->texture->path) == id) { x.where = -1; x.t = m->texture; u->mats.push_back(x); }
@@ -2342,13 +2492,40 @@ public:
 // ============================================================================
 //  LO PURGADO QUE VUELVE (un undo lo volvio a poner en uso)
 // ============================================================================
-static bool MaterialNamesTexture(const Material* m, const Texture* t) {
+static bool MaterialNamesTexture(const Material* m, const Texture* t, bool includeBakedLayers = true) {
     if (!m || !t) return false;
     if (m->texture == t || m->normalTexture == t || m->textureB == t) return true;
     for (int k = W3D_MAP_EMISSION; k < W3D_MAPS; k++) if (m->mapTex[k] == t) return true;
-    for (size_t c = 0; c < m->layers.size(); c++) if (m->layers[c].tex == t) return true;
+    for (size_t c = 0; c < m->layers.size(); c++) if (m->layers[c].tex == t && (includeBakedLayers || !m->layers[c].baked)) return true;
     for (W3dShaderValues::const_iterator v=m->shaderValues.begin();v!=m->shaderValues.end();++v)
         if (v->second.texture==t) return true;
+    return false;
+}
+bool W3dBakeOverwritesSource(const std::set<const Texture*>& targets) {
+    std::vector<Object*> objects;
+    ObjectsScene(objects);
+    std::set<Material*> assigned;
+    for (size_t i = 0; i < objects.size(); ++i) {
+        if (objects[i]->getType() == ObjectType::curve) assigned.insert(((Curve*)objects[i])->material);
+        if (objects[i]->getType() != ObjectType::mesh) continue;
+        Mesh* mesh = (Mesh*)objects[i];
+        for (size_t g = 0; g < mesh->materialsGroup.size(); ++g) {
+            const MaterialGroup& group = mesh->materialsGroup[g];
+            assigned.insert(group.material);
+            assigned.insert(group.layersMat.begin(), group.layersMat.end());
+        }
+    }
+    std::set<Material*> sources;
+    for (std::set<Material*>::iterator it = assigned.begin(); it != assigned.end(); ++it) {
+        if (*it) sources.insert(*it);
+    }
+    for (std::set<Material*>::iterator it = sources.begin(); it != sources.end(); ++it) TexturesWake(*it);
+    LoadAllPendingTextures();
+    for (std::set<Material*>::iterator it = sources.begin(); it != sources.end(); ++it) {
+        for (std::set<const Texture*>::const_iterator t = targets.begin(); t != targets.end(); ++t) {
+            if (MaterialNamesTexture(*it, *t, false)) return true;
+        }
+    }
     return false;
 }
 // (la purgada no tenia referencias -la purga las cero-: la ranura solo toma una de la viva)
@@ -2368,8 +2545,9 @@ static void RepointTexture(Material* m, Texture* of, Texture* a) {
 extern int W3dUndoTextureOwners(const Texture* t);   // (DropResource.cpp)
 static int SlotsOf(const Texture* t) {
     int n = W3dUndoTextureOwners(t);
-    for (size_t i = 0; i < Materials.size(); i++) {
-        const Material* m = Materials[i];
+    const std::vector<Material*> surfaces = TextureSurfaces();
+    for (size_t i = 0; i < surfaces.size(); i++) {
+        const Material* m = surfaces[i];
         if (!m) continue;
         if (m->texture == t) n++;
         if (m->normalTexture == t) n++;
@@ -2402,7 +2580,8 @@ void W3dResourcesCheckPurged() {
     for (size_t k = 0; k < tp.size(); k++) {
         Texture* t = tp[k];
         bool used  = false;
-        for (size_t i = 0; i < Materials.size() && !used; i++) used = MaterialNamesTexture(Materials[i], t);
+        const std::vector<Material*> surfaces = TextureSurfaces();
+        for (size_t i = 0; i < surfaces.size() && !used; i++) used = MaterialNamesTexture(surfaces[i], t);
         for (size_t i = 0; i < AnimatedMaterials.size() && !used; i++)
             if (AnimatedMaterials[i])
                 for (size_t f = 0; f < AnimatedMaterials[i]->frameTextures.size() && !used; f++)
@@ -2410,7 +2589,7 @@ void W3dResourcesCheckPurged() {
         if (!used) continue;
         Texture* live = TextureFind(t->path);
         if (live) {
-            for (size_t i = 0; i < Materials.size(); i++) RepointTexture(Materials[i], t, live);
+            for (size_t i = 0; i < surfaces.size(); i++) RepointTexture(surfaces[i], t, live);
             for (size_t i = 0; i < AnimatedMaterials.size(); i++)
                 if (AnimatedMaterials[i])
                     for (size_t f = 0; f < AnimatedMaterials[i]->frameTextures.size(); f++)
@@ -3132,7 +3311,8 @@ static std::string  gFailedPrev;         // la clave que no cargo (no reintentar
 
 // algun material (vivo, purgado o animado) guarda ese puntero
 static bool TextureInMaterials(const Texture* t) {
-    for (size_t i = 0; i < Materials.size(); i++) if (MaterialNamesTexture(Materials[i], t)) return true;
+    const std::vector<Material*> surfaces = TextureSurfaces();
+    for (size_t i=0; i<surfaces.size(); ++i) if (MaterialNamesTexture(surfaces[i],t)) return true;
     const std::vector<Material*>& mp = MaterialsPurged();
     for (size_t i = 0; i < mp.size(); i++) if (MaterialNamesTexture(mp[i], t)) return true;
     for (size_t i = 0; i < AnimatedMaterials.size(); i++)

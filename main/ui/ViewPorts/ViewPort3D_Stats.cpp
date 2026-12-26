@@ -171,7 +171,9 @@ void Viewport3D::RenderStats(){
           StatLine(buf, width, margin, ly, lineH); }
     }
     if (OverlayFps){
-        sprintf(buf, "fps: %d", (int)(g_currentFps + 0.5f)); StatLine(buf, width, margin, ly, lineH);
+        if (g_currentFps < 10.0f) sprintf(buf, "fps: %.1f", g_currentFps);
+        else sprintf(buf, "fps: %d", (int)(g_currentFps + 0.5f));
+        StatLine(buf, width, margin, ly, lineH);
         // con el trazado: las imagenes trazadas terminadas por segundo (el editor puede dibujar mas cuadros que eso)
         if (view == RenderType::Rendered && g_rt.on) {
             sprintf(buf, "rt: %.1f fps", RTImagesPerSecond()); StatLine(buf, width, margin, ly, lineH);

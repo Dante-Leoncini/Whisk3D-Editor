@@ -605,8 +605,28 @@ static int CategoryType(const std::string& c) {
     if (c == "shaders")  return W3D_VIEW_SHADERS;
     return -1;
 }
+static bool ImportModelFile(const std::string& path, const std::string& folder, bool in3D,
+                            bool sceneTree, std::string* that) {
+    if (InteractionMode != ObjectMode || state != editNavigation) { if (that) *that = T("Only in Object Mode"); return false; }
+    const unsigned int prev = SerialMaxRec(SceneCollection);
+    if (!ImportModelByExtension(path,!in3D && !sceneTree)) { if (that) *that = std::string(T("Could not import")) + ": " + LeafOf(path); return false; }
+    if (in3D || sceneTree) { if (that) *that = std::string(T("Imported")) + ": " + LeafOf(path); return true; }
+    // a la BIBLIOTECA: lo que nacio en este import pasa a un prefab nuevo y la instancia se va de la escena
+    DeselectAll();
+    Object* first = NULL;
+    SelectNew(SceneCollection, prev, &first);
+    if (!first) { if (that) *that = std::string(T("Imported")) + ": " + LeafOf(path); return true; }
+    ActiveObj = first;
+    std::string name, reason;
+    if (!W3dPrefabCreateFromSelection(&name, &reason)) { if (that) *that = T(reason.c_str()); return false; }
+    Remove(false);   // (la instancia que dejo el prefab: el modelo queda solo en la biblioteca)
+    if (!folder.empty()) W3dViewRecMove(W3D_VIEW_PREFABS, name, folder);   // (a la carpeta donde se solto)
+    if (that) *that = std::string(T("Prefab created")) + ": " + name;
+    w3dLogf("[biblioteca] '%s' soltado: prefab '%s'", path.c_str(), name.c_str());
+    return true;
+}
 static bool ImportResourceFile(const std::string& path, const std::string& folder, Viewport3D* viewport,
-                               int mx, int my, std::string* that) {
+                               int mx, int my, std::string* that, bool sceneTree=false) {
     const bool in3D = viewport != NULL;
     const std::string cat = W3dCategoryByExtension(path);
     const std::string ext = ExtOf(path);
@@ -616,23 +636,11 @@ static bool ImportResourceFile(const std::string& path, const std::string& folde
         return false;
     }
     if (isModel) {
-        if (InteractionMode != ObjectMode || state != editNavigation) { if (that) *that = T("Only in Object Mode"); return false; }
-        const unsigned int prev = SerialMaxRec(SceneCollection);
-        if (!ImportModelByExtension(path)) { if (that) *that = std::string(T("Could not import")) + ": " + LeafOf(path); return false; }
-        if (in3D) { if (that) *that = std::string(T("Imported")) + ": " + LeafOf(path); return true; }
-        // a la BIBLIOTECA: lo que nacio en este import pasa a un prefab nuevo y la instancia se va de la escena
-        DeselectAll();
-        Object* first = NULL;
-        SelectNew(SceneCollection, prev, &first);
-        if (!first) { if (that) *that = std::string(T("Imported")) + ": " + LeafOf(path); return true; }
-        ActiveObj = first;
-        std::string name, reason;
-        if (!W3dPrefabCreateFromSelection(&name, &reason)) { if (that) *that = T(reason.c_str()); return false; }
-        Remove(false);   // (la instancia que dejo el prefab: el modelo queda solo en la biblioteca)
-        if (!folder.empty()) W3dViewRecMove(W3D_VIEW_PREFABS, name, folder);   // (a la carpeta donde se solto)
-        if (that) *that = std::string(T("Prefab created")) + ": " + name;
-        w3dLogf("[biblioteca] '%s' soltado: prefab '%s'", path.c_str(), name.c_str());
-        return true;
+        const bool group=!in3D && !sceneTree && (ext=="glb" || ext=="gltf");
+        if (group) UndoGroupStart();
+        const bool ok=ImportModelFile(path,folder,in3D,sceneTree,that);
+        if (group) UndoGroupSequentialEnd();
+        return ok;
     }
     // un ARCHIVO de afuera: queda afuera (referencia externa); a meterlo adentro del .w3d, desde la Biblioteca
     if (!in3D && !W3dContainerEnsure()) {
@@ -696,5 +704,6 @@ bool W3dReleaseFile(const std::string& path0, int mx, int my, std::string* that)
         return W3dStripEditorDrop(under, mx, my, type, path, false, that);
     }
     const std::string folder = in3D ? std::string() : FolderUnder(under, mx, my);
-    return ImportResourceFile(path, folder, in3D ? static_cast<Viewport3D*>(under) : NULL, mx, my, that);
+    const bool sceneTree=under && under->isLeaf() && VpIsOutliner(under) && !static_cast<Outliner*>(under)->InLibrary();
+    return ImportResourceFile(path, folder, in3D ? static_cast<Viewport3D*>(under) : NULL, mx, my, that, sceneTree);
 }

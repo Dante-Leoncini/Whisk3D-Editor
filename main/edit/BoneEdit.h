@@ -36,6 +36,7 @@ void CollectSameNamedVGroups(Object* node, Armature* a, const std::string& name,
 
 // hay Edit Mode de armature? (InteractionMode==EditMode y el objeto activo es un armature)
 bool BoneEditActive();
+bool BoneSelectionCenterWorld(Armature* arm, bool activeOnly, Vector3& center);
 Armature* BoneEditArm(); // el armature en edicion (NULL si no aplica)
 
 // --- SELECCION por puntas/huesos (mantienen la punta compartida sincronizada) ---
@@ -92,6 +93,7 @@ void BoneGrabStart(Armature* a, const std::vector<int>& bones, const std::vector
 void BoneGrabStartSelection(Armature* a, bool byClick);
 bool BoneGrabActive();
 bool BoneGrabByClick();
+void BoneRebasePointer(int x, int y);
 void BoneGrabMotion3D(Viewport3D* vp, int mx, int my);   // arrastre en el plano de la vista (3D)
 void BoneGrabMotionUV(float du, float dv);               // delta ABSOLUTO (desde el arranque) en UV: X/Y local, Z fijo
 void BoneGrabConfirm();
@@ -109,12 +111,12 @@ void BoneXformNumValue(float v);           // valor numerico exacto tipeado (Num
 void BoneXformReapply();                   // re-aplica con el eje/orientacion nuevos (toolbar/menu Orient)
 void BoneCycleAxis(int axis);              // X/Y/Z (0/1/2): constrinie; re-apretar cicla la orientacion
 void BoneCyclePlane(int axis);             // Shift+X/Y/Z: al plano (grab/scale)
-void BoneCycleOrient();                    // R de nuevo: cicla Global->Local->View
+void BoneCycleOrient(bool orbitalOnly = false);                    // R de nuevo: cicla Global->Local->View
 bool BoneAxesWorld(Vector3& ex, Vector3& ey, Vector3& ez); // ejes del transform en MUNDO (para la linea-guia)
 
 // pick de hueso para EDIT (head/tail crudos, no la pose): las PUNTAS tienen prioridad (radio en px);
 // si no, el cuerpo. outMask: 1=head 2=tail 3=cuerpo. lmx/lmy en coords LOCALES del viewport.
-int BonePickEdit(Viewport3D* vp, Armature* a, float lmx, float lmy, int* outMask);
+int BonePick3D(Viewport3D* vp, Armature* a, float lmx, float lmy, int* outMask);
 // click completo del 3D en Edit-de-armature: seleccion explicita de punta/hueso (shift agrega) +
 // arranca el drag de LO SELECCIONADO. true = consumio el click (lo llama ScenePick3D).
 bool BoneEditClick3D(Viewport3D* vp, int mx, int my, int vx, int vy, bool shift);

@@ -19,6 +19,7 @@ std::string W3dShaderName(const std::string& path);
 void PropsProjectShaderPaths(std::vector<std::string>& paths);
 void PropsOpenMenuUnderButton(PopupMenu* menu, Button* button);
 void PickerGrid(PopupMenu* menu);
+void OpenBakeTexturePicker(Button* button, void (*pick)(int), const char* emptyLabel);
 std::string TextureName(Texture* texture);
 void VisibleIfChanges(Button* button, bool visible);
 void HiddenIfChanges(PropLabel* label, bool hidden);

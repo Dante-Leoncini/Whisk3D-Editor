@@ -19,6 +19,7 @@
 //      la luz, la opcion, el on/off, el rango manual, el array, Max...
 //  - el MOTIVO, en rojo, si la rutina no pasa la validacion del editor.
 // ============================================================================
+#include "ViewPorts/TextureSourceMenu.h"
 #include "ViewPorts/Properties.h"
 #include "objects/Routine.h"
 #include "objects/Mesh.h"
@@ -387,10 +388,11 @@ static void BuildMeshes(PopupMenu* root, const W3dStep& p, bool withParts) {
         }
     }
 }
+static void RefLoadedTexture(const std::string& picked);
 enum { kRefLoadTexture = 700000 };   // (el id de "Cargar textura" en el menu de las texturas)
 static void BuildTextures(PopupMenu* root, const W3dStep& p) {
     // arriba, CARGAR una de afuera (una imagen 360 para el fondo, una textura que todavia no usa nadie)
-    { MenuItem* it = root->Add(T("Load Texture"), kRefLoadTexture, (int)IconType::archive); (void)it; }
+    AddTextureSources(root, kRefLoadTexture);
     std::vector<std::string> paths;
     for (size_t i = 0; i < Textures.size(); i++)
         if (Textures[i] && !Textures[i]->path.empty()) paths.push_back(Textures[i]->path);
@@ -443,6 +445,7 @@ static void RefLoadedTexture(const std::string& picked) {
     PropsLayoutDirty();
 }
 static void ActionPickedRef(int id) {
+    if (OpenTextureSource(id, RefLoadedTexture)) return;
     Routine* r = RuActive(); W3dStep* p = RuStep(r);
     if (p && id == kRefLoadTexture && !gRefIsSecond) {
         OpenFileBrowser(T("Load Texture"), T("Open"), ".png .jpg .jpeg .bmp .tga .hdr", RefLoadedTexture);

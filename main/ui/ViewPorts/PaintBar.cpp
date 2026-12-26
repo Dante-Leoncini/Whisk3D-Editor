@@ -1,6 +1,7 @@
 // ============================================================================
 //  PaintBar.cpp - la barra de pintura (ver PaintBar.h)
 // ============================================================================
+#include "ViewPorts/TextureSourceMenu.h"
 #include "ui/ViewPorts/PaintBar.h"
 #include "ViewPorts/ViewPorts.h"          // ViewportBase, BarRoleBtn
 #include "ViewPorts/UVEditor.h"           // UVShownTexture (la textura del editor UV)
@@ -692,7 +693,9 @@ static void StencilBridgeTick() {
     StencilSet(t);       // (el stencil retiene la suya)
     TextureRelease(t);   // (la del selector)
 }
+static void PickStencilTexture(const std::string& path) { StencilSet(TextureFind(path)); }
 static void ActionStencil(int id) {
+    if (OpenTextureSource(id, PickStencilTexture)) return;
     if (id == ID_StencilNone) StencilSet(NULL);
     else if (id == ID_StencilLoad) StencilLoadImage();
     else if (id >= ID_StencilTex) {
@@ -709,7 +712,7 @@ static void OpenStencilMenu(Button* b) {
     Texture* cur = StencilTexture();
     MenuItem* it = m->Add(T("No stencil"), ID_StencilNone, (int)IconType::close);
     if (it && !cur) it->green = true;
-    m->Add(T("Load Image..."), ID_StencilLoad, (int)IconType::archive);
+    AddTextureSources(m, ID_StencilLoad, "Load Image...");
     for (size_t i = (size_t)TexturesBase(); i < Textures.size(); i++) {
         Texture* t = Textures[i];
         if (!t || t->path.empty()) continue;
@@ -1063,7 +1066,15 @@ static void LoadBrushStamp(const std::string& path) {
     if (gBrushStampFromEditor) OpenBrushEditor();
 }
 
+static void BrushTextureCreated(const std::string& path) {
+    Texture* texture = TextureFind(path);
+    TexPixels pixels;
+    if (texture && TexEditPixels(texture, pixels))
+        SetBrushStamp(BaseName(path), pixels.px, pixels.w, pixels.h);
+    if (gBrushStampFromEditor) OpenBrushEditor();
+}
 static void ChooseBrushStamp(int id) {
+    if (OpenTextureSource(id, BrushTextureCreated)) return;
     if (id == 0) BrushEditActive().stamp = BrushStamp();
     else if (id == 1) {
         OpenFileBrowser(T("Brush texture"), T("Open"), ".png .jpg .jpeg .bmp .tga", LoadBrushStamp);
@@ -1089,7 +1100,7 @@ static void OpenBrushStampMenu(Button* anchor) {
     menu->action = ChooseBrushStamp;
     MenuItem* empty = menu->Add(T("No texture"), 0, (int)IconType::close);
     if (empty) empty->green = BrushActive().stamp.mask.empty();
-    menu->Add(T("Load Image..."), 1, (int)IconType::archive);
+    AddTextureSources(menu, 1, "Load Image...");
     for (size_t i = (size_t)TexturesBase(); i < Textures.size(); ++i) {
         Texture* t = Textures[i];
         if (!t || t->path.empty()) continue;
