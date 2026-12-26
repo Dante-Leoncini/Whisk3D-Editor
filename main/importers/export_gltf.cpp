@@ -338,6 +338,16 @@ const char* VrmPreset(const std::string& name) {   // shape key -> expresion est
 }
 std::string VrmV3(float x, float y, float z) { return "{\"x\":" + Ftos(x) + ",\"y\":" + Ftos(y) + ",\"z\":" + Ftos(z) + "}"; }
 
+void VrmCheckMissing(const std::map<std::string, int>& human, std::vector<std::string>& missing) {
+    static const char* req[] = { "hips","spine","head","leftUpperLeg","leftLowerLeg","leftFoot","rightUpperLeg","rightLowerLeg","rightFoot",
+        "leftUpperArm","leftLowerArm","leftHand","rightUpperArm","rightLowerArm","rightHand", NULL };
+    for (int i = 0; req[i]; i++) if (!human.count(req[i])) missing.push_back(req[i]);
+    if (!g_w3dVrm1) {
+        if (!human.count("chest")) missing.push_back("chest");
+        if (!human.count("neck")) missing.push_back("neck");
+    }
+}
+
 void VrmHumanMap(Armature* arm, int nBones, std::map<std::string, int>& human, std::vector<std::string>& missing) {
     for (int j = 0; j < nBones; j++) { const std::string s = VrmSlot(arm->bones[j].name); if (!s.empty() && !human.count(s)) human[s] = j; }
     if (!human.count("hips")) for (int j = 0; j < nBones; j++) if (arm->bones[j].parent < 0) { human["hips"] = j; break; }
@@ -349,9 +359,7 @@ void VrmHumanMap(Armature* arm, int nBones, std::map<std::string, int>& human, s
         const int mid = arm->bones[human[E]].parent;
         if (mid >= 0 && mid != human[U]) { int p = arm->bones[mid].parent; if (p == human[U]) human[Lw] = mid; }
       } }
-    static const char* req[] = { "hips","spine","chest","neck","head","leftUpperLeg","leftLowerLeg","leftFoot","rightUpperLeg","rightLowerLeg","rightFoot",
-        "leftUpperArm","leftLowerArm","leftHand","rightUpperArm","rightLowerArm","rightHand", NULL };
-    for (int i = 0; req[i]; i++) if (!human.count(req[i])) missing.push_back(req[i]);
+    VrmCheckMissing(human, missing);
     if (!missing.empty()) { std::set<int> used; for (std::map<std::string, int>::const_iterator it = human.begin(); it != human.end(); ++it) used.insert(it->second);
         std::string l; int n = 0; for (int j = 0; j < nBones && n < 60; j++) if (!used.count(j)) { l += (n ? ", " : "") + arm->bones[j].name; n++; }
         w3dLogf("ExportVRM: huesos SIN asignar a una ranura humanoide: %s", l.c_str()); }
@@ -363,11 +371,6 @@ void VrmHumanMap(Armature* arm, int nBones, std::map<std::string, int>& human, s
 //  originales y SUS metadatos. La heuristica VrmSlot/VrmPreset queda solo como
 //  respaldo para modelos sin datos (creados en Whisk3D o importados antes de v13).
 // ---------------------------------------------------------------------------
-void VrmCheckMissing(const std::map<std::string, int>& human, std::vector<std::string>& missing) {
-    static const char* req[] = { "hips","spine","chest","neck","head","leftUpperLeg","leftLowerLeg","leftFoot","rightUpperLeg","rightLowerLeg","rightFoot",
-        "leftUpperArm","leftLowerArm","leftHand","rightUpperArm","rightLowerArm","rightHand", NULL };
-    for (int i = 0; req[i]; i++) if (!human.count(req[i])) missing.push_back(req[i]);
-}
 // los pulgares cambian de nombre: 0.x Proximal/Intermediate = 1.0 Metacarpal/Proximal. spec = origen de los datos
 std::string VrmSlotFor(const std::string& slot, int spec) {
     const size_t at = slot.find("Thumb");
@@ -885,14 +888,32 @@ bool ExportVRM(const std::string& filepath, bool selectedOnly) {
 }
 
 bool ExportGLTF(const std::string& filepath, bool selectedOnly, bool binary) {
-    std::vector<Mesh*> meshes; CollectMeshes(SceneCollection, selectedOnly, meshes);
+    std::vector<Mesh*> meshes;
+    Armature* arm = NULL;
     if (g_w3dExportVrm) {
-        // VRM = el personaje entero: las mallas con esqueleto, elijas la malla o el esqueleto (o nada). El cubo de la escena no va.
-        std::vector<Mesh*> all, pick; CollectMeshes(SceneCollection, false, all);
-        for (size_t i = 0; i < all.size(); i++) if (all[i]->skinArmature && (!selectedOnly || all[i]->select || ((Object*)all[i]->skinArmature)->select)) pick.push_back(all[i]);
-        if (pick.empty()) for (size_t i = 0; i < all.size(); i++) if (all[i]->skinArmature) pick.push_back(all[i]);
-        if (!pick.empty()) meshes = pick;
+        std::vector<Mesh*> sceneMeshes;
+        CollectMeshes(SceneCollection, false, sceneMeshes);
+        for (size_t i = 0; i < sceneMeshes.size(); ++i) {
+            Mesh* mesh = sceneMeshes[i];
+            Armature* rig = mesh->skinArmature;
+            if (!rig || (selectedOnly && !mesh->select && !rig->select)) continue;
+            if (arm && rig != arm) {
+                Notify(T("Select a single avatar to export VRM"), true);
+                return false;
+            }
+            arm = rig;
+            meshes.push_back(mesh);
+        }
+        if (!arm || arm->bones.empty()) {
+            Notify(selectedOnly ? T("Select a rigged mesh or its armature to export VRM") :
+                                  T("VRM export requires a rigged mesh"), true);
+            return false;
+        }
+    } else {
+        CollectMeshes(SceneCollection, selectedOnly, meshes);
+        for (size_t i = 0; i < meshes.size() && !arm; ++i) arm = meshes[i]->skinArmature;
     }
+    const int nBones = arm ? (int)arm->bones.size() : 0;
     if (meshes.empty()) { w3dLogfE("ExportGLTF: no hay meshes"); Notify(T("glTF: nothing to export"), true); return false; }
     // las mallas de un RECURSO compartido tienen la edicion (las caras) PENDIENTE: el export
     // emite por caras, asi que se leen antes (objects/MeshResource.h) y, al terminar, las que se
@@ -911,11 +932,6 @@ bool ExportGLTF(const std::string& filepath, bool selectedOnly, bool binary) {
     // Si exportas apenas importaste (antes de que corran esos frames) mat->texture sigue NULL -> se exportaba sin
     // textura. Aca se vacia la cola de una para que el material tenga su textura al momento de exportar.
     { extern void LoadAllPendingTextures(); LoadAllPendingTextures(); }
-
-    // ARMATURE: el rig de la primera malla skinneada (todas las skinneadas comparten esqueleto en nuestros imports)
-    Armature* arm = NULL;
-    for (size_t i = 0; i < meshes.size() && !arm; i++) if (meshes[i]->skinArmature) arm = meshes[i]->skinArmature;
-    int nBones = arm ? (int)arm->bones.size() : 0;
 
     ProgressStart(T("Exporting glTF..."));
 
@@ -1555,9 +1571,14 @@ bool ExportGLTF(const std::string& filepath, bool selectedOnly, bool binary) {
             usedExt.push_back("\"VRM\"");
             rootExt.push_back("\"VRM\":" + BuildVrmJson(arm, nBones, vrmMeshIds, matsJson.size(), mats, title, vrmMissing, &mtoonProps0, vrmThumbTex));
         }
-        if (!vrmMissing.empty()) { std::string l; for (size_t i = 0; i < vrmMissing.size(); i++) l += (i ? ", " : "") + vrmMissing[i];
-            w3dLogfE("ExportVRM: faltan huesos humanoides: %s", l.c_str()); }
-    } else if (g_w3dExportVrm) { w3dLogfE("ExportVRM: no hay armature (un VRM necesita esqueleto)"); }
+        if (!vrmMissing.empty()) {
+            std::string names;
+            for (size_t i = 0; i < vrmMissing.size(); ++i) names += (i ? ", " : "") + vrmMissing[i];
+            ProgressEnd();
+            Notify(std::string(T("Missing required humanoid bones")) + ": " + names, true);
+            return false;
+        }
+    }
     if (!usedExt.empty()) json += ",\"extensionsUsed\":[" + JoinArr(usedExt) + "]";
     if (!rootExt.empty()) json += ",\"extensions\":{" + JoinArr(rootExt) + "}";
 
@@ -1607,8 +1628,7 @@ bool ExportGLTF(const std::string& filepath, bool selectedOnly, bool binary) {
     ProgressEnd();
     w3dLogf("ExportGLTF: %s (%d malla(s), %d hueso(s), %d clip(s), buffer=%d bytes)", filepath.c_str(), (int)meshesJson.size(), nBones, (int)animsJson.size(), (int)buf.bin.size());
     W3dDownloadIfWeb(filepath);   // navegador: bajar el archivo a la PC (el disco de emscripten es virtual)
-    if (g_w3dExportVrm && !vrmMissing.empty()) Notify(T("VRM saved, but some humanoid bones were not found (see log)"), true);
-    else Notify(T(g_w3dExportVrm ? (g_w3dVrm1 ? "VRM 1.0 saved successfully!" : "VRM saved successfully!") : (binary ? "GLB saved successfully!" : "glTF saved successfully!")), false);
+    Notify(T(g_w3dExportVrm ? (g_w3dVrm1 ? "VRM 1.0 saved successfully!" : "VRM saved successfully!") : (binary ? "GLB saved successfully!" : "glTF saved successfully!")), false);
     // lo que el archivo NO lleva: se exporta la malla BASE, y una skinneada sin su transform de objeto
     // (va despues del "guardado" para que los avisos queden a la vista)
     if (g_w3dExportVrm) for (size_t i = 0; i < meshes.size(); i++) {

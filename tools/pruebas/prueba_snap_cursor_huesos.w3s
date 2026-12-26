@@ -1,0 +1,58 @@
+# Dos puntas: la articulacion compartida y el extremo libre tienen el mismo peso.
+window 1100 800
+scale 1
+layoutdefault
+addarmature
+objpos 1 0 0
+objscale 2 1.5 1
+vporbit 1 1.5 0 10 0 0
+modemenu edit
+worldclick 1 1.5 0
+mod shift
+worldclick 1 3 0
+mod
+cursor3d 8 9 10
+keyreal 3d Shift+S
+menupick Cursor to Selected
+checkcursor3d 1 2.25 0
+cursor3d 8 9 10
+mouse down 240 220 right
+mouse up 240 220 right
+menupick Snap
+key Return
+checkcursor3d 1 2.25 0
+
+# La raiz animada se desplaza en X local y la escala del objeto tambien afecta a la pose.
+modemenu object
+modemenu pose
+anim add
+animkey 0 pos 1 1 0 0
+bonepose root 1 1 0 0
+worldclick 3 1.5 0
+mod shift
+worldclick 3 3 0
+mod
+cursor3d 8 9 10
+keyreal 3d Shift+S
+menupick Cursor to Selected
+checkcursor3d 3 2.25 0
+cursor3d 8 9 10
+mouse down 240 220 right
+mouse up 240 220 right
+menupick Snap
+key Return
+checkcursor3d 3 2.25 0
+keyreal 3d Shift+S
+menupick Cursor to Active
+checkcursor3d 3 3 0
+
+# Un hueso entero usa su centro. Sin seleccion el cursor queda donde estaba.
+worldclick 3 2.25 0
+keyreal 3d Shift+S
+menupick Cursor to Selected
+checkcursor3d 3 2.25 0
+worldclick -1 0 0
+cursor3d 8 9 10
+keyreal 3d Shift+S
+menupick Cursor to Selected
+checkcursor3d 8 9 10

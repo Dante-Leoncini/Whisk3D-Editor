@@ -5,7 +5,7 @@ layoutdefault
 bezadd bezier
 objname Cable
 bezshape 0.25 0 0 0
-propstab 2
+propstab 3
 tick
 bezexpect geometry 13 96
 propclick Viewport Resolution
@@ -40,7 +40,7 @@ propvalue 6 Render Curve Resolution
 savew3d curva_resoluciones_test.w3d
 openw3d curva_resoluciones_test.w3d
 selobj Cable
-propstab 2
+propstab 3
 tick
 propvalue 0 Viewport Resolution
 propvalue 1 Custom Render Resolution

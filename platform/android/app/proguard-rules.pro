@@ -94,6 +94,8 @@
 #      tools/android_jni_check.py despues de cada bundleRelease)
 -keep,includedescriptorclasses class com.whisk3d.Whisk3DActivity {
     java.lang.String[] w3dStorageBookmarks();
+    boolean w3dBrowseFolder(byte[], boolean, int);
+    void w3dCameraPermissionMessage();
     boolean videoOpen(java.lang.String, int, int, int, int);
     boolean videoFrame(byte[], int, int);
     boolean videoClose(java.lang.String, int);

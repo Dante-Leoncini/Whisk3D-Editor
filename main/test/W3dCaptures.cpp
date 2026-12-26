@@ -734,7 +734,8 @@ bool W3dCapturesCmd(const std::string& cmd, std::istringstream& ss, std::string&
     // opciones de la operacion en curso, por el mismo camino que un dedo de verdad
     if (cmd == "tbtap") {
         std::string r; ss >> r;
-        const int role = r == "accept" ? TBR_Accept : r == "cancel" ? TBR_Cancel : r == "individual" ? TBR_InsetIndividual :
+        const int role = r == "orbit" ? TBR_Orbit : r == "axisx" ? TBR_AxisX :
+                         r == "accept" ? TBR_Accept : r == "cancel" ? TBR_Cancel : r == "individual" ? TBR_InsetIndividual :
                          r == "boundary" ? TBR_InsetBoundary : r == "outset" ? TBR_InsetOutset : r == "depth" ? TBR_InsetDepth :
                          r == "segless" ? TBR_BevelSegLess : r == "segmore" ? TBR_BevelSegMore : r == "vertices" ? TBR_BevelVertices : -1;
         Viewport3D* v3 = (Viewport3D*)TypeLeaf(rootViewport, 1);
@@ -968,6 +969,22 @@ bool W3dCapturesCmd(const std::string& cmd, std::istringstream& ss, std::string&
         if (v < 0 || v > 3) { err = "pivot: uso: pivot <0..3>"; return false; }
         g_transformPivot = v;
         g_redraw = true; Frame();
+        return true;
+    }
+    if (cmd == "worldclick" || cmd == "checkcursor3d") {
+        Vector3 point;
+        if (!(ss >> point.x >> point.y >> point.z)) { err = cmd + ": faltan las coordenadas"; return false; }
+        if (cmd == "checkcursor3d") {
+            const Vector3& actual = cursor3D.pos;
+            printf("      [cursor3d] (%g, %g, %g)\n", actual.x, actual.y, actual.z);
+            if ((actual - point).LengthSq() < 1e-8f) return true;
+            err = "el cursor no coincide con el punto esperado"; return false;
+        }
+        Frame();
+        Viewport3D* vp = static_cast<Viewport3D*>(TypeLeaf(rootViewport, 1));
+        float px, py;
+        if (!vp || !vp->ProjectPoint(point, px, py)) { err = "worldclick: punto fuera de vista"; return false; }
+        ClickIn(vp->x + (int)(px + 0.5f), vp->y + (int)(py + 0.5f), 1);
         return true;
     }
     // 'cursor3d <x> <y> <z>': lleva el cursor 3D a ese punto (como el iman, sin pasar por el menu)
@@ -3359,8 +3376,14 @@ bool W3dCapturesCmd(const std::string& cmd, std::istringstream& ss, std::string&
         if (want < 0) { err = "selmodebar: vertex | edge | face"; return false; }
         Button* b = BarRoleBtn(vp->BarButtons, roles[want]);
         if (!b || !b->visible) { err = "selmodebar: el boton no esta en la barra"; return false; }
-        extern bool LayoutOpenBarMenu(ViewportBase* vp, int mx, int my);
-        LayoutOpenBarMenu(vp, b->sx + b->width / 2, b->sy + b->height / 2);
+        viewPortActive = vp;
+        const int adjacent = want == 0 ? 1 : want - 1;
+        const int previousMode = EditSelectMode;
+        vp->barFocusIndex = BarRoleIdx(vp->BarButtons, roles[adjacent]);
+        const int key = adjacent < want ? LayoutKey::Right : LayoutKey::Left;
+        if (!LayoutKeyPanelActive(key) || vp->barFocusIndex != BarRoleIdx(vp->BarButtons, roles[want]) ||
+            EditSelectMode != previousMode) { err = "selmodebar: la flecha debe mover solo el foco"; return false; }
+        if (!LayoutKeyPanelActive(LayoutKey::Enter)) { err = "selmodebar: el foco no recibe OK"; return false; }
         if (rootViewport) rootViewport->Render();   // (el verde lo pone RenderUI)
         int green = -1, nGreen = 0;
         for (int i = 0; i < 3; i++) { Button* x = BarRoleBtn(vp->BarButtons, roles[i]); if (x && x->tint) { green = i; nGreen++; } }

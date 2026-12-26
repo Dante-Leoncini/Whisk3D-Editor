@@ -146,7 +146,6 @@ static void DoExportCurrent(){
         ok = ExportSTL(path, PropsActive->exportSelectedOnly, PropsActive->exportApplyModifiers, PropsActive->exportApplyTransforms);
         // ExportSTL ya tira su propia notificacion + autodescarga en web
     } else if (f == 5 || f == 6) {
-        extern bool ExportVRM1(const std::string&, bool);
         ok = (f == 6) ? ExportVRM1(path, PropsActive->exportSelectedOnly) : ExportVRM(path, PropsActive->exportSelectedOnly);   // avisan por su cuenta
     } else {
         ok = ExportGLTF(path, PropsActive->exportSelectedOnly, f == 3); // f==2 glTF (texto), f==3 GLB (binario)

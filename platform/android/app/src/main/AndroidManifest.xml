@@ -7,11 +7,8 @@
     <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
     <uses-feature android:name="android.hardware.camera.front" android:required="false" />
 
-    <!-- Leer texturas/modelos del almacenamiento (Descargas, etc.) en Android <=10: el pedido en runtime lo hace
-         main.cpp (SDL_AndroidRequestPermission, solo API<=29). Desde Android 11 todo pasa por MANAGE_EXTERNAL_STORAGE.
-         NO va READ_MEDIA_IMAGES: nadie lo pedia en runtime (no servia de nada; las texturas se leen con "All files
-         access") y Google Play obliga a justificar los permisos de fotos y videos o usar el selector de fotos. -->
-    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
+    <!-- El explorador nativo pide almacenamiento compartido al navegar. -->
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
     <!-- Escribir el OBJ/MTL exportado y el render PNG. WRITE_EXTERNAL_STORAGE es no-op
          en API 30+ (scoped storage); con requestLegacyExternalStorage vale en API<=29,
          que es donde el file browser escribe a /sdcard por fopen. -->

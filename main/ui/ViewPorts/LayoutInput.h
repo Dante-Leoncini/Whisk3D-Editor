@@ -302,6 +302,7 @@ PopupMenu* LayoutSubmenuEditTransform(bool includeSlide);
 void LayoutMenuArmEdit(int mx, int my);
 // submenus reutilizables para embeber en los menus de barra construidos en ViewPort3D.cpp
 // (el menu "Mesh" de Edit Mode: Transform arriba, Snap y Delete; y el menu Object: Set/Clear Parent):
+PopupMenu* LayoutSubmenuBoneSnap();
 PopupMenu* LayoutSubmenuSnap();        // Snap (cursor/seleccion) -> menu Mesh
 PopupMenu* LayoutSubmenuDelete();      // Delete (vertices/aristas/caras/loops) -> menu Mesh
 PopupMenu* LayoutSubmenuMerge();       // Merge (At Center/Cursor/Collapse/By Distance) -> menu Mesh

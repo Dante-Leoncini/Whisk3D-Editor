@@ -316,6 +316,7 @@ static int ActiveMeshPartIdx(Mesh* m){
 static Material* ActiveMaterialUI(){
     Material* rec = ResourceMaterialUI();
     if (rec) return rec;
+    if (ActiveObj && ActiveObj->getType() == ObjectType::curve) return static_cast<Curve*>(ActiveObj)->material;
     Mesh* m = MaterialMesh(); int idx = ActiveMeshPartIdx(m);
     if (!m || idx < 0 || idx >= (int)m->materialsGroup.size()) return NULL;
     Material** l = LayerMatPlace(m, idx, LayerPickedMat(m, idx));   // (el de la CAPA elegida)
@@ -1109,6 +1110,7 @@ static void PropsCurveMatPicked(int id) {
     if (cv->material == material) return;
     UndoCaptureCurveSettings(cv);
     cv->material = material;
+    RebindMaterialMeshPart();
     PropsCurveShape();
 }
 static void PropsCurveMatMenu() {
@@ -1163,7 +1165,8 @@ static void PropsCurveBuild(Properties* p) {
     r.mat->withLabel = true; r.mat->inColumn = true;
     r.mat->button->dropdown = true;
     r.mat->action = PropsCurveMatMenu;
-    r.card->properties.push_back(r.mat);
+    p->propMaterial->properties.insert(p->propMaterial->properties.begin(), r.mat);
+    r.mat->hidden = true;
     r.radius = PropsCurveFloat(r.card, "Point Radius", "", 0.0f, 1000.0f, 0.1f, 1.0f, 0.01f, false, PropsCurveRadius);
     r.tilt   = PropsCurveFloat(r.card, "Point Tilt", "\xc2\xb0", -36000.0f, 36000.0f, 5.0f, 45.0f, 0.5f, false, PropsCurveTilt);
     r.radius->onBeforeChange = r.tilt->onBeforeChange = PropsCurveBeforePointEdit;
@@ -1194,12 +1197,6 @@ static void PropsCurveUpdate(Properties* p, bool visible) {
     PropsCurveBindF(r.bevelRes, (cv && cv->bevelDepth > 0.0f) ? &cv->bevelResolution : NULL);
     PropsCurveBindF(r.extrude, cv ? &cv->extrude : NULL);
     PropsCurveBindB(r.caps, (cv && cv->bevelDepth > 0.0f) ? &cv->fillCaps : NULL);
-    {
-        const bool hide = !cv || (cv->bevelDepth <= 0.0f && cv->extrude <= 0.0f);   // (sin forma no hay superficie que pintar)
-        if (r.mat->hidden != hide) { r.mat->hidden = hide; PropsLayoutDirty(); }
-        const std::string txt = (cv && cv->material) ? cv->material->name : std::string(T("Default"));
-        if (r.mat->button->text != txt) { r.mat->button->text = txt; g_redraw = true; }
-    }
     // los puntos elegidos (solo editando las splines de ESTA curva)
     CurvePoint* first = NULL;
     if (cv && LayoutCurveInEdit() == cv && cv->HasSplines())
@@ -11322,7 +11319,7 @@ static void UpdateCardResource(Properties* p, bool inRec, int view, const std::s
         // salio de la tarjeta con la tarjeta Material bindeada a un material SUELTO: vuelve al mesh part
         if (p->recVersionBind != 0) {
             p->recVersionBind = 0;
-            if (ActiveObj && ActiveObj->getType() == ObjectType::mesh) p->Rebind();
+            if (ActiveObj && (ActiveObj->getType() == ObjectType::mesh || PropsCurveActive())) p->Rebind();
         }
         return;
     }
@@ -11889,6 +11886,8 @@ void Properties::Rebind(){
     Material* recMat = (activeTab == 3) ? W3dActiveResourceMaterial() : NULL;
     if (recMat) {
         material = recMat;
+    } else if (PropsCurveActive()) {
+        material = PropsCurveActive()->material;
     } else {
         if (!ActiveObj || ActiveObj->getType() != ObjectType::mesh) return;
         PropListMeshParts* list = static_cast<PropListMeshParts*>(propMeshParts->properties[0]);
@@ -11899,9 +11898,14 @@ void Properties::Rebind(){
         Material** l = LayerMatPlace(mesh, idx, LayerPickedMat(mesh, idx));   // (la CAPA elegida en la lista)
         material = l ? *l : mesh->materialsGroup[idx].material;
     }
+    const bool curveSlot = !recMat && PropsCurveActive();
+    PropButton* curvePicker = gCvRows[this].mat;
+    curvePicker->hidden = !curveSlot;
+    if (curveSlot) curvePicker->button->text = material ? material->name : T("Default");
+    propListLayersMat->hidden = curveSlot;
     if (propListLayersMat) propListLayersMat->showEmpty = (recMat == NULL);
-    if (propLayerMatAdd) propLayerMatAdd->hidden = (recMat != NULL || !kCollectionButtonRows);
-    if (propLayerMatChange) propLayerMatChange->hidden = (recMat != NULL || !kCollectionButtonRows);
+    if (propLayerMatAdd) propLayerMatAdd->hidden = (curveSlot || recMat != NULL || !kCollectionButtonRows);
+    if (propLayerMatChange) propLayerMatChange->hidden = (curveSlot || recMat != NULL || !kCollectionButtonRows);
 
     // Tarjeta "Material" (propMaterial): el bind es POR MEMBER (propMatChk/...),
     // reordenar la tarjeta no rompe nada. El material POR DEFECTO no se edita: se ocultan
@@ -12148,7 +12152,7 @@ void Properties::Rebind(){
         propMatThicknessLine->value = NULL;
     }
     if (!isDefault && (material->UsesFastShader() || psx)) {
-        HiddenIfChanges(propBtnShading,true); HiddenIfChanges(propBtnNormalTex,true);
+        HiddenIfChanges(propBtnShading,true); HiddenIfChanges(propBtnNormalTex,psx);
         HiddenIfChanges(propBtnReflectMode,true);
         propMatChk[8]->value=NULL; propMatChk[10]->value=NULL;
         propMatSSR->value=NULL; propMatLightInd->value=NULL;
@@ -12203,7 +12207,8 @@ void Properties::Rebind(){
 void Properties::RefreshPropMeshParts(){
     if (ActiveObj->getType() != ObjectType::mesh){
         propMeshParts->visible = false;
-        if (propMaterial) propMaterial->visible = false;
+        if (propMaterial) propMaterial->visible = PropsCurveActive() != NULL;
+        if (PropsCurveActive()) Rebind();
         static_cast<PropListMeshParts*>(propMeshParts->properties[0])->mesh = NULL;
         return;
     }
@@ -13257,7 +13262,7 @@ void Properties::UpdateTabs(){
         else if (isRu) icon = (int)IconType::list;
         else if (isPf) icon = (int)IconType::prefab;
         else if (isPx) icon = (int)IconType::lib;
-        else if (isCurve) icon = (int)IconType::curve;
+        else if (isCurve) icon = (int)IconType::material;
         BarTabs[2]->icon = icon;
     }
     // los objetos 2D no muestran el tab Objeto (su Nombre y Posicion viven arriba de su
@@ -13277,8 +13282,8 @@ void Properties::UpdateTabs(){
     if (hasExt) recView = extIt.type;
     const bool hasRec = hasRecProj || hasExt;
     if (BarTabs.size() >= 4) {
-        BarTabs[3]->visible = isMesh || hasRec;
-        BarTabs[3]->icon = hasRec ? W3dIconView(recView) : (int)IconType::mesh;
+        BarTabs[3]->visible = isMesh || isCurve || hasRec;
+        BarTabs[3]->icon = hasRec ? W3dIconView(recView) : (int)(isCurve ? IconType::curve : IconType::mesh);
     }
     // pestaña Modifiers: los de la MALLA activa y/o los de la CURVA activa del timeline (los modificadores de curva)
     const bool hasCurveMods = (DopeActiveCurve(NULL, false) != NULL);
@@ -13323,7 +13328,7 @@ void Properties::UpdateTabs(){
     if (BarTabs.size() >= 12) BarTabs[11]->visible = vrmTabOk;
     if (activeTab == 11 && !vrmTabOk) activeTab = ActiveObj ? 1 : 0;
     if (activeTab == 2 && !hasTab3) activeTab = 1;
-    if (activeTab == 3 && !isMesh && !hasRec) activeTab = 1;
+    if (activeTab == 3 && !isMesh && !isCurve && !hasRec) activeTab = 1;
     if (activeTab == 4 && !hasModifiers) activeTab = es2D ? 2 : 1;
     if (activeTab == 5 && !transTabOk) activeTab = 1; // salir de Edit Mode cae a Objeto
     // salir de la edicion de huesos 2D (o del Edit Mode) parado en la 6 cae a Objeto, como la 5
@@ -13720,7 +13725,7 @@ void Properties::UpdateTabs(){
         }
     }
     // (con un material elegido en la biblioteca, la tarjeta Material de la pestania 3 edita ESE material)
-    if (propMaterial)  propMaterial->visible  = (activeTab == 2 && isMesh) ||
+    if (propMaterial)  propMaterial->visible  = (activeTab == 2 && (isMesh || isCurve)) ||
                                                 (activeTab == 3 && hasRec && W3dActiveResourceMaterial() != NULL);
     if (propLight)     propLight->visible     = (activeTab == 2 && isLight);
     if (propCamera)    propCamera->visible    = (activeTab == 2 && isCam);
@@ -13735,7 +13740,7 @@ void Properties::UpdateTabs(){
     if (propClip)   propClip->visible   = (activeTab == 2 && isRc);
     PropsHitboxUpdate(this, activeTab == 2 && isHb);   // visibilidad + bindeo + textos
     PropsVrmUpdate(this, activeTab == 11);
-    PropsCurveUpdate(this, activeTab == 2 && isCurve);
+    PropsCurveUpdate(this, activeTab == 3 && isCurve && !hasRec);
     PropsLightProbeUpdate(this, activeTab == 2 && isSl);
     PropsReflectionProbeUpdate(this, activeTab == 2 && isSr);
     PropsBakeUpdate(this, activeTab == 2 && isMesh);

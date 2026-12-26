@@ -1,4 +1,5 @@
 #include "ViewPorts/SpatialAnimation.h"
+#include "ViewPorts/PoseTransform.h"
 #include "ViewPorts/PopUp/TransformRedoPanel.h"
 #include <algorithm>
 #include "edit/NormalEdit.h"
@@ -111,9 +112,9 @@ static void ToolbarRun(int id){
         return;
     }
     switch (id){ // mismos starters que las teclas G/R/S/E (edit mode primero; sino objeto)
-        case TBMove:    if (!EditXformStart(translation, ViewAxis)) BeginTranslate(); break;
-        case TBRotate:  if (!EditXformStart(rotation,    ViewAxis)) BeginRotate(); break;
-        case TBScale:   if (!EditXformStart(EditScale,   XYZ))      BeginScale();   break;
+        case TBMove:    LayoutActionObject(100); break;
+        case TBRotate:  LayoutActionObject(101); break;
+        case TBScale:   LayoutActionObject(102); break;
         case TBExtrude: LayoutExtrudeFaces(); break;
         case TBLoopCut: LayoutLoopCutFromActive(); break; // sobre el borde/quad ACTIVO (quad -> elegir direccion)
         case TBDelete:
@@ -194,10 +195,9 @@ bool Viewport3D::PropBarVisible() const {
 // colores de los ejes (X/Y/Z), rojos del cancelar y verde del aceptar: COMPARTIDOS en
 // TransformUI.cpp (TbAxisColor / TbAxisBg / TbRed / TbRedBg / TbGreenBg); los usan los 3 editores.
 
-static bool ToolbarHasEditSelection() {
-    if (BoneEditActive()) {
-        const Armature* arm = BoneEditArm();
-        if (!arm) return false;
+static bool ToolbarHasComponentSelection() {
+    if (ActiveObj && ActiveObj->getType() == ObjectType::armature) {
+        const Armature* arm = static_cast<const Armature*>(ActiveObj);
         if (arm->activeBone >= 0 && (size_t)arm->activeBone < arm->bones.size()) return true;
         for (size_t i = 0; i < arm->bones.size(); ++i) {
             const W3dBone& bone = arm->bones[i];
@@ -251,7 +251,8 @@ void Viewport3D::ToolbarSync(){
     const bool texture = (InteractionMode == TexturePaint); // pintando la TEXTURA: color + curva, sin grupos ni marcas
     bool canTransform = false, canDelete = false;
     if (cfg.newUser && !transforming && !brush) {
-        if (InteractionMode == EditMode) canTransform = canDelete = ToolbarHasEditSelection();
+        if (InteractionMode == EditMode) canTransform = canDelete = ToolbarHasComponentSelection();
+        else if (InteractionMode == PoseMode) canTransform = ToolbarHasComponentSelection();
         else if (InteractionMode == ObjectMode) {
             canTransform = ActiveObj && ActiveObj->select && ActiveObj->getType() != ObjectType::ui &&
                            !UI2D_IsElement2D(ActiveObj);
@@ -310,6 +311,11 @@ void Viewport3D::ToolbarSync(){
             const bool on = role == TBR_BevelVertices && BevelCurrentOptions().affects == 0;
             btn->visible = bevel;
             btn->tint = on ? TbGreenBg() : NULL; btn->textColor = on ? accent : white;
+        } else if (role == TBR_Orbit) {
+            btn->visible = transforming && state == rotation && !normals && !inset && !bevel;
+            const bool orbital = axisSelect == OrbitalAxis;
+            btn->tint = orbital ? TbGreenBg() : NULL;
+            btn->textColor = orbital ? accent : white;
         } else if (role == TBR_Orient){
             btn->visible = transforming && !inset && !bevel;
             btn->text = T((transformOrientation == LocalOrient)  ? "Local"  :
@@ -318,7 +324,7 @@ void Viewport3D::ToolbarSync(){
         } else if (role >= TBR_AxisX && role <= TBR_AxisZ){
             int e = role - TBR_AxisX;
             // en orientacion VIEW no hay eje Y (es la profundidad de la vista): solo X y Z
-            btn->visible = transforming && !inset && !bevel && !(transformOrientation == ViewOrient && e == 1);
+            btn->visible = transforming && !inset && !bevel && axisSelect != OrbitalAxis && !(transformOrientation == ViewOrient && e == 1);
             bool on = (mask & (1 << e)) != 0;
             btn->tint = on ? TbAxisBg(e) : NULL;     // encendido: fondo de SU color
             btn->textColor = on ? white : TbAxisColor(e); // apagado: la letra en su color
@@ -576,6 +582,11 @@ void Viewport3D::ToolbarActionRole(int role){
         else if (InteractionMode == EditMode && EditXformActive()) EditXformCancel();
         else Cancel();
         NumInputReset();
+    }
+    else if (role == TBR_Orbit && state == rotation) {
+        if (BoneXformMode() == 2) BoneCycleOrient(true);
+        else if (PoseHeaderMode() == 2) PoseCycleOrient(true);
+        else ToggleRotationOrbital();
     }
     else if (role == TBR_Orient){
         Button* b = BarRoleBtn(ToolButtons, TBR_Orient);

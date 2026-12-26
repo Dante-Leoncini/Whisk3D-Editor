@@ -228,6 +228,7 @@ Matrix4 QuatMat(float x, float y, float z, float w) { Quaternion q(w, x, y, z); 
 //  modelo glTF + lectura de accessors
 // ---------------------------------------------------------------------------
 struct GltfDoc {
+    bool embeddedOnly;
     JVal root;
     std::vector<std::vector<unsigned char> > buffers; // datos crudos de cada buffer
     std::string dir;
@@ -648,7 +649,7 @@ std::string RutaTexturaExtra(const GltfDoc& doc, const JVal* info, const std::st
                              std::map<int, std::string>& cache) {
     if (!info) return std::string();
     if (info->t == JVal::OBJ) return RutaTextura(doc, info, baseName, cache);
-    if (info->t == JVal::STR && !info->str.empty() && info->str.compare(0, 5, "data:") != 0)
+    if (!doc.embeddedOnly && info->t == JVal::STR && !info->str.empty() && info->str.compare(0, 5, "data:") != 0)
         return doc.dir + UrlDecode(info->str);
     return std::string();
 }
@@ -1137,13 +1138,7 @@ static bool VrmImageData(const GltfDoc& doc, int im, std::vector<unsigned char>&
     mime = ji.getS("mimeType", "");
     const std::string uri = ji.getS("uri", "");
     if (!uri.empty() && uri.compare(0, 5, "data:") != 0) {
-        if (!w3dFileSystem::ReadFileBytes(doc.dir + UrlDecode(uri), bytes)) return false;
-        if (mime.empty()) {   // extension del archivo
-            std::string low = uri; for (size_t i = 0; i < low.size(); i++) if (low[i] >= 'A' && low[i] <= 'Z') low[i] = (char)(low[i] - 'A' + 'a');
-            if (low.size() >= 5 && low.compare(low.size() - 5, 5, ".jpeg") == 0) mime = "image/jpeg";
-            else if (low.size() >= 4 && low.compare(low.size() - 4, 4, ".jpg") == 0) mime = "image/jpeg";
-            else if (low.size() >= 4 && low.compare(low.size() - 4, 4, ".png") == 0) mime = "image/png";
-        }
+        return false;  // Una miniatura VRM debe viajar dentro del avatar.
     } else if (!uri.empty()) {   // data:image/png;base64,....
         const size_t coma = uri.find(',');
         if (coma == std::string::npos) return false;
@@ -1158,7 +1153,7 @@ static bool VrmImageData(const GltfDoc& doc, int im, std::vector<unsigned char>&
     if (bytes.empty()) return false;
     if (bytes.size() >= 8 && bytes[0] == 0x89 && bytes[1] == 'P' && bytes[2] == 'N' && bytes[3] == 'G') mime = "image/png";
     else if (bytes.size() >= 3 && bytes[0] == 0xff && bytes[1] == 0xd8 && bytes[2] == 0xff) mime = "image/jpeg";
-    if (mime.empty()) mime = "image/png";
+    else return false;
     return true;
 }
 static void VrmReadMeta(const JVal* jm, std::vector<W3dVrmMetaField>& out) {
@@ -1342,7 +1337,7 @@ static void ImportVrmData(const GltfDoc& doc, const std::vector<Armature*>& arms
             if (!body || body->t != JVal::OBJ) continue;
             c.weight = (float)body->getN("weight", 1.0);
             c.axis = c.kind == "roll" ? body->getS("rollAxis", "X") : (c.kind == "aim" ? body->getS("aimAxis", "PositiveY") : std::string());
-            const int srcNode = body->getI("sourceNode", -1);
+            const int srcNode = body->find("source") ? body->getI("source", -1) : body->getI("sourceNode", -1);
             for (size_t si = 0; si < jointsOfSkin.size(); si++) {
                 if (arms[si] != target) continue;
                 std::map<int, int>::const_iterator ja = jointsOfSkin[si].find((int)ni), jb = jointsOfSkin[si].find(srcNode);
@@ -1533,6 +1528,25 @@ bool ImportGLTF(const std::string& filepath) {
         Notify(T("glTF: invalid JSON"), true); return false;
     }
 
+    const JVal* extensions = doc.root.find("extensions");
+    std::string suffix = filepath.size() >= 4 ? filepath.substr(filepath.size()-4) : "";
+    for (size_t k = 0; k < suffix.size(); ++k)
+        if (suffix[k] >= 'A' && suffix[k] <= 'Z') suffix[k] += 'a' - 'A';
+    doc.embeddedOnly = suffix == ".vrm" || (extensions && (extensions->find("VRM") || extensions->find("VRMC_vrm")));
+    if (doc.embeddedOnly) {
+        const char* resources[] = {"buffers", "images"};
+        for (size_t k = 0; k < 2; ++k) {
+            const JVal* items = doc.arr(resources[k]);
+            if (!items) continue;
+            for (size_t i = 0; i < items->size(); ++i) {
+                const std::string uri = items->arr[i].getS("uri", "");
+                if (!uri.empty() && uri.compare(0, 5, "data:") != 0) {
+                    Notify(T("VRM resources must be embedded"), true);
+                    return false;
+                }
+            }
+        }
+    }
     ProgressStart(T("Importing glTF...")); // barra de progreso (no-op sin GUI; clave en el N95). Faltaba en glTF.
     ProgressUpdate(0.1f);
 

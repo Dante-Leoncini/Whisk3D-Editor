@@ -1585,7 +1585,19 @@ bool ScriptInputCmd(const std::string& cmd, std::istringstream& ss, std::string&
         const int X0 = vp->x + (int)cx, Y0 = vp->y + (int)cy;
         EV::Move(X0, Y0, 0, 0); EV::SendButton(SDL_MOUSEBUTTONDOWN, X0, Y0);
         for (int i = 1; i <= 12; i++) EV::Move(X0 + i * 5, Y0 + i * 2, 5, 2);
-        const int grabbedAxis = axisSelect;        EV::SendButton(SDL_MOUSEBUTTONUP, X0 + 60, Y0 + 24);
+        const int grabbedAxis = axisSelect;
+        const int edge = vp->x + vp->width - 1;
+        EV::Move(edge, Y0, edge - X0 - 60, -24);
+        const int wrapped = lastMouseX;
+        const Quaternion atEdge = ActiveObj->Rot();
+        EV::Move(wrapped + 12, Y0, 12, 0);
+        const Quaternion after = ActiveObj->Rot();
+        EV::SendButton(SDL_MOUSEBUTTONUP, wrapped + 12, Y0);
+        const float stepDot = fabsf(atEdge.w*after.w + atEdge.x*after.x + atEdge.y*after.y + atEdge.z*after.z);
+        const float degrees = 2.0f * acosf(stepDot > 1.0f ? 1.0f : stepDot) * 57.2957795f;
+        if (wrapped > vp->x + vp->width / 4 || fabsf(degrees - 1.2f) > 0.1f) {
+            err = "gizmocenter: el mouse no envolvio o salto la rotacion"; return false;
+        }
         const float dot = fabsf(r0.w*ActiveObj->Rot().w + r0.x*ActiveObj->Rot().x + r0.y*ActiveObj->Rot().y + r0.z*ActiveObj->Rot().z);
         const float turn = 2.0f * acosf(dot > 1.0f ? 1.0f : dot) * 57.2957795f;
         printf("      [gizmocentro] eje=%d (orbital=%d) giro=%.1f grados\n", grabbedAxis, (int)OrbitalAxis, turn);

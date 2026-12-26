@@ -9,6 +9,8 @@
 #include "edit/BrushEngine.h"
 // (el click de otra cosa con el pincel de seleccion prendido: lo termina y el click sigue su camino)
 static bool CircleSelectEndOutside() { if (CircleSelectActive()) CircleSelectEnd(); return false; }
+#include "ViewPorts/PoseTransform.h"
+#include "edit/BoneEdit.h"
 #include "ui/ViewPorts/Gizmo.h"   // GizmoDown: click/tap sobre el gizmo de mover
 extern bool g_viewEditMode;   // toggle "vista" tactil (ViewPort3D_Toolbar): en pintura, el dedo navega en vez de pintar
 #include "ViewPorts/Pick3D.h"
@@ -1789,7 +1791,7 @@ void InputUserSDL3(SDL_Event &e){
         // el viewport donde empezo el gesto aunque el dedo (o los dedos) salgan de el. Con el mouse el cursor se envuelve
         // en el borde; el dedo no se puede teletransportar. (Un toque nuevo elige su viewport al apoyarse)
         const bool fingerRested = (e.motion.which == SDL_TOUCH_MOUSEID) && (leftMouseDown || middleMouseDown || !fingers.empty());
-        if (!ViewPortClickDown && !fingerRested){
+        if (!ViewPortClickDown && !fingerRested && state != rotation){
             // NO perder el foco al cruzar un GAP/SEPARADOR: si el mouse virtual (touch) cae entre viewports
             // FindViewportUnderMouse devuelve NULL. Antes eso dejaba viewPortActive=NULL y, con ViewPortClickDown
             // trabado, el 'if (!viewPortActive) return' de mas abajo bloqueaba TODOS los clicks (no se podia
@@ -1819,7 +1821,14 @@ void InputUserSDL3(SDL_Event &e){
         }
 
         // GIZMO: el punto agarrado sigue al puntero en ABSOLUTO (GizmoMotion): envolver el cursor lo haria saltar
-        if (GizmoDragging() || Gizmo2DDragging()) { ViewPortClickDown = true; }
+        if (GizmoDragging() || Gizmo2DDragging()) {
+            ViewPortClickDown = true;
+            if (GizmoDragging() && state == rotation && axisSelect == OrbitalAxis &&
+                !SpatialAnimationMoving(viewPortActive) && e.motion.which != SDL_TOUCH_MOUSEID) {
+                CheckWarpMouseInViewport(mx, my, viewPortActive);
+                GizmoRebaseOrbitalCursor(lastMouseX, lastMouseY);
+            }
+        }
         else if ((leftMouseDown || middleMouseDown) && viewPortActive && !viewPortActive->NoWrapCursor() &&
                  !(leftMouseDown && BrushCloneSourceMode() && PaintBarBlendOn(viewPortActive))) {
             CheckWarpMouseInViewport(mx, my, viewPortActive);
@@ -2199,10 +2208,17 @@ void InputUserSDL3(SDL_Event &e){
                             g_tapStartY = my;
                         }
                     }
-                    // fuera de la barra: nada en el down; el arrastre del dedo mueve el transform
+                    if (!g_transformToolbarTouch && vpDown == Viewport3DActive && axisSelect == OrbitalAxis &&
+                        state == rotation && !LayoutMenuOpen() && !PopUpActive) {
+                        if (g_poseMode) PoseRebasePointer(e.button.x, e.button.y);
+                        else if (BoneXformMode()) BoneRebasePointer(e.button.x, e.button.y);
+                    }
                 }
-                // durante un transform (mover/rotar/escalar, o ubicar un duplicado) el CLICK de mouse
-                // CONFIRMA, este donde este (incluso sobre la barra/menu): la UI no lo consume
+                else if (state == rotation && vpDown && vpDown == Viewport3DActive &&
+                         !clickInPopup && !LayoutMenuOpen() && vpDown->OnToolbar(e.button.x, e.button.y)) {
+                    vpDown->ToolbarClick(e.button.x, e.button.y);
+                }
+                // Un clic sobre el contenido confirma el transform.
                 else if (g_poseMode){ extern void PoseXformConfirm(); PoseXformConfirm(); }
                 // ...salvo sobre la BARRA DE INFLUENCIA del proportional editing: ahi el click arma el arrastre del radio
                 else if (vpDown && vpDown->ViewportKind() == 1 && vpDown->BrushBarClick((int)e.button.x, (int)e.button.y)) {}

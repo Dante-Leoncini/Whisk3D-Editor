@@ -1,3 +1,4 @@
+#include "objects/Curve.h"
 #include "ViewPorts/SpatialAnimation.h"
 #include "animation/W3dSpring.h"
 #include "edit/NormalEdit.h"
@@ -30,6 +31,7 @@
 #include <stdlib.h>   // getenv (debug de oclusion)
 #include "WhiskUI/render/UIOverlay.h"   // la UI 2D dibujada sobre el viewport (simula la ventana)   // T(): los textos salen en el idioma del sistema
 #include "ViewPorts/ViewPort3D.h"
+#include "ViewPorts/PoseTransform.h"
 #include "Undo.h" // Ctrl+Z: confirmar transform
 #include "objects/CameraBase.h" // camara base del core (la vista)
 #include "w3dTexture.h" // w3dEngine::SavePNG (render a PNG)
@@ -279,6 +281,7 @@ Viewport3D::Viewport3D(Vector3 pos){
     b->visible = false; b->help = "Lock the camera to the view"; ToolButtons.push_back(b);
     b = new Button("", (int)IconType::notifOk);    b->role = TBR_Accept;  b->centered = true; ToolButtons.push_back(b);
     b = new Button("", (int)IconType::notifError); b->role = TBR_Cancel; b->centered = true; ToolButtons.push_back(b);
+    b = new Button(T("Orbit")); b->role = TBR_Orbit; b->centered = true; b->visible = false; ToolButtons.push_back(b);
     // "Repeat" (solo en extrude): acepta el extrude y vuelve a extruir la seleccion, sin buscar el boton Extrude.
     b = new Button(T("Repeat")); b->role = TBR_Repeat; b->centered = true; ToolButtons.push_back(b);
     b = new Button(T("Next point")); b->role = TBR_KnifeNext; b->centered = true; b->visible = false; ToolButtons.push_back(b);
@@ -438,6 +441,7 @@ Viewport3D::Viewport3D(Vector3 pos){
         MenuPose = new PopupMenu(); MenuPose->title = T("Pose");
         MenuPose->Add(T("Insert Keyframe"), 500, IconType::armature, MenuInsertKey)->shortcut = "@3d.keyframe"; // submenu de canales
         MenuPose->Add(T("Transform"), 0, IconType::move, MenuTransform); // Move(G)/Rotate(R)/Scale(S) -> ids 100/101/102
+        MenuPose->Add(T("Snap"), 0, IconType::snap, LayoutSubmenuBoneSnap())->shortcut = "@global.menuSnap";
         // Clear Transform: resetea la pose de los huesos SELECCIONADOS a rest. All (T+R+S) / Translation / Rotation / Scale.
         static PopupMenu* MenuClearPose = NULL;
         MenuClearPose = new PopupMenu();
@@ -3427,6 +3431,23 @@ void Viewport3D::Render() {
     // el VELO de "solo lo seleccionado" de la pintura: contra el z de la escena (antes de lo que lo pisa)
     if (!onlyScene) WP3DVeil3D(this);
 
+    if (ovl && showCurves && InteractionMode == EditMode && ActiveObj && ActiveObj->getType() == ObjectType::curve) {
+        Curve* curve = static_cast<Curve*>(ActiveObj);
+        if (curve->editing && curve->visible && curve->edit) {
+            Matrix4 world;
+            curve->GetWorldMatrix(world);
+            w3dEngine::PushMatrix();
+            w3dEngine::MultMatrix(world.m);
+            curve->RenderWireOverlay();
+            w3dEngine::PopMatrix();
+            const bool previousXray = g_xray;
+            g_xray = true;
+            curve->edit->Render();
+            g_xray = previousXray;
+            w3dEngine::Enable(w3dEngine::DepthTest);
+        }
+    }
+
     // huesos encima de todo (ignoran z-buffer). Es OVERLAY del editor: se apaga con "Show Overlays",
     // con su propio toggle "Armature" del menu de overlays, o jugando (ovl ya corta por modo juego).
     if (ovl && showArmature) RenderArmaturesOnTop(SceneCollection);
@@ -5898,9 +5919,10 @@ void Viewport3D::event_mouse_motion(int mx, int my){
                     RotateFromView(mx, my); // trackball (ramifica a edit adentro)
                 } else if (axisSelect == OrbitalAxis) {
                     gTrackballCap = false;   // orbital: izq/der=camUp, arr/ab=camRight
-                    if (edit) EditXformRotOrbital(dx, dy);
-                    else if (cameraTransform) RotateOrbital(cameraDx, cameraDy);
-                    else RotateOrbital(dx, dy);
+                    const int dragX = mx - lastMouseX;
+                    const int dragY = my - lastMouseY;
+                    if (edit) EditXformRotOrbital(dragX, dragY);
+                    else RotateOrbital(dragX, dragY);
                 } else {
                     gTrackballCap = false;   // constreñido a un eje: incremental
                     if (edit) EditXformRotAxis(dx, dy);
@@ -6542,7 +6564,7 @@ void Viewport3D::event_key_down(int keyCode, bool repeat){
                     break;
                 }
                 // POSE MODE: R rota los huesos seleccionados; R de nuevo (ya rotando) cicla la orientacion View->Global->Local.
-                if (InteractionMode == PoseMode){ extern int g_poseMode; extern void PoseXformStart(int); extern void PoseCycleOrient(); extern void PoseClearTransform(int);
+                if (InteractionMode == PoseMode){ extern int g_poseMode; extern void PoseXformStart(int); extern void PoseClearTransform(int);
                     if (LAltPressed) PoseClearTransform(2);                       // Alt+R: Clear Rotation
                     else if (g_poseMode == 2) PoseCycleOrient(); else PoseXformStart(2); break; }
                 // R arranca la rotacion (trackball); R de nuevo alterna

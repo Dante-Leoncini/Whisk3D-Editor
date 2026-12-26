@@ -346,6 +346,8 @@ static bool AngleInPlane(Viewport3D* vp, float lx, float ly, float& ang) {
 // ---------------------------------------------------------------------------
 //  Arranque / confirmacion
 // ---------------------------------------------------------------------------
+void GizmoRebaseOrbitalCursor(int x, int y) { g_gizmoPrevX = x; g_gizmoPrevY = y; }
+
 bool GizmoDragging() { return g_gizmoDrag; }
 extern bool EditXRayVertexOverGizmo(Viewport3D* vp, int mx, int my);
 

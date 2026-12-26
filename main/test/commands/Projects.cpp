@@ -1,4 +1,5 @@
 #include "Helpers.h"
+#include "importers/export_gltf.h"
 #include "ViewPorts/PopUp/ConfirmPopup.h"
 #include "net/W3dNet.h"
 #include <filesystem>
@@ -190,6 +191,16 @@ bool ScriptProjectsCmd(const std::string& cmd, std::istringstream& ss, std::stri
                platform, assets ? "packed" : "loose", pct, stage.c_str());
         if (pct < 100) { err = "compilegame: fallo la compilacion (ver build.log)"; return false; }
         return true;
+    }
+    if (cmd == "exportvrm") {
+        std::string version, scope, path;
+        ss >> version >> scope;
+        std::getline(ss >> std::ws, path);
+        if ((version != "0" && version != "1") || (scope != "selected" && scope != "all") || path.empty()) {
+            err = "exportvrm <0|1> <selected|all> <path>";
+            return false;
+        }
+        return version == "1" ? ExportVRM1(path, scope == "selected") : ExportVRM(path, scope == "selected");
     }
     if (cmd == "exportgltf" || cmd == "exportglb") {
         std::string path; std::getline(ss, path);

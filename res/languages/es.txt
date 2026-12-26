@@ -1444,6 +1444,7 @@ Opening project...	Abriendo proyecto...
 Operation	Operación
 Optimize Vertex Groups	Optimizar Grupos de Vértices
 Options	Opciones
+Orbit	Orbitar
 Orbit locked	Órbita bloqueada
 Orbit unlocked	Órbita desbloqueada
 Orbital	Orbital
@@ -2806,3 +2807,8 @@ New sound created	Se creó un sonido nuevo
 Apply as New Sound	Aplicar como sonido nuevo
 Outgoing Speed	Velocidad de salida
 Incoming Speed	Velocidad de entrada
+Select a single avatar to export VRM	Seleccioná un solo avatar para exportar a VRM
+Select a rigged mesh or its armature to export VRM	Seleccioná una malla con esqueleto o su esqueleto para exportar a VRM
+VRM export requires a rigged mesh	Para exportar a VRM hace falta una malla con esqueleto
+Missing required humanoid bones	Faltan huesos humanoides obligatorios
+Shared storage	Almacenamiento compartido

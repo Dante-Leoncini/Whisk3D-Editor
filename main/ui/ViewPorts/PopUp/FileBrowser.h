@@ -210,6 +210,10 @@ void OpenFileBrowser(const std::string& title, const std::string& actionLabel,
                       const std::string& folder = std::string()); // donde arranca ("" = W3dFileBrowserStartFolder)
 // la carpeta donde arranca el explorador: la del .w3d abierto, si no la ultima reciente, si no el home
 std::string W3dFileBrowserStartFolder();
+#if defined(__ANDROID__) && !defined(W3D_ANDROID_OLD)
+union SDL_Event;
+bool W3dFileBrowserPermissionEvent(const SDL_Event& event);
+#endif
 // GUARDAR COMO: el explorador con la barra del NOMBRE del archivo (arranca con 'nombre', sin la extension, en
 // 'carpeta' o en la del proyecto). Devuelve la ruta COMPLETA (carpeta + nombre + ext); si ya existe, antes pregunta
 void OpenFileBrowserSaveAs(const std::string& title, const std::string& actionLabel, const std::string& ext,

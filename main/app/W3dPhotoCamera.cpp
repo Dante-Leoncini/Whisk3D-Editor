@@ -68,6 +68,24 @@ bool W3dCameraPoll(int session, W3dCameraEvent& event) {
     return true;
 }
 
+void W3dCameraPermissionNotice() {
+#if defined(__ANDROID__) && !defined(W3D_ANDROID_OLD)
+    JNIEnv* env = static_cast<JNIEnv*>(SDL_AndroidGetJNIEnv());
+    if (env && env->PushLocalFrame(4) == 0) {
+        jobject activity = static_cast<jobject>(SDL_AndroidGetActivity());
+        jclass cls = activity ? env->GetObjectClass(activity) : NULL;
+        jmethodID method = cls ? env->GetMethodID(cls, "w3dCameraPermissionMessage", "()V") : NULL;
+        if (method) env->CallVoidMethod(activity, method);
+        const bool shown = method && !env->ExceptionCheck();
+        if (env->ExceptionCheck()) env->ExceptionClear();
+        env->PopLocalFrame(NULL);
+        if (shown) return;
+    }
+#endif
+    extern void Notify(const std::string&, bool);
+    Notify(T("Camera permission was denied"), true);
+}
+
 #if defined(__ANDROID__)
 static bool AndroidPreview(int session) {
     JNIEnv* env = (JNIEnv*)SDL_AndroidGetJNIEnv();

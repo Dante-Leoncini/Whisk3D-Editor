@@ -1328,6 +1328,7 @@ Opening project...	Proje açılıyor...
 Operation	İşlem
 Optimize Vertex Groups	Köşe Gruplarını Optimize Et
 Options	Seçenekler
+Orbit	Yörüngede döndür
 Orbit locked	Yörünge kilitlendi
 Orbit unlocked	Yörünge kilidi açıldı
 Orbital	Yörüngesel

@@ -195,6 +195,7 @@ void PoseXformStart(int mode){
     g_poseNum = false; g_poseNumV = 0.0f; NumInputReset();
 }
 // llamada desde event_mouse_motion: acumula el delta de mouse y re-aplica desde el snapshot (absoluto -> sin drift)
+void PoseRebasePointer(int x, int y) { g_poseLastX = x; g_poseLastY = y; }
 void PoseXformMotion(int mx, int my){
     Armature* a = ActivePoseArm(); if (!a || !g_poseMode) return;
     if (NumInputActive()){ g_poseLastX = mx; g_poseLastY = my; return; } // tipeando un valor exacto: el mouse no interfiere
@@ -263,6 +264,11 @@ static void PoseApply(Armature* a){
         gAngleTransform  = ang;
         Vector3 axisNode = axFree ? PoseDirW2N(g_poseW2N, PoseCam(2)) : PoseAxisNode(a, ax); // libre = forward de camara (trackball)
         Matrix4 R = Quaternion::FromAxisAngle(axisNode, ang).ToMatrix();
+        if (axisSelect == OrbitalAxis && !g_poseNum) {
+            const Quaternion yaw = Quaternion::FromAxisAngle(PoseDirW2N(g_poseW2N, PoseCam(1)), g_poseAccX * 0.1f);
+            const Quaternion pitch = Quaternion::FromAxisAngle(PoseDirW2N(g_poseW2N, PoseCam(0)), g_poseAccY * 0.1f);
+            R = (yaw * pitch).ToMatrix();
+        }
         Delta = PMatTrans(g_posePivotNode) * R * PMatTrans(g_posePivotNode * -1.0f);
     } else {                      // ---- SCALE alrededor del pivote compartido ----
         float f = g_poseNum ? g_poseNumV : (1.0f + g_poseAccX * 0.01f);
@@ -378,10 +384,16 @@ void PoseCyclePlane(int axis){ // Shift+X/Y/Z: constriñe al PLANO (los otros do
     g_poseAccX = 0.0f; g_poseAccY = 0.0f; g_poseLastX = lastMouseX; g_poseLastY = lastMouseY; g_poseNum = false; NumInputReset(); g_poseTrackCap = false;
     Armature* a = ActivePoseArm(); if (a) PoseApply(a);
 }
-void PoseCycleOrient(){ // "R de nuevo": cicla la orientacion del eje actual (Global->Local->View)
+void PoseCycleOrient(bool orbitalOnly){ // "R de nuevo": cicla la orientacion del eje actual (Global->Local->View)
     if (!g_poseMode) return;
-    transformOrientation = (transformOrientation==GlobalOrient)?LocalOrient:(transformOrientation==LocalOrient)?ViewOrient:GlobalOrient;
-    g_poseAccX = 0.0f; g_poseAccY = 0.0f; g_poseLastX = lastMouseX; g_poseLastY = lastMouseY; g_poseTrackCap = false;
+    if (orbitalOnly || axisSelect == ViewAxis || axisSelect == XYZ || axisSelect == OrbitalAxis)
+        axisSelect = axisSelect == OrbitalAxis ? ViewAxis : OrbitalAxis;
+    else
+        transformOrientation = (transformOrientation==GlobalOrient)?LocalOrient:(transformOrientation==LocalOrient)?ViewOrient:GlobalOrient;
+    g_poseNum = false;
+    NumInputReset();
+    g_poseAccX = g_poseAccY = 0.0f;
+    g_poseTrackCap = false;
     Armature* a = ActivePoseArm(); if (a) PoseApply(a);
 }
 // EJES de la pose en MUNDO, para que la GUIA (DrawLineAxisWorld) dibuje EXACTAMENTE el mismo eje con el que se
@@ -429,21 +441,8 @@ void PoseSelectBone(Armature* arm, int bone, bool extend) {
 // compartida (head del hijo == tail del padre) se selecciona UNA sola: BoneSelTip sincroniza la soldada.
 void PoseClickSelect(Viewport3D* vp, Armature* a, float lmx, float lmy, bool shift){
     if (!vp || !a) return;
-    int mask = 3, b = -1;
-    if (!a->bones.empty()){
-        vp->BindView();   // el pick proyecta con la camara de ESTE viewport
-        Matrix4 W; a->GetWorldMatrix(W);
-        float bestPD = 12.0f;
-        for (size_t i = 0; i < a->bones.size(); i++){
-            float hx, hy, tx, ty;
-            if (!vp->ProjectPoint(W * a->bones[i].poseHead, hx, hy) || !vp->ProjectPoint(W * a->bones[i].poseTail, tx, ty)) continue;
-            float dH = sqrtf((lmx-hx)*(lmx-hx) + (lmy-hy)*(lmy-hy));
-            float dT = sqrtf((lmx-tx)*(lmx-tx) + (lmy-ty)*(lmy-ty));
-            if (dH < bestPD){ bestPD = dH; b = (int)i; mask = 1; }
-            if (dT < bestPD){ bestPD = dT; b = (int)i; mask = 2; }
-        }
-        if (b < 0){ b = vp->PickBone(a, lmx, lmy); mask = 3; }
-    }
+    int mask = 3;
+    int b = BonePick3D(vp, a, lmx, lmy, &mask);
     if (!shift) BoneSelClear(a);
     if (b >= 0 && b < (int)a->bones.size()){
         const bool already = (mask == 3) ? a->bones[b].select : (mask == 1) ? a->bones[b].selHead : a->bones[b].selTail;

@@ -1328,6 +1328,7 @@ Opening project...	Projekt wird geöffnet...
 Operation	Operation
 Optimize Vertex Groups	Vertexgruppen optimieren
 Options	Optionen
+Orbit	Umkreisen
 Orbit locked	Orbit gesperrt
 Orbit unlocked	Orbit entsperrt
 Orbital	Orbital

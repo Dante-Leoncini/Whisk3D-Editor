@@ -5793,8 +5793,9 @@ static PopupMenu* gMenuFace   = NULL;
 // boton de transporte (y ya hizo la accion): el click no sigue al menu. Mismo patron que el Timeline
 // (Mover=resalta / Activar=dispara), que ya lo hacia bien.
 // true si el boton es del TRANSPORTE del modo juego (Stop/Play): accion DIRECTA, sin desplegable.
-static inline bool IsButtonTransport(const Button* b) {
-    return b && (b->role == BR_GameStop || b->role == BR_GamePlay);
+static inline bool IsDirect3DBarButton(const Button* b) {
+    return b && (b->role == BR_SelMode || b->role == BR_SelEdge || b->role == BR_SelFace ||
+                 b->role == BR_GameStop || b->role == BR_GamePlay);
 }
 
 // true si 'vp' es un viewport 3D cuyo FOCO DE BARRA (barFocusIndex) apunta a un boton de transporte
@@ -5806,7 +5807,7 @@ bool LayoutFocusInTransport(ViewportBase* vp) {
     if (!vp || !vp->isLeaf() || vp->ViewportKind() != 1) return false;
     int fi = vp->barFocusIndex;
     std::vector<Button*>& B = vp->BarButtons;
-    return (fi >= 0 && fi < (int)B.size() && B[fi]->visible && IsButtonTransport(B[fi]));
+    return (fi >= 0 && fi < (int)B.size() && B[fi]->visible && IsDirect3DBarButton(B[fi]));
 }
 
 // true si 'vp' es el editor UV con el foco de barra sobre "Edit" (BRUV_Edit): accion DIRECTA sin
@@ -5821,9 +5822,20 @@ bool LayoutFocusInUVEdit(ViewportBase* vp) {
             (B[fi]->role == BRUV_Edit || B[fi]->role == BRUV_SelMode || B[fi]->role == BRUV_SelEdge || B[fi]->role == BRUV_SelFace));
 }
 
-static bool LayoutTransportBar3D(ViewportBase* vp, int mx, int my) {
+static bool LayoutActivate3DBarButton(ViewportBase* vp, int mx, int my) {
     if (!vp || !vp->isLeaf() || vp->ViewportKind() != 1) return false;
     std::vector<Button*>& B = vp->BarButtons;
+    for (size_t i = 0; i < B.size(); ++i) {
+        Button* button = B[i];
+        if (!button->visible || !button->Contains(mx,my)) continue;
+        const int role = button->role;
+        if (role != BR_SelMode && role != BR_SelEdge && role != BR_SelFace) continue;
+        if (OpenMenu) OpenMenu->Close();
+        Viewport3DActive = static_cast<Viewport3D*>(vp);
+        LayoutActionSelMode(role == BR_SelMode ? SelVertex : role == BR_SelEdge ? SelEdge : SelFace);
+        g_redraw = true;
+        return true;
+    }
     Button* bs = BarRoleBtn(B, BR_GameStop);
     Button* bl = BarRoleBtn(B, BR_GamePlay);
     extern bool SimActive(); extern void SimStop();
@@ -5872,14 +5884,13 @@ bool LayoutOpenBarMenu(ViewportBase* vp, int mx, int my) {
     Viewport3DActive = (Viewport3D*)vp;
     if (SpatialAnimationBarClick(vp, mx, my)) return true;
     // (el transporte Stop/Play NO va aca: es accion directa y solo se dispara por click real ->
-    //  LayoutTransportBar3D, llamada desde el path del click. Ver el comentario de esa funcion.)
+    //  LayoutActivate3DBarButton, llamada desde el path del click. Ver el comentario de esa funcion.)
 
     PopupMenu* target = NULL;     // menu desplegable a abrir
     Button* button = NULL;        // su boton en la barra
     bool overlays  = false;       // el de overlays se abre distinto (flags)
     // botones por ROL (NO por indice): reordenar la barra (mover Orient, etc.) no rompe esto.
-    Button* bMode = BarRoleBtn(B, BR_Mode);   Button* bSelM = BarRoleBtn(B, BR_SelMode);
-    Button* bSelE = BarRoleBtn(B, BR_SelEdge); Button* bSelF = BarRoleBtn(B, BR_SelFace);
+    Button* bMode = BarRoleBtn(B, BR_Mode);
     Button* bPiv  = BarRoleBtn(B, BR_Pivot);  Button* bSel  = BarRoleBtn(B, BR_Select);
     Button* bAdd  = BarRoleBtn(B, BR_Add);    Button* bObj  = BarRoleBtn(B, BR_Object);
     Button* bOvl  = BarRoleBtn(B, BR_Overlays); Button* bRnd = BarRoleBtn(B, BR_Render);
@@ -5909,13 +5920,6 @@ bool LayoutOpenBarMenu(ViewportBase* vp, int mx, int my) {
         target = MenuMode; button = bMode;
         LayoutRebuildMenuMode();   // mode-aware: malla -> Paints ; armature -> Pose
         if (!MenuMode->action) MenuMode->action = LayoutActionMode;
-    } else if ((bSelM && bSelM->visible && bSelM->Contains(mx, my)) || (bSelE && bSelE->visible && bSelE->Contains(mx, my)) ||
-               (bSelF && bSelF->visible && bSelF->Contains(mx, my))) {
-        // VERTICE / ARISTA / CARA: un click cambia directo (sin menu)
-        if (OpenMenu) OpenMenu->Close();
-        LayoutActionSelMode((bSelE && bSelE->Contains(mx, my)) ? SelEdge : (bSelF && bSelF->Contains(mx, my)) ? SelFace : SelVertex);
-        g_redraw = true;
-        return true;
     } else if (bPiv && bPiv->visible && bPiv->Contains(mx, my)) {
         // Pivot: el menu se REARMA cada vez (marca el activo) -> via LayoutMenuPivot
         if (OpenMenu) OpenMenu->Close();
@@ -6241,9 +6245,9 @@ static void LayoutChangeMenuBar(int dir) {
     vp->UpdateBar();           // recalcula sx/sy YA con el scroll antes del hit-test
     // Stop/Play son ACCION DIRECTA (sin desplegable): al aterrizar en ellos cerramos el menu que estuviera
     // abierto (Render, etc.) y dejamos SOLO el foco -> el bloque kind 1 de LayoutKeyPanelActive rutea OK a
-    // LayoutTransportBar3D. Antes LayoutOpenBarMenu no tenia rama de transporte -> devolvia false, el
+    // LayoutActivate3DBarButton. Antes LayoutOpenBarMenu no tenia rama de transporte -> devolvia false, el
     // menu de Render quedaba abierto y de Stop no se llegaba a Play.
-    if (IsButtonTransport(b)) { if (OpenMenu) OpenMenu->Close(); g_redraw = true; return; }
+    if (IsDirect3DBarButton(b)) { if (OpenMenu) OpenMenu->Close(); g_redraw = true; return; }
     LayoutOpenBarMenu(vp, b->sx + b->width / 2, b->sy + b->height / 2);
 }
 
@@ -6402,6 +6406,7 @@ void LayoutMenuArmEdit(int mx, int my) {
         gMenuArmEdit->Add(T("Move"), 604, (int)IconType::move)->shortcut = "@3d.move";
         gMenuArmEdit->Add(T("Rotate"), 605, (int)IconType::rotate)->shortcut = "@3d.rotate";
         gMenuArmEdit->Add(T("Scale"), 606, (int)IconType::scale)->shortcut = "@3d.scale";
+        gMenuArmEdit->Add(T("Snap"), 0, IconType::snap, LayoutSubmenuBoneSnap())->shortcut = "@global.menuSnap";
         gMenuArmEdit->Add(T("Duplicate"), 601, IconType::copy)->shortcut = "@3d.duplicate";
         gMenuArmEdit->Add(T("Delete"), 602)->shortcut = "@3d.delete";
         // Set Parent y Clear Parent: submenus de 2 opciones cada uno (Keep Offset/Connected y
@@ -6682,6 +6687,7 @@ PopupMenu* LayoutSubmenuEditVertex() {
 }
 void LayoutMenuEditContext(int mx, int my) {
     if (InteractionMode != EditMode) return;
+    if (BoneEditActive()) { LayoutMenuArmEdit(mx, my); return; }
     if (gCurveInEdit) { LayoutMenuCurveEdit(mx, my); return; }   // una curva: el menu Curve (puntos y manijas)
     PopupMenu* m = NormalEditActive() ? LayoutSubmenuNormals()
                  : (EditSelectMode == SelFace) ? LayoutSubmenuEditFace()
@@ -8175,7 +8181,7 @@ void EditXformCancel(){
 // ====================================================================
 // menu de SNAP (shift+s, ): mueve seleccion / cursor 3D
 // ====================================================================
-static PopupMenu* gMenuSnap = NULL;
+
 
 static void ActionSnap(int aId) {
     switch (aId) {
@@ -8193,21 +8199,31 @@ static void ActionSnap(int aId) {
 // El menu Snap se usa standalone (Shift+S) Y como submenu del menu "Mesh" de Edit Mode. Ids 0-7 + accion
 // ActionSnap: como submenu del Mesh, LayoutActionMesh rutea esos mismos ids a ActionSnap (no chocan con el
 // resto del Mesh, que usa 100-102 y 361-364).
-PopupMenu* LayoutSubmenuSnap() {
-    if (!gMenuSnap) {
-        gMenuSnap = new PopupMenu();
-        gMenuSnap->title  = T("Snap");
-        gMenuSnap->action = ActionSnap;
-        gMenuSnap->Add(T("Selection to Grid"), 0);
-        gMenuSnap->Add(T("Selection to Cursor"), 1);
-        gMenuSnap->Add(T("Selection to Cursor (Keep Offset)"), 2);
-        gMenuSnap->Add(T("Selection to Active"), 3);
-        gMenuSnap->Add(T("Cursor to Selected"), 4);
-        gMenuSnap->Add(T("Cursor to World Origin"), 5);
-        gMenuSnap->Add(T("Cursor to Grid"), 6);
-        gMenuSnap->Add(T("Cursor to Active"), 7);
+static PopupMenu* BuildSnapMenu(bool cursorOnly) {
+    PopupMenu* menu = new PopupMenu();
+    menu->title = T("Snap");
+    menu->action = ActionSnap;
+    if (!cursorOnly) {
+        menu->Add(T("Selection to Grid"), 0);
+        menu->Add(T("Selection to Cursor"), 1);
+        menu->Add(T("Selection to Cursor (Keep Offset)"), 2);
+        menu->Add(T("Selection to Active"), 3);
     }
-    return gMenuSnap;
+    menu->Add(T("Cursor to Selected"), 4);
+    menu->Add(T("Cursor to World Origin"), 5);
+    menu->Add(T("Cursor to Grid"), 6);
+    menu->Add(T("Cursor to Active"), 7);
+    return menu;
+}
+
+PopupMenu* LayoutSubmenuSnap() {
+    static PopupMenu* menu = BuildSnapMenu(false);
+    return menu;
+}
+
+PopupMenu* LayoutSubmenuBoneSnap() {
+    static PopupMenu* menu = BuildSnapMenu(true);
+    return menu;
 }
 
 // El menú Malla comparte el menú Borrar con el atajo X.
@@ -8222,7 +8238,7 @@ void LayoutMenuSnap(int mx, int my) {
         return;
     }
     if (NormalEditActive()) return;
-    PopupMenu* m = LayoutSubmenuSnap();
+    PopupMenu* m = (InteractionMode == PoseMode || BoneEditActive()) ? LayoutSubmenuBoneSnap() : LayoutSubmenuSnap();
     m->Open(mx, my, MenuScreenW, MenuScreenH);
     OpenMenu = m;
 }
@@ -8888,7 +8904,7 @@ bool LayoutClickUI(int mx, int my) {
             // outliner: lo directo de su barra (el interruptor lista / cuadricula de la biblioteca)
         } else {
             // transporte (Stop/Play) SOLO por click real; si no fue transporte, abrir el menu
-            if (!LayoutTransportBar3D(under, mx, my)) LayoutOpenBarMenu(under, mx, my); // Select/Add/Object/Overlays
+            if (!LayoutActivate3DBarButton(under, mx, my)) LayoutOpenBarMenu(under, mx, my); // Select/Add/Object/Overlays
         }
         return true;
     }
@@ -9366,11 +9382,11 @@ bool LayoutKeyPanelActive(int key) {
         int fi = v3->barFocusIndex;
         // exige VISIBLE: si quedo un foco viejo sobre un Stop/Play ya oculto (al salir del modo juego se ponen
         // visible=false), NO enganchar -> cae al 'return false' y el 3D orbita/edita normal (sin tragar teclas).
-        if (fi >= 0 && fi < (int)B.size() && B[fi]->visible && IsButtonTransport(B[fi])) {
+        if (fi >= 0 && fi < (int)B.size() && B[fi]->visible && IsDirect3DBarButton(B[fi])) {
             switch (key) {
                 case LayoutKey::Left:   LayoutChangeMenuBar(-1); return true;
                 case LayoutKey::Right:  LayoutChangeMenuBar(+1); return true;
-                case LayoutKey::Enter:  LayoutTransportBar3D(v3, B[fi]->sx + B[fi]->width / 2, B[fi]->sy + B[fi]->height / 2); return true;
+                case LayoutKey::Enter:  LayoutActivate3DBarButton(v3, B[fi]->sx + B[fi]->width / 2, B[fi]->sy + B[fi]->height / 2); return true;
                 case LayoutKey::Cancel: v3->barFocusIndex = -1; g_redraw = true; return true;
             }
             return true;

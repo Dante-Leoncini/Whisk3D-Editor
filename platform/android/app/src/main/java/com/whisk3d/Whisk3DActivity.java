@@ -4,14 +4,19 @@ import android.content.Intent;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
-import android.os.Environment;
-import android.provider.Settings;
 
 import org.libsdl.app.SDLActivity;
 
 // Actividad principal de Whisk3D. Extiende SDLActivity (SDL2). Antes de arrancar,
 // SDL carga las librerias nativas que devuelve getLibraries(): libSDL2.so + libmain.so.
 public class Whisk3DActivity extends SDLActivity {
+    private final EditorPermissions editorPermissions = new EditorPermissions(this);
+    static native void nativeStorageGranted(int token);
+    public boolean w3dBrowseFolder(byte[] path, boolean write, int token) {
+        return editorPermissions.browse(new String(path, java.nio.charset.StandardCharsets.UTF_8), write, token);
+    }
+    public void w3dCameraPermissionMessage() { editorPermissions.explain(false); }
+
     public String[] w3dStorageBookmarks() {
         return com.whisk3d.storage.StorageCards.bookmarks(this);
     }
@@ -30,6 +35,7 @@ public class Whisk3DActivity extends SDLActivity {
     }
 
     @Override public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
+        if (code == EditorPermissions.FILE_PERMISSION) { editorPermissions.permissionResult(); return; }
         if (!com.whisk3d.camera.TextureCameraPreview.permissionResult(this, code, results))
             super.onRequestPermissionsResult(code, permissions, results);
     }
@@ -125,10 +131,6 @@ public class Whisk3DActivity extends SDLActivity {
         return new String[0];
     }
 
-    // Android 11+ (API 30): el almacenamiento es "scoped". Los permisos de media solo dan imagenes/videos, asi
-    // que el file browser interno (opendir/fopen) NO podia leer los modelos .obj/.w3d ni sus texturas. "All files
-    // access" (MANAGE_EXTERNAL_STORAGE) habilita leer/escribir CUALQUIER archivo, como en Android <=10, sin tener
-    // que reescribir el browser con SAF. Se pide una sola vez: si no esta otorgado, se abre la pantalla de Settings.
     // la PANTALLA tiene recorte (notch / camara)? Lo pregunta el codigo nativo (W3dKeyboard.cpp) al arrancar: sin notch
     // la app va en pantalla completa (la barra de arriba ocupa espacio valioso); con notch se deja la barra, que es
     // donde esta la camara. Antes de Android 9 no hay API de recortes -> pantalla completa.
@@ -218,19 +220,11 @@ public class Whisk3DActivity extends SDLActivity {
                 });
             }
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            if (!Environment.isExternalStorageManager()) {
-                try {
-                    Intent i = new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
-                                          Uri.parse("package:" + getPackageName()));
-                    startActivity(i);
-                } catch (Exception e) {
-                    // fallback: la lista general de "acceso a todos los archivos" (algunos OEM no tienen la per-app)
-                    try { startActivity(new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)); }
-                    catch (Exception e2) { /* sin la pantalla de settings: el usuario lo activa a mano */ }
-                }
-            }
-        }
+    }
+
+    @Override protected void onActivityResult(int request, int result, Intent data) {
+        if (request == EditorPermissions.FILE_SETTINGS) editorPermissions.settingsResult();
+        else super.onActivityResult(request, result, data);
     }
 
     // la VIBRACION (input/W3dVibrate.cpp la llama por JNI): el agarre de la biblioteca (pulsacion larga) avisa asi

@@ -27,6 +27,7 @@
 #include "Undo.h"      // Ctrl+Z: capturar transform / limpiar al borrar
 #include "ViewPorts/LayoutInput.h" // SNAP en modo objeto (SnapFindTarget, g_snap, enums)
 #include "ViewPorts/ViewPort3D.h"
+#include "edit/BoneEdit.h"
 #include "edit/Modifier.h" // deep-copy de modificadores al duplicar
 #include "edit/MeshEdit.h" // Separate: CompactLayers (cirugia del mesh nuevo)
 #include "objects/Camera.h"   // AnimFov: fov/ortografica de la camara (animables)
@@ -3406,6 +3407,11 @@ int ForgetOriginSelected() {
 //  honesto (ahi es donde el cursor puede devolverlo), y no toca ningun archivo.
 // ----------------------------------------------------------------------------
 void SnapCursorToSelected() {
+    if (InteractionMode == PoseMode || BoneEditActive()) {
+        if (ActiveObj && ActiveObj->getType() == ObjectType::armature)
+            BoneSelectionCenterWorld(static_cast<Armature*>(ActiveObj), false, cursor3D.pos);
+        return;
+    }
     // Edit Mode: el cursor al CENTRO de los sub-elementos seleccionados de la malla
     // (mismo calculo que el foco; en mundo via LocalToWorldBase). Da igual vertex/edge/face.
     if (InteractionMode == EditMode && g_editMesh) {
@@ -3425,6 +3431,11 @@ void SnapCursorToSelected() {
 }
 
 void SnapCursorToActive() {
+    if (InteractionMode == PoseMode || BoneEditActive()) {
+        if (ActiveObj && ActiveObj->getType() == ObjectType::armature)
+            BoneSelectionCenterWorld(static_cast<Armature*>(ActiveObj), true, cursor3D.pos);
+        return;
+    }
     // Edit Mode: por ahora el centro de la seleccion de la malla (igual que Selected).
     // TODO: el sub-elemento ACTIVO exacto (vertice/arista/cara activa) cuando este.
     if (InteractionMode == EditMode && g_editMesh) {
