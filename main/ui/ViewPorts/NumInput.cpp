@@ -59,6 +59,7 @@
 static std::string gNumBuf;       // la expresion tipeada (sin el signo)
 static bool        gNumActive = false;
 static bool        gNumNegate = false; // invierte el signo del resultado
+static bool        gNumTrailingMinus = false; // a following operand turns the sign shortcut into subtraction
 static int         gNumCaret  = 0;     // posicion del caret en gNumBuf (para editar en el medio; teclado tactil ← →)
 
 // el Enter de un PropFloat evalua la cuenta con este mismo parser (WhiskUI no conoce al editor: va por puntero)
@@ -177,11 +178,11 @@ bool TextFieldInputChar(int c){
 }
 
 bool NumInputActive(){ return gNumActive; }
-void NumInputReset(){ gNumBuf.clear(); gNumActive=false; gNumNegate=false; gNumCaret=0; }
+void NumInputReset(){ gNumTrailingMinus=false; gNumBuf.clear(); gNumActive=false; gNumNegate=false; gNumCaret=0; }
 const std::string& NumInputBuffer(){ return gNumBuf; }
 int  NumInputCaret(){ return gNumCaret; }                 // posicion del caret (para dibujarlo en la barra)
-void NumInputLeft(){  if (gNumCaret>0) { gNumCaret--; g_redraw=true; } }
-void NumInputRight(){ if (gNumCaret<(int)gNumBuf.size()) { gNumCaret++; g_redraw=true; } }
+void NumInputLeft(){ gNumTrailingMinus = false;  if (gNumCaret>0) { gNumCaret--; g_redraw=true; } }
+void NumInputRight(){ gNumTrailingMinus = false; if (gNumCaret<(int)gNumBuf.size()) { gNumCaret++; g_redraw=true; } }
 bool NumInputNegated(){ return gNumNegate; }
 // valor actual (false si la expresion esta incompleta -> no aplicar todavia)
 bool NumInputValue(float& out){
@@ -222,10 +223,20 @@ bool NumInputChar(int c){
     // solo durante un transform: el del 3D (estado global) o el MODAL propio del
     // viewport activo (UV editor / Editor 2D, hooks del TransformUI compartido)
     if (state == editNavigation && !NumInputVpXform() && !InsetActive() && !BevelActive()) return false;
+    const bool atEnd = gNumCaret == (int)gNumBuf.size();
+    const bool operand = (c >= '0' && c <= '9') || c == '.' || c == '(';
+    if (gNumTrailingMinus && operand && atEnd) {
+        gNumNegate = !gNumNegate;
+        gNumBuf += '-';
+        ++gNumCaret;
+    }
+    const bool trailingSign = c == '-' && atEnd && !gNumBuf.empty() &&
+        gNumBuf.find_first_not_of("0123456789.") == std::string::npos;
+    gNumTrailingMinus = trailingSign && !gNumTrailingMinus;
     if (c == 8){ // backspace: borra el char ANTES del caret (o el signo si esta vacio)
         if (gNumCaret > 0 && !gNumBuf.empty()) { gNumBuf.erase(gNumCaret-1, 1); gNumCaret--; }
         else if (gNumBuf.empty()) gNumNegate = false;
-    } else if (c == '_' || (c == '-' && gNumBuf.empty())){
+    } else if (c == '_' || trailingSign || (c == '-' && gNumBuf.empty())){
         gNumNegate = !gNumNegate; gNumActive = true;
     } else if ((c>='0'&&c<='9') || c=='.' || c=='(' || c==')' || c=='*' || c=='/' || c=='+' || c=='-'){
         if (gNumCaret < 0) gNumCaret = 0; if (gNumCaret > (int)gNumBuf.size()) gNumCaret = (int)gNumBuf.size();
@@ -251,6 +262,7 @@ void NumInputSet(float v){
     if (dec >= 10) sprintf(buf, "%d", ent + 1);
     else if (dec > 0) sprintf(buf, "%d.%d", ent, dec);
     else sprintf(buf, "%d", ent);
+    gNumTrailingMinus = false;
     gNumBuf = buf; gNumCaret = (int)gNumBuf.size(); gNumNegate = neg; gNumActive = true;
     NumInputApply();
     g_redraw = true;

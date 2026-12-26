@@ -703,6 +703,7 @@ static bool g_grabConsumedClick = false; // el click que CONFIRMO un grab no deb
 static int  g_grabMode = 1;        // 1=grab 2=rotate 3=scale
 static bool g_grabAxes = false;    // true: el modal usa estado/axisSelect/transformOrientation
 static Vector3 g_grabPivotLocal;   // pivote comun en espacio LOCAL del armature
+static Vector3 g_grabLocalAxes[3];
 static Matrix4 g_grabW, g_grabInvW;// world del armature al arrancar (local<->world)
 static float g_grabAccX = 0.0f, g_grabAccY = 0.0f; // delta de mouse acumulado (modal con ejes)
 static float g_grabMoveWpp = 0.01f;
@@ -722,8 +723,8 @@ static Vector3 BCam(int which){ // ejes de camara en mundo: 0=right 1=up 2=forwa
 // Y=(0,0,1) profundidad, Z=(0,1,0) arriba (misma convencion que AxisWorld/Pose). View: right/fwd/up.
 // Local: la base del HUESO ACTIVO con Y A LO LARGO del hueso (los edit-bones no tienen rotacion
 // propia: el eje util es su direccion).
-Vector3 BoneAxisWorld(Armature* a, const Matrix4& world, int ax){
-    if (transformOrientation == LocalOrient && a){
+static Vector3 BoneAxisWorldForOrientation(Armature* a, const Matrix4& world, int ax, int orientation){
+    if (orientation == LocalOrient && a){
         int act = a->activeBone;
         if (act >= 0 && act < (int)a->bones.size()){
             Vector3 hw = world * a->bones[act].head, tw = world * a->bones[act].tail;
@@ -738,10 +739,15 @@ Vector3 BoneAxisWorld(Armature* a, const Matrix4& world, int ax){
             }
         }
     }
-    if (transformOrientation == ViewOrient) return (ax==0)?BCam(0):(ax==1)?BCam(2):BCam(1);
+    if (orientation == ViewOrient) return (ax==0)?BCam(0):(ax==1)?BCam(2):BCam(1);
     return (ax==0)?Vector3(1,0,0):(ax==1)?Vector3(0,0,1):Vector3(0,1,0); // GLOBAL (engine Y-up)
 }
-static Vector3 BoneAxisWorld(int axis) { return BoneAxisWorld(g_grabArm, g_grabW, axis); }
+Vector3 BoneAxisWorld(Armature* a, const Matrix4& world, int axis) {
+    return BoneAxisWorldForOrientation(a, world, axis, transformOrientation);
+}
+static Vector3 BoneAxisWorld(int axis) {
+    return transformOrientation == LocalOrient ? g_grabLocalAxes[axis] : BoneAxisWorld(g_grabArm, g_grabW, axis);
+}
 
 
 // puntos EN MOVIMIENTO del snapshot, sin repetir la punta compartida (el head conectado cuyo padre
@@ -813,6 +819,8 @@ static void BoneGrabStartEx(Armature* a, const std::vector<int>& bones, const st
     if (Viewport3DActive) Viewport3DActive->BindView();
     a->GetWorldMatrix(g_grabW);
     g_grabInvW = g_grabW.Inverse();
+    for (int k = 0; k < 3; ++k)
+        g_grabLocalAxes[k] = BoneAxisWorldForOrientation(a, g_grabW, k, LocalOrient);
     g_grabPivotLocal = BoneGrabPivotLocal(a);
     if (withAxes){
         // pivote en MUNDO: ahi se dibujan la linea de eje, la punteada y se mide el trackball
@@ -868,6 +876,16 @@ static void BoneGrabApply(){
     AppliedBoneEdit(g_grabArm);
 }
 
+void BoneSnapSelection(Armature* arm, const Vector3& worldDelta) {
+    BoneGrabSettleClick();
+    if (g_grabActive) return;
+    BoneGrabStartSelection(arm, false);
+    if (!g_grabActive) return;
+    g_grabAcc = BDirWorldToLocal(worldDelta);
+    BoneGrabApply();
+    BoneGrabConfirm();
+}
+
 // re-aplica el transform MODAL desde el snapshot (absoluto -> sin drift). Traduce el delta de mouse
 // (o el valor numerico) al espacio LOCAL del armature segun modo/eje/orientacion y pivote.
 static void BoneXformApply(){
@@ -909,15 +927,15 @@ static void BoneXformApply(){
             } else ang = g_grabAccX * 0.5f;
         } else ang = g_grabAccX * 0.5f;
         gAngleTransform = ang; // barra de estado
-        Vector3 axisW = axFree ? BCam(2) : BoneAxisWorld(ax);
-        Vector3 axisL = BDirWorldToLocal(axisW);
-        float l = axisL.Length(); if (l > 1e-8f) axisL = axisL * (1.0f / l);
-        M = Quaternion::FromAxisAngle(axisL, ang).ToMatrix();
+        const Vector3 axisW = axFree ? BCam(2) : BoneAxisWorld(ax);
+        Matrix4 worldRotation = Quaternion::FromAxisAngle(axisW, ang).ToMatrix();
         if (axisSelect == OrbitalAxis && !g_grabNum) {
-            const Quaternion yaw = Quaternion::FromAxisAngle(BDirWorldToLocal(BCam(1)), g_grabAccX * 0.1f);
-            const Quaternion pitch = Quaternion::FromAxisAngle(BDirWorldToLocal(BCam(0)), g_grabAccY * 0.1f);
-            M = (yaw * pitch).ToMatrix();
+            const Quaternion yaw = Quaternion::FromAxisAngle(BCam(1), g_grabAccX * 0.1f);
+            const Quaternion pitch = Quaternion::FromAxisAngle(BCam(0), g_grabAccY * 0.1f);
+            worldRotation = (yaw * pitch).ToMatrix();
         }
+        M = g_grabInvW * worldRotation * g_grabW;
+        M.m[12] = M.m[13] = M.m[14] = 0; // offsets from the pivot are directions
     } else {                       // ---- SCALE alrededor del pivote ----
         float f = g_grabNum ? g_grabNumV : TransformScaleFromPixels(g_grabAccX - g_grabAccY);
 

@@ -1789,6 +1789,27 @@ void InputUserSDL3(SDL_Event &e){
             // ni barra ni contenido diferido (viewport 3D) -> sigue de largo al event_mouse_motion -> orbita
         }
 
+        const bool mouseTransform = e.motion.which != SDL_TOUCH_MOUSEID && Viewport3DActive &&
+            (state == translation || state == rotation || state == EditScale) &&
+            !SpatialAnimationMoving(Viewport3DActive) && !PopUpActive && !LayoutMenuOpen();
+        if (mouseTransform) {
+            viewPortActive = Viewport3DActive;
+            // The border can also be over a toolbar or the adjacent panel. The
+            // initiating viewport owns this final delta and the wrap.
+            const int margin = (std::max)(1, borderGS);
+            if (mx <= Viewport3DActive->x + borderGS || mx >= Viewport3DActive->x + Viewport3DActive->width - margin ||
+                my <= Viewport3DActive->y + borderGS || my >= Viewport3DActive->y + Viewport3DActive->height - margin) {
+                Viewport3DActive->event_mouse_motion(mx, my);
+                CheckWarpMouseInViewport(mx, my, Viewport3DActive);
+                if (mx != lastMouseX || my != lastMouseY) {
+                    if (GizmoDragging()) GizmoRebaseAfterWarp(mx, my, lastMouseX, lastMouseY);
+                    if (BoneXformMode()) BoneRebasePointer(lastMouseX, lastMouseY);
+                    else if (PoseHeaderMode()) PoseRebasePointer(lastMouseX, lastMouseY);
+                    gTrackballCap = false;
+                }
+                return;
+            }
+        }
         // While adjusting sensitivity, moving the mouse over the field is UI input.
         // Re-anchor at the edge as well so leaving the slider cannot move the selection.
         if (e.motion.which != SDL_TOUCH_MOUSEID && !leftMouseDown && !GizmoDragging() &&
@@ -1813,7 +1834,7 @@ void InputUserSDL3(SDL_Event &e){
         // el viewport donde empezo el gesto aunque el dedo (o los dedos) salgan de el. Con el mouse el cursor se envuelve
         // en el borde; el dedo no se puede teletransportar. (Un toque nuevo elige su viewport al apoyarse)
         const bool fingerRested = (e.motion.which == SDL_TOUCH_MOUSEID) && (leftMouseDown || middleMouseDown || !fingers.empty());
-        if (!ViewPortClickDown && !fingerRested && state != rotation){
+        if (!ViewPortClickDown && !fingerRested && !mouseTransform && state != rotation){
             // NO perder el foco al cruzar un GAP/SEPARADOR: si el mouse virtual (touch) cae entre viewports
             // FindViewportUnderMouse devuelve NULL. Antes eso dejaba viewPortActive=NULL y, con ViewPortClickDown
             // trabado, el 'if (!viewPortActive) return' de mas abajo bloqueaba TODOS los clicks (no se podia
@@ -1848,7 +1869,7 @@ void InputUserSDL3(SDL_Event &e){
             if (GizmoDragging() && state == rotation && axisSelect == OrbitalAxis &&
                 !SpatialAnimationMoving(viewPortActive) && e.motion.which != SDL_TOUCH_MOUSEID) {
                 CheckWarpMouseInViewport(mx, my, viewPortActive);
-                GizmoRebaseOrbitalCursor(lastMouseX, lastMouseY);
+                if (mx != lastMouseX || my != lastMouseY) GizmoRebaseAfterWarp(mx, my, lastMouseX, lastMouseY);
             }
         }
         else if ((leftMouseDown || middleMouseDown) && viewPortActive && !viewPortActive->NoWrapCursor() &&
@@ -1937,7 +1958,9 @@ void InputUserSDL3(SDL_Event &e){
     if ((e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_KEY_UP) && !ViewPortClickDown) {
         int kmx, kmy; SDL_GetMouseState(&kmx, &kmy);
         ViewportBase* vpKey = FindViewportUnderMouse(rootViewport, kmx, kmy);
-        if (vpKey) viewPortActive = vpKey; // el foco (borde verde) sigue al cursor, como la rueda
+        if (Viewport3DActive && (state == translation || state == rotation || state == EditScale))
+            viewPortActive = Viewport3DActive;
+        else if (vpKey) viewPortActive = vpKey;
     }
 
     // ANTI-TRABA (red de seguridad): si por cualquier camino viewPortActive quedo NULL, un BOTON del mouse/
@@ -3205,6 +3228,11 @@ void InputUserSDL3(SDL_Event &e){
         SDL_GetMouseState(&hovMx, &hovMy);
         if (shortcutMenu) {
             // ya manejado por el atajo de menu contextual
+        }
+        else if (!PopUpActive && !LayoutMenuOpen() && Viewport3DActive &&
+                 (state == translation || state == rotation || state == EditScale) &&
+                 (lk == LayoutKey::Cancel || lk == LayoutKey::Enter)) {
+            Viewport3DActive->event_key_down(W3dKeyFromSDL(e.key.keysym.sym), e.key.repeat != 0);
         }
         else if (lk >= 0 && LayoutKeyUI(lk, hovMx, hovMy, e.key.repeat != 0)) {
             // consumida por la UI compartida

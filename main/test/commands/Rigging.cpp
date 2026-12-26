@@ -41,6 +41,28 @@ bool ScriptRiggingCmd(const std::string& cmd, std::istringstream& ss, std::strin
         a->Select();
         return true;
     }
+    if (cmd == "boneworld") {
+        Armature* arm = ActiveObj && ActiveObj->getType() == ObjectType::armature ? static_cast<Armature*>(ActiveObj) : NULL;
+        int index;
+        std::string end;
+        Vector3 expected;
+        if (!(ss >> index >> end >> expected.x >> expected.y >> expected.z) || !arm ||
+            index < 0 || index >= (int)arm->bones.size() || (end != "head" && end != "tail")) {
+            err = "boneworld: uso con armature activo: indice head|tail x y z";
+            return false;
+        }
+        if (Viewport3DActive) Viewport3DActive->BindView();
+        Matrix4 world;
+        arm->GetWorldMatrix(world);
+        const bool pose = InteractionMode == PoseMode;
+        if (pose) EvaluatePoseSkeleton(arm, CurrentFrame);
+        const W3dBone& b = arm->bones[index];
+        Vector3 point = world * (end == "head" ? (pose ? b.poseHead : b.head) : (pose ? b.poseTail : b.tail));
+        printf("      [boneworld] %s %s (%g, %g, %g)\n", b.name.c_str(), end.c_str(), point.x, point.y, point.z);
+        if ((point - expected).LengthSq() < 1e-6f) return true;
+        err = "la punta no coincide con la posicion mundial esperada";
+        return false;
+    }
     // ---- animkey <bone> <pos|rot|scale> <frame> <x> <y> <z> : setea un keyframe en el clip activo ----
     if (cmd == "animkey") {
         Armature* a = (ActiveObj && ActiveObj->getType()==ObjectType::armature) ? (Armature*)ActiveObj : NULL;

@@ -178,6 +178,16 @@ static bool PoseSnapshotSelection(Armature* a){
     g_posePivotNode = PosePivotNode();
     return true;
 }
+void PoseSnapSelection(const Vector3& worldDelta) {
+    Armature* arm = ActivePoseArm();
+    if (!arm || g_poseMode || state != editNavigation) return;
+    PoseXformStart(1);
+    if (!g_poseMode) return;
+    const Vector3 delta = (g_poseW2N * worldDelta) - (g_poseW2N * Vector3(0,0,0));
+    PoseApplyDeltaNode(arm, PMatTrans(delta), true);
+    PoseXformConfirm();
+}
+
 void PoseXformChangePivot() {
     if (!g_poseMode) return;
     g_posePivotNode = g_transformPivot == PivotCursor3D ? g_poseW2N * cursor3D.pos : PosePivotNode();

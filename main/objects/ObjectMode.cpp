@@ -30,6 +30,7 @@
 #include "ViewPorts/LayoutInput.h" // SNAP en modo objeto (SnapFindTarget, g_snap, enums)
 #include "ViewPorts/ViewPort3D.h"
 #include "edit/BoneEdit.h"
+#include "ViewPorts/PoseTransform.h"
 #include "edit/Modifier.h" // deep-copy de modificadores al duplicar
 #include "edit/MeshEdit.h" // Separate: CompactLayers (cirugia del mesh nuevo)
 #include "objects/Camera.h"   // AnimFov: fov/ortografica de la camara (animables)
@@ -3214,6 +3215,17 @@ void MoveSelectionEditLocal(Mesh* m, const Vector3& delta) {
 }
 
 void SnapSelectionToCursor(bool keepOffset) {
+    if (BoneEditActive() || (InteractionMode == PoseMode && ActiveObj && ActiveObj->getType() == ObjectType::armature)) {
+        Armature* arm = static_cast<Armature*>(ActiveObj);
+        if (Viewport3DActive) Viewport3DActive->BindView();
+        Vector3 center;
+        if (!BoneSelectionCenterWorld(arm, false, center)) return;
+        const Vector3 delta = cursor3D.pos - center;
+        if (delta.LengthSq() < 1e-14f) return;
+        if (BoneEditActive()) BoneSnapSelection(arm, delta);
+        else PoseSnapSelection(delta);
+        return;
+    }
     // Edit Mode: traslada RIGIDO los sub-elementos seleccionados para que su CENTRO caiga en el cursor 3d
     // (el inverso exacto de "Cursor to Selected"). Conservan su forma; solo se desplaza el grupo. En edicion
     // de malla no hay "activo" con offset propio, asi que ambas variantes hacen lo mismo (keepOffset se ignora).

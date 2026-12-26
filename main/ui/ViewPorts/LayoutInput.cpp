@@ -8378,11 +8378,11 @@ static void ActionSnap(int aId) {
 // El menu Snap se usa standalone (Shift+S) Y como submenu del menu "Mesh" de Edit Mode. Ids 0-7 + accion
 // ActionSnap: como submenu del Mesh, LayoutActionMesh rutea esos mismos ids a ActionSnap (no chocan con el
 // resto del Mesh, que usa 100-102 y 361-364).
-static PopupMenu* BuildSnapMenu(bool cursorOnly) {
+static PopupMenu* BuildSnapMenu(bool bones) {
     PopupMenu* menu = new PopupMenu();
     menu->title = T("Snap");
     menu->action = ActionSnap;
-    if (!cursorOnly) {
+    if (!bones) {
         menu->Add(T("Selection to Grid"), 0);
         menu->Add(T("Selection to Cursor"), 1);
         menu->Add(T("Selection to Cursor (Keep Offset)"), 2);
@@ -8392,6 +8392,7 @@ static PopupMenu* BuildSnapMenu(bool cursorOnly) {
     menu->Add(T("Cursor to World Origin"), 5);
     menu->Add(T("Cursor to Grid"), 6);
     menu->Add(T("Cursor to Active"), 7);
+    if (bones) menu->Add(T("Selection to Cursor"), 1);
     return menu;
 }
 

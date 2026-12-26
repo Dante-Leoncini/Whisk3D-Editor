@@ -1,0 +1,64 @@
+window 1100 800
+scale 1
+layoutdefault
+addarmature
+objname Esqueleto
+objpos 2 0 0
+objscale 2 1.5 1
+vporbit 2 1.5 0 10 0 0
+modemenu edit
+worldclick 2 0.75 0
+pivot 0
+cursor3d 1 0 0
+keyreal 3d R
+keyreal 3d Y
+text 90
+boneworld 0 head 1 1 0
+boneworld 0 tail -0.5 1 0
+text -
+boneworld 0 head 1 -1 0
+boneworld 0 tail 2.5 -1 0
+text -
+boneworld 0 head 1 1 0
+text -90
+boneworld 0 head 2 0 0
+boneworld 0 tail 2 1.5 0
+tbtap cancel
+
+keyreal 3d R
+keyreal 3d Y
+text -90
+boneworld 0 head 1 -1 0
+text -
+boneworld 0 head 1 1 0
+tbtap accept
+undo
+boneworld 0 head 2 0 0
+
+wait 600
+# Dos puntas, una compartida: mover el conjunto conserva sus distancias.
+worldclick 2 1.5 0
+mod shift
+worldclick 2 3 0
+mod
+cursor3d 5 3 1
+keyreal 3d Shift+S
+menupick Selection to Cursor
+boneworld 0 head 2 0 0
+boneworld 0 tail 5 2.25 1
+boneworld 1 head 5 2.25 1
+boneworld 1 tail 5 3.75 1
+objat Esqueleto 2 0 0 0.001
+undo
+boneworld 1 tail 2 3 0
+
+modemenu object
+modemenu pose
+worldclick 2 0.75 0
+cursor3d 5 3 1
+keyreal 3d Shift+S
+menupick Selection to Cursor
+boneworld 0 head 5 2.25 1
+boneworld 0 tail 5 3.75 1
+undo
+boneworld 0 head 2 0 0

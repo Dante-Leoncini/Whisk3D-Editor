@@ -379,7 +379,13 @@ static bool AngleInPlane(Viewport3D* vp, float lx, float ly, float& ang) {
 // ---------------------------------------------------------------------------
 //  Arranque / confirmacion
 // ---------------------------------------------------------------------------
-void GizmoRebaseOrbitalCursor(int x, int y) { g_gizmoPrevX = x; g_gizmoPrevY = y; }
+static int g_gizmoWrapX = 0, g_gizmoWrapY = 0;
+void GizmoRebaseAfterWarp(int oldX, int oldY, int x, int y) {
+    g_gizmoWrapX += oldX - x;
+    g_gizmoWrapY += oldY - y;
+    g_gizmoPrevX = x;
+    g_gizmoPrevY = y;
+}
 
 extern bool g_lastDownTouch;
 bool GizmoDragging() { return g_gizmoDrag; }
@@ -448,6 +454,7 @@ bool GizmoDown(ViewportBase* vb, int mx, int my) {
     }
     axisSelect = axis;
     if (est == rotation) { extern bool gTrackballCap; gTrackballCap = false; }   // la vista / el giro libre miden desde aca
+    g_gizmoWrapX = g_gizmoWrapY = 0;
     g_gizmoDownX = mx; g_gizmoDownY = my; g_gizmoMoved = false;
     // ROTAR por eje: angulo de pantalla alrededor del centro; el signo depende de si el eje mira a la camara
     if (est == rotation && handle >= GizmoAxisX && handle <= GizmoAxisZ) {
@@ -492,8 +499,9 @@ bool GizmoMotion(Viewport3D* vp, int mx, int my) {
         g_xformFirstMov = false;
         if (state != EditScale) { g_gizmoPrevX = mx; g_gizmoPrevY = my; }   // (el giro libre arranca desde aca: sin el salto del umbral)
     }
-    const float lx = (float)(mx - vp->x), ly = (float)(my - vp->y);
-    if (GizmoArmature()) {
+    const float lx = (float)(mx - vp->x + g_gizmoWrapX), ly = (float)(my - vp->y + g_gizmoWrapY);
+    const bool axisRing = state == rotation && g_gizmoHandle >= GizmoAxisX && g_gizmoHandle <= GizmoAxisZ;
+    if (GizmoArmature() && !axisRing) {
         if (InteractionMode == PoseMode) PoseXformMotion(mx,my); else BoneGrabMotion3D(vp,mx,my);
         return true;
     }
@@ -517,7 +525,10 @@ bool GizmoMotion(Viewport3D* vp, int mx, int my) {
         g_gizmoAngAccum += d * TransformSensitivity(); g_gizmoAngPrev = a;
         // en el plano el angulo ya es el de la mano derecha alrededor del eje; en pantalla depende de hacia donde mira
         const float degrees = g_gizmoAngAccum * (g_gizmoRotPlane ? 1.0f : g_gizmoSign) * 57.2957795f;
-        if (edit) EditXformNumValue(degrees, true); else SetNumericTransform(degrees, true);
+        if (BoneXformMode()) BoneXformNumValue(degrees);
+        else if (PoseHeaderMode()) PoseXformNumValue(degrees);
+        else if (edit) EditXformNumValue(degrees, true);
+        else SetNumericTransform(degrees, true);
         g_redraw = true;
         return true;
     }
@@ -530,7 +541,7 @@ bool GizmoMotion(Viewport3D* vp, int mx, int my) {
     }
     if (!g_gizmoHasP0) return true;               // no se pudo anclar (eje de frente): se queda quieto
     Vector3 P;
-    if (!PointConstraint(vp, g_gizmoHandle, g_gizmoC0, g_gizmoAxes0, (float)(mx - vp->x), (float)(my - vp->y), P)) return true;
+    if (!PointConstraint(vp, g_gizmoHandle, g_gizmoC0, g_gizmoAxes0, lx, ly, P)) return true;
     Vector3 D = (P - g_gizmoP0) * TransformSensitivity();
     // sin residuo numerico fuera de la restriccion (el cuadrado azul NUNCA mueve en altura, etc)
     if (g_gizmoHandle >= GizmoAxisX && g_gizmoHandle <= GizmoAxisZ) { const Vector3& a = g_gizmoAxes0[g_gizmoHandle - GizmoAxisX]; D = a * D.Dot(a); }

@@ -91,6 +91,7 @@ void BoneGrabStart(Armature* a, const std::vector<int>& bones, const std::vector
 // arranca el drag de LA SELECCION (puntas seleccionadas, o huesos enteros; la punta compartida
 // arrastra a su soldada; sin seleccion usa el activo entero)
 void BoneGrabStartSelection(Armature* a, bool byClick);
+void BoneSnapSelection(Armature* arm, const Vector3& worldDelta);
 bool BoneGrabActive();
 // Cierra un arrastre por click cuyo soltar no llego todavia (ver BoneEdit.cpp). Llamar al entrar una tecla.
 void BoneGrabSettleClick();

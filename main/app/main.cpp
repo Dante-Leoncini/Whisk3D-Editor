@@ -949,6 +949,34 @@ extern bool W3dWebRenderTick();
 #else
 static bool W3dWebRenderInProgress() { return false; }
 #endif
+// The compositor must confine the mouse before the next motion event. A warp in
+// response to motion alone cannot keep a fast pointer inside an unfocused window.
+static void SyncTransformMouseGrab(const SDL_Event* event) {
+#if (defined(_WIN32) || defined(__linux__) || defined(__APPLE__)) && !defined(__ANDROID__) && !defined(__EMSCRIPTEN__) && SDL_VERSION_ATLEAST(2, 0, 16)
+    static bool physicalMouse = true;
+    static bool ownsGrab = false;
+    if (!window) return;
+    if (event) {
+        if (event->type == SDL_MOUSEBUTTONDOWN) physicalMouse = event->button.which != SDL_TOUCH_MOUSEID;
+        else if (event->type == SDL_MOUSEMOTION) physicalMouse = event->motion.which != SDL_TOUCH_MOUSEID;
+        else if (event->type == SDL_FINGERDOWN) physicalMouse = false;
+        else if (event->type == SDL_KEYDOWN) physicalMouse = true;
+    }
+    const bool transform = state == translation || state == rotation || state == EditScale;
+    const bool wanted = transform && Viewport3DActive && physicalMouse && !PopUpActive &&
+        !LayoutMenuOpen() && SDL_GetKeyboardFocus() == window;
+    if (wanted && !ownsGrab && !SDL_GetWindowMouseGrab(window)) {
+        SDL_SetWindowMouseGrab(window, SDL_TRUE);
+        ownsGrab = true;
+    } else if (!wanted && ownsGrab) {
+        SDL_SetWindowMouseGrab(window, SDL_FALSE);
+        ownsGrab = false;
+    }
+#else
+    (void)event;
+#endif
+}
+
 static void ProcessEvent(SDL_Event& e) {
 #if defined(__ANDROID__) && !defined(W3D_ANDROID_OLD)
     if (W3dFileBrowserPermissionEvent(e)) { g_redraw = true; return; }
@@ -1076,6 +1104,7 @@ static void ProcessEvent(SDL_Event& e) {
         WindowRearrange();
     } else {
         InputUserSDL3(e);
+        SyncTransformMouseGrab(&e);
     }
 }
 
@@ -1312,7 +1341,8 @@ static void MainLoopFrame() {
         W3dPspControls(AnimIsGame && PlayAnimation && SimActive());
     }
 #endif
-    while (SDL_PollEvent(&e)) ProcessEvent(e); // manejo compartido (mismo que la espera de reposo)
+    while (SDL_PollEvent(&e)) ProcessEvent(e);
+    SyncTransformMouseGrab(NULL); // manejo compartido (mismo que la espera de reposo)
     // la PULSACION LARGA tactil (agarrar una fila del outliner): se mide con el reloj, no con eventos
     { extern void ControlsTick(); ControlsTick(); }
 #ifdef __EMSCRIPTEN__
