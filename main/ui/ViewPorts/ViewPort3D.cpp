@@ -1249,6 +1249,30 @@ int Viewport3D::PickBone(Armature* arm, float lmx, float lmy){
     return best;
 }
 
+// PINTAR PESOS: click derecho sobre un hueso del rig = pintar ese hueso. Elige su vertex group (el binding
+// es POR NOMBRE); si la malla todavia no lo tiene, lo crea (con undo). mx,my en coords de ventana.
+void WP3DPickBoneAt(Viewport3D* vp, int mx, int my) {
+    if (!vp || !ActiveObj || ActiveObj->getType() != ObjectType::mesh) return;
+    if (WeightPaintStrokeActive()) return; // a mitad de un trazo no se cambia de grupo
+    Mesh* m = (Mesh*)ActiveObj;
+    Armature* arm = m->skinArmature;
+    if (!arm || !arm->visible || !vp->showOverlays || !vp->showArmature) return; // solo huesos que se ven
+    const int bone = vp->PickBone(arm, (float)(mx - vp->x), (float)(my - vp->y));
+    if (bone < 0) return;
+    const std::string& name = arm->bones[bone].name;
+    for (size_t g = 0; g < m->vertexGroups.size(); g++) {
+        if (m->vertexGroups[g]->name != name) continue;
+        m->activeGroup = (int)g;
+        g_redraw = true;
+        return;
+    }
+    UndoWeightsStart(m);
+    CreateVertexGroup(m); // queda activo
+    m->vertexGroups[m->activeGroup]->name = name;
+    UndoWeightsConfirm();
+    g_redraw = true;
+}
+
 // pivote del GIZMO de transform (linea punteada + lineas de eje X/Y/Z): es el
 // TransformPivotPoint (median / 3D cursor / active), NO el objeto activo (que solo
 // coincide con el pivote en modo Active o si esta en el median). En Individual
@@ -3607,6 +3631,14 @@ void Viewport3D::RenderArmaturesOnTop(Object* node){
             // se edita, no la pose) + PUNTOS en cada extremo (los agarraderos del drag).
             bool poseMode = (InteractionMode == PoseMode && (Object*)arm == ActiveObj);
             bool editArm  = (InteractionMode == EditMode && (Object*)arm == ActiveObj);
+            // PINTAR PESOS: el hueso del vertex group activo se marca como activo (blanco)
+            int wpBone = -1;
+            if (InteractionMode == WeightPaint && ActiveObj && ActiveObj->getType() == ObjectType::mesh) {
+                const Mesh* wm = (const Mesh*)ActiveObj;
+                if (wm->skinArmature == arm && wm->activeGroup >= 0 && wm->activeGroup < (int)wm->vertexGroups.size())
+                    for (size_t q = 0; q < arm->bones.size() && wpBone < 0; q++)
+                        if (arm->bones[q].name == wm->vertexGroups[wm->activeGroup]->name) wpBone = (int)q;
+            }
             std::vector<GLfloat> buf, dash, bufSel, bufAct, ikDash; buf.reserve(arm->bones.size() * 6);
             std::vector<GLfloat> pts, ptsSel; // extremos (solo editArm): normal / del hueso seleccionado-activo
             // EDIT: punta "cubierta" por un hueso ENTERO seleccionado (el suyo o el de un vecino conectado que la comparte):
@@ -3633,6 +3665,7 @@ void Viewport3D::RenderArmaturesOnTop(Object* node){
                     else if (b.select)             dst = &bufSel;   // seleccionado = verde
                     // sino queda en buf (azul, ver mas abajo)
                 }
+                if ((int)i == wpBone) dst = &bufAct;
                 dst->push_back(H.x); dst->push_back(H.y); dst->push_back(H.z);
                 dst->push_back(T.x); dst->push_back(T.y); dst->push_back(T.z);
                 if (editArm || poseMode){ // agarraderos: un punto por punta. Se resalta CADA punta seleccionada

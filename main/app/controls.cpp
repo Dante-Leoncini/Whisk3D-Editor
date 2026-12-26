@@ -2473,6 +2473,15 @@ void InputUserSDL3(SDL_Event &e){
                         return;
                     }
                 }
+                // PINTAR PESOS: el derecho elige el HUESO a pintar (sin menu contextual)
+                if (vpRight && vpRight->isLeaf() && vpRight->ViewportKind() == 1 && InteractionMode == WeightPaint &&
+                    !vpRight->OnBar((int)e.button.x, (int)e.button.y) &&
+                    !vpRight->OnToolbar((int)e.button.x, (int)e.button.y) &&
+                    !vpRight->OnBrushBar((int)e.button.x, (int)e.button.y)) {
+                    extern void WP3DPickBoneAt(Viewport3D* vp, int mx, int my);
+                    WP3DPickBoneAt(static_cast<Viewport3D*>(vpRight), (int)e.button.x, (int)e.button.y);
+                    SaveMousePos(); return;
+                }
                 // VIEWPORT 3D: el derecho abre el MENU CONTEXTUAL en el mouse (Object / el de la
                 // malla en Edit / Pose). Solo sobre el contenido y sin transform en curso (con
                 // transform el derecho ya cancelo, mas arriba).
