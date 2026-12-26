@@ -1,3 +1,4 @@
+#include "ViewPorts/ButtonDropdown.h"
 #include "ViewPorts/TextureSourceMenu.h"
 #include "animation/W3dSpring.h"
 #include "Outliner.h"
@@ -1466,11 +1467,7 @@ static void OpenMenuUnderButton(PopupMenu* menu, Button* button);
 void PropsOpenMenuUnderButton(PopupMenu* menu, Button* button) { OpenMenuUnderButton(menu, button); }
 static void OpenMenuUnderButton(PopupMenu* menu, Button* button){
     if (!menu || !button) return;
-    // el menu se engancha al borde DERECHO del boton (nunca al izquierdo): los items quedan
-    // alineados con la columna de valores, que es donde esta el desplegable.
-    menu->Resize();   // para conocer su ancho antes de posicionarlo
-    menu->Open(button->sx + button->width - menu->width,
-                button->sy + button->height - GlobalScale, MenuScreenW, MenuScreenH);
+    OpenButtonDropdown(*menu, *button);
     OpenMenu = menu;
 }
 
@@ -5665,9 +5662,7 @@ static void ActionMenuTarget(){
     bool isCam = ActiveObj->getType() == ObjectType::camera;
     Button* b = (isCam ? PropsActive->propBtnCamTarget
                        : PropsActive->propBtnInstTarget)->button;
-    MenuTarget->Open(b->sx, b->sy + b->height - GlobalScale,
-                      MenuScreenW, MenuScreenH);
-    OpenMenu = MenuTarget;
+    OpenMenuUnderButton(MenuTarget, b);
 }
 
 // ===== la PROFUNDIDAD DE CAMPO de la camara: el objeto al que sigue el foco (por NOMBRE: Camera::focusObject) =====
@@ -8002,9 +7997,7 @@ static void ActionKfBtnInterp(){
               it->green = sEase.items[e]->green; if (e == 0) it->lineUp = true; }
       } }
     if (OpenMenu && OpenMenu != g_menuKfInterp) OpenMenu->Close();
-    g_menuKfInterp->Open(gKfInterp->button->sx, gKfInterp->button->sy + gKfInterp->button->height,
-                          MenuScreenW, MenuScreenH);
-    OpenMenu = g_menuKfInterp;
+    OpenMenuUnderButton(g_menuKfInterp, gKfInterp->button);
 }
 static void ActionKfBtnHandle(){
     CfOfActive();
@@ -8019,9 +8012,7 @@ static void ActionKfBtnHandle(){
     g_menuKfHandle->Add(T("Auto Clamped"), HAutoClamped, IconType::handle_autoclamped);
     g_menuKfHandle->Add(T("Flat"), HPlane, IconType::handle_flat);
     if (OpenMenu && OpenMenu != g_menuKfHandle) OpenMenu->Close();
-    g_menuKfHandle->Open(gKfHandle->button->sx, gKfHandle->button->sy + gKfHandle->button->height,
-                          MenuScreenW, MenuScreenH);
-    OpenMenu = g_menuKfHandle;
+    OpenMenuUnderButton(g_menuKfHandle, gKfHandle->button);
 }
 
 // ============================================================================
@@ -8450,8 +8441,7 @@ static void ActionNewProj() {
     for (size_t i = 0; i < gProjNewLayouts.size(); i++)
         gMenuNewProj->Add(gProjNewLayouts[i], 2 + (int)i, W3dSavedLayoutIcon(gProjNewLayouts[i]));
     if (OpenMenu && OpenMenu != gMenuNewProj) OpenMenu->Close();
-    gMenuNewProj->Open(b->button->sx, b->button->sy + b->button->height, MenuScreenW, MenuScreenH);
-    OpenMenu = gMenuNewProj;
+    OpenMenuUnderButton(gMenuNewProj, b->button);
     g_redraw = true;
 }
 // valida que el proyecto tenga NOMBRE antes de guardar. Si falta, marca el campo en rojo
@@ -16340,7 +16330,7 @@ void Properties::ClickIn(int mx, int my) {
     PropsActive = this; // este panel pasa a ser el activo
     if (PropsRoutineGrabbing()) { PropsRoutineGrabEnd(true); g_redraw = true; return; }   // (un paso agarrado: queda ahi)
     g_activeTextField = NULL; // cualquier click des-enfoca; abajo se re-enfoca si es texto
-    (void)mx; // el arrastre usa el delta global 'dx', no la X del click
+    const ButtonDropdownClick click(mx);
     if (editing) {
         // un click mientras se edita ACEPTA el cambio
         EnterPropertieSelect();

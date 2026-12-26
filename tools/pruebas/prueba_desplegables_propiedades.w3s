@@ -1,0 +1,70 @@
+# Selector ancho. Seguir una vertical desde cada punto del botón debe llevar
+# a la lista. La fila y el menú están en coordenadas lógicas de la ventana.
+window 1024 620
+scale 2
+layoutdefault
+addarmature
+modemenu edit
+propstab 2
+layoutmaximize 3
+drawframe
+evmouse down 225 140 left
+evmouse up 225 140 left
+menuitem Wire
+evmouse move 225 149 none
+menuopen si
+evmouse move 225 205 none
+evmouse down 225 205 left
+evmouse up 225 205 left
+menuopen no
+rigproperty check 0 0 1 -
+
+evmouse down 600 140 left
+evmouse up 600 140 left
+evmouse move 600 241 none
+evmouse down 600 241 left
+evmouse up 600 241 left
+rigproperty check 0 1 1 -
+
+evmouse down 976 140 left
+evmouse up 976 140 left
+evmouse move 976 275 none
+evmouse down 976 275 left
+evmouse up 976 275 left
+rigproperty check 0 2 1 -
+
+# Se sigue cerrando al pulsar afuera.
+evmouse down 225 140 left
+evmouse up 225 140 left
+menuopen si
+evmouse down 40 450 left
+evmouse up 40 450 left
+menuopen no
+
+# El toque y Enter también permiten abrir la lista y elegir una opción.
+finger down 600 140
+finger up
+menuitem Wire
+finger down 600 205
+finger up
+menuopen no
+rigproperty check 0 0 1 -
+keyreal props Enter
+menuitem Octahedral
+keyreal props Down
+keyreal props Enter
+menuopen no
+
+# Termina la supresión de eventos de mouse sintéticos que sigue al toque.
+wait 650
+# Al pie de la ventana, la forma personalizada se elige por encima del botón.
+window 1024 400
+drawframe
+evmouse down 292 360 left
+evmouse up 292 360 left
+menuopen si
+evmouse move 292 340 none
+evmouse down 292 329 left
+evmouse up 292 329 left
+menuopen no
+rigproperty check 0 0 1 Cube

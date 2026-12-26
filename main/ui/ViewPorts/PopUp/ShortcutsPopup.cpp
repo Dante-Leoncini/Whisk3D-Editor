@@ -4,6 +4,7 @@
 // ============================================================================
 #include "w3dGraphics.h"
 #include "W3dLang.h"
+#include "ViewPorts/ButtonDropdown.h"
 #include "ShortcutsPopup.h"
 #include "app/W3dShortcuts.h"
 #include "WhiskUI/Propieties/PropButton.h"
@@ -153,7 +154,6 @@ void ShortcutsPopup::OpenDropdown(int that) {
     offsetThat = that;
     if (that == 0) for (int v = 0; v < kNViews; v++) offset->Add(T(kViews[v].name), v)->green = (v == view);
     else for (int k = 0; k < kViews[view].n; k++) offset->Add(T(kViews[view].nameCtx[k]), k)->green = (kViews[view].ctx[k] == ctx);
-    offset->Resize();
     // pegado abajo del boton, EN PANTALLA. La tarjeta se dibuja en coordenadas de la ventana y nadie le anota al
     // boton donde quedo (sx/sy los llena el panel de Propiedades al dibujar las suyas): se calcula aca con el mismo
     // recorrido de filas que el click. Antes quedaba en -10000 y el menu salia en la esquina de arriba a la izquierda.
@@ -162,8 +162,7 @@ void ShortcutsPopup::OpenDropdown(int that) {
     pb->Resize(group->width);
     pb->button->sx = x + borderGS + borderGS + pb->ColButton();
     pb->button->sy = y + yRow;
-    offset->Open(pb->button->sx + pb->button->width - offset->width, pb->button->sy + pb->button->height - GlobalScale,
-                MenuScreenW, MenuScreenH);
+    OpenButtonDropdown(*offset, *pb->button);
     g_redraw = true;
 }
 int ShortcutsPopup::Selected() const {
@@ -318,6 +317,7 @@ bool ShortcutsPopup::Click(int mx, int my) {
     if (index < 0) return true;
     PropertieBase* p = group->properties[index];
     const PropertyType::Enum type = p->GetType();
+    const ButtonDropdownClick click(mx);
     if (type == PropertyType::Button) p->EditPropertie();
     else if (type == PropertyType::ButtonRow) {
         PropButtonRow* row = static_cast<PropButtonRow*>(p);

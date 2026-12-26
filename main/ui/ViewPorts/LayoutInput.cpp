@@ -1,3 +1,5 @@
+#include "ViewPorts/ButtonDropdown.h"
+#include <algorithm>
 #include "ViewPorts/TextureSourceMenu.h"
 #include "ViewPorts/PopUp/TransformRedoPanel.h"
 #include "ViewPorts/SpatialAnimation.h"
@@ -137,6 +139,34 @@
 extern bool RenameActive();
 extern void RenameCommit();
 extern void RenameCancel();
+
+static int dropdownClickX = -1;
+
+ButtonDropdownClick::ButtonDropdownClick(int screenX) : previousX(dropdownClickX) {
+    dropdownClickX = screenX;
+}
+
+ButtonDropdownClick::~ButtonDropdownClick() {
+    dropdownClickX = previousX;
+}
+
+void OpenButtonDropdown(PopupMenu& menu, const Button& button) {
+    const int below = button.sy + button.height - GlobalScale;
+    menu.Open(button.sx, below, MenuScreenW, MenuScreenH);
+    // Con el teclado, el ancla es el extremo del botón que tiene el foco.
+    int left = button.sx + button.width - menu.width;
+    if (dropdownClickX >= 0) {
+        left = dropdownClickX - menu.width / 2;
+        // Dentro de un selector ancho, conservar también la alineación con sus extremos.
+        if (button.width >= menu.width && dropdownClickX >= button.sx && dropdownClickX < button.sx + button.width)
+            left = std::max(button.sx, std::min(left, button.sx + button.width - menu.width));
+    }
+    menu.x = std::max(0, std::min(left, MenuScreenW - menu.width));
+    // Si abajo falta espacio, usar el lado con más lugar y mantener el borde pegado.
+    const int above = button.sy + GlobalScale;
+    if (below + menu.height > MenuScreenH && above > MenuScreenH - below)
+        menu.y = std::max(0, above - menu.height);
+}
 
 void (*LayoutImportObj)() = NULL;
 void (*LayoutImportFbx)() = NULL; // "Add > Imports > FBX": abre el explorador filtrado a .fbx (lo cablea la plataforma)

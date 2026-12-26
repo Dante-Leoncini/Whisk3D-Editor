@@ -6,6 +6,7 @@
 #include "ar/W3dArView.h"
 #include "io/GeneratedTexture.h"
 #include "io/PhotoTexture.h"
+#include "ViewPorts/ButtonDropdown.h"
 #include "ViewPorts/LayoutInput.h"
 #include "WhiskUI/draw/glesdraw.h"
 #include "WhiskUI/widgets/Button.h"
@@ -309,8 +310,7 @@ void PhotoTexturePopup::OpenMenuFor(Control control) {
     }
     if (menu.items.empty()) return;
     const Button& button = *buttons[control];
-    menu.Open(button.sx, button.sy + button.height, MenuScreenW, MenuScreenH);
-    if (menu.y < button.sy) menu.y = std::max(0, button.sy - menu.height);
+    OpenButtonDropdown(menu, button);
     menu.selectIndex = 0;
     for (size_t i = 0; i < menu.items.size(); ++i)
         if (menu.items[i]->green) { menu.selectIndex = (int)i; break; }
@@ -353,6 +353,7 @@ void PhotoTexturePopup::Activate(Control control) {
     g_redraw = true;
 }
 bool PhotoTexturePopup::Click(int mx, int my) {
+    const ButtonDropdownClick click(mx);
     if (menu.open) Choose(menu.Click(mx, my));
     else {
         for (int i = 0; i < ControlCount; ++i) {

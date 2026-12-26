@@ -22,6 +22,7 @@
 //  Todo con Ctrl+Z salvo abrir el prefab (cambiar de raiz limpia el historial) y la vista previa.
 // ============================================================================
 #include "ViewPorts/Properties.h"
+#include "ViewPorts/PropertiesInternal.h"
 #include "objects/InstancePrefab.h"
 #include "objects/ProxyW3d.h"
 #include "io/Libraries.h"
@@ -41,7 +42,6 @@
 #include "io/ProjectChanges.h"      // la vista previa es del proyecto: lo deja con cambios
 #include <cstdio>
 
-extern PopupMenu* OpenMenu;
 void PropsLayoutDirty();   // (Properties.cpp: re-medir el panel el proximo cuadro)
 
 static InstancePrefab* PfActive() {
@@ -112,9 +112,7 @@ static void ActionPxLibMenu() {
     }
     gMenuPxLib->Add(T("Add Library..."), 1000, (int)IconType::lib);
     Button* b = PropsActive->propPxLib->button;
-    gMenuPxLib->Resize();
-    gMenuPxLib->Open(b->sx + b->width - gMenuPxLib->width, b->sy + b->height - GlobalScale, MenuScreenW, MenuScreenH);
-    OpenMenu = gMenuPxLib;
+    PropsOpenMenuUnderButton(gMenuPxLib, b);
 }
 // "Explore...": la libreria POR DENTRO (sus escenas como carpetas, sus objetos y sus prefabs): lo elegido pasa a ser el
 // elemento del proxy (un objeto de una escena, con todo lo que cuelga de el)
@@ -164,9 +162,7 @@ static void ActionPxElemMenu(ProxyW3d* px) {
     // (un OBJETO de una escena, o ver todo lo que tiene: el .w3d por dentro)
     if (!lib.empty()) { MenuItem* ex = gMenuPxElemPop->Add(T("Explore..."), 9000, (int)IconType::folder); if (ex) ex->lineUp = true; }
     Button* b = PropsActive->propPfSel->button;
-    gMenuPxElemPop->Resize();
-    gMenuPxElemPop->Open(b->sx + b->width - gMenuPxElemPop->width, b->sy + b->height - GlobalScale, MenuScreenW, MenuScreenH);
-    OpenMenu = gMenuPxElemPop;
+    PropsOpenMenuUnderButton(gMenuPxElemPop, b);
 }
 
 static void ActionPfMenu() {
@@ -195,9 +191,7 @@ static void ActionPfMenu() {
         if (it) it->green = current;
     }
     Button* b = PropsActive->propPfSel->button;
-    gMenuPf->Resize();
-    gMenuPf->Open(b->sx + b->width - gMenuPf->width, b->sy + b->height - GlobalScale, MenuScreenW, MenuScreenH);
-    OpenMenu = gMenuPf;
+    PropsOpenMenuUnderButton(gMenuPf, b);
 }
 static void ActionPfUnpack() {
     InstancePrefab* ip = PfActive();
@@ -247,9 +241,7 @@ static void ActionLoadMenu() {
     MenuItem* d = gMenuLoad->Add(T("By Distance"), 2, ip->load == W3D_LOAD_DISTANCE ? (int)IconType::notifOk : -1);
     if (d) d->green = (ip->load == W3D_LOAD_DISTANCE);
     Button* b = PropsActive->propPfLoad->button;
-    gMenuLoad->Resize();
-    gMenuLoad->Open(b->sx + b->width - gMenuLoad->width, b->sy + b->height - GlobalScale, MenuScreenW, MenuScreenH);
-    OpenMenu = gMenuLoad;
+    PropsOpenMenuUnderButton(gMenuLoad, b);
 }
 // la VISTA PREVIA (opcion del proyecto): al apagarla, el editor vuelve a ver el nivel entero
 static void ActionPreviewView() {
