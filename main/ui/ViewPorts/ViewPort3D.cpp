@@ -449,7 +449,7 @@ Viewport3D::Viewport3D(Vector3 pos){
         MenuClearPose = new PopupMenu();
         { extern void LayoutActionObject(int); MenuClearPose->action = LayoutActionObject; }   // (ids 520-523: ver MenuInsertKey)
         MenuClearPose->Add(T("All"), 520, IconType::armature);          // T+R+S -> PoseClearTransform(0)
-        MenuClearPose->Add(T("Translation"), 521)->shortcut = "@3d.clearPos";     // PoseClearTransform(1)
+        MenuClearPose->Add(T("Translation"), 521, IconType::move)->shortcut = "@3d.clearPos";     // PoseClearTransform(1)
         MenuClearPose->Add(T("Rotation"), 522, (int)IconType::rotate)->shortcut = "@3d.clearRot";        // PoseClearTransform(2)
         MenuClearPose->Add(T("Scale"), 523, (int)IconType::scale)->shortcut = "@3d.clearScale";           // PoseClearTransform(3)
         MenuPose->Add(T("Clear Transform"), 0, -1, MenuClearPose);

@@ -103,6 +103,14 @@ static Armature* GizmoArmature() {
     return ActiveObj && ActiveObj->getType() == ObjectType::armature ? static_cast<Armature*>(ActiveObj) : NULL;
 }
 
+static bool GizmoBonePivot(Armature* arm, Vector3& center) {
+    if (!BoneTransformPivotLocal(arm, g_transformPivot == PivotActive, center)) return false;
+    Matrix4 world;
+    arm->GetWorldMatrix(world);
+    center = world * center;
+    return true;
+}
+
 static bool GizmoBase(Vector3& c, Vector3 axes[3], Viewport3D* vp) {
     axes[0] = Vector3(1, 0, 0); axes[1] = Vector3(0, 0, 1); axes[2] = Vector3(0, 1, 0);
     if(SpatialAnimationMode(vp)) return !SpatialAnimationHideGizmo(vp) && SpatialAnimationPivot(vp,c);
@@ -133,13 +141,12 @@ static bool GizmoBase(Vector3& c, Vector3 axes[3], Viewport3D* vp) {
         if (BoneXformMode() || PoseHeaderMode()) {
             c = TransformPivotPoint;
             if (state == translation && g_transformPivot != PivotCursor3D)
-                BoneSelectionCenterWorld(arm, g_transformPivot == PivotActive, c);
+                GizmoBonePivot(arm, c);
             if (InteractionMode == PoseMode) PoseAxesWorld(axes[0], axes[1], axes[2]);
             else BoneAxesWorld(axes[0], axes[1], axes[2]);
             return true;
         }
-        if (!BoneSelectionCenterWorld(arm, g_transformPivot == PivotActive, c) &&
-            !BoneSelectionCenterWorld(arm, true, c)) return false;
+        if (!GizmoBonePivot(arm, c)) return false;
         if (g_transformPivot == PivotCursor3D) c = cursor3D.pos;
         if (transformOrientation == LocalOrient && arm->activeBone >= 0 && arm->activeBone < (int)arm->bones.size()) {
             if (InteractionMode == PoseMode) {
@@ -406,6 +413,16 @@ bool GizmoOver(ViewportBase* vb, int mx, int my) {
 
 bool GizmoTouch(ViewportBase* vb, int mx, int my) {
     if (!GizmoOver(vb, mx, my)) return false;
+    if (Armature* arm = GizmoArmature()) {
+        // Un clic puede cambiar del cuerpo a sus puntas aunque el gizmo tape la raíz.
+        // Un arrastre sigue entrando por GizmoDown.
+        Viewport3D* vp = static_cast<Viewport3D*>(vb);
+        if (!SpatialAnimationMode(vp)) {
+            int mask = 0;
+            const int b = BonePick3D(vp, arm, (float)(mx - vp->x), (float)(my - vp->y), &mask);
+            if (b >= 0 && (mask != 3 || !arm->bones[b].select)) return false;
+        }
+    }
     NextGizmoMode();
     return true;
 }

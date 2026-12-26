@@ -6,6 +6,7 @@
 #include "edit/Modifier.h"
 #include "edit/WeightPaint.h"
 #include "edit/BoneEdit.h"
+#include "ViewPorts/Gizmo.h"
 #include "render/RenderOptions.h"
 #include "ViewPorts/LayoutInput.h"
 #include "ViewPorts/ViewPort3D.h"
@@ -40,6 +41,27 @@ bool ScriptRiggingCmd(const std::string& cmd, std::istringstream& ss, std::strin
         DeselectAll();
         a->Select();
         return true;
+    }
+    if (cmd == "bonepivot") {
+        Vector3 expected;
+        Viewport3D* vp = Viewport3DActive;
+        if (!vp || !(ss >> expected.x >> expected.y >> expected.z)) {
+            err = "bonepivot: falta vista 3D o posición esperada";
+            return false;
+        }
+        vp->BindView();
+        if (state != editNavigation) {
+            printf("      [bonepivot] transform (%g, %g, %g)\n", TransformPivotPoint.x, TransformPivotPoint.y, TransformPivotPoint.z);
+            if ((TransformPivotPoint - expected).LengthSq() < 1e-6f) return true;
+        } else {
+            float x, y, gx, gy;
+            if (GizmoHandleInScreen(vp, GizmoCenter, gx, gy) && vp->ProjectPoint(expected, x, y)) {
+                printf("      [bonepivot] gizmo (%g, %g), esperado (%g, %g)\n", gx, gy, x, y);
+                if (fabsf(x - gx) < 0.1f && fabsf(y - gy) < 0.1f) return true;
+            }
+        }
+        err = "el pivote del hueso no coincide con el punto esperado";
+        return false;
     }
     if (cmd == "boneworld") {
         Armature* arm = ActiveObj && ActiveObj->getType() == ObjectType::armature ? static_cast<Armature*>(ActiveObj) : NULL;

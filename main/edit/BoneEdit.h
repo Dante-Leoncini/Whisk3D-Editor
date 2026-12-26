@@ -36,6 +36,10 @@ void CollectSameNamedVGroups(Object* node, Armature* a, const std::string& name,
 
 // hay Edit Mode de armature? (InteractionMode==EditMode y el objeto activo es un armature)
 bool BoneEditActive();
+struct W3dBone;
+// Centro de transformación en espacio del armature. El cuerpo aporta su raíz, las puntas su posición.
+bool BoneTransformPivotLocal(Armature* arm, bool activeOnly, Vector3& center);
+Vector3 BoneElementPivot(const W3dBone& bone, bool posed);
 bool BoneSelectionCenterWorld(Armature* arm, bool activeOnly, Vector3& center);
 Armature* BoneEditArm(); // el armature en edicion (NULL si no aplica)
 
