@@ -232,7 +232,7 @@ class Outliner : public ViewportBase, public WithBorder, public Scrollable {
         Button* btnSelection;
         Button* newBtn;
         Button* btnFilter;
-        Button* btnGrid;
+        Button* btnRefreshFolder;
         Button* btnRoot;           // la raiz que se edita (escena / juego / prefab): el mismo menu que el 3D
         std::set<std::string> collapsed;      // carpetas PLEGADAS de la biblioteca (cosmetico)
         std::set<std::string> collapsedExt;   // idem de la libreria externa que se mira

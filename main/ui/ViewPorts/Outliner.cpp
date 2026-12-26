@@ -407,11 +407,12 @@ Outliner::Outliner() : ViewportBase() {
     btnFilter->square = true;   // (solo el icono, cuadrado y sin la flechita: como el resto de la barra)
     btnFilter->visible = false;
     BarButtons.push_back(btnFilter);
-    btnGrid = new Button("", (int)IconType::grid);
-    btnGrid->role = 6;
-    btnGrid->square = true;
-    btnGrid->visible = false;
-    BarButtons.push_back(btnGrid);
+    btnRefreshFolder = new Button("", (int)IconType::reload);
+    btnRefreshFolder->help = "Refresh folder";
+    btnRefreshFolder->role = 6;
+    btnRefreshFolder->square = true;
+    btnRefreshFolder->visible = false;
+    BarButtons.push_back(btnRefreshFolder);
     // [7] la raiz que se edita (escena / juego / prefab; el icono lo pone W3dRootsButtonSync): en la
     // vista Escena (el arbol que se ve es el de esa raiz)
     btnRoot = new Button("", (int)IconType::camera);

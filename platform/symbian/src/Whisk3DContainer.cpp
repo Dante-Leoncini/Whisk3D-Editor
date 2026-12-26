@@ -2212,6 +2212,7 @@ int CWhisk3DContainer::DrawCallBack( TAny* aInstance )
         eglGetCurrentSurface(EGL_DRAW) != gOutsidePb) OutsideRelease();
     if (PlayAnimation) KeepScreenAwake();
     instance->iFrame++;
+    { extern void W3dExtLibPollDirectories(); W3dExtLibPollDirectories(); }
     OkLongTick();  // el OK mantenido: vibrar y, al terminar, el menu contextual
     Key6LongTick();   // el 6 mantenido: el menu de los modos de vista
     TiltTick();    // el lapiz mantenido en un transform: inclinar el telefono

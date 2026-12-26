@@ -309,6 +309,7 @@ FileBrowser::FileBrowser(const std::string& title, const std::string& newActionL
                          const std::string& filter, void (*accept)(const std::string&))
     : PopUpBase(title) {
     onAccept = accept; actionLabel = newActionLabel; filterExt = filter;
+    foldersOnly = false;
     modeSave = false;
     withName = false; confirming = false; nameX = nameY = nameW = nameH = 0;
     projectView = -1;
@@ -365,7 +366,7 @@ bool FileBrowser::fileSelected() const {
 // seleccionado) confirma ESA carpeta -> "Usar carpeta actual"; si tocaste un archivo pasa
 // a la accion del caller (Guardar/Elegir = sobrescribir ese archivo).
 std::string FileBrowser::LabelAction() const {
-    if (withName) return actionLabel;
+    if (withName || foldersOnly) return actionLabel;
     if (!libBrowse.empty()) {   // (la libreria: dice QUE se va a agregar)
         std::string e = PickedLib();
         if (e.empty()) return actionLabel;
@@ -388,12 +389,13 @@ static std::string BarName(const std::string& t) {
 bool FileBrowser::selectionValid() const {
     if (withName) return !BarName(fileName.text).empty();
     if (!libBrowse.empty()) return !PickedLib().empty();
-    if (modeSave) return true; // guardar: el boton "elige la carpeta actual" (siempre activo)
+    if (modeSave || foldersOnly) return true; // guardar: el boton "elige la carpeta actual" (siempre activo)
     return fileSelected();
 }
 
 bool FileBrowser::PassesFilter(const w3dFileSystem::DirEntry& e) const {
     if (e.isDir) return true;
+    if (foldersOnly) return false;
     if (filterExt.empty()) return true;
     // filterExt = lista de extensiones separadas por espacio (".png .jpg ...")
     size_t pos = 0;
@@ -583,7 +585,7 @@ void FileBrowser::Navigate(const std::string& requested, bool pushHistory) {
     // boton verde pasaria solo a "sobrescribir ese" en vez de "Usar carpeta actual"
     // (y confirmar guardaria en el archivo equivocado). Las flechas siguen entrando
     // a la zona de archivos por MoveFocus.
-    if (pushHistory && !entries.empty() && !modeSave) {
+    if (pushHistory && !entries.empty() && !modeSave && !foldersOnly) {
         focusZone = FZ_FILES; selected = 0;
     }
 }
@@ -660,7 +662,10 @@ void FileBrowser::Accept() {
         Close(); if (cb) cb(full);
         return;
     }
-    if (modeSave) {
+    if (foldersOnly) {
+        full = selected >= 0 && selected < (int)entries.size() ?
+            w3dFileSystem::JoinPath(currentPath, entries[selected].name) : currentPath;
+    } else if (modeSave) {
         // guardar: si hay un archivo sel -> su ruta (sobrescribir); si no -> la carpeta actual
         if (fileSelected())
             full = w3dFileSystem::JoinPath(currentPath, entries[selected].name);
@@ -1792,6 +1797,14 @@ const char* const kUseCurrentFolder = "Use this folder";     // pantalla angosta
 #else
 const char* const kUseCurrentFolder = "Use current folder";
 #endif
+
+void OpenFolderBrowser(const std::string& title, const std::string& actionLabel, void (*accept)(const std::string&)) {
+    if (PopUpActive) PopUpActive->Close();
+    FileBrowser* fb = new FileBrowser(title, actionLabel, "", accept);
+    fb->foldersOnly = true;
+    PopUpActive = fb;
+    fb->Open(StartFolder());
+}
 
 void OpenFileBrowser(const std::string& title, const std::string& actionLabel,
                       const std::string& filter, void (*accept)(const std::string&),

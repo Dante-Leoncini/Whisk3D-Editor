@@ -1109,6 +1109,8 @@ static void AndroidOpenRequestedProject() {
 }
 #endif
 static void MainLoopFrame() {
+    extern void W3dExtLibPollDirectories();
+    W3dExtLibPollDirectories();
 #if defined(__ANDROID__) && !defined(W3D_ANDROID_OLD)
     AndroidOpenRequestedProject();
     extern void W3dPollCardSave();

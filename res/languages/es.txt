@@ -2855,3 +2855,8 @@ Select a rigged mesh or its armature to export VRM	Seleccioná una malla con esq
 VRM export requires a rigged mesh	Para exportar a VRM hace falta una malla con esqueleto
 Missing required humanoid bones	Faltan huesos humanoides obligatorios
 Shared storage	Almacenamiento compartido
+Link folder...	Vincular carpeta...
+Link folder	Vincular carpeta
+Refresh folder	Actualizar carpeta
+Directory not found	Directorio no encontrado
+The folder and project must be on the same volume	La carpeta y el proyecto deben estar en la misma unidad

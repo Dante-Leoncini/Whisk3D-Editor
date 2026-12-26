@@ -6239,8 +6239,8 @@ static bool LayoutChangeMenuBarOutliner(int dir) {
         idx += dir;
         if (idx > maxIdx) idx = 0;
         if (idx < 0) idx = maxIdx;
-        // (el interruptor lista/cuadricula no tiene menu: se saltea; sin mouse se alterna desde el menu de la vista)
-        if (idx == 0 || (B[(size_t)idx] && B[(size_t)idx]->visible && B[(size_t)idx] != out->btnGrid)) break;
+        // (Actualizar carpeta es una accion directa: pasar al siguiente menu)
+        if (idx == 0 || (B[(size_t)idx] && B[(size_t)idx]->visible && B[(size_t)idx] != out->btnRefreshFolder)) break;
     }
     if (idx == 0) { LayoutOpenMenuType(out); return true; }
     out->OpenMenuButton(idx);

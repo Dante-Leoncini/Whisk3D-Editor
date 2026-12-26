@@ -2368,3 +2368,8 @@ New sound created	Utworzono nowy dźwięk
 Apply as New Sound	Zastosuj jako nowy dźwięk
 Outgoing Speed	Prędkość wyjściowa
 Incoming Speed	Prędkość wejściowa
+Link folder...	Połącz folder...
+Link folder	Połącz folder
+Refresh folder	Odśwież folder
+Directory not found	Nie znaleziono katalogu
+The folder and project must be on the same volume	Folder i projekt muszą znajdować się na tym samym dysku

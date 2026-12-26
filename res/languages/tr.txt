@@ -2368,3 +2368,8 @@ New sound created	Yeni ses oluşturuldu
 Apply as New Sound	Yeni Ses Olarak Uygula
 Outgoing Speed	Çıkış hızı
 Incoming Speed	Giriş hızı
+Link folder...	Klasör bağla...
+Link folder	Klasörü bağla
+Refresh folder	Klasörü yenile
+Directory not found	Dizin bulunamadı
+The folder and project must be on the same volume	Klasör ve proje aynı sürücüde olmalı

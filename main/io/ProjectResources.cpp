@@ -1284,14 +1284,20 @@ static void EnsureEntriesArch() {
     for (int k = 0; k < 5; k++) W3dContainerListFolder(TypeFolder(types[k]), gEntriesArch[types[k]]);
 }
 // el TIPO de archivo por su extension (lo que el contenedor clasificaria): -1 = no es de estos
-static int FileTypeFromPath(const std::string& r) {
+int W3dLooseResourceType(const std::string& r) {
     const std::string c = W3dCategoryByExtension(r);
+    if (c == "textures") return W3D_VIEW_TEXTURES;
     if (c == "sounds") return W3D_VIEW_SOUNDS;
     if (c == "scripts") return W3D_VIEW_SCRIPTS;
     if (c == "fonts") return W3D_VIEW_FONTS;
     if (c == "videos")  return W3D_VIEW_VIDEOS;
     if (c == "shaders") return W3D_VIEW_SHADERS;
     return -1;
+}
+
+static int FileTypeFromPath(const std::string& path) {
+    const int type = W3dLooseResourceType(path);
+    return type == W3D_VIEW_TEXTURES ? -1 : type;
 }
 
 // las REFERENCIAS de los objetos a un archivo de ese tipo (una por objeto): los scripts de cada

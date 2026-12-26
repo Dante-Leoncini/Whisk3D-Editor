@@ -2368,3 +2368,8 @@ New sound created	Создан новый звук
 Apply as New Sound	Применить как новый звук
 Outgoing Speed	Исходящая скорость
 Incoming Speed	Входящая скорость
+Link folder...	Подключить папку...
+Link folder	Подключить папку
+Refresh folder	Обновить папку
+Directory not found	Каталог не найден
+The folder and project must be on the same volume	Папка и проект должны находиться на одном томе

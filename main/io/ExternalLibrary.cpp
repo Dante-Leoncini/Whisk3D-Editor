@@ -2,6 +2,11 @@
 //  ExternalLibrary.cpp — las librerias externas vinculadas (ver el .h)
 // ============================================================================
 #include "io/ExternalLibrary.h"
+#include "io/Thumbnails.h"
+#include "io/W3dStore.h"
+#include "objects/Textures.h"
+#include "render/RenderOptions.h"
+extern unsigned int w3dGetTicks();
 #include "io/Libraries.h"              // EL registro de las librerias (el mismo que usan los proxies y el juego)
 #include "io/W3dZip.h"
 #include "io/JsonW3d.h"
@@ -24,15 +29,30 @@
 
 // lo LEIDO de una libreria vinculada para explorarla (cache; el REGISTRO es el de io/Libraries.h). Paralelo al
 // registro por indice; se vuelve a leer si la ruta de esa fila cambio (un undo, otra libreria en su lugar)
+typedef std::map<std::string, w3dFileSystem::DiskStamp> FolderIndex;
 struct LinkedLib {
+    FolderIndex watched;
+    std::string lastChecked;
+    unsigned int lastPoll;
+    bool directory, checking;
     std::string path;       // la de disco con la que se leyo
     bool read, ok;
     std::string error;
     std::vector<W3dResourceItem> items;
     std::vector<std::string> folders;
-    LinkedLib() : read(false), ok(false) {}
+    LinkedLib() : lastPoll(0), directory(false), checking(false), read(false), ok(false) {}
 };
 static std::vector<LinkedLib> gLibs;
+
+static bool KeepFolderTexture(const std::string& path) {
+    std::string lib;
+    return W3dSplitLibPath(path, &lib, NULL) && W3dLibsIsDirectory(lib);
+}
+namespace {
+struct FolderTextureRegistration {
+    FolderTextureRegistration() { W3dKeepMissingTexture = KeepFolderTexture; }
+} folderTextureRegistration;
+}
 
 void W3dExtLibsInvalidate() {
     for (size_t i = 0; i < gLibs.size(); i++) { gLibs[i].read = false; gLibs[i].items.clear(); gLibs[i].folders.clear(); }
@@ -93,17 +113,24 @@ static std::string FileName(const std::string& path) {
     return r;
 }
 
-bool W3dExtLibLink(const std::string& path, std::string* reason) {
-    if (path.empty()) { if (reason) *reason = "No file"; return false; }
+bool W3dExtLibLink(const std::string& picked, std::string* reason) {
+    const std::string path = w3dFileSystem::AbsoluteDiskPath(picked);
+    if (picked.empty()) { if (reason) *reason = "No file"; return false; }
     for (int i = 0; i < W3dLibsCount(); i++)
         if (W3dLibsDiskPath(i) == path) { if (reason) *reason = "It is already linked"; return false; }
-    if (!W3dContainerIs(path)) { if (reason) *reason = "It isn't a .w3d project"; return false; }
+    const bool directory = w3dFileSystem::InspectDiskEntry(path).kind == w3dFileSystem::DiskStamp::Directory;
+    if (directory && !g_w3dDirProject.empty() &&
+        w3dFileSystem::IsAbsolutePath(w3dFileSystem::RelativeDiskPath(path, g_w3dDirProject))) {
+        if (reason) *reason = "The folder and project must be on the same volume";
+        return false;
+    }
+    if (!directory && !W3dContainerIs(path)) { if (reason) *reason = "It isn't a .w3d project"; return false; }
     // (el proyecto abierto no es una libreria de si mismo: sus prefabs se instancian directo)
     { extern std::string w3dPath; if (!w3dPath.empty() && w3dPath == path) { if (reason) *reason = "It is the open project"; return false; } }
     const std::vector<W3dLibRow> prev = W3dLibsRows();
     // (una que se desvinculo y vuelve con el MISMO archivo recupera su nombre: sus proxies la nombran asi)
-    const std::string name = W3dLibsFreeName(FileName(path), path);
-    if (W3dLibsAdd(name, path) < 0) { if (reason) *reason = "It can't be linked"; return false; }
+    const std::string name = W3dLibsFreeName(directory ? path.substr(path.find_last_of("/\\") + 1) : FileName(path), path);
+    if (W3dLibsAdd(name, path, directory) < 0) { if (reason) *reason = "It can't be linked"; return false; }
     // UN Ctrl+Z: el registro + lo que se regenera (los proxies que la nombraban y estaban vacios)
     UndoGroupStart();
     PushUndoLibs(prev);
@@ -188,6 +215,117 @@ static void Registry(JVal* root, const char* key, int type, std::vector<W3dResou
         Item(out, type, n, n, JS(e, "folder", ""), JS(e, "entry", ""), icon);
     }
 }
+// Index only resources that can be used directly from the library. Names remain relative
+// to the linked root, including when the project is moved. Empty subfolders are visible.
+static bool IndexDirectory(const std::string& root, const std::string& exclude, FolderIndex& index) {
+    typedef w3dFileSystem::DiskStamp Stamp;
+    index.clear();
+    index[""] = w3dFileSystem::InspectDiskEntry(root);
+    if (index[""].kind != Stamp::Directory) return false;
+    std::vector<std::string> pending(1);
+    for (size_t i = 0; i < pending.size(); ++i) {
+        const std::string parent = pending[i];
+        const std::string disk = parent.empty() ? root : w3dFileSystem::JoinPath(root, parent);
+        std::vector<w3dFileSystem::DirEntry> children;
+        if (!w3dFileSystem::ListDir(disk, children)) { if (i == 0) return false; continue; }
+        for (size_t k = 0; k < children.size(); ++k) {
+            const std::string& name = children[k].name;
+            const std::string relative = parent.empty() ? name : parent + "/" + name;
+            if (name.empty() || name[0] == '.' || !W3dZipNameSafe(relative)) continue;
+            if (!children[k].isDir && W3dLooseResourceType(relative) < 0) continue;
+            const std::string path = w3dFileSystem::JoinPath(disk, name);
+            if (path == exclude) continue;
+            const Stamp stamp = w3dFileSystem::InspectDiskEntry(path);
+            if (stamp.kind == Stamp::Directory) pending.push_back(relative);
+            else if (stamp.kind != Stamp::File) continue;
+            index[relative] = stamp;
+        }
+    }
+    return true;
+}
+bool W3dExtLibDirectoryFiles(const std::string& path, const std::string& exclude,
+                             std::vector<std::string>& files) {
+    files.clear();
+    FolderIndex index;
+    if (!IndexDirectory(path, exclude, index)) return false;
+    for (FolderIndex::const_iterator it = index.begin(); it != index.end(); ++it)
+        if (it->second.kind == w3dFileSystem::DiskStamp::File) files.push_back(it->first);
+    return true;
+}
+static void RefreshDirectory(LinkedLib& l, const std::string& lib, bool force) {
+    FolderIndex fresh;
+    l.ok = IndexDirectory(l.path, std::string(), fresh);
+    l.error = l.ok ? "" : fresh[""].kind == w3dFileSystem::DiskStamp::Directory ? "It can't be opened" : "Directory not found";
+    l.items.clear();
+    l.folders.clear();
+    for (FolderIndex::const_iterator it = fresh.begin(); it != fresh.end(); ++it) {
+        const std::string& rel = it->first;
+        if (rel.empty()) continue;
+        if (it->second.kind == w3dFileSystem::DiskStamp::Directory) { l.folders.push_back(rel); continue; }
+        const int type = W3dLooseResourceType(rel);
+        Item(l.items, type, rel, Base(rel), w3dFileSystem::ParentPath(rel), rel, -1);
+        const FolderIndex::const_iterator old = l.watched.find(rel);
+        if (type == W3D_VIEW_TEXTURES && (force || old == l.watched.end() || !(old->second == it->second))) {
+            const std::string key = "lib:" + lib + "/" + rel;
+            W3dForgetTextureThumbnail(key);
+            Texture* loaded = TextureFind(key);
+            if (loaded && (force || l.read || !loaded->iID)) W3dTextureUpdate(key, NULL);
+        }
+    }
+    for (FolderIndex::const_iterator it = l.watched.begin(); it != l.watched.end(); ++it)
+        if (!fresh.count(it->first) && W3dLooseResourceType(it->first) == W3D_VIEW_TEXTURES)
+            W3dForgetTextureThumbnail("lib:" + lib + "/" + it->first);
+    l.watched.swap(fresh);
+    l.lastPoll = w3dGetTicks();
+    l.checking = false;
+    l.read = true;
+    g_redraw = true;
+}
+static LinkedLib& CachedLib(int i) {
+    if (gLibs.size() < (size_t)W3dLibsCount()) gLibs.resize((size_t)W3dLibsCount());
+    LinkedLib& l = gLibs[i];
+    const std::string path = W3dLibsDiskPath(i);
+    const bool directory = W3dLibsRow(i).directory;
+    if (l.path != path || l.directory != directory) {
+        l = LinkedLib();
+        l.path = path;
+        l.directory = directory;
+    }
+    return l;
+}
+bool W3dExtLibDirectoryMissing(int i) {
+    if (!W3dLibsRow(i).directory) return false;
+    LinkedLib& l = CachedLib(i);
+    if (!l.read) return !w3dFileSystem::IsDir(l.path);
+    return l.error == "Directory not found";
+}
+void W3dExtLibRefreshDirectory(int i) {
+    if (W3dLibsRow(i).directory) RefreshDirectory(CachedLib(i), W3dLibsRow(i).name, true);
+}
+void W3dExtLibPollDirectories() {
+    // A bounded metadata check per frame, including idle frames. Only rebuild a changed index.
+    static unsigned int next = 0;
+    const int count = W3dLibsCount();
+    if (!count) return;
+    const int i = (int)(next++ % count);
+    if (!W3dLibsRow(i).directory) return;
+    LinkedLib& l = CachedLib(i);
+    if (!l.read) { RefreshDirectory(l, W3dLibsRow(i).name, false); return; }
+    const unsigned int now = w3dGetTicks();
+    if (!l.checking && now - l.lastPoll < 2000u) return;
+    FolderIndex::const_iterator it = l.checking ? l.watched.upper_bound(l.lastChecked) : l.watched.begin();
+    for (int n = 0; it != l.watched.end() && n < 32; ++n, ++it) {
+        const std::string path = it->first.empty() ? l.path : w3dFileSystem::JoinPath(l.path, it->first);
+        if (!(w3dFileSystem::InspectDiskEntry(path) == it->second) || (!l.ok && it->second.kind == w3dFileSystem::DiskStamp::Directory)) {
+            RefreshDirectory(l, W3dLibsRow(i).name, false);
+            return;
+        }
+        l.lastChecked = it->first;
+    }
+    l.checking = it != l.watched.end();
+    if (!l.checking) l.lastPoll = now;
+}
+
 static bool Read(LinkedLib& l) {
     l.read = true; l.ok = false; l.items.clear(); l.folders.clear(); l.error.clear();
     W3dZipReader z;
@@ -254,11 +392,11 @@ static bool Read(LinkedLib& l) {
 bool W3dExtLibList(int i, std::vector<W3dResourceItem>& items, std::vector<std::string>& folders, std::string* error) {
     items.clear(); folders.clear();
     if (i < 0 || i >= W3dLibsCount()) { if (error) *error = "It isn't linked"; return false; }
-    if (gLibs.size() < (size_t)W3dLibsCount()) gLibs.resize((size_t)W3dLibsCount());
-    LinkedLib& l = gLibs[(size_t)i];
-    const std::string path = W3dLibsDiskPath(i);
-    if (l.path != path) { l.path = path; l.read = false; }
-    if (!l.read) Read(l);
+    LinkedLib& l = CachedLib(i);
+    if (!l.read) {
+        if (l.directory) RefreshDirectory(l, W3dLibsRow(i).name, false);
+        else Read(l);
+    }
     if (!l.ok) { if (error) *error = l.error; return false; }
     items = l.items;
     folders = l.folders;
@@ -280,6 +418,9 @@ std::string W3dExtLibGlobalId(int i, int type, const std::string& id) {
             // (su malla, material o animset con el prefijo de la libreria: registrado al asegurarla)
             if (id.find('/') != std::string::npos && type == W3D_VIEW_ANIMATIONS) return std::string();   // (un clip suelto)
             return W3dLibsEnsure(lib, NULL) ? lib + "/" + id : std::string();
+        case W3D_VIEW_FONTS: case W3D_VIEW_SCRIPTS: case W3D_VIEW_SHADERS:
+            if (!W3dLibsRow(i).directory) return std::string();
+            // fall through: loose files use their library path
         case W3D_VIEW_TEXTURES: case W3D_VIEW_SOUNDS: case W3D_VIEW_VIDEOS:
             return W3dLibsEnsure(lib, NULL) ? "lib:" + lib + "/" + id : std::string();
         case W3D_VIEW_PREFABS:    return W3dLibsKey(lib, W3D_LIB_PREFAB, id);

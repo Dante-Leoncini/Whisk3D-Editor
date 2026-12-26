@@ -10,6 +10,7 @@
 #include "io/W3dContainer.h"      // FORMATO v4: el staging es un espejo del contenedor
 #include "io/W3dZip.h"            // W3dZipReader: volcar las entradas al staging
 #include "io/LuaCompile.h"           // produccion: .lua del staging -> bytecode stripped
+#include "io/ExternalLibrary.h"
 #include "io/Libraries.h"            // las LIBRERIAS externas que usa el proyecto viajan con el juego
 #include "io/W3dStore.h"             // W3dLibPathPacked: donde las busca el runtime
 #include "objects/Objects.h"
@@ -928,8 +929,8 @@ static bool CopyToStaging(const std::string& src, const std::string& dst) {
     MakeDirs(Folder(dst));
     FILE* fh = fopen(dst.c_str(), "wb");
     if (!fh) return false;
-    if (!d.empty()) fwrite(&d[0], 1, d.size(), fh);
-    return fclose(fh) == 0;
+    const bool complete = d.empty() || fwrite(&d[0], 1, d.size(), fh) == d.size();
+    return fclose(fh) == 0 && complete;
 }
 static void JsonText(std::string& s, const std::string& t) {
     s += '"';
@@ -1808,6 +1809,9 @@ static const char* kIncludesBase[] = {
 };
 
 static const char* kSources3D[] = {
+    "${CORE}/animation/W3dSpring.cpp",
+    "${CORE}/animation/W3dSpringSolver.cpp",
+    "${CORE}/animation/W3dVrm.cpp",
     "${CORE}/objects/VisSet.cpp",              // sets de visibilidad por celda (PVS)
     "${CORE}/objects/VisBsp.cpp",              // arbol BSP + PVS por cluster (Culling metodo Bsp)
     "${CORE}/objects/WorldBsp.cpp",            // el MUNDO del .w3dbsp v2 (geometria por hoja y material, un draw por material)
@@ -3607,6 +3611,25 @@ bool CompileGame(UI* u, int platform, int windowMode, int orientation,
         for (size_t q = 0; q < queue.size(); q++) {
             const std::string itemName = queue[q];
             const std::string path = W3dLibsDiskPathOf(itemName);
+            if (W3dLibsIsDirectory(itemName)) {
+                std::vector<std::string> files;
+                if (!W3dExtLibDirectoryFiles(path, w3dFileSystem::AbsoluteDiskPath(out), files)) {
+                    Notify(std::string(T("Directory not found")) + ": " + path, true);
+                    return false;
+                }
+                StoreFolder folder;
+                if (!folder.Open(path)) return false;
+                for (size_t k = 0; k < files.size(); ++k) {
+                    const std::string dst = out + "/" + W3dLibPathPacked(itemName, files[k]);
+                    if (!folder.Exists(files[k]) || !CopyToStaging(w3dFileSystem::JoinPath(path, files[k]), dst)) {
+                        Notify(std::string(T("Build: could not open the library")) + ": " + files[k], true);
+                        return false;
+                    }
+                    ++nEnt;
+                }
+                ++nLibs;
+                continue;
+            }
             W3dZipReader z;
             if (path.empty() || !z.Open(path)) {
                 Notify(std::string(T("Build: could not open the library")) + " '" + itemName + "' (" + path + ")", true);

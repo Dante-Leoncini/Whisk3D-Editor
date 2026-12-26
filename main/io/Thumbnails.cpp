@@ -333,6 +333,13 @@ static std::string MapPath(const Material* m, int map) {
     return m->mapWithTexture[map] && m->mapTex[map] ? m->mapTex[map]->path : std::string();
 }
 
+void W3dForgetTextureThumbnail(const std::string& id) {
+    gSmallTex.erase(id);
+    const std::map<std::string, Mini>::iterator it = gCache.find(W3dBibKey(W3D_VIEW_TEXTURES, id));
+    if (it == gCache.end()) return;
+    if (it->second.own && it->second.tex) w3dEngine::DeleteTexture(it->second.tex);
+    gCache.erase(it);
+}
 void W3dRefreshMaterialThumbnail(const std::string& id) {
     const Material* m = ThumbnailMaterial(id);
     if (!m) return;

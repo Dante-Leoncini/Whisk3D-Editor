@@ -1363,7 +1363,10 @@ static void LayoutWriteNode(std::string& s, ViewportBase* v, int ind) {
     if ((v->ViewportKind() == 2 && ((Outliner*)v)->view != OUT_VIEW_SCENE) || v->ViewportKind() == 9) {
         const Outliner* o = (const Outliner*)v;
         JSang(s, ind); s += name; s += " {\n";
-        JSang(s, ind + 1); s += "view: "; s += o->ViewKey(); s += "\n";
+        JSang(s, ind + 1); s += "view: ";
+        if (o->ViewReadOnly()) JEsc(s, o->ViewKey());
+        else s += o->ViewKey();
+        s += "\n";
         if (o->filter > W3D_VIEW_SCENE) { JSang(s, ind + 1); s += "filter: "; s += W3dViewKey(o->filter); s += "\n"; }
         if (v->ViewportKind() == 9) { JSang(s, ind + 1); s += o->grid ? "grid: 1\n" : "grid: 0\n"; }
         else if (o->grid) { JSang(s, ind + 1); s += "grid: 1\n"; }
@@ -4148,6 +4151,13 @@ static int AndroidCardCall(const std::string& path, const std::string* archive) 
 
 bool SaveW3D(const std::string& path) {
     if (!SceneCollection) return false;
+    for (int i = 0; i < W3dLibsCount(); ++i) {
+        if (W3dLibsRow(i).directory && w3dFileSystem::IsAbsolutePath(
+                w3dFileSystem::RelativeDiskPath(W3dLibsDiskPath(i), Folder(path)))) {
+            Notify(T("The folder and project must be on the same volume"), true);
+            return false;
+        }
+    }
 #if defined(__ANDROID__) && !defined(W3D_ANDROID_OLD)
     std::string cardStage;
     const int cardMode = AndroidCardCall(path, NULL);

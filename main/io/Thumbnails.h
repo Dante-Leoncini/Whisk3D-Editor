@@ -18,6 +18,7 @@ enum { W3D_THUMBNAIL_SIDE = 64 };
 
 // la textura GL de la miniatura (0 = todavia no / el tipo no tiene: se dibuja su icono). 'w'/'h' opcionales.
 unsigned int W3dThumbnail(int type, const std::string& id, int* w, int* h);
+void W3dForgetTextureThumbnail(const std::string& id);
 void W3dRefreshMaterialThumbnail(const std::string& id);
 // Los pixeles de la miniatura (RGBA, hasta W3D_THUMBNAIL_SIDE por lado).
 // false = pendiente, no disponible o el tipo usa un icono.

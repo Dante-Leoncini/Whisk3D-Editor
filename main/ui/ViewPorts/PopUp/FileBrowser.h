@@ -20,6 +20,7 @@ class FileBrowser : public PopUpBase, public Scrollable {
         void (*onAccept)(const std::string& path);
         std::string actionLabel;
         std::string filterExt;     // extension valida en minuscula ("" = todas)
+        bool foldersOnly;
         bool modeSave;             // true = MODO ELEGIR CARPETA/DESTINO: navegas el arbol y
                                    // el boton verde (siempre activo) dice "Usar carpeta actual"
                                    // y devuelve currentPath. Si ademas seleccionaste un archivo
@@ -204,6 +205,7 @@ class FileBrowser : public PopUpBase, public Scrollable {
 void W3dRecentFolderAdd(const std::string& folderOrFile);
 const std::vector<std::string>& W3dRecentFolders();
 
+void OpenFolderBrowser(const std::string& title, const std::string& actionLabel, void (*accept)(const std::string&));
 void OpenFileBrowser(const std::string& title, const std::string& actionLabel,
                       const std::string& filter, void (*accept)(const std::string&),
                       bool save = false,                        // guardar=true: elegir carpeta destino
