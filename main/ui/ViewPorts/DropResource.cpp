@@ -610,7 +610,7 @@ static bool ImportResourceFile(const std::string& path, const std::string& folde
     const bool in3D = viewport != NULL;
     const std::string cat = W3dCategoryByExtension(path);
     const std::string ext = ExtOf(path);
-    const bool isModel = (ext == "obj" || ext == "fbx" || ext == "gltf" || ext == "glb" || ext == "stl");
+    const bool isModel = (ext == "obj" || ext == "fbx" || ext == "gltf" || ext == "glb" || ext == "vrm" || ext == "stl");
     if (!isModel && cat != "textures" && cat != "sounds" && cat != "scripts" && cat != "fonts" && cat != "videos" && cat != "shaders") {
         if (that) *that = std::string(T("This file type can't be added")) + ": " + LeafOf(path);
         return false;

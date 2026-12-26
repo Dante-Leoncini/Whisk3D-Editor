@@ -511,9 +511,11 @@ bool BrushApply(Mesh* m, int group, float centerX, float centerY, float radiusPx
     if (group < 0 || group >= (int)m->vertexGroups.size()) return false;
     if (force01 < 0.0f) force01 = 0.0f;
     if (force01 > 1.0f) force01 = 1.0f;
-    // valor 0: en +/- el delta seria 0 y no hay nada que hacer; en "=" SI hay (deja los
-    // pesos en cero exacto, o sea BORRA lo pintado), asi que ese modo no se corta aca.
-    if (mode != WPEqualize && force01 <= 0.0f) return false;
+    // valor 0% = BORRADOR en CUALQUIER modo: el peso queda en 0 exacto en todo el circulo
+    // (se devuelve a azul) y se borra la entrada sparse. Antes en +/- se cortaba por ser un
+    // delta nulo y no se podia borrar lo pintado salvo con Ctrl+Z.
+    const bool erase = (force01 <= 0.0f);
+    if (erase) mode = WPEqualize;
 
     int maxCP = -1;
     for (size_t i = 0; i < m->vertCtrlPoint.size(); i++)
@@ -541,8 +543,9 @@ bool BrushApply(Mesh* m, int group, float centerX, float centerY, float radiusPx
         float dx = sx - centerX, dy = sy - centerY;
         float d2 = dx * dx + dy * dy;
         if (d2 > r2) continue;
-        // la CURVA elegida decide cuanto entra este vert: t = 0 en el centro, 1 en el borde
-        float f = fo.Eval(sqrtf(d2) / radiusPx);
+        // la CURVA elegida decide cuanto entra este vert: t = 0 en el centro, 1 en el borde.
+        // El borrador (0%) cubre TODO el circulo parejo, igual que el modo "=".
+        float f = erase ? 1.0f : fo.Eval(sqrtf(d2) / radiusPx);
         if (f > fall[(size_t)cp]) { fall[(size_t)cp] = f; any = true; }
     }
     if (!any) return false;
@@ -795,7 +798,10 @@ bool BrushApplyUV(Mesh* m, int uvGroup, float centerX, float centerY, float radi
     if (uvGroup < 0 || uvGroup >= (int)m->uvGroups.size()) return false;
     if (force01 < 0.0f) force01 = 0.0f;
     if (force01 > 1.0f) force01 = 1.0f;
-    if (mode != WPEqualize && force01 <= 0.0f) return false; // "=" con 0 SI hace algo (borra)
+    // valor 0% = BORRADOR tambien en el editor UV (igual que el pincel 3D): peso 0 exacto
+    // en todo el circulo y fuera la entrada sparse, sea cual sea el modo +/-/=.
+    const bool erase = (force01 <= 0.0f);
+    if (erase) mode = WPEqualize;
 
     std::vector<char> rvOk;
     const W3dFalloff& fo = FalloffODefault(falloff);
@@ -812,7 +818,7 @@ bool BrushApplyUV(Mesh* m, int uvGroup, float centerX, float centerY, float radi
         float dx = sx - centerX, dy = sy - centerY;
         float d2 = dx * dx + dy * dy;
         if (d2 > r2) continue;
-        fall[(size_t)i] = fo.Eval(sqrtf(d2) / radiusPx); // la CURVA elegida (0 centro .. 1 borde)
+        fall[(size_t)i] = erase ? 1.0f : fo.Eval(sqrtf(d2) / radiusPx); // la CURVA elegida (0 centro .. 1 borde)
         any = true;
     }
     if (!any) return false;

@@ -1,5 +1,8 @@
+#include "animation/W3dSpring.h"
+#include "animation/W3dVrm.h"    // datos VRM del armature: humanoide/expresiones/meta
 #include "W3dLang.h"   // T(): los avisos salen en el idioma del editor
 #include "import_gltf.h"
+#include "VrmMToon.h"          // materiales MToon de los VRM (shader embebido + entradas)
 #include "importers/import_obj.h" // Wavefront / Face / FaceCorner / ExtractBaseName / EnqueueTexture
 #include "objects/Mesh.h"
 #include "objects/Armature.h"
@@ -258,37 +261,64 @@ struct GltfDoc {
     static size_t compSize(int ct) { switch (ct) { case 5120: case 5121: return 1; case 5122: case 5123: return 2; case 5125: case 5126: return 4; } return 0; }
     static int    numComp(const std::string& t) { if (t == "SCALAR") return 1; if (t == "VEC2") return 2; if (t == "VEC3") return 3; if (t == "VEC4") return 4; if (t == "MAT2") return 4; if (t == "MAT3") return 9; if (t == "MAT4") return 16; return 1; }
 
-    // lee un accessor como floats (aplica normalized). out.size = count*numComp
+    // un componente a float (aplica normalized)
+    static float compF(const unsigned char* pc, int ct, bool norm) {
+        switch (ct) {
+            case 5126: { float v; memcpy(&v, pc, 4); return v; }
+            case 5125: { uint32_t v; memcpy(&v, pc, 4); return (float)v; }
+            case 5123: { uint16_t v; memcpy(&v, pc, 2); return norm ? v / 65535.0f : (float)v; }
+            case 5122: { int16_t v; memcpy(&v, pc, 2); return norm ? (v < 0 ? v / 32768.0f : v / 32767.0f) : (float)v; }
+            case 5121: { uint8_t v = *pc; return norm ? v / 255.0f : (float)v; }
+            case 5120: { int8_t v = (int8_t)*pc; return norm ? (v < 0 ? v / 128.0f : v / 127.0f) : (float)v; }
+        }
+        return 0.0f;
+    }
+    // lee un accessor como floats (aplica normalized). out.size = count*numComp.
+    // SPARSE: el accessor puede no traer bufferView (base de ceros) y/o traer "sparse" = solo los elementos que cambian
+    // (indices + valores). El VRM 1.0 de UniVRM lo usa en casi todos los morph targets: sin esto quedaban en cero
     bool readFloats(int accIdx, std::vector<float>& out, int& count, int& ncomp) const {
         const JVal* accs = arr("accessors"); if (!accs || accIdx < 0 || accIdx >= (int)accs->size()) return false;
         const JVal& a = accs->arr[accIdx];
-        int bv = a.getI("bufferView", -1); if (bv < 0) return false;
+        const JVal* sp = a.find("sparse");
+        int bv = a.getI("bufferView", -1); if (bv < 0 && !sp) return false;
         int ct = a.getI("componentType", 5126);
         count = a.getI("count", 0);
         std::string type = a.getS("type", "SCALAR");
         ncomp = numComp(type);
         bool norm = false; { const JVal* n = a.find("normalized"); if (n && n->t == JVal::BOOL) norm = n->b; }
-        const int accOffI = a.getI("byteOffset", 0);
-        size_t stride = 0, len = 0; const unsigned char* base = viewPtr(bv, stride, len); if (!base) return false;
         size_t cs = compSize(ct); if (cs == 0) return false;
-        if (stride == 0) stride = cs * ncomp;
-        // (el accessor tiene que ENTRAR en su bufferView: un .bin truncado o un count corrupto se leia afuera)
-        if (!Fits(accOffI, count, stride, (size_t)ncomp * cs, len)) return false;
-        const size_t accOff = (size_t)accOffI;
-        out.resize((size_t)count * ncomp);
-        for (int i = 0; i < count; i++) {
-            const unsigned char* e = base + accOff + (size_t)i * stride;
-            for (int c = 0; c < ncomp; c++) {
-                const unsigned char* pc = e + (size_t)c * cs; float f = 0;
-                switch (ct) {
-                    case 5126: { float v; memcpy(&v, pc, 4); f = v; } break;
-                    case 5125: { uint32_t v; memcpy(&v, pc, 4); f = (float)v; } break;
-                    case 5123: { uint16_t v; memcpy(&v, pc, 2); f = norm ? v / 65535.0f : (float)v; } break;
-                    case 5122: { int16_t v; memcpy(&v, pc, 2); f = norm ? (v < 0 ? v / 32768.0f : v / 32767.0f) : (float)v; } break;
-                    case 5121: { uint8_t v = *pc; f = norm ? v / 255.0f : (float)v; } break;
-                    case 5120: { int8_t v = (int8_t)*pc; f = norm ? (v < 0 ? v / 128.0f : v / 127.0f) : (float)v; } break;
-                }
-                out[(size_t)i * ncomp + c] = f;
+        if (count < 0 || count > (1 << 24) || ncomp <= 0) return false;   // (un count corrupto no tiene que pedir toda la memoria)
+        out.assign((size_t)count * ncomp, 0.0f);
+        if (bv >= 0) {
+            const int accOffI = a.getI("byteOffset", 0);
+            size_t stride = 0, len = 0; const unsigned char* base = viewPtr(bv, stride, len); if (!base) return false;
+            if (stride == 0) stride = cs * ncomp;
+            // (el accessor tiene que ENTRAR en su bufferView: un .bin truncado o un count corrupto se leia afuera)
+            if (!Fits(accOffI, count, stride, (size_t)ncomp * cs, len)) return false;
+            const size_t accOff = (size_t)accOffI;
+            for (int i = 0; i < count; i++) {
+                const unsigned char* e = base + accOff + (size_t)i * stride;
+                for (int c = 0; c < ncomp; c++) out[(size_t)i * ncomp + c] = compF(e + (size_t)c * cs, ct, norm);
+            }
+        }
+        if (sp) {
+            const int sc = sp->getI("count", 0);
+            const JVal* si = sp->find("indices"); const JVal* sv = sp->find("values");
+            if (!si || !sv || sc < 0 || sc > count) return false;
+            const int ict = si->getI("componentType", 5125);
+            const size_t ics = compSize(ict); if (ics != 1 && ics != 2 && ics != 4) return false;
+            size_t strI = 0, lenI = 0; const unsigned char* bI = viewPtr(si->getI("bufferView", -1), strI, lenI);
+            size_t strV = 0, lenV = 0; const unsigned char* bV = viewPtr(sv->getI("bufferView", -1), strV, lenV);
+            if (!bI || !bV) return false;
+            const int offI = si->getI("byteOffset", 0), offV = sv->getI("byteOffset", 0);
+            // (indices y valores van pegados, sin stride; tienen que entrar en sus vistas)
+            if (!Fits(offI, sc, ics, ics, lenI) || !Fits(offV, sc, cs * ncomp, cs * ncomp, lenV)) return false;
+            for (int i = 0; i < sc; i++) {
+                const unsigned char* pi = bI + (size_t)offI + (size_t)i * ics; uint32_t idx = 0;
+                if (ics == 4) memcpy(&idx, pi, 4); else if (ics == 2) { uint16_t t; memcpy(&t, pi, 2); idx = t; } else idx = *pi;
+                if ((int)idx >= count) continue;
+                const unsigned char* pv = bV + (size_t)offV + (size_t)i * cs * ncomp;
+                for (int c = 0; c < ncomp; c++) out[(size_t)idx * ncomp + c] = compF(pv + (size_t)c * cs, ct, norm);
             }
         }
         return true;
@@ -318,6 +348,130 @@ struct GltfDoc {
         return true;
     }
 };
+
+// ---------------------------------------------------------------------------
+//  PIELES QUE COMPARTEN ESQUELETO (VRM, VRoid, Unity: cada malla -cara, cuerpo, pelo- trae SU piel con un subconjunto de
+//  los MISMOS nodos). Sin esto salia un armature por piel, todos en el mismo lugar y con los huesos repetidos (y los
+//  spring bones repartidos entre ellos). Se fusionan las pieles que comparten algun joint en UNA: los joints son la union,
+//  las IBM se toman de la piel que nombra cada joint, los nodos apuntan a la piel fusionada y los JOINTS_0 de sus mallas
+//  se reindexan EN EL BUFFER. Las pieles absorbidas quedan vacias (sin joints -> no crean armature). Si a alguna le faltan
+//  las IBM, o un JOINTS_0 no es u8/u16, ese grupo se deja como venia. Los glTF con varios personajes (joints distintos) no cambian.
+// ---------------------------------------------------------------------------
+struct SkinJointFix { unsigned char* base; size_t off, stride; int count, ct; const std::vector<int>* map; };
+static JVal JNumV(double v) { JVal j; j.t = JVal::NUM; j.num = v; return j; }
+static JVal JStrV(const char* v) { JVal j; j.t = JVal::STR; j.str = v; return j; }
+static void MergeSharedSkins(GltfDoc& doc) {
+    JVal* skins = NULL; JVal* nodesV = NULL; JVal* meshesV = NULL;
+    for (size_t i = 0; i < doc.root.members.size(); i++) {
+        if (doc.root.members[i].first == "skins") skins = &doc.root.members[i].second;
+        else if (doc.root.members[i].first == "nodes") nodesV = &doc.root.members[i].second;
+        else if (doc.root.members[i].first == "meshes") meshesV = &doc.root.members[i].second;
+    }
+    if (!skins || skins->t != JVal::ARR || skins->arr.size() < 2 || !nodesV || nodesV->t != JVal::ARR) return;
+    const size_t nS = skins->arr.size();
+    std::vector<std::vector<int> > jn(nS);
+    for (size_t s = 0; s < nS; s++) { const JVal* j = skins->arr[s].find("joints");
+        if (j && j->t == JVal::ARR) for (size_t k = 0; k < j->arr.size(); k++) jn[s].push_back(j->arr[k].intOr(-1)); }
+    std::vector<int> grp(nS); for (size_t s = 0; s < nS; s++) grp[s] = (int)s;
+    for (size_t a = 0; a < nS; a++) for (size_t b = a + 1; b < nS; b++) {
+        if (jn[a].empty() || jn[b].empty() || grp[a] == grp[b]) continue;
+        bool shared = false;
+        for (size_t x = 0; x < jn[a].size() && !shared; x++) for (size_t y = 0; y < jn[b].size(); y++) if (jn[a][x] == jn[b][y]) { shared = true; break; }
+        if (shared) { const int ga = grp[a], gb = grp[b]; for (size_t t = 0; t < nS; t++) if (grp[t] == gb) grp[t] = ga; }
+    }
+    std::set<unsigned long long> doneAcc;   // un JOINTS_0 se reindexa una sola vez
+    for (size_t rep = 0; rep < nS; rep++) {
+        if (grp[rep] != (int)rep) continue;
+        std::vector<int> mem; for (size_t s = 0; s < nS; s++) if (grp[s] == (int)rep) mem.push_back((int)s);
+        if (mem.size() < 2) continue;
+        // la union (la piel representante primero: sus indices no cambian) + sus IBM
+        std::vector<int> uni; std::vector<Matrix4> uIbm; std::map<int, int> at;
+        std::vector<std::vector<int> > remap(mem.size());
+        bool ok = true;
+        for (size_t m = 0; m < mem.size() && ok; m++) {
+            std::vector<Matrix4> ib; const int acc = skins->arr[(size_t)mem[m]].getI("inverseBindMatrices", -1);
+            if (acc < 0 || !doc.readMats(acc, ib) || ib.size() < jn[(size_t)mem[m]].size()) { ok = false; break; }
+            const std::vector<int>& J = jn[(size_t)mem[m]];
+            remap[m].resize(J.size());
+            for (size_t k = 0; k < J.size(); k++) {
+                std::map<int, int>::iterator it = at.find(J[k]);
+                if (it == at.end()) { at[J[k]] = (int)uni.size(); remap[m][k] = (int)uni.size(); uni.push_back(J[k]); uIbm.push_back(ib[k]); }
+                else remap[m][k] = it->second;
+            }
+        }
+        if (!ok) { w3dLogf("ImportGLTF: pieles que comparten esqueleto sin IBM: no se fusionan"); continue; }
+        // los JOINTS_0 de las mallas de las pieles absorbidas
+        const JVal* accsV = doc.arr("accessors");
+        std::vector<SkinJointFix> fixes; bool fixOk = true;
+        for (size_t n = 0; n < nodesV->arr.size() && fixOk; n++) {
+            const JVal& nd = nodesV->arr[n]; const int sk = nd.getI("skin", -1), me = nd.getI("mesh", -1);
+            if (sk < 0 || me < 0 || !meshesV || me >= (int)meshesV->size()) continue;
+            size_t m = 0; while (m < mem.size() && mem[m] != sk) m++;
+            if (m == mem.size() || m == 0) continue;   // (la piel representante no cambia de indices)
+            const JVal* prs = meshesV->arr[(size_t)me].find("primitives"); if (!prs) continue;
+            for (size_t q = 0; q < prs->size() && fixOk; q++) {
+                const JVal* at0 = prs->arr[q].find("attributes"); if (!at0) continue;
+                const int ja = at0->getI("JOINTS_0", -1); if (ja < 0) continue;
+                if (!accsV || ja >= (int)accsV->size()) { fixOk = false; break; }
+                const unsigned long long key = (unsigned long long)ja;
+                if (doneAcc.count(key)) continue;
+                const JVal& a = accsV->arr[(size_t)ja]; const int ct = a.getI("componentType", 0);
+                const int bv = a.getI("bufferView", -1);
+                size_t stride = 0, len = 0; const unsigned char* b0 = doc.viewPtr(bv, stride, len);
+                if (!b0 || (ct != 5121 && ct != 5123) || a.getS("type", "") != "VEC4") { fixOk = false; break; }
+                const size_t cs = (ct == 5121) ? 1 : 2; if (stride == 0) stride = cs * 4;
+                const int cnt = a.getI("count", 0), off = a.getI("byteOffset", 0);
+                if (!GltfDoc::Fits(off, cnt, stride, cs * 4, len)) { fixOk = false; break; }
+                SkinJointFix f; f.base = const_cast<unsigned char*>(b0); f.off = (size_t)off; f.stride = stride; f.count = cnt; f.ct = ct; f.map = &remap[m];
+                fixes.push_back(f); doneAcc.insert(key);
+            }
+        }
+        if (!fixOk) { w3dLogf("ImportGLTF: JOINTS_0 no reindexable: las pieles no se fusionan"); continue; }
+        for (size_t f = 0; f < fixes.size(); f++) {
+            const SkinJointFix& x = fixes[f]; const size_t cs = (x.ct == 5121) ? 1 : 2;
+            for (int i = 0; i < x.count; i++) for (int c = 0; c < 4; c++) {
+                unsigned char* e = x.base + x.off + (size_t)i * x.stride + c * cs;
+                unsigned v = (cs == 1) ? *e : (unsigned)(e[0] | (e[1] << 8));
+                if (v < x.map->size()) v = (unsigned)(*x.map)[v];
+                if (cs == 1) *e = (unsigned char)v; else { e[0] = (unsigned char)(v & 255); e[1] = (unsigned char)(v >> 8); }
+            }
+        }
+        // la piel fusionada: joints = union, IBM nuevas en un buffer nuevo
+        std::vector<unsigned char> raw(uIbm.size() * 64);
+        for (size_t k = 0; k < uIbm.size(); k++) memcpy(&raw[k * 64], uIbm[k].m, 64);
+        doc.buffers.push_back(raw); const int newBuf = (int)doc.buffers.size() - 1;
+        JVal* bvs = NULL; JVal* accs = NULL;
+        for (size_t i = 0; i < doc.root.members.size(); i++) {
+            if (doc.root.members[i].first == "bufferViews") bvs = &doc.root.members[i].second;
+            else if (doc.root.members[i].first == "accessors") accs = &doc.root.members[i].second;
+        }
+        if (!bvs || !accs || bvs->t != JVal::ARR || accs->t != JVal::ARR) continue;
+        JVal nbv; nbv.t = JVal::OBJ; nbv.members.push_back(std::make_pair(std::string("buffer"), JNumV(newBuf)));
+        nbv.members.push_back(std::make_pair(std::string("byteLength"), JNumV((double)raw.size())));
+        bvs->arr.push_back(nbv); const int nbvIdx = (int)bvs->arr.size() - 1;
+        JVal nac; nac.t = JVal::OBJ; nac.members.push_back(std::make_pair(std::string("bufferView"), JNumV(nbvIdx)));
+        nac.members.push_back(std::make_pair(std::string("componentType"), JNumV(5126)));
+        nac.members.push_back(std::make_pair(std::string("count"), JNumV((double)uIbm.size())));
+        nac.members.push_back(std::make_pair(std::string("type"), JStrV("MAT4")));
+        accs->arr.push_back(nac); const int nacIdx = (int)accs->arr.size() - 1;
+        JVal& rs = skins->arr[rep];
+        JVal jl; jl.t = JVal::ARR; for (size_t k = 0; k < uni.size(); k++) jl.arr.push_back(JNumV(uni[k]));
+        for (size_t i = 0; i < rs.members.size(); i++) {
+            if (rs.members[i].first == "joints") rs.members[i].second = jl;
+            else if (rs.members[i].first == "inverseBindMatrices") rs.members[i].second = JNumV(nacIdx);
+        }
+        for (size_t m = 1; m < mem.size(); m++) {   // absorbidas: vacias, y sus nodos apuntan a la fusionada
+            JVal empty; empty.t = JVal::OBJ; skins->arr[(size_t)mem[m]] = empty;
+        }
+        for (size_t n = 0; n < nodesV->arr.size(); n++) {
+            JVal& nd = nodesV->arr[n];
+            for (size_t i = 0; i < nd.members.size(); i++)
+                if (nd.members[i].first == "skin") { const int sk = nd.members[i].second.intOr(-1);
+                    for (size_t m = 1; m < mem.size(); m++) if (mem[m] == sk) nd.members[i].second = JNumV((double)rep); }
+        }
+        w3dLogf("ImportGLTF: %d pieles comparten esqueleto: fusionadas en una (%d huesos)", (int)mem.size(), (int)uni.size());
+    }
+}
 
 // (control-point, hueso, peso) -> vertexGroups. A NIVEL DE ARCHIVO: un tipo LOCAL no puede ser argumento de template
 // (std::vector<WeightCP>) en C++03/STLport (Symbian: "a template argument may not reference a local type").
@@ -682,6 +836,9 @@ static bool SameMaterialImported(const Material* old, const Material& newValue, 
     if (!MatAlmostEqual(old->alphaTest, newValue.alphaTest)) return false;   // recorte por alfa (glTF MASK)
     if (old->textureB != newValue.textureB || !MatAlmostEqual(old->mixB, newValue.mixB)) return false;   // mezcla de texturas
     if (old->toon != newValue.toon || !MatAlmostEqual(old->outline, newValue.outline)) return false;   // toon y su borde
+    // shader escrito (el MToon de un VRM) y si el material escribe el z
+    if (old->shaderOn != newValue.shaderOn || old->shaderFile != newValue.shaderFile ||
+        !W3dShaderValuesEqual(old->shaderValues, newValue.shaderValues) || old->depth_write != newValue.depth_write || old->order_pass != newValue.order_pass) return false;
     if (MatTexturePath(old) != texPath)        return false;
     if (old->uvMap[W3D_MAP_BASE] != newValue.uvMap[W3D_MAP_BASE] ||
         old->uvMap[W3D_MAP_NORMAL] != newValue.uvMap[W3D_MAP_NORMAL]) return false;
@@ -724,6 +881,10 @@ static void CopyFieldsMaterial(const Material& src, Material* dst) {
     dst->mixB        = src.mixB;
     dst->toon        = src.toon;       // sombreado toon (w3d_toon / w3d_toonMix)
     dst->outline     = src.outline;    // borde del dibujo animado (w3d_outline)
+    dst->depth_write = src.depth_write;   // (MToon transparente: sin escribir z salvo "transparentWithZWrite")
+    dst->order_pass = src.order_pass;     // (MToon transparente: pase 2, el de los transparentes)
+    dst->shaderOn = src.shaderOn; dst->shaderFile = src.shaderFile; dst->shaderValues = src.shaderValues;   // MToon (VrmMToon.h)
+    dst->shaderId = 0; dst->shaderState = 0;   // (se compila al dibujar)
     dst->layers      = src.layers;
     // lo PBR de glTF
     for (int k = 0; k < 4; k++) { dst->emission[k] = src.emission[k]; dst->specular[k] = src.specular[k]; }
@@ -741,8 +902,600 @@ static void CopyFieldsMaterial(const Material& src, Material* dst) {
 }
 
 // ============================================================================
+//  MToon (VRM): el material del VRM pasa a usar el shader embebido (VrmMToon.h) con sus entradas llenas.
+//  VRM 1.0: extension VRMC_materials_mtoon del material (colores lineales -> pantalla). VRM 0.x: materialProperties[i]
+//  de la extension "VRM" (shader "VRM/MToon"; sus colores ya son de pantalla salvo la emision) con la conversion de
+//  valores de UniVRM. No se leen: normal map de MToon, animacion de UV, texturas de grosor/sombra, giEqualization.
+//  Devuelve true si el material era MToon. Va DESPUES de leer el resto del material (usa alphaTest / transparent).
+// ============================================================================
+static float MtNum(const JVal* o, const char* k, float d) { return o ? (float)o->getN(k, d) : d; }
+static float MtAt(const JVal* a, int k, float d) { return (a && a->t == JVal::ARR && k < (int)a->size()) ? (float)a->arr[(size_t)k].numOr(d) : d; }
+static const JVal* MtVec(const JVal* o, const char* k) { return o ? o->find(k) : NULL; }
+// la ruta de la imagen de la textura glTF 'ti' (-1 = no hay)
+static std::string MtTexIdx(const GltfDoc& doc, int ti, const std::string& baseName, std::map<int, std::string>& cache) {
+    const JVal* jtex = doc.arr("textures");
+    if (!jtex || ti < 0 || ti >= (int)jtex->size()) return std::string();
+    return RutaImagen(doc, jtex->arr[(size_t)ti].getI("source", -1), baseName, cache);
+}
+static float MtClamp01(float v) { return v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v); }
+static bool ImportMToon(const GltfDoc& doc, const JVal& jm, size_t index, Material& tmp, std::string& texPath,
+                        const std::string& baseName, std::map<int, std::string>& imgCache, std::string& shaderPath) {
+    const JVal* jext = jm.find("extensions");
+    const JVal* m1 = jext ? jext->find("VRMC_materials_mtoon") : NULL;
+    const JVal* m0 = NULL;
+    if (!m1) {
+        const JVal* rx = doc.root.find("extensions");
+        const JVal* vrm = rx ? rx->find("VRM") : NULL;
+        const JVal* mp = vrm ? vrm->find("materialProperties") : NULL;
+        if (mp && mp->t == JVal::ARR && index < mp->size() && mp->arr[index].getS("shader", "") == "VRM/MToon") m0 = &mp->arr[index];
+    }
+    if (!m1 && !m0) return false;
+    W3dMToon p;
+    float emissive[3] = { 0.0f, 0.0f, 0.0f };   // de pantalla
+    if (m1) {
+        // ---- VRM 1.0 (todo lineal) ----
+        const JVal* pbr = jm.find("pbrMetallicRoughness");
+        const JVal* bc = pbr ? pbr->find("baseColorFactor") : NULL;
+        if (bc && bc->size() == 4) for (int k = 0; k < 4; k++) tmp.diffuse[k] = k < 3 ? LinASrgb(MtAt(bc, k, 1.0f)) : MtAt(bc, k, 1.0f);
+        const JVal* sc = m1->find("shadeColorFactor");
+        for (int k = 0; k < 3; k++) p.shadeColor[k] = LinASrgb(MtAt(sc, k, 0.0f));
+        p.shadingShift = (float)m1->getN("shadingShiftFactor", 0.0);
+        p.shadingToony = (float)m1->getN("shadingToonyFactor", 0.9);
+        p.shadeTex = RutaTextura(doc, m1->find("shadeMultiplyTexture"), baseName, imgCache);
+        p.matcapTex = RutaTextura(doc, m1->find("matcapTexture"), baseName, imgCache);
+        const JVal* mf = m1->find("matcapFactor");
+        if (!p.matcapTex.empty()) for (int k = 0; k < 3; k++) p.matcapColor[k] = LinASrgb(MtAt(mf, k, 1.0f));   // (sin textura no hay matcap)
+        const JVal* rc = m1->find("parametricRimColorFactor");
+        for (int k = 0; k < 3; k++) p.rimColor[k] = LinASrgb(MtAt(rc, k, 0.0f));
+        p.rimFresnelPower = (float)m1->getN("parametricRimFresnelPowerFactor", 5.0);
+        p.rimLift = (float)m1->getN("parametricRimLiftFactor", 0.0);
+        p.rimLightingMix = (float)m1->getN("rimLightingMixFactor", 1.0);
+        p.rimTex = RutaTextura(doc, m1->find("rimMultiplyTexture"), baseName, imgCache);
+        const std::string om = m1->getS("outlineWidthMode", "none");
+        p.outlineMode = om == "worldCoordinates" ? 1 : (om == "screenCoordinates" ? 2 : 0);
+        p.outlineWidth = (float)m1->getN("outlineWidthFactor", 0.0);
+        const JVal* oc = m1->find("outlineColorFactor");
+        for (int k = 0; k < 3; k++) p.outlineColor[k] = LinASrgb(MtAt(oc, k, 0.0f));
+        p.outlineLightingMix = (float)m1->getN("outlineLightingMixFactor", 1.0);
+        p.zWrite = m1->getB("transparentWithZWrite", false);
+        const JVal* jef = jm.find("emissiveFactor");
+        const JVal* jes = jext ? jext->find("KHR_materials_emissive_strength") : NULL;
+        const float fuerza = jes ? (float)jes->getN("emissiveStrength", 1.0) : 1.0f;
+        for (int k = 0; k < 3; k++) emissive[k] = LinASrgb(MtClamp01(MtAt(jef, k, 0.0f) * fuerza));
+        p.emissiveTex = RutaTextura(doc, jm.find("emissiveTexture"), baseName, imgCache);
+    } else {
+        // ---- VRM 0.x (colores de pantalla, salvo _EmissionColor) ----
+        const JVal* fp = m0->find("floatProperties");
+        const JVal* vp = m0->find("vectorProperties");
+        const JVal* tp = m0->find("textureProperties");
+        const JVal* col = MtVec(vp, "_Color");
+        if (col) for (int k = 0; k < 4; k++) tmp.diffuse[k] = MtAt(col, k, 1.0f);
+        const JVal* sh = MtVec(vp, "_ShadeColor");
+        p.shadeColor[0] = MtAt(sh, 0, 0.97f); p.shadeColor[1] = MtAt(sh, 1, 0.81f); p.shadeColor[2] = MtAt(sh, 2, 0.86f);
+        const float toony0 = MtNum(fp, "_ShadeToony", 0.9f), shift0 = MtNum(fp, "_ShadeShift", 0.0f);
+        p.shadingToony = W3dMToonShadingToony(toony0, shift0);   // (UniVRM MToon10Migrator)
+        p.shadingShift = W3dMToonShadingShift(toony0, shift0);
+        const JVal* rc = MtVec(vp, "_RimColor");
+        for (int k = 0; k < 3; k++) p.rimColor[k] = MtAt(rc, k, 0.0f);
+        p.rimFresnelPower = MtNum(fp, "_RimFresnelPower", 1.0f);
+        p.rimLift = MtNum(fp, "_RimLift", 0.0f);
+        p.rimLightingMix = 1.0f;   // (la migracion de UniVRM lo deja en 1)
+        const int idxMain = tp ? tp->getI("_MainTex", -1) : -1, idxShade = tp ? tp->getI("_ShadeTexture", -1) : -1;
+        const std::string mainTex = MtTexIdx(doc, idxMain, baseName, imgCache);
+        p.shadeTex = MtTexIdx(doc, idxShade, baseName, imgCache);
+        if (p.shadeTex.empty()) p.shadeTex = mainTex;   // (sin textura de sombra, UniVRM usa la principal)
+        if (texPath.empty()) texPath = mainTex;
+        p.matcapTex = MtTexIdx(doc, tp ? tp->getI("_SphereAdd", -1) : -1, baseName, imgCache);
+        if (!p.matcapTex.empty()) for (int k = 0; k < 3; k++) p.matcapColor[k] = 1.0f;
+        p.rimTex = MtTexIdx(doc, tp ? tp->getI("_RimTexture", -1) : -1, baseName, imgCache);
+        p.emissiveTex = MtTexIdx(doc, tp ? tp->getI("_EmissionMap", -1) : -1, baseName, imgCache);
+        const JVal* ec = MtVec(vp, "_EmissionColor");   // lineal en 0.x
+        for (int k = 0; k < 3; k++) emissive[k] = LinASrgb(MtClamp01(MtAt(ec, k, 0.0f)));
+        const int owm = (int)(MtNum(fp, "_OutlineWidthMode", 0.0f) + 0.5f);
+        const float ow = MtNum(fp, "_OutlineWidth", 0.0f);
+        if (owm == 1) { p.outlineMode = 1; p.outlineWidth = ow * 0.01f; }            // centimetros -> metros
+        else if (owm == 2) { p.outlineMode = 2; p.outlineWidth = ow * 0.01f * 0.5f; }   // (UniVRM: 1/200)
+        const JVal* oc = MtVec(vp, "_OutlineColor");
+        for (int k = 0; k < 3; k++) p.outlineColor[k] = MtAt(oc, k, 0.0f);
+        p.outlineLightingMix = MtNum(fp, "_OutlineColorMode", 0.0f) > 0.5f ? MtNum(fp, "_OutlineLightingMix", 1.0f) : 0.0f;
+        // modo de mezcla y de caras
+        const int bm = (int)(MtNum(fp, "_BlendMode", 0.0f) + 0.5f);
+        tmp.transparent = bm >= 2;
+        tmp.alphaTest = bm == 1 ? MtNum(fp, "_Cutoff", 0.5f) : 0.0f;
+        p.zWrite = bm == 3;
+        if (fp && fp->has("_CullMode")) tmp.culling = (int)(MtNum(fp, "_CullMode", 2.0f) + 0.5f) == 2;
+    }
+    for (int k = 0; k < 3; k++) tmp.emission[k] = emissive[k];
+    if (shaderPath.empty()) shaderPath = W3dMToonShaderFile(doc.dir);
+    W3dMToonApply(&tmp, p, shaderPath);
+    return true;
+}
+
+// ============================================================================
 //  ImportGLTF
 // ============================================================================
+// ---------------------------------------------------------------------------
+//  VRM: SPRING BONES (pelo/ropa) a la tabla de animation/W3dSpring.h. Lee VRM 1.0 (VRMC_springBone: colliders en el
+//  root, springs con joints) y VRM 0.x (VRM.secondaryAnimation: boneGroups + colliderGroups). Un nodo pasa a hueso si
+//  es joint de alguna piel; el resto se ignora y se cuenta. Offsets de VRM 0.x: se toman tal cual (espacio glTF).
+// ---------------------------------------------------------------------------
+static bool VrmVec(const JVal* v, Vector3& out) {
+    if (!v) return false;
+    if (v->t == JVal::ARR && v->size() >= 3) { out = Vector3((float)v->arr[0].numOr(0), (float)v->arr[1].numOr(0), (float)v->arr[2].numOr(0)); return true; }
+    if (v->t == JVal::OBJ) { out = Vector3((float)v->getN("x", 0), (float)v->getN("y", 0), (float)v->getN("z", 0)); return true; }
+    return false;
+}
+static void ImportVrmSprings(const GltfDoc& doc, const JVal* nodes, const std::vector<Armature*>& arms,
+                             const std::vector< std::map<int, int> >& jointsOfSkin, const std::vector<Matrix4>& globalM, int nNodes) {
+    const JVal* exts = doc.root.find("extensions");
+    const JVal* v1 = exts ? exts->find("VRMC_springBone") : NULL;
+    const JVal* vrm0 = exts ? exts->find("VRM") : NULL;
+    const JVal* sec = vrm0 ? vrm0->find("secondaryAnimation") : NULL;
+    if (!v1 && !sec) return;
+    int nSprings = 0, nCols = 0, skipped = 0;
+    struct Hit { Armature* a; int bone; };
+    struct F { static bool Bone(int node, const std::vector<Armature*>& arms, const std::vector< std::map<int, int> >& js, Hit& h) {
+        for (size_t si = 0; si < js.size(); si++) { std::map<int, int>::const_iterator it = js[si].find(node);
+            if (it != js[si].end() && arms[si]) { h.a = arms[si]; h.bone = it->second; return true; } }
+        return false; } };
+    #define VRM_NODE_OK(n) ((n) >= 0 && (n) < nNodes)
+    // punto del mundo (glTF) -> espacio local del nodo
+    struct L { static Vector3 Local(const Matrix4& G, const Vector3& p) { Matrix4 inv; if (!Matrix4::InvertAffine(G, inv)) inv.Identity(); return inv * p; } };
+    #define VRM_HEAD(n) Vector3(globalM[n].m[12], globalM[n].m[13], globalM[n].m[14])
+    if (v1) {
+        const JVal* cols = v1->find("colliders"); const JVal* grps = v1->find("colliderGroups"); const JVal* sprs = v1->find("springs");
+        std::vector<unsigned> bits(cols ? cols->size() : 0, 0u);
+        if (grps && grps->t == JVal::ARR) for (size_t g = 0; g < grps->size(); g++) {
+            const JVal* ci = grps->arr[g].find("colliders");
+            if (ci && ci->t == JVal::ARR) for (size_t k = 0; k < ci->size(); k++) { int c = ci->arr[k].intOr(-1); if (c >= 0 && c < (int)bits.size()) bits[c] |= 1u << (g % 32); }
+        }
+        if (cols && cols->t == JVal::ARR) for (size_t c = 0; c < cols->size(); c++) {
+            const JVal& co = cols->arr[c]; const int node = co.getI("node", -1); Hit h;
+            const JVal* sh = co.find("shape"); if (!sh || !VRM_NODE_OK(node) || !F::Bone(node, arms, jointsOfSkin, h)) { skipped++; continue; }
+            const JVal* sp = sh->find("sphere"); const JVal* cp = sh->find("capsule"); const JVal* d = sp ? sp : cp; if (!d) { skipped++; continue; }
+            W3dSpringCol sc; sc.bone = h.a->bones[h.bone].name; VrmVec(d->find("offset"), sc.offset); sc.radius = (float)d->getN("radius", 0);
+            if (cp) { sc.capsule = true; if (!VrmVec(cp->find("tail"), sc.tail)) sc.tail = sc.offset; }
+            sc.groups = bits[c]; W3dSpringAddCol(h.a, sc); nCols++;
+        }
+        if (sprs && sprs->t == JVal::ARR) for (size_t si = 0; si < sprs->size(); si++) {
+            const JVal& sp = sprs->arr[si]; const JVal* jn = sp.find("joints"); if (!jn || jn->t != JVal::ARR) continue;
+            unsigned mask = 0; const JVal* cg = sp.find("colliderGroups");
+            if (cg && cg->t == JVal::ARR) for (size_t k = 0; k < cg->size(); k++) { int g = cg->arr[k].intOr(-1); if (g >= 0) mask |= 1u << (g % 32); }
+            // joint k simula el tramo hacia el joint k+1 (con SUS parametros); el ultimo joint es la punta y no se simula
+            for (size_t k = 0; k + 1 < jn->size(); k++) {
+                const JVal& j = jn->arr[k]; const int n0 = j.getI("node", -1), n1 = jn->arr[k + 1].getI("node", -1); Hit h;
+                if (!VRM_NODE_OK(n0) || !VRM_NODE_OK(n1) || !F::Bone(n0, arms, jointsOfSkin, h)) { skipped++; continue; }
+                W3dSpringParams* p = W3dSpringGet(h.a, h.a->bones[h.bone].name, true); if (!p) continue;
+                p->enabled = true; p->stiffness = (float)j.getN("stiffness", 1.0); p->drag = (float)j.getN("dragForce", 0.5);
+                p->gravityPower = (float)j.getN("gravityPower", 0.0); p->hitRadius = (float)j.getN("hitRadius", 0.0);
+                Vector3 gd(0, -1, 0); VrmVec(j.find("gravityDir"), gd); p->gravityDir = (gd.LengthSq() > 1e-8f) ? gd.Normalized() : Vector3(0, -1, 0);
+                p->hasAxis = true; p->axis = L::Local(globalM[n0], VRM_HEAD(n1)); p->colMask = mask; nSprings++;
+            }
+        }
+    }
+    if (sec) {
+        const JVal* cgs = sec->find("colliderGroups"); const JVal* bgs = sec->find("boneGroups");
+        if (cgs && cgs->t == JVal::ARR) for (size_t g = 0; g < cgs->size(); g++) {
+            const int node = cgs->arr[g].getI("node", -1); const JVal* cl = cgs->arr[g].find("colliders"); Hit h;
+            if (!cl || cl->t != JVal::ARR || !VRM_NODE_OK(node) || !F::Bone(node, arms, jointsOfSkin, h)) { skipped++; continue; }
+            for (size_t k = 0; k < cl->size(); k++) {
+                W3dSpringCol sc; sc.bone = h.a->bones[h.bone].name; VrmVec(cl->arr[k].find("offset"), sc.offset);
+                sc.radius = (float)cl->arr[k].getN("radius", 0); sc.groups = 1u << (g % 32); W3dSpringAddCol(h.a, sc); nCols++;
+            }
+        }
+        if (bgs && bgs->t == JVal::ARR) for (size_t gi = 0; gi < bgs->size(); gi++) {
+            const JVal& bg = bgs->arr[gi]; const JVal* roots = bg.find("bones"); if (!roots || roots->t != JVal::ARR) continue;
+            unsigned mask = 0; const JVal* cg = bg.find("colliderGroups");
+            if (cg && cg->t == JVal::ARR) for (size_t k = 0; k < cg->size(); k++) { int g = cg->arr[k].intOr(-1); if (g >= 0) mask |= 1u << (g % 32); }
+            const float stiff = (float)bg.getN("stiffiness", bg.getN("stiffness", 1.0));   // (VRM 0.x lo escribe asi: "stiffiness")
+            const float grav = (float)bg.getN("gravityPower", 0.0), drag = (float)bg.getN("dragForce", 0.4), hit = (float)bg.getN("hitRadius", 0.02);
+            Vector3 gd(0, -1, 0); VrmVec(bg.find("gravityDir"), gd); if (gd.LengthSq() < 1e-8f) gd = Vector3(0, -1, 0); gd = gd.Normalized();
+            // todo el SUBARBOL de cada raiz se simula (como UniVRM): cada nodo hacia su primer hijo, o 7 cm mas alla si es hoja
+            std::vector<int> stack; std::set<int> seen;
+            for (size_t k = 0; k < roots->size(); k++) stack.push_back(roots->arr[k].intOr(-1));
+            while (!stack.empty()) {
+                const int n = stack.back(); stack.pop_back();
+                if (!VRM_NODE_OK(n) || seen.count(n)) continue; seen.insert(n);
+                const JVal* kids = nodes ? nodes->arr[n].find("children") : NULL; int first = -1;
+                if (kids && kids->t == JVal::ARR) for (size_t c = 0; c < kids->size(); c++) { int ci = kids->arr[c].intOr(-1); if (VRM_NODE_OK(ci)) { if (first < 0) first = ci; stack.push_back(ci); } }
+                Hit h; if (!F::Bone(n, arms, jointsOfSkin, h)) { skipped++; continue; }
+                Vector3 tip;
+                if (first >= 0) tip = VRM_HEAD(first);
+                else { int pa = -1; if (nodes) for (int q = 0; q < nNodes && pa < 0; q++) { const JVal* ck = nodes->arr[q].find("children");
+                           if (ck && ck->t == JVal::ARR) for (size_t c = 0; c < ck->size(); c++) if (ck->arr[c].intOr(-1) == n) { pa = q; break; } }
+                       Vector3 d = (pa >= 0) ? VRM_HEAD(n) - VRM_HEAD(pa) : Vector3(0, -1, 0);
+                       tip = VRM_HEAD(n) + ((d.LengthSq() > 1e-12f) ? d.Normalized() : Vector3(0, -1, 0)) * 0.07f; }
+                W3dSpringParams* p = W3dSpringGet(h.a, h.a->bones[h.bone].name, true); if (!p) continue;
+                p->enabled = true; p->stiffness = stiff; p->drag = drag; p->gravityPower = grav; p->gravityDir = gd; p->hitRadius = hit;
+                p->hasAxis = true; p->axis = L::Local(globalM[n], tip); p->colMask = mask; nSprings++;
+            }
+        }
+    }
+    #undef VRM_NODE_OK
+    #undef VRM_HEAD
+    for (size_t i = 0; i < arms.size(); i++) if (arms[i]) W3dSpringWake(arms[i]);
+    char msg[160]; snprintf(msg, sizeof msg, T("VRM: %d spring bone(s), %d collider(s)%s"), nSprings, nCols, skipped ? T(" (some nodes are not bones: skipped)") : "");
+    Notify(msg, false);
+    w3dLogf("ImportGLTF: VRM springs=%d colliders=%d omitidos=%d", nSprings, nCols, skipped);
+}
+
+// ---------------------------------------------------------------------------
+//  VRM: HUMANOIDE, EXPRESIONES Y METADATOS
+//  A la tabla lateral animation/W3dVrm.h. El humanoides se guarda por NOMBRE de hueso (no
+//  por indice) para que sobreviva a un guardado/reapertura; las expresiones conservan sus
+//  binds originales (malla + shape key + peso) porque los nombres de las shape keys de un
+//  VRM suelen ser "0", "1"... y no se pueden deducir del preset. Si el VRM no trae una
+//  seccion, queda vacia y el exportador usa la heuristica de siempre.
+// ---------------------------------------------------------------------------
+// bytes originales y mime de una imagen del glTF (bufferView, data URI o archivo externo)
+static bool VrmImageData(const GltfDoc& doc, int im, std::vector<unsigned char>& bytes, std::string& mime) {
+    bytes.clear();
+    const JVal* jimg = doc.arr("images");
+    if (!jimg || im < 0 || im >= (int)jimg->size()) return false;
+    const JVal& ji = jimg->arr[im];
+    if (ji.t != JVal::OBJ) return false;
+    mime = ji.getS("mimeType", "");
+    const std::string uri = ji.getS("uri", "");
+    if (!uri.empty() && uri.compare(0, 5, "data:") != 0) {
+        if (!w3dFileSystem::ReadFileBytes(doc.dir + UrlDecode(uri), bytes)) return false;
+        if (mime.empty()) {   // extension del archivo
+            std::string low = uri; for (size_t i = 0; i < low.size(); i++) if (low[i] >= 'A' && low[i] <= 'Z') low[i] = (char)(low[i] - 'A' + 'a');
+            if (low.size() >= 5 && low.compare(low.size() - 5, 5, ".jpeg") == 0) mime = "image/jpeg";
+            else if (low.size() >= 4 && low.compare(low.size() - 4, 4, ".jpg") == 0) mime = "image/jpeg";
+            else if (low.size() >= 4 && low.compare(low.size() - 4, 4, ".png") == 0) mime = "image/png";
+        }
+    } else if (!uri.empty()) {   // data:image/png;base64,....
+        const size_t coma = uri.find(',');
+        if (coma == std::string::npos) return false;
+        if (mime.empty()) { const size_t pc = uri.find(';'); if (pc != std::string::npos && pc > 5) mime = uri.substr(5, pc - 5); }
+        b64decode(uri.c_str() + coma + 1, uri.size() - coma - 1, bytes);
+    } else {
+        size_t stride = 0, len = 0;
+        const unsigned char* p = doc.viewPtr(ji.getI("bufferView", -1), stride, len);
+        if (!p || !len) return false;
+        bytes.assign(p, p + len);
+    }
+    if (bytes.empty()) return false;
+    if (bytes.size() >= 8 && bytes[0] == 0x89 && bytes[1] == 'P' && bytes[2] == 'N' && bytes[3] == 'G') mime = "image/png";
+    else if (bytes.size() >= 3 && bytes[0] == 0xff && bytes[1] == 0xd8 && bytes[2] == 0xff) mime = "image/jpeg";
+    if (mime.empty()) mime = "image/png";
+    return true;
+}
+static void VrmReadMeta(const JVal* jm, std::vector<W3dVrmMetaField>& out) {
+    if (!jm || jm->t != JVal::OBJ) return;
+    for (size_t i = 0; i < jm->members.size(); i++) {
+        const std::string& key = jm->members[i].first;
+        const JVal& v = jm->members[i].second;
+        // la miniatura es un indice del archivo original: se lee aparte (VrmImageData) y el exportador genera el nuevo indice
+        if (key == "texture" || key == "thumbnailImage") continue;
+        W3dVrmMetaField f; f.key = key;
+        if (v.t == JVal::NUM) { f.type = W3dVrmMetaField::Num; f.num = v.num; }
+        else if (v.t == JVal::STR) { f.type = W3dVrmMetaField::Str; f.s = v.str; }
+        else if (v.t == JVal::BOOL) { f.type = W3dVrmMetaField::Bool; f.b = v.b; }
+        else if (v.t == JVal::ARR) {
+            f.type = W3dVrmMetaField::List;
+            for (size_t k = 0; k < v.arr.size(); k++) if (v.arr[k].t == JVal::STR) f.list.push_back(v.arr[k].str);
+        } else continue;
+        out.push_back(f);
+    }
+}
+static Mesh* VrmMeshOfNode(int node, const std::map<int, Object*>& nodeToObj) {
+    std::map<int, Object*>::const_iterator it = nodeToObj.find(node);
+    if (it == nodeToObj.end() || !it->second || it->second->getType() != ObjectType::mesh) return NULL;
+    return (Mesh*)it->second;
+}
+static void VrmReadFloatArray(const JVal* ja, std::vector<float>& out) {
+    if (!ja || ja->t != JVal::ARR) return;
+    for (size_t i = 0; i < ja->size(); i++) out.push_back((float)ja->arr[i].numOr(0));
+}
+static std::string VrmMatNameAt(const std::vector<Material*>& mats, int mi) {
+    if (mi < 0 || mi >= (int)mats.size() || !mats[(size_t)mi]) return "";
+    return mats[(size_t)mi]->name;
+}
+static int VrmGltfMatIndex(const JVal* jmats, const std::string& name) {
+    if (!jmats || jmats->t != JVal::ARR || name.empty()) return -1;
+    for (size_t i = 0; i < jmats->size(); i++)
+        if (jmats->arr[i].getS("name", "mat") == name) return (int)i;
+    return -1;
+}
+static void VrmReadExpr1Body(const JVal& je, const std::vector<Material*>& mats, W3dVrmExpr& ex) {
+    if (je.t != JVal::OBJ) return;
+    ex.isBinary = je.getB("isBinary", false);
+    ex.overrideBlink = je.getS("overrideBlink", "");
+    ex.overrideLookAt = je.getS("overrideLookAt", "");
+    ex.overrideMouth = je.getS("overrideMouth", "");
+    const JVal* cb = je.find("materialColorBinds");
+    if (cb && cb->t == JVal::ARR) for (size_t k = 0; k < cb->size(); k++) {
+        const JVal& b = cb->arr[k]; if (b.t != JVal::OBJ) continue;
+        W3dVrmColorBind w; w.materialIndex = b.getI("material", -1);
+        w.material = VrmMatNameAt(mats, w.materialIndex);
+        if (w.material.empty()) continue;
+        w.type = b.getS("type", "");
+        if (w.type.empty()) continue;
+        VrmReadFloatArray(b.find("targetValue"), w.target);
+        ex.colorBinds.push_back(w);
+    }
+    const JVal* tb = je.find("textureTransformBinds");
+    if (tb && tb->t == JVal::ARR) for (size_t k = 0; k < tb->size(); k++) {
+        const JVal& b = tb->arr[k]; if (b.t != JVal::OBJ) continue;
+        W3dVrmTexBind w; w.materialIndex = b.getI("material", -1);
+        w.material = VrmMatNameAt(mats, w.materialIndex);
+        if (w.material.empty()) continue;
+        float sx = 1.0f, sy = 1.0f, ox = 0.0f, oy = 0.0f;
+        const JVal* sc = b.find("scale");
+        if (sc && sc->t == JVal::ARR) {
+            if (sc->size() > 0) sx = (float)sc->arr[0].numOr(1.0);
+            if (sc->size() > 1) sy = (float)sc->arr[1].numOr(1.0);
+        }
+        const JVal* of = b.find("offset");
+        if (of && of->t == JVal::ARR) {
+            if (of->size() > 0) ox = (float)of->arr[0].numOr(0.0);
+            if (of->size() > 1) oy = (float)of->arr[1].numOr(0.0);
+        }
+        w.target.push_back(sx); w.target.push_back(sy); w.target.push_back(ox); w.target.push_back(oy);
+        ex.texBinds.push_back(w);
+    }
+}
+static void VrmAddExpr1(const JVal* jo, bool isPreset, const std::map<int, Object*>& nodeToObj,
+                        const std::vector<Material*>& mats, W3dVrmData& d) {
+    if (!jo || jo->t != JVal::OBJ) return;
+    for (size_t i = 0; i < jo->members.size(); i++) {
+        W3dVrmExpr ex; ex.name = jo->members[i].first; ex.preset = ex.name; ex.isPreset = isPreset;
+        const JVal& je = jo->members[i].second;
+        const JVal* mb = je.find("morphTargetBinds");
+        if (mb && mb->t == JVal::ARR) for (size_t k = 0; k < mb->size(); k++) {
+            const JVal& b = mb->arr[k];
+            Mesh* m = VrmMeshOfNode(b.getI("node", -1), nodeToObj);
+            const int idx = b.getI("index", -1);
+            if (!m || idx < 0 || idx >= (int)m->shapeKeys.size()) continue;
+            W3dVrmBind w; w.mesh = m->name; w.shape = m->shapeKeys[(size_t)idx].name;
+            w.shapeIndex = idx; w.weight = (float)b.getN("weight", 1.0);
+            ex.binds.push_back(w);
+        }
+        VrmReadExpr1Body(je, mats, ex);
+        d.exprs.push_back(ex);
+    }
+}
+static void VrmReadExpr0Materials(const JVal& g, const JVal* jmats, const std::vector<Material*>& mats, W3dVrmExpr& ex) {
+    const JVal* mv = g.find("materialValues");
+    if (!mv || mv->t != JVal::ARR) return;
+    for (size_t k = 0; k < mv->size(); k++) {
+        const JVal& v = mv->arr[k]; if (v.t != JVal::OBJ) continue;
+        const std::string prop = v.getS("propertyName", "");
+        if (prop.empty()) continue;
+        const std::string materialName = v.getS("materialName", "");
+        std::vector<float> target; VrmReadFloatArray(v.find("targetValue"), target);
+        int mi = VrmGltfMatIndex(jmats, materialName);
+        std::string resolved = VrmMatNameAt(mats, mi);
+        if (resolved.empty() && !materialName.empty()) {
+            for (size_t q = 0; q < mats.size(); q++)
+                if (mats[q] && mats[q]->name == materialName) { resolved = mats[q]->name; mi = (int)q; break; }
+        }
+        if (resolved.empty()) continue;
+        const std::string type = W3dVrmColorPropToType(prop);
+        if (!type.empty() || !W3dVrmTexPropIsUV(prop)) {
+            W3dVrmColorBind w; w.material = resolved; w.materialIndex = mi;
+            w.type = type; w.prop = prop; w.target = target;
+            ex.colorBinds.push_back(w);
+        } else {
+            W3dVrmTexBind w; w.material = resolved; w.materialIndex = mi;
+            w.prop = prop; w.target = target;
+            ex.texBinds.push_back(w);
+        }
+    }
+}
+// una curva de mirada: 1.0 = {inputMaxValue, outputScale}; 0.x = {xRange, yRange, curve}
+static void VrmReadRange(const JVal* j, W3dVrmRange& r) {
+    if (!j || j->t != JVal::OBJ) return;
+    r.inputMax = (float)j->getN("inputMaxValue", j->getN("xRange", r.inputMax));
+    r.outputScale = (float)j->getN("outputScale", j->getN("yRange", r.outputScale));
+    const JVal* c = j->find("curve");
+    if (c && c->t == JVal::ARR) for (size_t i = 0; i < c->size(); i++) r.curve.push_back((float)c->arr[i].numOr(0));
+}
+static void VrmAddMeshAnno(Mesh* m, const std::string& type, W3dVrmData& d) {
+    if (!m) return;
+    for (size_t i = 0; i < d.fpMeshes.size(); i++) if (d.fpMeshes[i].mesh == m->name) return;
+    W3dVrmMeshAnno an; an.mesh = m->name; an.type = type;
+    d.fpMeshes.push_back(an);
+}
+static void ImportVrmData(const GltfDoc& doc, const std::vector<Armature*>& arms,
+                          const std::vector< std::map<int, int> >& jointsOfSkin,
+                          const std::vector<Mesh*>& meshOfGltf,
+                          const std::map<int, Object*>& nodeToObj,
+                          const std::vector<Material*>& mats) {
+    const JVal* exts = doc.root.find("extensions");
+    const JVal* v1 = exts ? exts->find("VRMC_vrm") : NULL;
+    const JVal* vrm0 = exts ? exts->find("VRM") : NULL;
+    if (!v1 && !vrm0) return;
+    Armature* target = NULL;
+    // el armature del hueso humanoide (o el primero con esqueleto)
+    const JVal* h0 = vrm0 ? vrm0->find("humanoid") : NULL;
+    const JVal* hb0 = h0 ? h0->find("humanBones") : NULL;
+    const JVal* h1 = v1 ? v1->find("humanoid") : NULL;
+    const JVal* hb1 = h1 ? h1->find("humanBones") : NULL;
+    { bool got = false;
+      if (hb0 && hb0->t == JVal::ARR) for (size_t i = 0; i < hb0->size() && !got; i++) {
+          const int nd = hb0->arr[i].getI("node", -1);
+          for (size_t si = 0; si < jointsOfSkin.size(); si++) if (jointsOfSkin[si].count(nd) && arms[si]) { target = arms[si]; got = true; break; }
+      }
+      if (!got && hb1 && hb1->t == JVal::OBJ) for (size_t i = 0; i < hb1->members.size() && !got; i++) {
+          const int nd = hb1->members[i].second.getI("node", -1);
+          for (size_t si = 0; si < jointsOfSkin.size(); si++) if (jointsOfSkin[si].count(nd) && arms[si]) { target = arms[si]; got = true; break; }
+      }
+      if (!target) for (size_t i = 0; i < arms.size() && !target; i++) target = arms[i]; }
+    if (!target) return;
+
+    W3dVrmData d; d.fromVrm = true; d.spec = v1 ? 2 : 1;
+    // ---- VRMC_node_constraint: copiado tal cual (por NOMBRE de hueso); Whisk3D todavia no lo evalua ----
+    if (v1) {
+        const JVal* nodes = doc.arr("nodes");
+        int skipped = 0;
+        if (nodes) for (size_t ni = 0; ni < nodes->size(); ni++) {
+            const JVal* ne = nodes->arr[ni].find("extensions");
+            const JVal* nc = ne ? ne->find("VRMC_node_constraint") : NULL;
+            const JVal* con = nc ? nc->find("constraint") : NULL;
+            if (!con || con->t != JVal::OBJ) continue;
+            W3dVrmConstraint c;
+            const char* kinds[3] = { "roll", "aim", "rotation" };
+            const JVal* body = NULL;
+            for (int k = 0; k < 3 && !body; k++) { body = con->find(kinds[k]); if (body) c.kind = kinds[k]; }
+            if (!body || body->t != JVal::OBJ) continue;
+            c.weight = (float)body->getN("weight", 1.0);
+            c.axis = c.kind == "roll" ? body->getS("rollAxis", "X") : (c.kind == "aim" ? body->getS("aimAxis", "PositiveY") : std::string());
+            const int srcNode = body->getI("sourceNode", -1);
+            for (size_t si = 0; si < jointsOfSkin.size(); si++) {
+                if (arms[si] != target) continue;
+                std::map<int, int>::const_iterator ja = jointsOfSkin[si].find((int)ni), jb = jointsOfSkin[si].find(srcNode);
+                if (ja != jointsOfSkin[si].end() && jb != jointsOfSkin[si].end()) {
+                    c.bone = target->bones[(size_t)ja->second].name; c.source = target->bones[(size_t)jb->second].name; break;
+                }
+            }
+            if (c.bone.empty() || c.source.empty()) { skipped++; continue; }
+            d.constraints.push_back(c);
+        }
+        if (!d.constraints.empty() || skipped) w3dLogf("ImportGLTF: VRMC_node_constraint: %d copiados, %d descartados (el nodo o su fuente no es un hueso)", (int)d.constraints.size(), skipped);
+    }
+    // ---- humanoides: ranura -> hueso (por nombre) ----
+    if (hb0 && hb0->t == JVal::ARR) for (size_t i = 0; i < hb0->size(); i++) {
+        const std::string slot = hb0->arr[i].getS("bone", "");
+        const int nd = hb0->arr[i].getI("node", -1);
+        if (slot.empty()) continue;
+        for (size_t si = 0; si < jointsOfSkin.size(); si++) {
+            std::map<int, int>::const_iterator it = jointsOfSkin[si].find(nd);
+            if (it != jointsOfSkin[si].end() && arms[si] == target) {
+                W3dVrmHumanBone h; h.slot = slot; h.bone = target->bones[(size_t)it->second].name;
+                d.human.push_back(h); break;
+            }
+        }
+    }
+    if (hb1 && hb1->t == JVal::OBJ) for (size_t i = 0; i < hb1->members.size(); i++) {
+        const std::string slot = hb1->members[i].first;
+        const int nd = hb1->members[i].second.getI("node", -1);
+        for (size_t si = 0; si < jointsOfSkin.size(); si++) {
+            std::map<int, int>::const_iterator it = jointsOfSkin[si].find(nd);
+            if (it != jointsOfSkin[si].end() && arms[si] == target) {
+                W3dVrmHumanBone h; h.slot = slot; h.bone = target->bones[(size_t)it->second].name;
+                d.human.push_back(h); break;
+            }
+        }
+    }
+    if (h0) {
+        d.hp.armStretch = (float)h0->getN("armStretch", d.hp.armStretch);
+        d.hp.legStretch = (float)h0->getN("legStretch", d.hp.legStretch);
+        d.hp.upperArmTwist = (float)h0->getN("upperArmTwist", d.hp.upperArmTwist);
+        d.hp.lowerArmTwist = (float)h0->getN("lowerArmTwist", d.hp.lowerArmTwist);
+        d.hp.upperLegTwist = (float)h0->getN("upperLegTwist", d.hp.upperLegTwist);
+        d.hp.lowerLegTwist = (float)h0->getN("lowerLegTwist", d.hp.lowerLegTwist);
+        d.hp.feetSpacing = (float)h0->getN("feetSpacing", d.hp.feetSpacing);
+        d.hp.hasTranslationDoF = h0->getB("hasTranslationDoF", d.hp.hasTranslationDoF);
+    }
+    // ---- metadatos ----
+    if (vrm0) {
+        VrmReadMeta(vrm0->find("meta"), d.meta.fields0);
+        if (!d.meta.fields0.empty()) W3dVrmMetaCross0To1(d);
+    }
+    if (v1) {
+        VrmReadMeta(v1->find("meta"), d.meta.fields1);
+        if (!d.meta.fields1.empty()) W3dVrmMetaCross1To0(d);
+    }
+    // ---- miniatura: bytes originales; el indice (texture en 0.x / images en 1.0) se regenera al exportar ----
+    if (v1) {
+        const JVal* m1 = v1->find("meta");
+        const int im = (m1 && m1->t == JVal::OBJ) ? m1->getI("thumbnailImage", -1) : -1;
+        if (im >= 0 && !VrmImageData(doc, im, d.thumbnail, d.thumbnailMime))
+            w3dLogfW("ImportGLTF: VRM thumbnailImage %d no se pudo leer", im);
+    } else if (vrm0) {
+        const JVal* m0 = vrm0->find("meta");
+        const int ti = (m0 && m0->t == JVal::OBJ) ? m0->getI("texture", -1) : -1;
+        const JVal* jtex = doc.arr("textures");
+        const int im = (ti >= 0 && jtex && ti < (int)jtex->size()) ? jtex->arr[ti].getI("source", -1) : -1;
+        if (im >= 0 && !VrmImageData(doc, im, d.thumbnail, d.thumbnailMime))
+            w3dLogfW("ImportGLTF: VRM meta.texture %d (imagen %d) no se pudo leer", ti, im);
+    }
+    // ---- mirada y primera persona ----
+    const JVal* fp0 = vrm0 ? vrm0->find("firstPerson") : NULL;
+    if (fp0 && fp0->t == JVal::OBJ) {
+        const int nd = fp0->getI("firstPersonBone", -1);
+        for (size_t si = 0; si < jointsOfSkin.size(); si++) {
+            std::map<int, int>::const_iterator it = jointsOfSkin[si].find(nd);
+            if (it != jointsOfSkin[si].end() && arms[si] == target) { d.fpBone = target->bones[(size_t)it->second].name; break; }
+        }
+        Vector3 o(d.lookAt.offset[0], d.lookAt.offset[1], d.lookAt.offset[2]);
+        VrmVec(fp0->find("firstPersonBoneOffset"), o);
+        d.lookAt.present = true;
+        // CONVENCION INTERNA del offset: el marco local del hueso de Whisk3D (el del glTF de un 0.x: el modelo mira a -Z).
+        // Un 0.x guarda el offset en ejes de Unity (no lo convierte, ver UniVRM MigrateVector3): la Z va al reves.
+        // Importar y exportar 0.x invierten la Z; un 1.0 ya viene en el marco del hueso (el exportador 1.0 envuelve todo en un
+        // nodo raiz girado 180 grados, el marco local no cambia) y pasa tal cual. Asi no hace falta saber el origen (spec)
+        d.lookAt.offset[0] = o.x; d.lookAt.offset[1] = o.y; d.lookAt.offset[2] = -o.z;
+        d.lookAt.expression = fp0->getS("lookAtTypeName", "Bone") == "BlendShape";
+        VrmReadRange(fp0->find("lookAtHorizontalInner"), d.lookAt.hIn);
+        VrmReadRange(fp0->find("lookAtHorizontalOuter"), d.lookAt.hOut);
+        VrmReadRange(fp0->find("lookAtVerticalDown"), d.lookAt.vDown);
+        VrmReadRange(fp0->find("lookAtVerticalUp"), d.lookAt.vUp);
+        const JVal* ma = fp0->find("meshAnnotations");
+        if (ma && ma->t == JVal::ARR) for (size_t i = 0; i < ma->size(); i++) {
+            const int mi = ma->arr[i].getI("mesh", -1);
+            if (mi < 0 || mi >= (int)meshOfGltf.size()) continue;
+            std::string t = ma->arr[i].getS("firstPersonFlag", "Auto");
+            if (t == "Both") t = "both";
+            else if (t == "ThirdPersonOnly") t = "thirdPersonOnly";
+            else if (t == "FirstPersonOnly") t = "firstPersonOnly";
+            else t = "auto";
+            VrmAddMeshAnno(meshOfGltf[(size_t)mi], t, d);
+        }
+    }
+    const JVal* la1 = v1 ? v1->find("lookAt") : NULL;
+    if (la1 && la1->t == JVal::OBJ) {
+        Vector3 o(d.lookAt.offset[0], d.lookAt.offset[1], d.lookAt.offset[2]);
+        VrmVec(la1->find("offsetFromHeadBone"), o);
+        d.lookAt.present = true;
+        d.lookAt.offset[0] = o.x; d.lookAt.offset[1] = o.y; d.lookAt.offset[2] = o.z;
+        d.lookAt.expression = la1->getS("type", "bone") == "expression";
+        VrmReadRange(la1->find("rangeMapHorizontalInner"), d.lookAt.hIn);
+        VrmReadRange(la1->find("rangeMapHorizontalOuter"), d.lookAt.hOut);
+        VrmReadRange(la1->find("rangeMapVerticalDown"), d.lookAt.vDown);
+        VrmReadRange(la1->find("rangeMapVerticalUp"), d.lookAt.vUp);
+    }
+    const JVal* fp1 = v1 ? v1->find("firstPerson") : NULL;
+    const JVal* ma1 = fp1 ? fp1->find("meshAnnotations") : NULL;
+    if (ma1 && ma1->t == JVal::ARR) for (size_t i = 0; i < ma1->size(); i++)
+        VrmAddMeshAnno(VrmMeshOfNode(ma1->arr[i].getI("node", -1), nodeToObj), ma1->arr[i].getS("type", "auto"), d);
+    // ---- expresiones ----
+    if (vrm0) {
+        const JVal* jmats = doc.arr("materials");
+        const JVal* bsm = vrm0->find("blendShapeMaster");
+        const JVal* gs = bsm ? bsm->find("blendShapeGroups") : NULL;
+        if (gs && gs->t == JVal::ARR) for (size_t i = 0; i < gs->size(); i++) {
+            W3dVrmExpr ex;
+            ex.name = gs->arr[i].getS("name", "");
+            ex.preset = gs->arr[i].getS("presetName", "unknown");
+            ex.isBinary = gs->arr[i].getB("isBinary", false);
+            const JVal* bs = gs->arr[i].find("binds");
+            if (bs && bs->t == JVal::ARR) for (size_t k = 0; k < bs->size(); k++) {
+                const int mi = bs->arr[k].getI("mesh", -1);
+                const int idx = bs->arr[k].getI("index", -1);
+                if (mi < 0 || mi >= (int)meshOfGltf.size() || !meshOfGltf[(size_t)mi]) continue;
+                Mesh* m = meshOfGltf[(size_t)mi];
+                if (idx < 0 || idx >= (int)m->shapeKeys.size()) continue;
+                W3dVrmBind w; w.mesh = m->name; w.shape = m->shapeKeys[(size_t)idx].name;
+                w.shapeIndex = idx; w.weight = (float)(bs->arr[k].getN("weight", 100.0) / 100.0);
+                ex.binds.push_back(w);
+            }
+            VrmReadExpr0Materials(gs->arr[i], jmats, mats, ex);
+            d.exprs.push_back(ex);
+        }
+    }
+    if (v1) {
+        const JVal* ex = v1->find("expressions");
+        if (ex) { VrmAddExpr1(ex->find("preset"), true, nodeToObj, mats, d);
+                  VrmAddExpr1(ex->find("custom"), false, nodeToObj, mats, d); }
+    }
+    if (!W3dVrmEmpty(d)) W3dVrmPut(target, d);
+    w3dLogf("ImportGLTF: VRM humanoides=%d expresiones=%d meta0=%d meta1=%d miniatura=%d", (int)d.human.size(), (int)d.exprs.size(),
+            (int)d.meta.fields0.size(), (int)d.meta.fields1.size(), (int)d.thumbnail.size());
+}
+
 bool ImportGLTF(const std::string& filepath) {
     std::vector<unsigned char> file;
     if (!w3dFileSystem::ReadFileBytes(filepath, file) || file.size() < 12) {
@@ -762,7 +1515,14 @@ bool ImportGLTF(const std::string& filepath) {
             if (clen > file.size() - pos) break;   // (restando: pos + clen da la vuelta en 32 bits)
             if (ctype == 0x4E4F534A) jsonStr.assign((const char*)&file[pos], clen);           // "JSON"
             else if (ctype == 0x004E4942) glbBin.assign(file.begin() + pos, file.begin() + pos + clen); // "BIN\0"
-            pos += clen; if (clen % 4) pos += 4 - (clen % 4);
+            pos += clen;
+            // Relleno a 4 bytes: la norma lo exige, pero hay exportadores (UniGLTF/VRM) que no lo ponen. Solo se salta
+            // si despues del relleno hay realmente otro chunk.
+            if (clen % 4) {
+                const size_t q = pos + 4 - (clen % 4); uint32_t t2 = 0;
+                if (q + 8 <= file.size()) memcpy(&t2, &file[q + 4], 4);
+                if (t2 == 0x004E4942 || t2 == 0x4E4F534A) pos = q;
+            }
         }
     } else {
         jsonStr.assign((const char*)&file[0], file.size());
@@ -786,6 +1546,8 @@ bool ImportGLTF(const std::string& filepath) {
         else { std::vector<unsigned char> fb; if (w3dFileSystem::ReadFileBytes(doc.dir + UrlDecode(uri), fb)) data.swap(fb); else w3dLogfW("ImportGLTF: no pude leer buffer %s", uri.c_str()); }
         doc.buffers.push_back(data);
     }
+
+    MergeSharedSkins(doc);   // (VRM: cara/cuerpo/pelo comparten el esqueleto -> UN armature)
 
     // ---- nodos: matriz LOCAL + GLOBAL (FK) ----
     const JVal* nodes = doc.arr("nodes");
@@ -842,6 +1604,13 @@ bool ImportGLTF(const std::string& filepath) {
     std::vector<Armature*> arms(nSkins, (Armature*)NULL);      // el de cada piel (NULL: una piel sin joints)
     std::vector< std::map<int, int> > jointsOfSkin(nSkins);    // por piel: nodo glTF -> indice de hueso
     std::map<int, int> skinOfJoint;                            // nodo glTF -> su piel (la primera que lo nombra)
+    // VERTICES EN EL ESPACIO DEL MUNDO: en un glTF/VRM de UniGLTF los vertices estan en el espacio LOCAL del nodo de la malla y
+    // las inverseBindMatrices traen la matriz de ese nodo (M = jointMundo * IBM, igual para todos los huesos). El skinning lo
+    // compensa, pero el Edit Mode / weight paint mostraban los vertices CRUDOS: la malla quedaba a 1,15 m del esqueleto
+    // (mega-angel; el frog tiene el nodo en el origen y no lo notaba). Se hornea M en los vertices y se la saca de las IBM.
+    std::vector<Matrix4> skinBakeM(nSkins); std::vector<char> skinBake(nSkins, 0);
+    // VRM: sus huesos tienen rotacion identidad (+Y mundial) -> la punta por +Y los deja TODOS verticales. Se orientan al hijo.
+    bool vrmFile = false; { const JVal* rx = doc.root.find("extensions"); vrmFile = rx && (rx->find("VRM") || rx->find("VRMC_vrm")); }
     for (size_t si = 0; si < nSkins; si++) {
         Armature*& arm = arms[si];
         std::map<int, int>& jointOfNode = jointsOfSkin[si];
@@ -898,6 +1667,18 @@ bool ImportGLTF(const std::string& filepath) {
               arm->SetNameObj(nArm.empty() ? baseName + "_rig" : nArm); } // nombre UNICO
             arm->skinGltf = true;
             arm->bones.resize(nBones);
+            Matrix4 Mb; bool bake = false;
+            if (!ibm.empty() && jointNode[0] >= 0) {
+                const Matrix4 M0 = globalM[jointNode[0]] * ibm[0]; float dev = 0.0f, idev = 0.0f;
+                for (int j = 0; j < nJoints && j < (int)ibm.size(); j++) if (jointNode[j] >= 0) {
+                    const Matrix4 Mj = globalM[jointNode[j]] * ibm[j];
+                    for (int k = 0; k < 16; k++) { const float d = fabsf(Mj.m[k] - M0.m[k]); if (d > dev) dev = d; }
+                }
+                for (int k = 0; k < 16; k++) { const float d = fabsf(M0.m[k] - ((k % 5 == 0) ? 1.0f : 0.0f)); if (d > idev) idev = d; }
+                if (dev < 1e-3f && idev > 1e-4f) { Mb = M0; bake = true; skinBakeM[si] = M0; skinBake[si] = 1;
+                    w3dLogf("ImportGLTF: piel %d: los vertices estaban en el espacio del nodo de la malla (desplazamiento %.3f, %.3f, %.3f): se llevan al mundo", (int)si, M0.m[12], M0.m[13], M0.m[14]); }
+            }
+            const Matrix4 MbInv = bake ? Mb.Inverse() : Matrix4();
             for (int j = 0; j < nBones; j++) {
                 int nd = jointNode[j];
                 W3dBone& b = arm->bones[j];
@@ -913,7 +1694,7 @@ bool ImportGLTF(const std::string& filepath) {
                 b.rotPivot = Vector3(0,0,0); b.rotOffset = Vector3(0,0,0); b.sclPivot = Vector3(0,0,0); b.sclOffset = Vector3(0,0,0);
                 b.rotOrder = 0; b.hasRest = true; b.hasSkin = true;
                 b.bind = gj; b.head = MatTransVec(gj); b.tail = b.head;
-                b.skinInvBind = (j < (int)ibm.size()) ? ibm[j] : gj.Inverse();
+                b.skinInvBind = (j < (int)ibm.size()) ? (bake ? ibm[j] * MbInv : ibm[j]) : gj.Inverse();
                 b.skinA = b.skinInvBind;
             }
             // la PUNTA de cada hueso (glTF no la guarda): por su +Y -la convencion de Blender y de los exportadores-
@@ -941,6 +1722,17 @@ bool ImportGLTF(const std::string& filepath) {
                     const Vector3 y(b.bind.m[4], b.bind.m[5], b.bind.m[6]);
                     const float ly = y.Length();
                     b.tail = (ly > 1e-8f) ? b.head + y * (len[j] / ly) : b.head + Vector3(0, len[j], 0);
+                    if (vrmFile) {   // como el importador de VRM de Blender: la punta va a la cabeza del hijo que sigue la direccion del hueso
+                        Vector3 ref = (b.parent >= 0) ? (b.head - arm->bones[(size_t)b.parent].head) : Vector3(0, 0, 0);
+                        const bool hasRef = ref.LengthSq() > 1e-12f; if (hasRef) ref = ref.Normalized(); else ref = (ly > 1e-8f) ? y * (1.0f / ly) : Vector3(0, 1, 0);
+                        int best = -1; float bd = -2.0f;
+                        for (int k = 0; k < nBones; k++) if (arm->bones[(size_t)k].parent == j) {
+                            const Vector3 d = arm->bones[(size_t)k].head - b.head; const float L = d.Length(); if (L < 1e-5f) continue;
+                            const float dt = d.Dot(ref) / L; if (dt > bd) { bd = dt; best = k; }
+                        }
+                        if (best >= 0) b.tail = arm->bones[(size_t)best].head;
+                        else if (hasRef) b.tail = b.head + ref * len[j];   // hoja: sigue la direccion del padre
+                    }
                 }
             }
             PrepareSkin(arm); // en el path glTF: skinMatrix = worldFK * inverseBindMatrix
@@ -950,6 +1742,8 @@ bool ImportGLTF(const std::string& filepath) {
         for (std::map<int, int>::iterator it = jointOfNode.begin(); it != jointOfNode.end(); ++it)
             if (!skinOfJoint.count(it->first)) skinOfJoint[it->first] = (int)si;
     }
+
+    ImportVrmSprings(doc, nodes, arms, jointsOfSkin, globalM, nNodes);   // VRM 0.x / 1.0: pelo y ropa
 
     // ---- animaciones -> clips ----
     const JVal* anims = doc.arr("animations");
@@ -1086,6 +1880,7 @@ bool ImportGLTF(const std::string& filepath) {
     std::vector<Material*> mats;
     const JVal* jmats = doc.arr("materials");
     std::map<int, std::string> imgCache;   // imagen glTF -> su ruta en disco (las embebidas se extraen UNA vez)
+    std::string mtoonShader;               // la ruta del shader MToon (se deja en disco la primera vez que un material lo pide)
     if (jmats) for (size_t i = 0; i < jmats->size(); i++) {
         const JVal& jm = jmats->arr[i];
         const std::string nameMat = jm.getS("name", "mat");
@@ -1267,6 +2062,8 @@ bool ImportGLTF(const std::string& filepath) {
                 tmp.uvMap[map] = info->getI("texCoord", 0);
             }
         }
+        // MToon (VRM): shader embebido + sus entradas (VrmMToon.h). Pisa color/emision/recorte/contorno de lo de arriba
+        ImportMToon(doc, jm, i, tmp, texPath, baseName, imgCache, mtoonShader);
         // REUSO por nombre, pero SOLO si es REALMENTE el mismo material (mismo contenido). Sin esto,
         // dos .glb distintos con un material "Material" (el default de Blender) COLAPSABAN en el
         // primero: el segundo import se quedaba con el color/textura del otro, en silencio. Reusar
@@ -1295,6 +2092,7 @@ bool ImportGLTF(const std::string& filepath) {
 
     // ---- mallas: una por NODO con "mesh" (mezcla las primitivas del mesh en mesh-parts) ----
     const JVal* meshes = doc.arr("meshes");
+    std::vector<Mesh*> meshOfGltf((meshes && meshes->t == JVal::ARR) ? meshes->size() : 0, (Mesh*)NULL); // indice glTF -> malla (binds VRM 0.x)
     int imported = 0;
     std::map<int, Object*> nodeToObj; // nodo glTF -> objeto creado (para importar las animaciones de OBJETO)
     ProgressUpdate(0.4f);
@@ -1387,6 +2185,14 @@ bool ImportGLTF(const std::string& filepath) {
             int posA = at->getI("POSITION", -1); if (posA < 0) continue;
             std::vector<float> POS; int pc = 0, pnc = 0; if (!doc.readFloats(posA, POS, pc, pnc) || pnc < 3) continue;
             std::vector<float> NRM; int nc = 0, nnc = 0; { int a = at->getI("NORMAL", -1); if (a >= 0) doc.readFloats(a, NRM, nc, nnc); }
+            // (piel con matriz del nodo horneada en las IBM: ver skinBakeM) POSICION y NORMAL al mundo; los deltas de morph, solo la parte lineal
+            const bool bakeM = skinned && skinIdx >= 0 && skinIdx < (int)nSkins && skinBake[(size_t)skinIdx];
+            Matrix4 bakeLin; if (bakeM) { bakeLin = skinBakeM[(size_t)skinIdx]; bakeLin.m[12] = bakeLin.m[13] = bakeLin.m[14] = 0.0f; }
+            if (bakeM) {
+                const Matrix4& BM = skinBakeM[(size_t)skinIdx];
+                for (int i = 0; i < pc; i++) { float* q = &POS[(size_t)i * pnc]; const Vector3 v = BM * Vector3(q[0], q[1], q[2]); q[0] = v.x; q[1] = v.y; q[2] = v.z; }
+                if (nnc >= 3) for (int i = 0; i < nc; i++) { float* q = &NRM[(size_t)i * nnc]; Vector3 v = bakeLin * Vector3(q[0], q[1], q[2]); v = v.Normalized(); q[0] = v.x; q[1] = v.y; q[2] = v.z; }
+            }
             std::vector<float> UV;  int uc = 0, unc = 0; { int a = at->getI("TEXCOORD_0", -1); if (a >= 0) doc.readFloats(a, UV, uc, unc); }
             // TEXCOORD_1: la SEGUNDA capa UV (el unwrap de un lightmap) -> Wobj.uv2 / FaceCorner::uv2 -> Mesh::uvExtra[1]
             std::vector<float> UV2; int u2c = 0, u2nc = 0; { int a = at->getI("TEXCOORD_1", -1); if (a >= 0) doc.readFloats(a, UV2, u2c, u2nc); }
@@ -1421,6 +2227,7 @@ bool ImportGLTF(const std::string& filepath) {
                       fk.resize((size_t)(cpBase + pc) * 3, 0.0f);
                       int a = tg->arr[k].getI("POSITION", -1); if (a < 0) continue;
                       std::vector<float> D; int dc = 0, dnc = 0; if (!doc.readFloats(a, D, dc, dnc) || dnc < 3) continue;
+                      if (bakeM) for (int i = 0; i < dc; i++) { float* q = &D[(size_t)i * dnc]; const Vector3 v = bakeLin * Vector3(q[0], q[1], q[2]); q[0] = v.x; q[1] = v.y; q[2] = v.z; }
                       for (int i = 0; i < pc && i < dc; i++)
                           for (int e = 0; e < 3; e++) fk[(size_t)(cpBase + i) * 3 + e] = D[(size_t)i * dnc + e];
                   }
@@ -1502,6 +2309,7 @@ bool ImportGLTF(const std::string& filepath) {
                                      : PadreDeNodo(nd, parentNode, nodeObj, sinObjeto, globalM, armDeNodo, collection, mp);
         Mesh* mesh = new Mesh(parentMesh, Vector3(0, 0, 0));
         mesh->SetNameObj(NombreNodo(node, &gm, baseName, imported)); // el nombre del NODO, UNICO en la escena destino
+        if (mi >= 0 && mi < (int)meshOfGltf.size() && !meshOfGltf[(size_t)mi]) meshOfGltf[(size_t)mi] = mesh; // bind de VRM 0.x
         nodeToObj[nd] = mesh;   // para las animaciones de objeto (channels que apuntan a este nodo)
         // malla estatica: el objeto se queda con su PROPIO origen = el transform del nodo, LOCAL a su padre. Los
         // vertices ya quedaron en LOCAL (relativos a ese origen). Skinned: origen en (0,0,0).
@@ -1554,6 +2362,8 @@ bool ImportGLTF(const std::string& filepath) {
         }
         imported++;
     }
+
+    ImportVrmData(doc, arms, jointsOfSkin, meshOfGltf, nodeToObj, mats);   // humanoide/expresiones/meta del VRM
 
     // ---- animaciones de OBJETO ----
     //  Blender exporta UNA animacion glTF por ACCION (la de la camara, la de cada tecla de un piano...) y en el archivo

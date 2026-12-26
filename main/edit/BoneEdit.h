@@ -91,6 +91,8 @@ void BoneGrabStart(Armature* a, const std::vector<int>& bones, const std::vector
 // arrastra a su soldada; sin seleccion usa el activo entero)
 void BoneGrabStartSelection(Armature* a, bool byClick);
 bool BoneGrabActive();
+// Cierra un arrastre por click cuyo soltar no llego todavia (ver BoneEdit.cpp). Llamar al entrar una tecla.
+void BoneGrabSettleClick();
 bool BoneGrabByClick();
 void BoneGrabMotion3D(Viewport3D* vp, int mx, int my);   // arrastre en el plano de la vista (3D)
 void BoneGrabMotionUV(float du, float dv);               // delta ABSOLUTO (desde el arranque) en UV: X/Y local, Z fijo

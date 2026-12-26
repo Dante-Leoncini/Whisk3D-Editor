@@ -4,6 +4,7 @@
 #include <typeinfo>  // typeid: el tipo del paso, para la grabadora de pasos (solo PC)
 #endif
 #include "Undo.h"
+#include "animation/W3dSpring.h"   // spring bones: viajan con el snapshot de huesos
 extern bool g_redraw;   // el frame se redibuja cuando un undo/redo/borrado cambia algo visible
 #include "variables.h"           // InteractionMode, ActiveObj, ObjSelects
 #include "objects/Objects.h"     // Object (pos/rot/scale)
@@ -3115,6 +3116,7 @@ private:
     Armature* a;
     std::vector<W3dBone> bones;
     int activeBone;
+    W3dSpringData springs;   // spring bones (pelo/ropa): tabla aparte por nombre de hueso, vuelve con el snapshot
     // TRACKS de los clips 3D. Antes era un vector PARALELO POSICIONAL a a->animations, con el
     // unico guard "tracks.size() == animations.size()" -> los clips son familia (2) (el "-" de la
     // tarjeta Animation borra un clip sin empujar ningun paso de undo) y eso rompia de DOS formas
@@ -3129,6 +3131,7 @@ private:
     std::vector<ClipTracks> tracks;
     void Capture(){
         bones = a->bones; activeBone = a->activeBone;
+        W3dSpringTake(a, springs);
         tracks.clear();
         tracks.resize(a->animations.size());
         for (size_t i = 0; i < a->animations.size(); i++){
@@ -3144,6 +3147,7 @@ public:
     bool Change() const { // hubo cambio real? (un click que no movio nada no ensucia el stack)
         if (!a) return false;
         if (a->activeBone != activeBone) return true;
+        if (!W3dSpringSame(a, springs)) return true;
         if (a->bones.size() != bones.size()) return true;
         for (size_t i = 0; i < bones.size(); i++){
             const W3dBone& v = a->bones[i]; const W3dBone& s = bones[i];
@@ -3159,6 +3163,7 @@ public:
         W3dOwnArmatureAnims(a);   // devuelve las pistas A LOS CLIPS: nunca a unos compartidos
         a->bones.swap(bones);
         int cur = a->activeBone; a->activeBone = activeBone; activeBone = cur;
+        { W3dSpringData now; W3dSpringTake(a, now); W3dSpringPut(a, springs); springs = now; }   // (swap: sirve para rehacer)
         // cada entrada vuelve A SU CLIP (por indice remapeado), sin comparar conteos: si el
         // clip se borro la entrada esta muerta (idx = -1) y si hay clips NUEVOS no se tocan.
         for (size_t i = 0; i < tracks.size(); i++){

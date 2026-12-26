@@ -791,11 +791,11 @@ static bool PoseSelAdvance(Armature* a, int step, bool extend){
     int N = (int)a->bones.size(); if (N <= 0) return true;
     int act = a->activeBone;
     if (act < 0 || act >= N){ act = 0; for (int i=0;i<N;i++) if (a->bones[i].select){ act=i; break; } }
-    if (!extend) a->bones[act].select = false;   // deselecciona el activo
+    if (!extend) BoneSelClear(a);                  // deselecciona todo (huesos y puntas sueltas)
     int next = act + step;
     if (next < 0) next = N-1;
     if (next >= N) next = 0;
-    a->bones[next].select = true;                  // selecciona el siguiente (si ya estaba, queda)
+    BoneSelBone(a, next, true);                    // selecciona el siguiente (si ya estaba, queda)
     a->activeBone = next;
     g_redraw = true;
     return true;
@@ -803,7 +803,7 @@ static bool PoseSelAdvance(Armature* a, int step, bool extend){
 static bool PoseSelAllToggle(Armature* a){
     int N = (int)a->bones.size(); if (N <= 0) return true;
     bool all = true; for (int i=0;i<N;i++) if (!a->bones[i].select){ all=false; break; }
-    for (int i=0;i<N;i++) a->bones[i].select = all ? false : true;
+    for (int i=0;i<N;i++) BoneSelBone(a, i, !all);   // (limpia tambien las puntas sueltas)
     a->activeBone = all ? -1 : 0;
     g_redraw = true;
     return true;
@@ -1957,9 +1957,9 @@ static bool ScenePick(int mx, int my, int vx, int vy, int vw, int vh, int screen
     // POSE MODE: el click selecciona un HUESO del armature activo (no un objeto de la escena). Shift = agrega/saca.
     if (InteractionMode == PoseMode && ActiveObj && ActiveObj->getType() == ObjectType::armature && Viewport3DActive) {
         Armature* arm = (Armature*)ActiveObj;
-        int b = Viewport3DActive->PickBone(arm, (float)(mx - vx), (float)(my - vy));
+        // igual que Edit Mode: las PUNTAS (vertices de cada hueso) tienen prioridad sobre el cuerpo
         UndoCaptureSelection();
-        PoseSelectBone(arm, b, LShiftPressed);
+        PoseClickSelect(Viewport3DActive, arm, (float)(mx - vx), (float)(my - vy), LShiftPressed);
         return true;
     }
     // en Edit Mode el click selecciona sub-elementos (no objetos)

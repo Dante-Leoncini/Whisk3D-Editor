@@ -66,7 +66,7 @@ bool ImportModelByExtension(const std::string& path) {
     const unsigned int prev = SerialMaxRec(SceneCollection);
     bool ok;
     if (ext == ".fbx") ok = ImportFBX(path);
-    else if (ext == ".gltf" || ext == ".glb") ok = ImportGLTF(path);
+    else if (ext == ".gltf" || ext == ".glb" || ext == ".vrm") ok = ImportGLTF(path);
     else if (ext == ".stl") ok = ImportSTL(path);
     else               ok = ImportOBJ(path, false);
     MarkOriginRec(SceneCollection, path, prev);

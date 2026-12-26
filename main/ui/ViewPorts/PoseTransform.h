@@ -11,6 +11,8 @@
 #include "math/Vector3.h"
 
 void PoseSelectBone(class Armature* arm, int bone, bool extend);
+// click de Pose: las PUNTAS (vertices de cada hueso) tienen prioridad sobre el cuerpo, igual que en Edit Mode
+void PoseClickSelect(class Viewport3D* vp, class Armature* arm, float lmx, float lmy, bool shift);
 void PoseXformStart(int mode);      // G/R/S: arranca el transform (1=mover 2=rotar 3=escalar)
 void PoseXformMotion(int mx, int my);
 void PoseXformNumValue(float v);    // valor numerico exacto tipeado

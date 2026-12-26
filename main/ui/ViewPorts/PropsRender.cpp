@@ -103,8 +103,8 @@ std::string W3dOutputPathFields(const std::string& dir, const std::string& name,
 // Formato: 0=OBJ 1=FBX 2=glTF 3=GLB 4=STL. OBJ y STL solo malla (avisan que pierden rig/animaciones); glTF/GLB
 // llevan el rig y sus clips SIN hornear el skinning (import_gltf es su inverso). FBX (binario) todavia no exporta.
 // STL = solo los triangulos (sin UV, color ni materiales): para imprimir en 3D o pasar a un programa de CAD.
-static const char* ExtOfFormat(int f){ return (f==0)?".obj":(f==1)?".fbx":(f==2)?".gltf":(f==3)?".glb":".stl"; }
-static const char* FormatName(int f){ return (f==0)?"Wavefront .obj":(f==1)?"FBX":(f==2)?"glTF":(f==3)?"GLB":"STL"; }
+static const char* ExtOfFormat(int f){ return (f==0)?".obj":(f==1)?".fbx":(f==2)?".gltf":(f==3)?".glb":(f==5||f==6)?".vrm":".stl"; }
+static const char* FormatName(int f){ return (f==0)?"Wavefront .obj":(f==1)?"FBX":(f==2)?"glTF":(f==3)?"GLB":(f==5)?"VRM 0.x":(f==6)?"VRM 1.0":"STL"; }
 
 // cambia la extension del File name al formato elegido (respeta el nombre base)
 static void UpdateExtensionExport(){
@@ -145,6 +145,9 @@ static void DoExportCurrent(){
     } else if (f == 4) {
         ok = ExportSTL(path, PropsActive->exportSelectedOnly, PropsActive->exportApplyModifiers, PropsActive->exportApplyTransforms);
         // ExportSTL ya tira su propia notificacion + autodescarga en web
+    } else if (f == 5 || f == 6) {
+        extern bool ExportVRM1(const std::string&, bool);
+        ok = (f == 6) ? ExportVRM1(path, PropsActive->exportSelectedOnly) : ExportVRM(path, PropsActive->exportSelectedOnly);   // avisan por su cuenta
     } else {
         ok = ExportGLTF(path, PropsActive->exportSelectedOnly, f == 3); // f==2 glTF (texto), f==3 GLB (binario)
         // ExportGLTF ya tira su propia notificacion + autodescarga en web
@@ -187,7 +190,7 @@ static void ActionExport(){
 static PopupMenu* MenuExportFormat = NULL;
 static void ActionExportPickedFormat(int id){
     if (!PropsActive) return;
-    if (id >= 0 && id <= 4) { PropsActive->exportFormat = id; UpdateExtensionExport(); }
+    if (id >= 0 && id <= 6) { PropsActive->exportFormat = id; UpdateExtensionExport(); PropsActive->SyncExportFormat(); }
     PropsLayoutDirty(); g_redraw = true;
 }
 static void ActionMenuExportFormat(){
@@ -199,6 +202,8 @@ static void ActionMenuExportFormat(){
     MenuExportFormat->Add("glTF", 2, IconType::mesh);
     MenuExportFormat->Add("GLB", 3, IconType::mesh);
     MenuExportFormat->Add("STL", 4, IconType::mesh);
+    MenuExportFormat->Add("VRM 0.x", 5, IconType::armature);
+    MenuExportFormat->Add("VRM 1.0", 6, IconType::armature);
     PropsOpenMenuUnderButton(MenuExportFormat, PropsActive->propExportFormat->button);
 }
 // el explorador (modo guardar) devolvio una CARPETA: se pone en el campo Path (el nombre no se toca).

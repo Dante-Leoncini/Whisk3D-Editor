@@ -78,7 +78,7 @@ static void PCImportObj() {
 // "Add > Imports > FBX/glTF/GLB": mismo explorador; ImportModelByExtension rutea por extension al importador correcto.
 static void PCImportFbx()  { OpenFileBrowser(T("Import FBX"),  T("Import FBX"),  ".fbx",  ImportModelCallback); }
 static void PCImportGltf() { OpenFileBrowser(T("Import glTF"), T("Import glTF"), ".gltf", ImportModelCallback); }
-static void PCImportGlb()  { OpenFileBrowser(T("Import GLB"),  T("Import GLB"),  ".glb",  ImportModelCallback); }
+static void PCImportGlb()  { OpenFileBrowser(T("Import GLB"),  T("Import GLB"),  ".glb .vrm",  ImportModelCallback); }
 static void PCImportStl()  { OpenFileBrowser(T("Import STL"),  T("Import STL"),  ".stl",  ImportModelCallback); }
 
 // EL CUADRO A LA VENTANA y el vsync: con el backend Vulkan no hay contexto de GL, los hace el (graphics/vulkan/w3dVk.h)
@@ -686,7 +686,13 @@ Config loadConfig(const std::string& filename) {
                 }
             }
 #endif
-            else if (key == "graphicsAPI") cfg.graphicsAPI = value;
+            else if (key == "graphicsAPI") {
+                // el nombre lleva espacios ("OpenGL ES 2.0"): el '>> value' de arriba solo trae la primera palabra
+                std::string rest; std::getline(lineStream, rest);
+                std::string full = value + rest;
+                while (!full.empty() && (full[full.size() - 1] == ' ' || full[full.size() - 1] == '\r' || full[full.size() - 1] == '\t')) full.erase(full.size() - 1);
+                cfg.graphicsAPI = full;
+            }
             else if (key == "repoPath") cfg.repoPath = value;   // raiz del repo para Compilar (editor instalado)
             else if (key == "logs") cfg.logs = std::stoi(value);   // nivel de los logs del editor (Ajustes > Logs)
             else if (key == "systemKeyboard" || key == "tecladoSistema") cfg.keyboardSystem = (value == "true" || value == "1");
@@ -1146,6 +1152,8 @@ static void MainLoopFrame() {
         { extern void W3dVisZonesTick(); W3dVisZonesTick(); }
         // OCLUSION POR NODOS DE RIEL (.w3dnodos): en PLAY el nodo sigue a la camara activa.
         { extern bool W3dOcclusionTick(); if (W3dOcclusionTick()) g_redraw = true; }
+        // SPRING BONES: mientras el pelo/ropa se mueve hay que seguir redibujando; en reposo no cuesta nada
+        { extern bool W3dSpringsTick(); if (W3dSpringsTick()) g_redraw = true; }
     }
     // CLIP DEL ARMATURE 2D en el timeline (kind 4): el rig 2D de la malla sigue al PLAYHEAD. Se evalua
     // DESPUES de UpdateAnimations a proposito: es la REGLA DE PRECEDENCIA del uv. Si la misma malla
