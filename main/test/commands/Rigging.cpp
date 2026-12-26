@@ -104,6 +104,34 @@ bool ScriptRiggingCmd(const std::string& cmd, std::istringstream& ss, std::strin
             }
         } else if (op=="display") panel->propDisplayAs->action();
         else if (op=="shape") panel->propBoneShape->action();
+        else if (op=="channel") {
+            int field; float value;
+            if (!(ss>>field>>value) || field<0 || field>=9) return false;
+            PropFloat* row=panel->propBoneTransform[field];
+            if (!row || !row->value) return false;
+            if (row->onBeforeChange) row->onBeforeChange(row);
+            *row->value=value; row->onChange();
+        } else if (op=="rememberSkin" || op=="compareSkin") {
+            static std::vector<Matrix4> saved;
+            EvaluatePoseSkeleton(a,CurrentFrame);
+            if (op=="rememberSkin") {
+                saved.clear();
+                for (size_t i=0;i<a->bones.size();++i) saved.push_back(a->bones[i].skinMatrix);
+            } else {
+                if (saved.size()!=a->bones.size()) return false;
+                for (size_t i=0;i<saved.size();++i) if (a->bones[i].hasSkin)
+                    for (int k=0;k<16;++k) if (fabsf(saved[i].m[k]-a->bones[i].skinMatrix.m[k])>.0001f) {
+                        err="cambió la deformación en reposo de "+a->bones[i].name; return false;
+                    }
+            }
+        } else if (op=="shown") {
+            int bone,visible;
+            if (!(ss>>bone>>visible) || bone<0 || bone>=(int)a->bones.size()) return false;
+            BoneDisplayGeometry geom; BoneBuildDisplay(a,bone,InteractionMode==PoseMode,geom);
+            if (a->bones[bone].visible!=(visible!=0) || (geom.lines.empty() && geom.triangles.empty())==(visible!=0)) {
+                err="visibilidad y geometría del hueso incorrectas"; return false;
+            }
+        }
         else if (op=="scale") {
             float scale; if (!(ss>>scale) || !panel->propBoneShapeScale->value) return false;
             panel->propBoneShapeScale->Set(scale);

@@ -804,8 +804,13 @@ static bool PoseSelAdvance(Armature* a, int step, bool extend){
     if (act < 0 || act >= N){ act = 0; for (int i=0;i<N;i++) if (a->bones[i].select){ act=i; break; } }
     if (!extend) BoneSelClear(a);                  // deselecciona todo (huesos y puntas sueltas)
     int next = act + step;
-    if (next < 0) next = N-1;
-    if (next >= N) next = 0;
+    for (int tried=0;tried<N;++tried) {
+        if (next<0) next=N-1;
+        if (next>=N) next=0;
+        if (a->bones[next].visible) break;
+        next+=step;
+    }
+    if (next<0 || next>=N || !a->bones[next].visible) { a->activeBone=-1; return true; }
     BoneSelBone(a, next, true);                    // selecciona el siguiente (si ya estaba, queda)
     a->activeBone = next;
     PropsRevealRigSelection(a);
@@ -814,9 +819,13 @@ static bool PoseSelAdvance(Armature* a, int step, bool extend){
 }
 static bool PoseSelAllToggle(Armature* a){
     int N = (int)a->bones.size(); if (N <= 0) return true;
-    bool all = true; for (int i=0;i<N;i++) if (!a->bones[i].select){ all=false; break; }
-    for (int i=0;i<N;i++) BoneSelBone(a, i, !all);   // (limpia tambien las puntas sueltas)
-    a->activeBone = all ? -1 : 0;
+    bool all=true; int first=-1;
+    for (int i=0;i<N;++i) if (a->bones[i].visible) {
+        if (first<0) first=i;
+        if (!a->bones[i].select) all=false;
+    }
+    for (int i=0;i<N;++i) BoneSelBone(a,i,!all && a->bones[i].visible);
+    a->activeBone=all ? -1 : first;
     g_redraw = true;
     return true;
 }

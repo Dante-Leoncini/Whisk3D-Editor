@@ -3677,6 +3677,7 @@ void Viewport3D::RenderArmaturesOnTop(Object* node){
             std::vector<GLfloat> solid;
             std::vector<GLubyte> solidColors;
             for (size_t i = 0; i < arm->bones.size(); i++){
+                if (!arm->bones[i].visible) continue;
                 const W3dBone& b = arm->bones[i];
                 Vector3 H = editArm ? b.head : b.poseHead;
                 Vector3 T = editArm ? b.tail : b.poseTail;
@@ -3742,7 +3743,7 @@ void Viewport3D::RenderArmaturesOnTop(Object* node){
                     std::vector<GLfloat>& PT = (b.selTail && !tailCov) ? ptsSel : pts;
                     PT.push_back(T.x); PT.push_back(T.y); PT.push_back(T.z);
                 }
-                if (b.parent >= 0 && b.parent < (int)arm->bones.size()){
+                if (b.parent >= 0 && b.parent < (int)arm->bones.size() && arm->bones[b.parent].visible){
                     Vector3 A = editArm ? arm->bones[b.parent].tail : arm->bones[b.parent].poseTail;
                     Vector3 B = H;
                     if ((B - A).LengthSq() > 1e-6f){ // no coinciden -> gap: linea de parentesco A->B
@@ -3795,6 +3796,7 @@ void Viewport3D::RenderArmaturesOnTop(Object* node){
                     if (bi < 0 || bi >= (int)arm->bones.size()) continue;
                     const W3dSpringParams& p = (*sl)[q].second;
                     const W3dBone& b = arm->bones[bi];
+                    if (!b.visible) continue;
                     // en EDIT MODE el azul muestra el reposo CRUDO (head/tail): el naranja tambien, no la pose simulada
                     // (que se queda "en otra direccion" mientras se edita el hueso).
                     const Vector3 SH = editArm ? b.head : b.poseHead, ST = editArm ? b.tail : b.poseTail;

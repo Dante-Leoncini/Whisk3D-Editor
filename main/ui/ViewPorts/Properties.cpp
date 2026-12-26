@@ -7376,7 +7376,15 @@ static W3dBone* ActiveBoneUI(){
 // ===== NOMBRE del hueso activo (tarjeta Bones): fila "Name" con el cuadro editable a la derecha
 // (mismo patron inline que el Name del objeto). Al PERDER el foco commitea: BoneRename uniquifica,
 // renombra el VERTEX GROUP asociado en las mallas del rig (binding POR NOMBRE) y empuja su undo. =====
-static bool g_boneMulti = false;
+static bool g_boneVisible = true;
+static void SetBoneVisible() {
+    Armature* arm=ActiveArm();
+    const std::vector<int> ids=PropertyBones(arm);
+    if (ids.empty()) return;
+    UndoBoneDisplayCapture(arm);
+    for (size_t i=0;i<ids.size();++i) arm->bones[ids[i]].visible=g_boneVisible;
+    g_redraw=true;
+}
 static float g_shapeScale = 1.f;
 static const char* const boneDisplays[] = {"Wire", "Octahedral", "B-Bone"};
 static PopupMenu *boneDisplayMenu=NULL, *boneShapeMenu=NULL;
@@ -11323,8 +11331,9 @@ void Properties::BuildGroups(){
     propArmBones = new GroupPropertie(T("Bones"));
     propListBones = new PropListMeshParts(T("Bones")); propListBones->mode = 6; // lee arm->bones (mismo componente de lista)
     propArmBones->properties.push_back(propListBones);
-    PropBool* multi=new PropBool(T("Multiple Selection")); multi->value=&g_boneMulti;
-    propArmBones->properties.push_back(multi);
+    propBoneVisible=new PropBool(T("Visible"));
+    propBoneVisible->onChange=SetBoneVisible;
+    propArmBones->properties.push_back(propBoneVisible);
     propBoneShape=new PropButton(T("Custom Shape")); propBoneShape->withLabel=true;
     propBoneShape->button->dropdown=true; propBoneShape->action=MenuBoneShape;
     propArmBones->properties.push_back(propBoneShape);
@@ -14710,6 +14719,11 @@ void Properties::UpdateTabs(){
         if (propListBones) propListBones->arm = a;
         W3dBone* b = ActiveBoneUI();
         const std::vector<int> ids=PropertyBones(a);
+        propBoneVisible->value=b ? &g_boneVisible : NULL;
+        propBoneVisible->mixed=false;
+        if (b) g_boneVisible=b->visible;
+        for (size_t k=0;k<ids.size();++k)
+            if (a->bones[ids[k]].visible!=g_boneVisible) propBoneVisible->mixed=true;
         propBoneShape->hidden=!b; propBoneShapeScale->value=b ? &g_shapeScale : NULL;
         if (b) {
             g_shapeScale=b->displayScale; propBoneShapeScale->mixed=false;
@@ -16721,7 +16735,7 @@ void Properties::ClickIn(int mx, int my) {
                             return;
                         }
                         if (item >= 0 && n > 0) {
-                            if (list->mode == 6) list->SelectBoneRows(item, g_boneMulti || LCtrlPressed, LShiftPressed);
+                            if (list->mode == 6) list->SelectBoneRows(item, LShiftPressed || LCtrlPressed, false);
                             else list->ListSelect(item); // setea el activo + re-bind/re-bake
                             list->FitWindow();
                         }

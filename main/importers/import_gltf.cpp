@@ -1764,6 +1764,7 @@ bool ReadGLTF(const std::string& filepath, bool forLibrary) {
                 Matrix4 gj = (nd >= 0) ? globalM[nd] : Matrix4();
                 Matrix4 restLocal = (bp >= 0) ? (globalM[jointNode[bp]].Inverse() * gj) : gj;
                 DecomposeTRS(restLocal, b.restT, b.restR, b.restS);
+                b.poseT=b.restT; b.poseR=b.restR; b.poseS=b.restS;
                 b.preRot = Vector3(0,0,0); b.postRot = Vector3(0,0,0);
                 b.rotPivot = Vector3(0,0,0); b.rotOffset = Vector3(0,0,0); b.sclPivot = Vector3(0,0,0); b.sclOffset = Vector3(0,0,0);
                 b.rotOrder = 0; b.hasRest = true; b.hasSkin = true;

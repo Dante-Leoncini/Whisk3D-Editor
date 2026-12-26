@@ -1,0 +1,47 @@
+# Padre importado con traslación y un giro de 90 grados sobre Z.
+window 1180 900
+layoutdefault
+importgltf prueba_gltf_piel_sin_clip.gltf
+selobj armadura
+modemenu edit
+propstab 2
+rigproperty select 1 single
+rigproperty select 2 toggle
+rigproperty rememberSkin
+keyreal 3d Ctrl+P
+menupick Keep Offset
+rigproperty compareSkin
+undo
+rigproperty compareSkin
+redo
+rigproperty compareSkin
+modemenu pose
+rigproperty compareSkin
+boneworld 1 head 0 1 0
+# Ocultar ambos desde Propiedades conserva la deformación y permite recuperarlos.
+rigproperty select 1 single
+rigproperty select 2 toggle
+propclick Visible
+rigproperty shown 0 1
+rigproperty shown 1 0
+rigproperty shown 2 0
+rigproperty compareSkin
+undo
+rigproperty shown 1 1
+rigproperty shown 2 1
+redo
+rigproperty shown 1 0
+rigproperty shown 2 0
+savew3d /tmp/whisk-parent-offset-visible.w3d
+openw3d /tmp/whisk-parent-offset-visible.w3d
+selobj armadura
+modemenu pose
+propstab 2
+rigproperty shown 1 0
+rigproperty shown 2 0
+rigproperty compareSkin
+rigproperty select 1 single
+drawframe
+propclick Visible
+rigproperty shown 1 1
+rigproperty shown 2 0

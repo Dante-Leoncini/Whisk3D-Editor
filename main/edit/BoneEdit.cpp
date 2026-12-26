@@ -135,6 +135,7 @@ static bool BoneSelectionCenterLocal(Armature* arm, bool activeOnly, bool transf
     if (activeOnly) {
         if (arm->activeBone < 0 || arm->activeBone >= (int)arm->bones.size()) return false;
         const W3dBone& bone = arm->bones[arm->activeBone];
+        if (!bone.visible) return false;
         const Vector3& head = posed ? bone.poseHead : bone.head;
         const Vector3& tail = posed ? bone.poseTail : bone.tail;
         if (transform) center = BoneElementPivot(bone, posed);
@@ -153,6 +154,7 @@ static bool BoneSelectionCenterLocal(Armature* arm, bool activeOnly, bool transf
     int count = 0;
     for (size_t i = 0; i < arm->bones.size(); ++i) {
         const W3dBone& bone = arm->bones[i];
+        if (!bone.visible) continue;
         const Vector3& head = posed ? bone.poseHead : bone.head;
         if (bone.select || bone.selHead) {
             const int p = bone.parent;
@@ -390,6 +392,10 @@ bool BoneEditDelete(Armature* a){
         W3dBone b = a->bones[i];
         int p = b.parent, guard = 0;
         while (p >= 0 && p < n && of[p] && guard++ < n) p = a->bones[p].parent; // sube al abuelo vivo
+        if (p!=b.parent) {
+            W3dSetBoneParentKeepRest(a,i,(p>=0 && p<n) ? p : -1);
+            b=a->bones[i];
+        }
         b.parent = (p >= 0 && p < n) ? ni[p] : -1;
         newValue.push_back(b);
     }
@@ -439,7 +445,7 @@ bool BoneEditDisconnect(Armature* a){
     if (!has) return false;
     UndoBonesCapture(a);
     for (size_t i = 0; i < a->bones.size(); i++)
-        if (a->bones[i].select || (int)i == a->activeBone) a->bones[i].parent = -1;
+        if (a->bones[i].select || (int)i == a->activeBone) W3dSetBoneParentKeepRest(a,(int)i,-1);
     BoneEditSanitizeConnected(a);   // sin padre no hay tail al que estar soldado: el flag no puede quedar en true
     AppliedBoneEdit(a);
     return true;
@@ -506,9 +512,12 @@ bool BoneSetConnected(Armature* a, int bone, bool with){
 // Con la seleccion completa las ops (G/R/S, E, X, Shift+D, Ctrl+P) operan sobre todo.
 bool BoneEditSelectAll(Armature* a, bool sel){
     if (!a || a->bones.empty()) return false;
-    for (size_t i = 0; i < a->bones.size(); i++) BoneSelBone(a, (int)i, sel);
-    if (!sel) a->activeBone = -1;
-    else if (a->activeBone < 0) a->activeBone = 0;           // que quede un activo para las ops
+    int first=-1;
+    for (size_t i=0;i<a->bones.size();++i) {
+        BoneSelBone(a,(int)i,sel && a->bones[i].visible);
+        if (first<0 && a->bones[i].select) first=(int)i;
+    }
+    if (!sel || a->activeBone<0 || a->activeBone>=(int)a->bones.size() || !a->bones[a->activeBone].visible) a->activeBone=first;
     g_redraw = true;
     return true;
 }
@@ -533,7 +542,7 @@ bool BoneParentSelectionToActive(Armature* a, bool connect){
     if (aParent.empty()) return false;
     UndoBonesCapture(a);
     for (size_t k = 0; k < aParent.size(); k++){
-        a->bones[aParent[k]].parent = act;
+        W3dSetBoneParentKeepRest(a,aParent[k],act);
         a->bones[aParent[k]].connected = false;         // keep offset (sin soldar)
         if (connect) BoneWeldRaw(a, aParent[k]);        // Connected: pega el head al tail del padre
     }
@@ -564,7 +573,7 @@ bool BoneReparent(Armature* a, int bone, int newParent){
     if (newParent == a->bones[bone].parent) return false;
     if (newParent >= 0 && BoneIsDescendant(a, bone, newParent)) return false; // ciclo
     UndoBonesCapture(a);
-    a->bones[bone].parent = newParent;
+    W3dSetBoneParentKeepRest(a,bone,newParent);
     if (newParent >= 0) a->bones[bone].connected = false; // keep offset: emparentado SIN soldar
     BoneEditSanitizeConnected(a);   // y si quedo raiz (-1) el flag tampoco puede sobrevivir
     AppliedBoneEdit(a);
@@ -1158,6 +1167,7 @@ static void DisplayFace(BoneDisplayGeometry& g, Vector3 a, Vector3 b, Vector3 c,
 void BoneBuildDisplay(Armature* arm, int index, bool posed, BoneDisplayGeometry& g) {
     g.lines.clear(); g.triangles.clear();
     const W3dBone& b = arm->bones[index];
+    if (!b.visible) return;
     const Vector3 h = posed ? b.poseHead : b.head, t = posed ? b.poseTail : b.tail;
     if (b.displayShape) {
         Matrix4 frame;
@@ -1228,6 +1238,7 @@ int BonePickDisplay(Viewport3D* vp, Armature* a, float x, float y, bool posed, b
     float tipDistance=12.f, bodyDistance=(std::max)(14.f, 7.f*scale), wireDistance=4.f*scale;
     for (size_t i=0;i<a->bones.size();++i) {
         const W3dBone& b=a->bones[i];
+        if (!b.visible) continue;
         if (tips && (!posed || !b.displayShape)) {
             const Vector3 p[2]={posed?b.poseHead:b.head,posed?b.poseTail:b.tail};
             for (int k=0;k<2;++k) {

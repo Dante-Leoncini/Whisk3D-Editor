@@ -155,12 +155,13 @@ static bool PoseSnapshotSelection(Armature* a){
     std::vector<char> whole(NB, 0), tailOnly(NB, 0), isSel(NB, 0);
     // 1) huesos ENTEROS (seleccionados, o el activo si no hay una punta suelta elegida)
     for (size_t i = 0; i < NB; i++){ W3dBone& b = a->bones[i];
+        if (!b.visible) continue;
         const bool tipSel = b.selHead || b.selTail;
         if (b.select || ((int)i == a->activeBone && !tipSel)){ whole[i] = 1; isSel[i] = 1; } }
     // 2) PUNTAS sueltas (Pose con vertices, como Edit Mode): la punta tail agarra a SU hueso; la punta head, si esta
     //    soldada al padre, es el tail del PADRE (misma punta compartida); si no, es el hueso entero.
     for (size_t i = 0; i < NB; i++){ W3dBone& b = a->bones[i];
-        if (whole[i]) continue;
+        if (whole[i] || !b.visible) continue;
         if (b.selTail){ isSel[i] = 1; tailOnly[i] = 1; }
         if (b.selHead){
             const int p = b.parent;
