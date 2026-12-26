@@ -14,6 +14,7 @@
 | `uiBox(obj) → x, y, w, h` | El rectángulo que ocupa de verdad (x, y = centro). |
 | `setText(obj, value)`, `setSize(text, px)` | Cambia el texto de un texto o botón, y el tamaño de letra. |
 | `setTexture(img, "ruta.png")`, `setUVRect`, `setFlipbook` | Cambia la imagen, recorta una parte (con u1 < u0 o v1 < v0, espejada), o anima una hoja de cuadros. |
+| `setUVRect(boton, u0, v0, u1, v1)` | Selecciona el recorte del ícono de un botón en el atlas. El tamaño del ícono se calcula con ese recorte. |
 | `setOpacity(obj, 0..1)`, `fade(obj, objetivo, paso)` | Transparencia y fundidos. |
 | `setRot2D(obj, degrees)` | Rota un elemento 2D. |
 | `collide(a, b) → bool` | Si dos elementos 2D se superponen en pantalla. |

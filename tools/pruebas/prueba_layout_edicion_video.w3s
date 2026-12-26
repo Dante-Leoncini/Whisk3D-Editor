@@ -38,3 +38,46 @@ layout structure F(C(2D,TL),T(PROP,OUT:0))
 layout screen 540 960
 layout structure C(2D,T(TL,OUT,PROP:0))
 layout phone 0
+
+window 960 540
+# En un proyecto sin guardar, cambiar las vistas tiene que conservar el objeto editado.
+start open
+start touch 0
+start touch 0
+projectpending nofile
+add cube
+objname MarcadorLayout
+objpos 2 3 4
+objat MarcadorLayout 2 3 4 0.001
+vpmenutype 1
+menupick Layout
+fingertouch subitem Video Editing
+projectpending nofile
+layout structure F(C(2D,TL),T(PROP,OUT:0))
+objat MarcadorLayout 2 3 4 0.001
+# Repetir desde un archivo abierto, con cambios posteriores al guardado.
+savew3d /tmp/w3d_layout_con_escena.w3d
+openw3d /tmp/w3d_layout_con_escena.w3d
+selobj MarcadorLayout
+objpos 4 3 2
+dialogshow si
+vpmenutype 6
+menupick Layout
+fingertouch subitem Default
+projectpending w3d_layout_con_escena.w3d
+layout structure F(C(3D,TL),C(OUT,PROP))
+vpmenutype 1
+menupick Layout
+fingertouch subitem Video Editing
+projectpending w3d_layout_con_escena.w3d
+layout structure F(C(2D,TL),T(PROP,OUT:0))
+objat MarcadorLayout 4 3 2 0.001
+dialogshow no
+# Crear el proyecto de video desde Inicio sí quita el contenido anterior.
+start open
+start touch 0
+start touch 1
+projectpending nofile
+fail selobj MarcadorLayout
+fail selobj Cubo
+layout structure F(C(2D,TL),T(PROP,OUT:0))

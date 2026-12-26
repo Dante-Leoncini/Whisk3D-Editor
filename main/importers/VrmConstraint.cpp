@@ -16,7 +16,7 @@ static std::string Esc(const std::string& s) {
 std::string W3dVrmConstraintJson(const W3dVrmConstraint& c, int sourceNode) {
     char w[40]; snprintf(w, sizeof(w), "%.6g", (double)c.weight);
     char n[24]; snprintf(n, sizeof(n), "%d", sourceNode);
-    std::string body = std::string("{\"sourceNode\":") + n;
+    std::string body = std::string("{\"source\":") + n;
     if (c.kind == "roll") body += ",\"rollAxis\":\"" + Esc(c.axis.empty() ? "X" : c.axis) + "\"";
     else if (c.kind == "aim") body += ",\"aimAxis\":\"" + Esc(c.axis.empty() ? "PositiveY" : c.axis) + "\"";
     body += std::string(",\"weight\":") + w + "}";

@@ -9,6 +9,8 @@
 #include "app/W3dKeyboard.h"   // W3dKeyboardOpen: el teclado del celular (y el layout que se adapta)
 #include "W3dLang.h"
 #include "NewTexturePopup.h"
+#include "ViewPorts/TextureSourceMenu.h"
+#include "objects/Textures.h"
 #include "PhotoTexturePopup.h"
 #include "app/W3dPhotoCamera.h"
 #include "ViewPorts/UVEditor.h"
@@ -33,9 +35,7 @@
 extern bool g_redraw;
 
 static NewTexturePopup* gNT = NULL;
-extern void (*g_newCreatedTextureHook)(const std::string& path);
 static void (*gNTCreatedHook)(const std::string& path) = NULL;
-static bool gNTShowInUV = false;
 static float gNTWidth = 256.0f, gNTHeight = 256.0f;
 static float gNTcolor[4] = { 0.5f, 0.5f, 0.5f, 1.0f };
 static bool  gNTalpha = true;
@@ -306,7 +306,6 @@ void NewTexturePopup::Close() {
 
 static void NTCreated(const std::string& path) {
     Notify(std::string(T("New Texture")) + ": " + gNT->pName->field.text, false);
-    if (gNTShowInUV) UVSetTexProject(path);
     if (gNTCreatedHook) { void (*h)(const std::string&) = gNTCreatedHook; gNTCreatedHook = NULL; h(path); }
     NTClose();
 }
@@ -334,18 +333,42 @@ static void NTCreate() {
     NTCreated(path);
 }
 
-// quien abrio el popup quiere la textura nueva (la tarjeta "Bake Lighting"): se llama una vez, al crearla
-void (*g_newCreatedTextureHook)(const std::string& path) = NULL;
-static void OpenNewTexture(bool showInUV) {
+void OpenNewTexturePopup(void (*created)(const std::string&)) {
     if (gNT) { if (PopUpActive == gNT) PopUpActive = NULL; delete gNT; gNT = NULL; }
     gNT = new NewTexturePopup();
-    gNTShowInUV = showInUV;
-    gNTCreatedHook = g_newCreatedTextureHook;
-    g_newCreatedTextureHook = NULL;
+    gNTCreatedHook = created;
     NTTypeRows();
     gNT->ResizeGroup(); gNT->Relocate();
     PopUpActive = gNT;
     g_redraw = true;
 }
-void OpenNewTexturePopup() { OpenNewTexture(false); }
-void OpenNewTexturePopupForUV() { OpenNewTexture(true); }
+void OpenNewTexturePopup() { OpenNewTexturePopup(UVSetTexProject); }
+
+void AddTextureSources(PopupMenu* menu, int loadId, const char* loadLabel) {
+    menu->Add(T("New Texture..."), SourceNew, IconType::plus);
+    if (W3dCameraAvailable()) menu->Add(T("Take photo"), SourceCamera, IconType::camera);
+    menu->Add(T(loadLabel), loadId, IconType::folder);
+}
+
+bool OpenTextureSource(int id, TexturePickedPath picked) {
+    if (id == SourceNew) OpenNewTexturePopup(picked);
+    else if (id == SourceCamera) OpenPhotoTexturePopup(T("Photo"), PopUpActive, picked);
+    else return false;
+    return true;
+}
+
+static void (*selectCreatedIndex)(int) = NULL;
+static void SelectCreatedTexture(const std::string& path) {
+    void (*select)(int) = selectCreatedIndex;
+    selectCreatedIndex = NULL;
+    if (!select) return;
+    // The legacy pickers number their list from 2, starting at Textures[5].
+    for (size_t i = 5; i < Textures.size(); ++i) {
+        if (Textures[i] && Textures[i]->path == path) { select((int)i - 3); return; }
+    }
+}
+bool OpenIndexedTextureSource(int id, void (*select)(int)) {
+    if (id != SourceNew && id != SourceCamera) return false;
+    selectCreatedIndex = select;
+    return OpenTextureSource(id, SelectCreatedTexture);
+}

@@ -47,6 +47,7 @@
     #include <windows.h>
 #endif
 #include "Outliner.h"
+#include "ViewPorts/PopUp/NewTexturePopup.h"
 #include "ViewPorts/StripEditor.h"
 #include "io/StripMedia.h"
 #include "io/ResourceData.h"    // W3dBytesText (el tamano de cada recurso, la fila de memoria)
@@ -98,7 +99,7 @@ extern bool PropsReleaseResource(Properties* p, int mx, int my, int type, const 
 extern void PropsDestinationsResource(Properties* p, int type, std::vector<int>& rects);   // x, y, w, h por destino
 
 // el rojo de las notificaciones de error (Notifications.cpp): un HUERFANO
-static const float kRedOrphan[3] = { 0.92f, 0.28f, 0.24f };
+static const float kRedOrphan[4] = { 0.92f, 0.28f, 0.24f, 1.0f };
 
 OutDragBib g_outDrag;
 
@@ -503,14 +504,16 @@ int Outliner::RowResourceY(int row) const {
 std::string Outliner::ViewKey() const {
     if (view == OUT_VIEW_SCENE) return "scene";
     if (view == OUT_VIEW_LIBRARY) return "library";
-    return "lib:" + W3dLibsDiskPath(view - OUT_VIEW_LIBEXT);
+    const int i = view - OUT_VIEW_LIBEXT;
+    return "lib:" + (W3dLibsRow(i).directory ? W3dLibsRow(i).name : W3dLibsDiskPath(i));
 }
 bool Outliner::ViewByKey(const std::string& c) {
     if (c == "scene") { ChangeView(OUT_VIEW_SCENE); return true; }
     if (c == "library") { ChangeView(OUT_VIEW_LIBRARY); return true; }
     if (c.compare(0, 4, "lib:") == 0) {
+        const std::string key = c.substr(4);
         for (int i = 0; i < W3dLibsCount(); i++)
-            if (W3dLibsDiskPath(i) == c.substr(4)) { ChangeView(OUT_VIEW_LIBEXT + i); return true; }
+            if ((W3dLibsRow(i).directory && W3dLibsRow(i).name == key) || W3dLibsDiskPath(i) == key) { ChangeView(OUT_VIEW_LIBEXT + i); return true; }
         return false;
     }
     // el layout de la fase anterior ("vista: materiales"): la biblioteca con ese filtro
@@ -522,7 +525,9 @@ bool Outliner::ViewByKey(const std::string& c) {
 static std::string TitleView(int v, bool inLibrary) {
     if (v == OUT_VIEW_SCENE) return T("Scene");
     if (v == OUT_VIEW_LIBRARY) return inLibrary ? T("Project") : T("Library");   // (el viewport ya es "Library")
-    return W3dLibsRow(v - OUT_VIEW_LIBEXT).name;
+    const int i = v - OUT_VIEW_LIBEXT;
+    const std::string& name = W3dLibsRow(i).name;
+    return W3dExtLibDirectoryMissing(i) ? name + " (" + T("Directory not found") + ")" : name;
 }
 
 enum LibraryTool { LibUndo, LibRedo, LibMove, LibCtrl, LibShift, LibRename, LibDuplicate, LibDelete };
@@ -593,11 +598,14 @@ void Outliner::SyncBarView() {
     // el selector de la VISTA es de la BIBLIOTECA (el proyecto / cada libreria vinculada / vincular una): el outliner
     // de la escena no lo tiene (ahi va el selector de la escena que se edita)
     { const bool show = isBib || InLibrary(); if (btnView->visible != show) { btnView->visible = show; g_redraw = true; } }
+    const int lib = view - OUT_VIEW_LIBEXT;
+    const bool directory = W3dLibsRow(lib).directory;
+    btnView->textColor = W3dExtLibDirectoryMissing(lib) ? kRedOrphan : NULL;
     const std::string t = TitleView(view, isBib);
     if (btnView->text != t) { btnView->text = t; g_redraw = true; }
     // QUE se ve: la camara (la escena), la carpeta (la biblioteca) o la libreria externa
     btnView->icon = (view == OUT_VIEW_SCENE) ? (int)IconType::camera
-                   : (view == OUT_VIEW_LIBRARY) ? (int)IconType::folder : (int)IconType::lib;
+                   : (view == OUT_VIEW_LIBRARY || directory) ? (int)IconType::folder : (int)IconType::lib;
     if (btnOptions) btnOptions->icon = (int)IconType::visible;   // el OJO: COMO se ve
     // (solo iconos, como la barra del 3D: el menu abierto lleva su titulo y el cartelito de ayuda dice que es)
     if (btnObject) { btnObject->text.clear(); btnObject->icon = (int)IconType::object; btnObject->help = "Element"; }
@@ -612,11 +620,9 @@ void Outliner::SyncBarView() {
         btnFilter->icon = filter >= 0 ? W3dIconView(filter) : onlyUnused ? (int)IconType::users : (int)IconType::filter;
         btnFilter->help = "Filter";
     }
-    if (btnGrid) {
-        // (lista / cuadricula paso al OJO: el interruptor suelto ya no va en la barra)
-        if (btnGrid->visible) { btnGrid->visible = false; g_redraw = true; }
-        // el icono dice a que se PASA con el click (como un interruptor): en lista, la cuadricula
-        btnGrid->icon = grid ? (int)IconType::list : (int)IconType::grid;
+    if (btnRefreshFolder && btnRefreshFolder->visible != directory) {
+        btnRefreshFolder->visible = directory;
+        g_redraw = true;
     }
     if (btnRoot) {
         const bool show = !bib;
@@ -689,11 +695,14 @@ static PopupMenu* gNewMenu = NULL;                  // el "+": nueva escena / ju
 static PopupMenu* gMenuFilter = NULL;
 static PopupMenu* gMenuUnlink = NULL;              // submenu de la vista: las librerias a desvincular
 static Outliner* gSelectionLibrary = NULL;
+static Outliner* gNewTextureLibrary = NULL;
+static std::string gNewTextureFolder;
 static Outliner*  gMenuOf = NULL;                  // el outliner que abrio el menu
 static std::vector<std::string> gMoveFolders;      // id del menu Mover - 101 -> carpeta
 
 // el outliner que abrio un menu se borro (cambio de tipo, abrir un proyecto): se olvida
 static void ForgetOutliner(ViewportBase* dead) {
+    if (dead == gNewTextureLibrary) gNewTextureLibrary = NULL;
     if (dead == gSelectionLibrary) gSelectionLibrary = NULL;
     if ((ViewportBase*)gMenuOf == dead) {
         gMenuOf = NULL;
@@ -706,7 +715,7 @@ static void ForgetOutliner(ViewportBase* dead) {
 static bool gHookOk = ViewportForgetRegister(ForgetOutliner);
 
 // ---- VISTA: Escena / Biblioteca / cada libreria + vincular / desvincular ----
-enum { VIS_LINK = 900, VIS_GRID = 901, VIS_UNLINK = 950 };
+enum { VIS_LINK = 900, VIS_GRID = 901, VIS_LINK_FOLDER = 902, VIS_UNLINK = 950 };
 // filtros de la vista Escena (checks: el menu queda abierto; la accion solo redibuja)
 enum { VIS_SHOW_CONSTRUCTOR = 880, VIS_SHOW_ROUTINES, VIS_SHOW_EYES, VIS_SHOW_RENDER };
 extern bool g_outShowConstructor, g_outShowRoutines, g_outShowEyes, g_outShowRender;
@@ -741,6 +750,10 @@ static void UnlinkConfirmed() {
 static void ActionPickedView(int id) {
     Outliner* o = gMenuOf;
     if (!o) return;
+    if (id == VIS_LINK_FOLDER) {
+        OpenFolderBrowser(T("Link folder..."), T("Link folder"), PickedLib);
+        return;
+    }
     if (id == VIS_LINK) {
         // el EXPLORADOR de archivos de siempre, filtrado a .w3d
         OpenFileBrowser(T("Link .w3d..."), T("Link"), ".w3d", PickedLib, false);
@@ -827,11 +840,15 @@ static void BuildMenuView(Outliner* o) {
     if (it) it->green = (o->view == OUT_VIEW_LIBRARY);
     gMenuUnlink->Clear();
     for (int i = 0; i < W3dLibsCount(); i++) {
-        it = gMenuView->Add(W3dLibsRow(i).name, OUT_VIEW_LIBEXT + i, IconType::lib);
-        if (it) it->green = (o->view == OUT_VIEW_LIBEXT + i);
-        gMenuUnlink->Add(W3dLibsRow(i).name, VIS_UNLINK + i, IconType::lib);
+        const int icon = W3dLibsRow(i).directory ? IconType::folder : IconType::lib;
+        const std::string label = TitleView(OUT_VIEW_LIBEXT + i, isBib);
+        it = gMenuView->Add(label, OUT_VIEW_LIBEXT + i, icon);
+        it->green = (o->view == OUT_VIEW_LIBEXT + i);
+        it->textColor = W3dExtLibDirectoryMissing(i) ? kRedOrphan : NULL;
+        gMenuUnlink->Add(label, VIS_UNLINK + i, icon)->textColor = it->textColor;
     }
     gMenuView->Add(T("Link .w3d..."), VIS_LINK, IconType::plus);
+    gMenuView->Add(T("Link folder..."), VIS_LINK_FOLDER, IconType::folder);
     if (W3dLibsCount() > 0) gMenuView->Add(T("Unlink"), 0, IconType::trash, gMenuUnlink);
 }
 
@@ -1192,7 +1209,23 @@ static void BuildMenuSelection(Outliner* o) {
 }
 
 // ---- "+": las raices nuevas (RaicesEditor) + carpeta y material de la biblioteca ----
-enum { NEW_FOLDER = 4100, NEW_MATERIAL };
+enum { NEW_FOLDER = 4100, NEW_MATERIAL, NEW_TEXTURE };
+static void LibraryTextureCreated(const std::string& path) {
+    Outliner* o = gNewTextureLibrary;
+    gNewTextureLibrary = NULL;
+    if (!o || !o->InLibrary() || o->ViewReadOnly()) return;
+    if (!gNewTextureFolder.empty()) W3dViewRecMove(W3D_VIEW_TEXTURES, path, gNewTextureFolder);
+    if (o->filter >= 0 && o->filter != W3D_VIEW_TEXTURES) o->ChangeFilter(-1);
+    if (o->grid && o->folderGrid != gNewTextureFolder) o->EnterFolderGrid(gNewTextureFolder);
+    for (std::string f = gNewTextureFolder; !f.empty(); f = W3dFolderParent(f)) o->collapsed.erase(f);
+    OutRowRec row;
+    row.type = W3D_VIEW_TEXTURES;
+    row.id = path;
+    row.key = W3dBibKey(row.type, path);
+    o->SelectionOnly(row);
+    o->PickRow(row, true);
+    o->lastContentRows = -1;
+}
 static void NewPickedAction(int id) {
     Outliner* o = gMenuOf;
     if (id == REC_IMPORT && o && !o->ViewReadOnly()) {
@@ -1203,6 +1236,12 @@ static void NewPickedAction(int id) {
         if (!o) return;
         if (o->view == OUT_VIEW_SCENE || o->ViewReadOnly()) o->ChangeView(OUT_VIEW_LIBRARY);
         o->ActionNewFolder();
+        return;
+    }
+    if (id == NEW_TEXTURE && o && o->InLibrary() && !o->ViewReadOnly()) {
+        gNewTextureLibrary = o;
+        gNewTextureFolder = LibraryTargetFolder(o);
+        OpenNewTexturePopup(LibraryTextureCreated);
         return;
     }
     if (id == NEW_MATERIAL) {
@@ -1265,12 +1304,13 @@ bool Outliner::OpenMenuButton(int idx) {
         if (InLibrary() && !ViewReadOnly()) gNewMenu->Add(T("Import"), REC_IMPORT, IconType::folder);
         gNewMenu->Add(T("New Folder"), NEW_FOLDER, IconType::folder);
         gNewMenu->Add(T("New Material"), NEW_MATERIAL, IconType::material);
+        if (InLibrary() && !ViewReadOnly()) gNewMenu->Add(T("New Texture"), NEW_TEXTURE, IconType::texture);
         gNewMenu->title = T("Add");   // el boton es un icono sin texto -> el menu lleva titulo (en el idioma de ahora)
         OpenUnder(gNewMenu, b);
         return true;
     }
-    if (b == btnGrid) {   // (sin menu: el teclado del N95 lo "abre" = lo alterna)
-        ChangeGrid(!grid);
+    if (b == btnRefreshFolder) {
+        W3dExtLibRefreshDirectory(view - OUT_VIEW_LIBEXT);
         return true;
     }
     return false;
@@ -1282,7 +1322,7 @@ bool Outliner::OpenBarMenu(int mx, int my) {
     for (size_t i = 1; i < BarButtons.size(); i++) {
         Button* b = BarButtons[i];
         if (!b || !b->visible || !b->Contains(mx, my)) continue;
-        if (b == btnGrid) return false;   // (es un interruptor: se aprieta con ClickBar, no con el hover)
+        if (b == btnRefreshFolder) return false;   // (es un interruptor: se aprieta con ClickBar, no con el hover)
         // ya abierto (el hover que se desliza sobre el mismo boton): no se reabre
         const int ab = OpenMenuButtonIndex();
         if (ab == (int)i) return true;
@@ -1292,8 +1332,8 @@ bool Outliner::OpenBarMenu(int mx, int my) {
 }
 bool Outliner::ClickBar(int mx, int my) {
     UpdateBar();
-    if (btnGrid && btnGrid->visible && btnGrid->Contains(mx, my)) {
-        ChangeGrid(!grid);
+    if (btnRefreshFolder && btnRefreshFolder->visible && btnRefreshFolder->Contains(mx, my)) {
+        W3dExtLibRefreshDirectory(view - OUT_VIEW_LIBEXT);
         return true;
     }
     return false;
@@ -1875,7 +1915,12 @@ void Outliner::RenderResources(int glY, const std::vector<OutRowRec>& rows) {
         std::string msg = T("(empty)");
         if (ViewReadOnly()) {
             std::vector<W3dResourceItem> its; std::vector<std::string> cs; std::string err;
-            if (!W3dExtLibList(view - OUT_VIEW_LIBEXT, its, cs, &err)) msg = std::string(T("Library not readable")) + ": " + T(err.c_str());
+            if (!W3dExtLibList(view - OUT_VIEW_LIBEXT, its, cs, &err)) {
+                if (err == "Directory not found") {
+                    w3dEngine::Color4f(kRedOrphan[0], kRedOrphan[1], kRedOrphan[2], 1.0f);
+                    msg = T("Directory not found");
+                } else msg = std::string(T("Library not readable")) + ": " + T(err.c_str());
+            }
         }
         RenderBitmapText(msg, textAlign::left, width - 2 * marginGS);
         w3dEngine::PopMatrix();

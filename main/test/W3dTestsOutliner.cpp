@@ -105,6 +105,7 @@
 #include "ViewPorts/PropImage.h"
 #include "ViewPorts/IDE.h"                // idebib: el "Open in IDE" de la biblioteca
 #include "ViewPorts/PopUp/PopUpBase.h"
+#include "ViewPorts/PopUp/FileBrowser.h"
 #include "ViewPorts/PopUp/ConfirmPopup.h"
 #include "WhiskUI/widgets/Button.h"
 #include "WhiskUI/Propieties/PropBool.h"
@@ -673,6 +674,39 @@ static bool ClickButtonBar(Outliner* o, Button* b) {
     LayoutClickUI(bx, by);
     LayoutRelease(bx, by);
     return OpenMenu && OpenMenu->open;
+}
+// Exercise the folder picker, real refresh button and missing-state styling.
+static bool CmdLibraryFolder(std::istringstream& ss, std::string& err) {
+    Outliner* o = ElOutliner(err, "libfolder");
+    if (!o) return false;
+    std::string action; ss >> action;
+    if (action == "pick") {
+        std::string path; std::getline(ss >> std::ws, path);
+        if (!ClickButtonBar(o, o->btnView)) { err = "library menu did not open"; return false; }
+        PopupMenu* menu = OpenMenu;
+        MenuItem* item = ItemByText(menu, T("Link folder..."));
+        if (!item) { err = "missing Link folder action"; return false; }
+        menu->Close(); menu->Run(item->id);
+        FileBrowser* browser = dynamic_cast<FileBrowser*>(PopUpActive);
+        if (!browser || !browser->foldersOnly) { err = "missing directory picker"; return false; }
+        browser->Navigate(path);
+        for (size_t i = 0; i < browser->entries.size(); ++i)
+            if (!browser->entries[i].isDir) { err = "picker contains a file"; return false; }
+        browser->AcceptNow();
+        return true;
+    }
+    if (action == "poll") { W3dExtLibPollDirectories(); return true; }
+    rootViewport->Render();
+    if (!o->btnRefreshFolder->visible) { err = "refresh button is hidden"; return false; }
+    if (action == "refresh") { ClickButtonBar(o, o->btnRefreshFolder); return true; }
+    if (action == "missing" || action == "ready") {
+        const bool missing = action == "missing";
+        const float* color = o->btnView->textColor;
+        const bool red = color && color[0] > color[1] && color[0] > color[2];
+        if (red == missing && (o->btnView->text.find(T("Directory not found")) != std::string::npos) == missing) return true;
+    }
+    err = "unexpected folder status: " + o->btnView->text;
+    return false;
 }
 static bool CmdOutMenu(std::istringstream& ss, std::string& err) {
     Outliner* o = ElOutliner(err, "outmenu"); if (!o) return false;
@@ -2623,6 +2657,7 @@ bool W3dTestsOutlinerCmd(const std::string& cmd, std::istringstream& ss, std::st
     if (cmd == "outcolor")        return CmdOutColor(ss, err);
     if (cmd == "outrelease")       return CmdOutRelease(ss, err);
     if (cmd == "outpreview")       return CmdOutPreview(ss, err);
+    if (cmd == "libfolder") return CmdLibraryFolder(ss, err);
     if (cmd == "liblink")     return CmdLibLink(ss, err);
     if (cmd == "libunlink")  return CmdLibUnlink(ss, err);
     if (cmd == "libs")            return CmdLibs(ss, err);

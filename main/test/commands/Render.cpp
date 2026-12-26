@@ -364,7 +364,54 @@ bool ScriptRenderCmd(const std::string& cmd, std::istringstream& ss, std::string
         return true;
 #endif
     }
-    // ---- renderopt <vectores 0/1> <desenfoque 0/1> <obturador> : los tildes del pase de vectores y del desenfoque ----
+    // ---- renderopt <vectores 0/1> <desenfoque 0/1> <obturador> : los tildes del pase de vectores y del desenfoque
+    // ----
+    if (cmd == "cavity") {
+        std::string target, mode;
+        int on;
+        float ridge, valley;
+        if (!(ss >> target >> on >> mode >> ridge >> valley) || (target != "view" && target != "render") ||
+            (mode != "world" && mode != "screen" && mode != "both")) {
+            err = "cavity view|render 0|1 world|screen|both ridge valley";
+            return false;
+        }
+        extern Viewport3D* Viewport3DActive;
+        if (!Viewport3DActive && rootViewport)
+            rootViewport->Render();
+        if (target == "view" && !Viewport3DActive) {
+            err = "cavity: missing viewport";
+            return false;
+        }
+        W3dCavity c;
+        c.on = on != 0;
+        c.space = mode == "world" ? W3dCavity::World : mode == "screen" ? W3dCavity::Screen : W3dCavity::Both;
+        c.ridge = ridge;
+        c.valley = valley;
+        if (target == "view")
+            Viewport3DActive->cavity = c;
+        else {
+            std::vector<PostProcess*> posts;
+            W3dPostProcessesOf(SceneCollection, posts);
+            PostProcess* post = posts.empty() ? new PostProcess(SceneCollection) : posts.back();
+            W3dPostEffect* e = NULL;
+            for (size_t i = 0; i < post->opt.effects.size(); ++i)
+                if (post->opt.effects[i].type == W3dPostCavity)
+                e = &post->opt.effects[i];
+            if (!e) {
+                W3dPostEffect effect;
+                W3dPostDefaults(effect, W3dPostCavity);
+                post->opt.effects.push_back(effect);
+                e = &post->opt.effects.back();
+            }
+            post->opt.on = true;
+            e->active = c.on;
+            e->v[0] = ridge;
+            e->v[1] = valley;
+            e->v[2] = (float)c.space;
+            g_render.post = true;
+        }
+        return true;
+    }
     if (cmd == "renderopt") {
         int v = 0, d = 0; float ob = 0.5f; ss >> v >> d >> ob;
         if (!rootViewport) { err = "renderopt: sin layout"; return false; }

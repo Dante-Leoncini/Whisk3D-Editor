@@ -1,0 +1,59 @@
+diff --git a/src/video/wayland/SDL_waylanddatamanager.h b/src/video/wayland/SDL_waylanddatamanager.h
+index 0ddfcf6b5..1a788d3db 100644
+--- a/src/video/wayland/SDL_waylanddatamanager.h
++++ b/src/video/wayland/SDL_waylanddatamanager.h
+@@ -77,6 +77,7 @@ typedef struct
+     SDL_WaylandDataOffer *drag_offer;
+     SDL_WaylandDataOffer *selection_offer;
+     SDL_Window *dnd_window;
++    wl_fixed_t dnd_x, dnd_y;
+ 
+     /* Clipboard and Primary Selection */
+     uint32_t selection_serial;
+diff --git a/src/video/wayland/SDL_waylandevents.c b/src/video/wayland/SDL_waylandevents.c
+index 8d75461db..08c8b0b1f 100644
+--- a/src/video/wayland/SDL_waylandevents.c
++++ b/src/video/wayland/SDL_waylandevents.c
+@@ -1671,6 +1671,9 @@ static void data_device_handle_enter(void *data, struct wl_data_device *wl_data_
+     uint32_t dnd_action = WL_DATA_DEVICE_MANAGER_DND_ACTION_NONE;
+ 
+     data_device->drag_serial = serial;
++    data_device->dnd_window = NULL;
++    data_device->dnd_x = x;
++    data_device->dnd_y = y;
+ 
+     if (id) {
+         data_device->drag_offer = wl_data_offer_get_user_data(id);
+@@ -1713,6 +1716,7 @@ static void data_device_handle_leave(void *data, struct wl_data_device *wl_data_
+ {
+     SDL_WaylandDataDevice *data_device = data;
+ 
++    data_device->dnd_window = NULL;
+     if (data_device->drag_offer) {
+         Wayland_data_offer_destroy(data_device->drag_offer);
+         data_device->drag_offer = NULL;
+@@ -1722,6 +1726,9 @@ static void data_device_handle_leave(void *data, struct wl_data_device *wl_data_
+ static void data_device_handle_motion(void *data, struct wl_data_device *wl_data_device,
+                                       uint32_t time, wl_fixed_t x, wl_fixed_t y)
+ {
++    SDL_WaylandDataDevice *data_device = data;
++    data_device->dnd_x = x;
++    data_device->dnd_y = y;
+ }
+ 
+ /* Decodes URI escape sequences in string buf of len bytes
+@@ -1853,6 +1860,14 @@ static void data_device_handle_drop(void *data, struct wl_data_device *wl_data_d
+         /* TODO: SDL Support more mime types */
+         size_t length;
+         SDL_bool drop_handled = SDL_FALSE;
++        if (data_device->dnd_window) {
++            /* The compositor sends drag coordinates instead of pointer motion. Expose
++             * the final position through SDL_GetMouseState before queuing the files. */
++            SDL_WindowData *window = data_device->dnd_window->driverdata;
++            const int x = (int)SDL_floorf((float)wl_fixed_to_double(data_device->dnd_x) * window->pointer_scale_x);
++            const int y = (int)SDL_floorf((float)wl_fixed_to_double(data_device->dnd_y) * window->pointer_scale_y);
++            SDL_SendMouseMotion(data_device->dnd_window, 0, 0, x, y);
++        }
+ #ifdef SDL_USE_LIBDBUS
+         if (Wayland_data_offer_has_mime(
+             data_device->drag_offer, FILE_PORTAL_MIME)) {

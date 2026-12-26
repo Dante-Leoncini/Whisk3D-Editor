@@ -1,0 +1,72 @@
+window 1100 800
+scale 1
+layoutdefault
+viewtouch 1
+trpanel off
+add cube
+objname PivotCube
+objpos 2 0 0
+cursor3d 0 0 0
+keyreal 3d S
+finger down 200 200
+finger move 320 200
+finger up
+tbtap pivot
+menupick 3D Cursor
+xformactive 1
+objat PivotCube 4 0 0 0.001
+objscaleat 2 2 2
+tbtap pivot
+# Cambiar del dedo al mouse después del intervalo de supresión de clics sintéticos.
+wait 600
+menuclick Individual Origins
+objat PivotCube 2 0 0 0.001
+objscaleat 2 2 2
+tbtap pivot
+menupick 3D Cursor
+tbtap accept
+undo
+objat PivotCube 2 0 0 0.001
+objscaleat 1 1 1
+
+modemenu edit
+viewtouch 0
+selmode vertex
+selectpos 1 1 1
+keyreal 3d S
+finger down 200 200
+finger move 320 200
+finger up
+scalegesturevalue 2
+vertat 4 2 2 4 2 2 0.001
+tbtap pivot
+menupick Individual Origins
+vertat 1 1 1 1 1 1 0.001
+tbtap pivot
+menupick 3D Cursor
+vertat 4 2 2 4 2 2 0.001
+tbtap cancel
+vertat 1 1 1 1 1 1 0.001
+keyreal 3d A
+keyreal 3d R
+tbtap pivot
+menupick Active Element
+xformactive 1
+tbtap cancel
+modemenu object
+addarmature
+viewtouch 1
+modemenu edit
+keyreal 3d G
+tbtap pivot
+menupick Median Point
+xformactive 1
+tbtap cancel
+modemenu object
+modemenu pose
+keyreal 3d S
+tbtap pivot
+menupick 3D Cursor
+xformactive 1
+tbtap cancel
+xformactive 0

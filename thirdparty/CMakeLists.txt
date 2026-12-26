@@ -26,6 +26,27 @@ else()
     set(W3D_HAD_POLICY_VERSION_MINIMUM FALSE)
 endif()
 set(CMAKE_POLICY_VERSION_MINIMUM 3.10)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT SDL_WAYLAND STREQUAL "OFF")
+    # Use the drop coordinates supplied by Wayland when a file is dragged into a viewport.
+    set(sdl_patch "${CMAKE_CURRENT_SOURCE_DIR}/../platform/linux/patches/sdl2-wayland-drop.patch")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${sdl_patch}")
+    find_program(W3D_PATCH patch REQUIRED)
+    execute_process(COMMAND "${W3D_PATCH}" -p1 --reverse --force --dry-run --silent -i "${sdl_patch}"
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/SDL2" RESULT_VARIABLE patch_needed
+        OUTPUT_QUIET ERROR_QUIET)
+    if(patch_needed)
+        execute_process(COMMAND "${W3D_PATCH}" -p1 --forward --batch --dry-run --silent -i "${sdl_patch}"
+            WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/SDL2" RESULT_VARIABLE patch_check)
+        if(patch_check)
+            message(FATAL_ERROR "The Wayland drag-and-drop patch does not match the bundled SDL2.")
+        endif()
+        execute_process(COMMAND "${W3D_PATCH}" -p1 --forward --batch --silent -i "${sdl_patch}"
+            WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/SDL2" RESULT_VARIABLE patch_failed)
+        if(patch_failed)
+            message(FATAL_ERROR "Could not apply the Wayland drag-and-drop patch.")
+        endif()
+    endif()
+endif()
 add_subdirectory(SDL2)
 if(W3D_HAD_POLICY_VERSION_MINIMUM)
     set(CMAKE_POLICY_VERSION_MINIMUM "${W3D_SAVED_POLICY_VERSION_MINIMUM}")

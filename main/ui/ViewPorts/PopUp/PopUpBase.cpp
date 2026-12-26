@@ -171,7 +171,14 @@ void CardPanel::ClickRow(int mx, int my, bool onlyBuild) {
     if (type == PropertyType::Float) {
         group->selectIndex = index;
         g_activeTextField = NULL;
-        numberDrag.Begin(static_cast<PropFloat*>(p), mx);
+        PropFloat* value = static_cast<PropFloat*>(p);
+        if (value->arrows) {
+            const int left = group->colLabel + 2 * borderGS;
+            const int right = left + group->propertiBox->width - bordersGS;
+            if (lx >= left && lx < left + RowHeightGS) { if (!onlyBuild) value->button_left(); return; }
+            if (lx >= right - RowHeightGS && lx < right) { if (!onlyBuild) value->button_right(); return; }
+        }
+        numberDrag.Begin(value, mx);
         g_redraw = true;
         return;
     }

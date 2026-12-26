@@ -23,5 +23,6 @@ bool ExportGLTF(const std::string& filepath, bool selectedOnly, bool binary);
 
 // VRM 0.x: GLB + extension VRM (humanoid por nombre de hueso, expresiones = shape keys, springs). Necesita armature.
 bool ExportVRM(const std::string& filepath, bool selectedOnly);
+bool ExportVRM1(const std::string& filepath, bool selectedOnly);
 
 #endif // EXPORT_GLTF_H

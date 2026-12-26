@@ -1,6 +1,8 @@
 // ============================================================================
 //  ProjectChanges.cpp — lo no guardado (ver el .h)
 // ============================================================================
+#include "render/RenderOptions.h"
+#include "render/RealTimeShadows.h"
 #include "io/ProjectChanges.h"
 #include "animation/Animation.h"   // w3dGetTicks
 #include "io/ProjectResources.h"
@@ -99,14 +101,14 @@ static std::string SignatureMaterialFields(const Material* m) {
     for (int k = 0; k < 15; k++) s += bs[k] ? '1' : '0';
     s += BasePath(m) + "\x01" + Path(m->normalTexture) + "\x01" + Path(m->textureB); Num(s, m->mixB); Num(s, m->toon); Num(s, m->outline);
     for (int k = 0; k < W3D_MAPS; k++) { s += "\x01" + Path(m->mapTex[k]); Num(s, (float)m->uvMap[k]); Num(s, m->mapWithTexture[k] ? 1.0f : 0.0f); }
-    Num(s, m->psxShader); Num(s, m->psxSnap);
-    Num(s, m->ior); Num(s, m->transmission); s += std::string("\x01") + m->shaderFile + (m->shaderOn ? "1" : "0") + (m->fastShader ? "1" : "0");
+    Num(s, m->psxShader); Num(s,m->namedVertexColor); Num(s,m->bakedLitColor);
+    Num(s, m->ior); Num(s, m->transmission); s += std::string("\x01") + m->shaderFile + (m->shaderOn ? "1" : "0") + (m->shaderSceneLighting ? "1" : "0") + (m->fastShader ? "1" : "0");
     for (W3dShaderValues::const_iterator it=m->shaderValues.begin();it!=m->shaderValues.end();++it) {
         if (!it->second.explicitValue) continue;
         s += "\x03" + it->first + "\x01" + it->second.TexturePath();
         Num(s,it->second.type); Col(s,it->second.value);
     }
-    for (size_t c = 0; c < m->layers.size(); c++) { s += "\x02" + Path(m->layers[c].tex); Num(s, m->layers[c].blend); Num(s, m->layers[c].uvMap); s += m->layers[c].on ? '1' : '0'; }
+    for (size_t c = 0; c < m->layers.size(); c++) { s += "\x02" + Path(m->layers[c].tex); Num(s, m->layers[c].blend); Num(s, m->layers[c].uvMap); Num(s, m->layers[c].localDirectLights); s += m->layers[c].on ? '1' : '0'; }
     // la fuerza de la emision (formato/material-animado.md)
     Num(s, m->emissionStrength);
     return s;
@@ -148,6 +150,13 @@ static std::string SignatureProject() {
     extern int AnimFPS;
     std::string s;
     Num(s, AnimFPS);
+    Num(s, g_render.pixelScale);
+    Num(s, g_shadows.resolution);
+    Num(s, g_shadows.previewResolution);
+    Num(s, g_render.psxSnap);
+    Num(s, g_render.psxDithering);
+    Num(s, g_render.psxAffineTextures);
+    Num(s, g_render.psxTextureCorrection);
     s += g_soundScrub ? 'a' : '-';
     s += w3dEngine::MipmapsGlobal() ? 'm' : '-';
     s += w3dEngine::Textures16Always() ? 't' : '-';

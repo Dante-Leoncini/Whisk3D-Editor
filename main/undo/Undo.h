@@ -28,6 +28,10 @@ class Material; // modificacion de material (checkbox/shininess)
 //  saca del stack ANTES de hacerle delete (DeleteCmds), sino ese recorrido lo pisa muerto.
 // ============================================================================
 
+class ModelImportUndo;
+ModelImportUndo* UndoBeginModelImport();
+void UndoFinishModelImport(ModelImportUndo* before, bool success);
+
 void UndoUndo();  // Ctrl+Z: deshace el ultimo comando (pasa al stack de redo)
 void UndoRedo();  // Ctrl+Y: rehace el ultimo deshecho (pasa de vuelta al stack de undo)
 void UndoClear(); // limpia ambos stacks (al borrar/crear objetos: punteros invalidos)
@@ -191,7 +195,6 @@ void UndoCaptureClipHier(W3dResource* r, W3dClipHier* c);
 //  reglas para no clasificar mal, esta en docs/decisiones.md. Por que es asi (ocho
 //  rondas del mismo bug) esta en docs/decisiones-historia.md.
 // ============================================================================
-void UndoCancelMousePick(const void* step); // descarta únicamente el pick del primer clic de un doble clic
 void UndoCaptureSelection();                   // antes de cambiar la seleccion de OBJETOS
 void UndoCaptureSelectionEdit(Mesh* m);        // antes de cambiar la seleccion de SUB-ELEMENTOS (verts/edges/faces)
 void UndoCaptureMaterial(Mesh* m, int idx);    // antes de cambiar el Material de un mesh part

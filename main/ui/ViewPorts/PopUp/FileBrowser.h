@@ -20,6 +20,7 @@ class FileBrowser : public PopUpBase, public Scrollable {
         void (*onAccept)(const std::string& path);
         std::string actionLabel;
         std::string filterExt;     // extension valida en minuscula ("" = todas)
+        bool foldersOnly;
         bool modeSave;             // true = MODO ELEGIR CARPETA/DESTINO: navegas el arbol y
                                    // el boton verde (siempre activo) dice "Usar carpeta actual"
                                    // y devuelve currentPath. Si ademas seleccionaste un archivo
@@ -204,12 +205,17 @@ class FileBrowser : public PopUpBase, public Scrollable {
 void W3dRecentFolderAdd(const std::string& folderOrFile);
 const std::vector<std::string>& W3dRecentFolders();
 
+void OpenFolderBrowser(const std::string& title, const std::string& actionLabel, void (*accept)(const std::string&));
 void OpenFileBrowser(const std::string& title, const std::string& actionLabel,
                       const std::string& filter, void (*accept)(const std::string&),
                       bool save = false,                        // guardar=true: elegir carpeta destino
                       const std::string& folder = std::string()); // donde arranca ("" = W3dFileBrowserStartFolder)
 // la carpeta donde arranca el explorador: la del .w3d abierto, si no la ultima reciente, si no el home
 std::string W3dFileBrowserStartFolder();
+#if defined(__ANDROID__) && !defined(W3D_ANDROID_OLD)
+union SDL_Event;
+bool W3dFileBrowserPermissionEvent(const SDL_Event& event);
+#endif
 // GUARDAR COMO: el explorador con la barra del NOMBRE del archivo (arranca con 'nombre', sin la extension, en
 // 'carpeta' o en la del proyecto). Devuelve la ruta COMPLETA (carpeta + nombre + ext); si ya existe, antes pregunta
 void OpenFileBrowserSaveAs(const std::string& title, const std::string& actionLabel, const std::string& ext,

@@ -39,5 +39,5 @@ class NewTexturePopup : public PopUpBase {
         void OpenList();
 };
 void OpenNewTexturePopup();
-void OpenNewTexturePopupForUV();
+void OpenNewTexturePopup(void (*created)(const std::string&));
 #endif // NEW_TEXTURE_POPUP_H

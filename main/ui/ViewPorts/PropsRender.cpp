@@ -1,3 +1,4 @@
+#include "ViewPorts/TextureSourceMenu.h"
 #include "Properties.h"
 #include "PropertiesInternal.h"
 
@@ -35,6 +36,7 @@
 #include "w3dFilesystem.h"
 #include "w3dlog.h"
 
+#include <climits>
 #include <cstdio>
 #include <cstdlib>
 #include <map>
@@ -45,6 +47,28 @@
 #include <unistd.h>
 #endif
 
+
+struct PSXSettings {
+    float snap;
+    bool dithering, affineTextures, textureCorrection;
+    PSXSettings() : snap(g_render.psxSnap), dithering(g_render.psxDithering),
+                    affineTextures(g_render.psxAffineTextures), textureCorrection(g_render.psxTextureCorrection) {}
+};
+static void SwapPSXSettings(void* saved) {
+    PSXSettings& previous = *static_cast<PSXSettings*>(saved);
+    std::swap(previous.snap, g_render.psxSnap);
+    std::swap(previous.dithering, g_render.psxDithering);
+    std::swap(previous.affineTextures, g_render.psxAffineTextures);
+    std::swap(previous.textureCorrection, g_render.psxTextureCorrection);
+    g_redraw = true;
+}
+static void FreePSXSettings(void* saved) { delete static_cast<PSXSettings*>(saved); }
+static void BeforePSXChange(PropertieBase*) {
+    UndoExternal command;
+    command.apply = SwapPSXSettings;
+    command.free = FreePSXSettings;
+    UndoPushExternal(command, new PSXSettings());
+}
 
 static void ActionBackgroundMode();
 static void ActionMainBackground();
@@ -146,7 +170,6 @@ static void DoExportCurrent(){
         ok = ExportSTL(path, PropsActive->exportSelectedOnly, PropsActive->exportApplyModifiers, PropsActive->exportApplyTransforms);
         // ExportSTL ya tira su propia notificacion + autodescarga en web
     } else if (f == 5 || f == 6) {
-        extern bool ExportVRM1(const std::string&, bool);
         ok = (f == 6) ? ExportVRM1(path, PropsActive->exportSelectedOnly) : ExportVRM(path, PropsActive->exportSelectedOnly);   // avisan por su cuenta
     } else {
         ok = ExportGLTF(path, PropsActive->exportSelectedOnly, f == 3); // f==2 glTF (texto), f==3 GLB (binario)
@@ -980,18 +1003,48 @@ static bool ComputeRenderBase();
 static void WebLower(const std::string& path);
 bool g_renderNoStripes = false;   // (el harness: la imagen entera, para comparar con las franjas)
 static bool RenderStripesPossible() { return RenderFormat() == 0 && !g_renderSequenceVideo && !g_renderNoStripes; }
-static bool StripeToPng(void* c, const unsigned char* px, int y0, int n) { (void)y0; return w3dEngine::PNGStripesRows(*(w3dEngine::PNGStripes*)c, px, n); }
+static void PixelScaleChanged() {
+    g_render.pixelScale = (float)(int)(g_render.pixelScale + 0.5f);
+}
+// Expand one RGBA scanline into a band of identical output rows.
+static void EnlargePixelRow(const unsigned char* src, unsigned char* band, int width, int scale) {
+    unsigned char* dst = band;
+    for (int x = 0; x < width; ++x, src += 4) {
+        for (int i = 0; i < scale; ++i, dst += 4) memcpy(dst, src, 4);
+    }
+    const size_t stride = (size_t)width * scale * 4;
+    for (int i = 1; i < scale; ++i) memcpy(band + i * stride, band, stride);
+}
+struct RenderPngStripes {
+    w3dEngine::PNGStripes png;
+    int width, scale;
+    std::vector<unsigned char> row;
+};
+static bool StripeToPng(void* context, const unsigned char* px, int, int rows) {
+    RenderPngStripes& out = *(RenderPngStripes*)context;
+    if (out.scale == 1) return w3dEngine::PNGStripesRows(out.png, px, rows);
+    const size_t stride = (size_t)out.png.w * 4;
+    out.row.resize(stride * out.scale);
+    for (int y = 0; y < rows; ++y, px += (size_t)out.width * 4) {
+        EnlargePixelRow(px, &out.row[0], out.width, out.scale);
+        if (!w3dEngine::PNGStripesRows(out.png, &out.row[0], out.scale)) return false;
+    }
+    return true;
+}
 // lo que se traza por CPU va de a franjas de 32 filas (con la GPU de Vulkan, de 256: cada franja sube su imagen)
 static int RTStripeHeight() { return g_rt.gpu ? 256 : 32; }
 // un pase rasterizado (o la composicion final, trazada o no) directo a su PNG por franjas
 static bool PassToFile(Viewport3D* vp, int w, int h, RenderType::Enum t, const char* tag, bool traced, int base, int progTotal) {
-    w3dEngine::PNGStripes png;
+    RenderPngStripes out;
+    out.width = w;
+    out.scale = (int)g_render.pixelScale;
     const std::string path = RenderFileNamePNG(tag);
-    if (!w3dEngine::PNGStripesOpen(png, path.c_str(), w, h, false)) return false;
+    if (w > INT_MAX / out.scale || h > INT_MAX / out.scale) return false;
+    if (!w3dEngine::PNGStripesOpen(out.png, path.c_str(), w * out.scale, h * out.scale, false)) return false;
     std::string msg;
-    const bool ok = traced ? RTRenderStripes(vp, w, h, RTStripeHeight(), StripeToPng, &png, msg)
-                            : vp->RenderStripes(w, h, t, StripeToPng, &png, base, progTotal);
-    const bool closed = w3dEngine::PNGStripesClose(png);
+    const bool ok = traced ? RTRenderStripes(vp, w, h, RTStripeHeight(), StripeToPng, &out, msg)
+                            : vp->RenderStripes(w, h, t, StripeToPng, &out, base, progTotal);
+    const bool closed = w3dEngine::PNGStripesClose(out.png);
     if (ok && closed) WebLower(path);
     return ok && closed;
 }
@@ -1038,7 +1091,7 @@ static void WebLower(const std::string&) {}
 #endif
 // GUARDA una imagen del render (el pase 'tag'; "" = la composicion final) en el formato de la tarjeta. 'rgba' de arriba
 // hacia abajo. 'withAlpha' = PNG RGBA
-static bool SaveImageRender(const char* tag, const unsigned char* rgba, int w, int h, bool withAlpha) {
+static bool EncodeRenderImage(const char* tag, const unsigned char* rgba, int w, int h, bool withAlpha) {
 #ifndef W3D_SYMBIAN
     const int fmt = RenderFormat();
 #ifdef W3D_VIDEO
@@ -1057,6 +1110,26 @@ static bool SaveImageRender(const char* tag, const unsigned char* rgba, int w, i
     if (RenderFormat() == 1) return w3dEngine::SaveJPG(RenderFileNamePNG(tag).c_str(), rgba, w, h, RenderQuality(), false);
     return w3dEngine::SavePNG(RenderFileNamePNG(tag).c_str(), rgba, w, h, false);
 #endif
+}
+// Keep shading, AA, post-processing and compositing at the original resolution.
+static bool SaveImageRender(const char* tag, const unsigned char* rgba, int w, int h, bool withAlpha) {
+    const int scale = (int)g_render.pixelScale;
+    if (scale == 1) return EncodeRenderImage(tag, rgba, w, h, withAlpha);
+    if (w <= 0 || h <= 0 || w > INT_MAX / scale || h > INT_MAX / scale) return false;
+    const int width = w * scale, height = h * scale;
+    // Some encoders use a signed 32-bit RGBA byte count (including Android JNI).
+    if (width > INT_MAX / 4 / height) return false;
+    const size_t stride = (size_t)width * 4;
+    unsigned char* enlarged = (unsigned char*)malloc(stride * height);
+    if (!enlarged) return false;
+    unsigned char* row = enlarged;
+    for (int y = 0; y < h; ++y, rgba += (size_t)w * 4) {
+        EnlargePixelRow(rgba, row, w, scale);
+        row += stride * scale;
+    }
+    const bool ok = EncodeRenderImage(tag, enlarged, width, height, withAlpha);
+    free(enlarged);
+    return ok;
 }
 // arma g_pendingRenderBase (Path/FileName-sin-ext) desde la carpeta y el nombre del render (g_render: los campos Ruta y
 // Nombre de la tarjeta los editan, pero no hace falta ningun panel)
@@ -1175,6 +1248,15 @@ struct RenderTemporalHistory {
 // rendea los pases de UN frame, avanzando la barra de progreso desde 'progBase' hacia 'progTotal' (contados en
 // TILES). Devuelve cuantos tiles consumio (para que el caller acumule el base entre frames). Suma a 'fallos'.
 // El 'total' NO se resetea aca -> Render Image usa 1 frame; Render Animation usa frames x pases x tiles.
+struct FileCavityContext {
+    Viewport3D* vp;
+    int w, h;
+    const unsigned char* matte;
+};
+static bool CavityAtFileEffect(void* ctx, const W3dPostEffect& e, unsigned char* rgba) {
+    FileCavityContext& f = *(FileCavityContext*)ctx;
+    return f.vp->ApplyFileCavity(f.w, f.h, rgba, W3dPostCavitySettings(e), f.matte);
+}
 static int RenderPassesFrame(Viewport3D* vp, int w, int h, int progBase, int progTotal, int& failed,
                              RenderTemporalHistory* taa = NULL){
     const bool doZ = RenderPassZ(), doN = RenderPassN(), doA = RenderPassA();
@@ -1227,7 +1309,7 @@ static int RenderPassesFrame(Viewport3D* vp, int w, int h, int progBase, int pro
     } else if (final) {
         std::vector<unsigned char> img; std::string msg;
         if (g_rt.on && progTotal > 0) ProgressRange((float)base / progTotal, (float)(base + tpp) / progTotal);
-        const bool ok = g_rt.on ? RTRenderToBuffer(vp, w, h, img, msg) : vp->RenderABuffer(w, h, RenderType::Rendered, img, base, progTotal);
+        bool ok = g_rt.on ? RTRenderToBuffer(vp, w, h, img, msg) : vp->RenderABuffer(w, h, RenderType::Rendered, img, base, progTotal);
         ProgressRange(0.0f, 1.0f);
         if (!ok || img.size() != (size_t)w * h * 4 || (alphaFinal && alpha.size() != img.size())) {
             if (taa) taa->Reset();
@@ -1250,8 +1332,13 @@ static int RenderPassesFrame(Viewport3D* vp, int w, int h, int progBase, int pro
                 std::vector<PostProcess*> ps; W3dPostProcessesOf(SceneCollection, ps);
                 for (size_t k = 0; k < ps.size(); k++) {
                     W3dPostUse(&ps[k]->opt);
-                    W3dPostCPU(&img[0], w, h, prof.empty() ? NULL : &prof[0], vec.size() == img.size() ? &vec[0] : NULL,
-                               (unsigned)CurrentFrame * 7919u + 17u, false, matte);
+                    FileCavityContext holder = {vp, w, h, matte};
+                    if (!W3dPostCPU(&img[0], w, h, prof.empty() ? NULL : &prof[0],
+                                    vec.size() == img.size() ? &vec[0] : NULL, (unsigned)CurrentFrame * 7919u + 17u,
+                                    false, matte, CavityAtFileEffect, &holder)) {
+                        ok = false;
+                        break;
+                    }
                 }
                 W3dPostUse(NULL);
             }
@@ -1278,7 +1365,7 @@ static int RenderPassesFrame(Viewport3D* vp, int w, int h, int progBase, int pro
                 if (taa->samples < W3dTAAJitterSamples - 1) ++taa->samples;
             }
             const bool mediaOK = !stripComposite || W3dStripComposite(&img[0], w, h, alphaFinal);
-            if (!mediaOK || !SaveImageRender("", &img[0], w, h, alphaFinal)) failed++;
+            if (!ok || !mediaOK || !SaveImageRender("", &img[0], w, h, alphaFinal)) failed++;
         }
         base += tpp;
     }
@@ -1407,6 +1494,13 @@ void PostRowsPanel(Properties* P) {
     if (g_post.active < 0 && n > 0) g_post.active = 0;
     W3dPostEffect* e = (g_post.on && g_post.active >= 0) ? &g_post.effects[(size_t)g_post.active] : NULL;
     const int t = e ? e->type : -1;
+    if (P->propCavitySpace) {
+        P->propCavitySpace->hidden = t != W3dPostCavity;
+        if (t == W3dPostCavity)
+            P->propCavitySpace->button->text = T(W3dCavity::SpaceName((int)e->v[2]));
+        P->propCavityRidge->value = t == W3dPostCavity ? &e->v[0] : NULL;
+        P->propCavityValley->value = t == W3dPostCavity ? &e->v[1] : NULL;
+    }
     if (P->propPostCPU) {
         const bool show = g_post.on && W3dPostByCPU();
         if (P->propPostCPU->hidden != !show) { P->propPostCPU->hidden = !show; PropsLayoutDirty(); }
@@ -1620,6 +1714,32 @@ static void ActionPickedAntialias(int id){
     if (id < 1 || id > W3dRenderOpt::TemporalAA || (id > 4 && !w3dEngine::PassesWithShader())) return;
     g_render.antialias = id;
     RenderRowsFormat(PropsActive);
+}
+static W3dPostEffect* SelectedCavity() {
+    W3dPostOptions& options = PostPanel();
+    if (!options.on || options.active < 0 || options.active >= (int)options.effects.size())
+        return NULL;
+    W3dPostEffect& e = options.effects[options.active];
+    return e.type == W3dPostCavity ? &e : NULL;
+}
+static void PickCavitySpace(int id) {
+    W3dPostEffect* e = SelectedCavity();
+    if (!e || id < 0 || id > 2)
+        return;
+    e->v[2] = (float)id;
+    PostRowsPanel(PropsActive);
+    g_redraw = true;
+}
+static void MenuCavitySpace() {
+    W3dPostEffect* e = SelectedCavity();
+    if (!e || !PropsActive)
+        return;
+    static PopupMenu menu;
+    menu.Clear();
+    menu.action = PickCavitySpace;
+    for (int i = 0; i < 3; ++i)
+        menu.Add(T(W3dCavity::SpaceName(i)), i)->green = i == (int)e->v[2];
+    PropsOpenMenuUnderButton(&menu, PropsActive->propCavitySpace->button);
 }
 static void ActionMenuAntialias(){
     if (!PropsActive || !PropsActive->propRenderAntialias) return;
@@ -1854,7 +1974,9 @@ static void WebVideoBegin(Viewport3D* vp, int w, int h, int f0, int f1, int tota
     t.from = emscripten_get_now();
     t.path = RenderFileNamePNG("");   // (base.mp4)
     int a0, a1, fps; RenderRange(a0, a1, fps);
-    g_webVidW = (w + 1) & ~1; g_webVidH = (h + 1) & ~1; g_webVidN = 0; g_webVidFps = fps; g_webVidOk = true;
+    const int scale = (int)g_render.pixelScale;
+    if (w > (INT_MAX - 1) / scale || h > (INT_MAX - 1) / scale) { g_webVidOk = false; return; }
+    g_webVidW = (w * scale + 1) & ~1; g_webVidH = (h * scale + 1) & ~1; g_webVidN = 0; g_webVidFps = fps; g_webVidOk = true;
     if (!g_webMp4.Open(t.path, W3D_MP4_H264, g_webVidW, g_webVidH, fps)) { g_webVidOk = false; return; }
     W3dWebVideoOpen(g_webVidW, g_webVidH, fps, PickedVideoKbps());
 }
@@ -2051,6 +2173,8 @@ static void BackgroundPickedTexture(const std::string& picked) {
     BackgroundChange();
 }
 static void ActionTexturePickedBackground(int id) {
+    if (OpenIndexedTextureSource(id, ActionTexturePickedBackground)) return;
+    if (id == SourceValue) { ActionBackgroundMode(); return; }
     if (id == 0) { g_renderBgTex = NULL; BackgroundChange(); return; }
     if (id == 1) { OpenFileBrowser(T("Load Texture"), T("Open"), ".png .jpg .jpeg .bmp .tga .hdr", BackgroundPickedTexture); return; }
     const size_t i = 5 + (size_t)(id - 2);
@@ -2068,8 +2192,9 @@ static void ActionMainBackground() {
     if (!MenuTexturesBackground) { MenuTexturesBackground = new PopupMenu(); MenuTexturesBackground->action = ActionTexturePickedBackground; }
     MenuTexturesBackground->Clear();
     PickerGrid(MenuTexturesBackground);
+    MenuTexturesBackground->Add(T("Color"), SourceValue, IconType::number);
     MenuTexturesBackground->Add(T("None"), 0, IconType::close);
-    MenuTexturesBackground->Add(T("Load Texture"), 1, IconType::archive);
+    AddTextureSources(MenuTexturesBackground, 1);
     for (size_t i = 5; i < Textures.size(); i++) {
         MenuItem* it = MenuTexturesBackground->Add(TextureName(Textures[i]), 2 + (int)(i - 5), IconType::texture);
         if (it && Textures[i] == g_renderBgTex) it->green = true;
@@ -2087,7 +2212,7 @@ void SyncBackground(Properties* p) {
     if (!p || !p->propRenderBg) return;
     PropButton* b = p->propRenderBg;
     const bool tex = g_renderBgMode == 1;
-    if (b->nExtras > 0) b->extras[0]->icon = tex ? (int)IconType::texture : (int)IconType::number;
+    VisibleIfChanges(b->extras[0], !tex);
     b->button->dropdown = tex; b->button->caretMenu = tex;
     b->button->fill = tex ? NULL : g_renderBg;
     const std::string t = tex ? (g_renderBgTex ? TextureName(g_renderBgTex) : std::string(T("None"))) : std::string();
@@ -2123,6 +2248,13 @@ void Properties::BuildRenderGroups() {
     propRenderH->fineStep = 1.0f; propRenderH->thickStep = 16.0f; propRenderH->dragStep = 1.0f;
     propRenderH->value = &g_render.h; propRenderH->onChange = UpdateAspectRender;
     propRender->properties.push_back(propRenderH);
+    PropFloat* pixelScale = new PropFloat(T("Pixelate render"));
+    pixelScale->SetRange(1, 6);
+    pixelScale->integer = true;
+    pixelScale->fineStep = pixelScale->thickStep = pixelScale->dragStep = 1;
+    pixelScale->value = &g_render.pixelScale;
+    pixelScale->onChange = PixelScaleChanged;
+    propRender->properties.push_back(pixelScale);
     // el ANTIALIASING del render rasterizado (no / 2x / 3x / 4x: supermuestreo)
     propRenderAntialias = new PropButton(T("Antialiasing"));
     propRenderAntialias->withLabel = true;
@@ -2324,6 +2456,30 @@ void Properties::BuildRenderGroups() {
     GroupProperties.push_back(propRender);
     PropsShadowsBuild(this);   // LAS SOMBRAS EN TIEMPO REAL, debajo de la tarjeta Render (PropsShadows.cpp)
 
+    propPSX = new GroupPropertie("PSX");
+    PropFloat* snap = new PropFloat(T("PSX snap"));
+    snap->SetRange(0.0f, 32.0f);
+    snap->fineStep = 0.05f;
+    snap->thickStep = 0.25f;
+    snap->dragStep = 0.01f;
+    snap->value = &g_render.psxSnap;
+    snap->onBeforeChange = BeforePSXChange;
+    propPSX->properties.push_back(snap);
+
+    PropBool* dithering = new PropBool(T("Dithering"));
+    dithering->value = &g_render.psxDithering;
+    dithering->onBeforeChange = BeforePSXChange;
+    propPSX->properties.push_back(dithering);
+    PropBool* affine = new PropBool(T("Affine textures"));
+    affine->value = &g_render.psxAffineTextures;
+    affine->onBeforeChange = BeforePSXChange;
+    propPSX->properties.push_back(affine);
+    PropBool* correction = propPSXCorrection = new PropBool(T("Adaptive texture correction"));
+    correction->value = &g_render.psxTextureCorrection;
+    correction->onBeforeChange = BeforePSXChange;
+    propPSX->properties.push_back(correction);
+    GroupProperties.push_back(propPSX);
+
     // tarjeta "Post Processing" (debajo de Render): la pila de efectos de la vista Rendered y del render a archivo
     propPost = new GroupPropertie(T("Post Processing"));
     propPostOn = new PropBool(T("Post Processing")); propPostOn->value = NULL; propPostOn->onChange = ActionPostChange;   // (PostRowsPanel)
@@ -2345,6 +2501,20 @@ void Properties::BuildRenderGroups() {
     propPostActive = new PropBool(T("Enabled")); propPostActive->onChange = ActionPostChange;
     propPost->properties.push_back(propPostActive);
     // GRANO
+    propCavitySpace = new PropButton(T("Type"));
+    propCavitySpace->withLabel = true;
+    propCavitySpace->button->dropdown = true;
+    propCavitySpace->action = MenuCavitySpace;
+    propPost->properties.push_back(propCavitySpace);
+    propCavityRidge = new PropFloat("Ridge");
+    propCavityValley = new PropFloat("Valley");
+    PropFloat* amounts[] = {propCavityRidge, propCavityValley};
+    for (int i = 0; i < 2; ++i) {
+      amounts[i]->SetRange(0, 2.5f);
+      amounts[i]->fineStep = .05f;
+      amounts[i]->dragStep = .01f;
+      propPost->properties.push_back(amounts[i]);
+    }
     propPostGrainInt = new PropFloat(T("Intensity")); propPostGrainInt->SetRange(0.0f, 1.0f);
     propPostGrainInt->fineStep = 0.01f; propPostGrainInt->thickStep = 0.1f; propPostGrainInt->dragStep = 0.005f;
     propPost->properties.push_back(propPostGrainInt);

@@ -1328,6 +1328,7 @@ Opening project...	Projekt wird geöffnet...
 Operation	Operation
 Optimize Vertex Groups	Vertexgruppen optimieren
 Options	Optionen
+Orbit	Umkreisen
 Orbit locked	Orbit gesperrt
 Orbit unlocked	Orbit entsperrt
 Orbital	Orbital
@@ -2367,3 +2368,9 @@ New sound created	Neuer Ton erstellt
 Apply as New Sound	Als neuen Ton anwenden
 Outgoing Speed	Ausgangsgeschwindigkeit
 Incoming Speed	Eingangsgeschwindigkeit
+Link folder...	Ordner verknüpfen...
+Link folder	Ordner verknüpfen
+Refresh folder	Ordner aktualisieren
+Directory not found	Verzeichnis nicht gefunden
+The folder and project must be on the same volume	Ordner und Projekt müssen auf demselben Laufwerk liegen
+Sensitivity	Empfindlichkeit

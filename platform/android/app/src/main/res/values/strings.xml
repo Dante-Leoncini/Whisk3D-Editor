@@ -1,3 +1,7 @@
 <resources>
     <string name="app_name">Whisk3D pre-alpha</string>
+    <string name="project_open_error">Could not open this file as a Whisk3D project (.w3d).</string>
+    <string name="project_open_copy">Opened a local copy. Use Save As to keep your edits.</string>
+    <string name="project_card_choose">To save the project, allow access to the folder %1$s on the card.</string>
+    <string name="project_card_wrong">Choose the folder that contains the project, or its parent.</string>
 </resources>

@@ -312,6 +312,8 @@ class Timeline : public ViewportBase, public WithBorder, public Scrollable, publ
         int  CurveStroke(const AnimProperty* ap, float w);
         long long CurveStrokeCost();         // vertices de TODAS las curvas sin dibujar (mide el costo por frame)
         void DopeSelRowSelKeys();        // los keyframes de las filas seleccionadas = "seleccionar esa curva"
+        void SelectIntermediateKeys();
+        bool CurveClickKey(int mx, int my, bool range);
         bool CurveClickStrip(int mx, int my);// click en curvas: primero handles, despues keyframes. true si consumio
         bool HandleUnder(int mx, int my, bool grab); // hay un handle a la vista en el punto (agarrar: lo toma)
         void CurveFrameSelected();           // View > Frame Selected en modo curva (encuadra tiempo Y valor)

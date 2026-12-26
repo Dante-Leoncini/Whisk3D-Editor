@@ -51,12 +51,19 @@
 //  Solo editor (main/). Motor generico: aca no hay nombres de ningun juego.
 // ============================================================================
 #include <string>
+#include <set>
 #include <vector>
 
 class Object;
 class Material;
+struct UndoExternal;
+struct ImportedAssets;
+ImportedAssets* W3dBeginImportedAssets();
+bool W3dFinishImportedAssets(ImportedAssets* assets, UndoExternal& ops);
+std::string W3dImportTextureBytes(const std::string& name, const std::vector<unsigned char>& bytes);
 Material* W3dMaterialCopyWithUndo(const Material* source, const std::string& base);
 class Texture;
+bool W3dBakeOverwritesSource(const std::set<const Texture*>& targets);
 class W3dContainerWriter;
 struct MeshResource;
 struct JVal;
@@ -193,6 +200,7 @@ std::string W3dBibKey(int type, const std::string& id);
 bool        W3dBibByKey(const std::string& key, int* type, std::string* id);
 // ACTUALIZAR TEXTURA: vuelve a leer la imagen 'clave' (su id en la biblioteca) del archivo de disco del que salio y la
 // sube de nuevo (se edito afuera). false si no se pudo: 'motivo' en INGLES (la UI lo pasa por T()) y 'detalle' la ruta
+int W3dLooseResourceType(const std::string& path);
 bool W3dTextureUpdate(const std::string& key, std::string* reason, std::string* detail = NULL);
 void W3dTextureGeometryChanged(const std::string& key);
 // lo mismo desde la UI: actualiza cada una y avisa como salio (una notificacion)

@@ -78,7 +78,7 @@ getVelocity	getVelocity(obj, vx [, vy, vz])	Le das una velocidad y el motor lo m
 importW3D	importW3D(path) -> obj | nil	Agrega a la escena otro archivo .w3d mientras el juego corre.
 info	info(msg)	Mensajes de información, aviso o error en el registro. error no corta el script.
 inside	inside(area, x [, y])	Mantener un elemento adentro de otro, o preguntar si un punto está adentro.
-instantiate	instantiate(prefab [, x, y, z [, rotY [, parent]]]) -> obj | nil	Crea una copia de un prefab en esa posición (rotY en grados). "Libreria/Escena" crea la de una librería vinculada. Con parent cuelga de ese objeto (posición y giro relativos a él).
+instantiate	instantiate(prefab [, x, y, z [, rotZ [, parent]]]) -> obj | nil	Crea una copia de un prefab en esa posición (rotZ en grados). "Libreria/Escena" crea la de una librería vinculada. Con parent cuelga de ese objeto (posición y giro relativos a él).
 isDebug	isDebug()	Mensajes solo en versiones de depuración.
 isLoaded	isLoaded(obj) -> bool	Si esa parte ya está cargada.
 isMuted	isMuted()	Silencio general.

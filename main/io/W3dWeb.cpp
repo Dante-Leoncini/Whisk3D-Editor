@@ -26,7 +26,8 @@ extern "C" EMSCRIPTEN_KEEPALIVE void W3dWebPickedFile(const char* path) {
 // y sus texturas, un .gltf con su .bin; todos se suben juntos y se avisa con el PRINCIPAL (el de la extension pedida).
 EM_JS(void, W3dWebSelector, (const char* titlePtr, const char* acceptPtr, int multiple, const char* mainPtr,
                              const char* pickPtr, const char* cancelPtr), {
-    var title = UTF8ToString(titlePtr), accept = UTF8ToString(acceptPtr), main = UTF8ToString(mainPtr).split(',');
+    var title = UTF8ToString(titlePtr), accept = UTF8ToString(acceptPtr);
+    var extensions = UTF8ToString(mainPtr).toLowerCase().split(',');
     var prev = document.getElementById('w3d-pick'); if (prev && prev.parentNode) prev.parentNode.removeChild(prev);
     var ov = document.createElement('div');
     ov.id = 'w3d-pick';
@@ -46,21 +47,35 @@ EM_JS(void, W3dWebSelector, (const char* titlePtr, const char* acceptPtr, int mu
     function close(){ if (ov.parentNode) ov.parentNode.removeChild(ov); }
     input.onchange = function(e) {
         var files = Array.prototype.slice.call(e.target.files);
-        close();
         if (!files.length) return;
+        var primary = files.find(function(file) {
+            var name = file.name.toLowerCase();
+            return extensions.some(function(ext) { return ext && name.endsWith(ext); });
+        }) || files[0];
+        var pending = files.length;
+        var failed = false;
+        btnPick.disabled = true;
         try { FS.mkdir('/uploads'); } catch (_e) {}
-        var main = null, pending = files.length;
-        files.forEach(function(f) {
-            var r = new FileReader();
-            r.onload = function() {
-                var p = '/uploads/' + f.name;
-                FS.writeFile(p, new Uint8Array(r.result));
-                var low = f.name.toLowerCase();
-                for (var i = 0; i < main.length; i++)
-                    if (main[i] && low.endsWith(main[i]) && !main) main = p;
-                if (--pending === 0) ccall('W3dWebPickedFile', null, ['string'], [main || ('/uploads/' + files[0].name)]);
+        function readFailed(file, error) {
+            if (failed || !ov.parentNode) return;
+            failed = true;
+            lab.textContent = file.name + ' — ' + error.message;
+            input.value = '';
+            btnPick.disabled = false;
+        }
+        files.forEach(function(file) {
+            var reader = new FileReader();
+            reader.onerror = function() { readFailed(file, reader.error); };
+            reader.onload = function() {
+                if (failed || !ov.parentNode) return;
+                try { FS.writeFile('/uploads/' + file.name, new Uint8Array(reader.result)); }
+                catch (error) { readFailed(file, error); return; }
+                if (--pending === 0) {
+                    close();
+                    ccall('W3dWebPickedFile', null, ['string'], ['/uploads/' + primary.name]);
+                }
             };
-            r.readAsArrayBuffer(f);
+            reader.readAsArrayBuffer(file);
         });
     };
     var btnPick = document.createElement('button');

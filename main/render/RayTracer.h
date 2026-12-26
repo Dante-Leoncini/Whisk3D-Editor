@@ -95,8 +95,11 @@ class Mesh;
 // indirecta: la luz que rebota (el fondo y lo de alrededor), con 'rebotes' rebotes (1 a 8); denoiser: la indirecta suavizada
 // shadowmask: SOMBRAS DEL SOL + INDIRECTA (TexLayer::shadowmask): Luz queda con la INDIRECTA sola y la mascara del sol
 // (RTBakeSun) con cuanto VE AL SOL cada texel (la directa del sol con sombras / sin sombras, 0..1)
+enum RTBakeChannel { BakeShadows, BakeColor, BakeMetallic, BakeRoughness, BakeNormal, BakeEmission, BakeChannelCount, BakeLitColor };
+const std::vector<float>& RTBakeAlpha();
 bool  RTBakeBegin(Mesh* m, int uvLayer, int w, int h, int samples, std::string* reason,
-                        bool indirect = true, int bounces = 3, bool denoiser = true, bool shadowmask = false);
+                        bool indirect = true, int bounces = 3, bool denoiser = true, bool shadowmask = false, RTBakeChannel channel = BakeShadows, bool corners = false);
+int   RTBakeLocalLights();
 bool  RTBakeShadowmask();   // (el horneado terminado era de sombras + indirecta)
 float RTBakeStep(int msBudget);
 bool  RTBakeActive();

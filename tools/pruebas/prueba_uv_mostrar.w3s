@@ -9,7 +9,7 @@
 #  Correr DESDE ESTA CARPETA:
 #    ../../platform/linux/build/whisk3d --script prueba_uv_mostrar.w3s
 # ===========================================================================
-selobj Cubo
+add cube
 vpkind 5 3
 # --- 1)
 uvopt mode edit
@@ -53,3 +53,37 @@ savew3d /tmp/w3d_prueba_uv_mostrar.w3d
 openw3d /tmp/w3d_prueba_uv_mostrar.w3d
 uvopt is onlySelected 1
 uvopt is showHidden 0
+
+# Con una cara visible, cambiar el filtro conserva el único vértice elegido en UV.
+window 1000 720
+scale 1
+vpmenutype 4
+menupick Maximize
+mode object
+add cube
+uvopt mode edit
+uvopt syncSelection 0
+uvopt onlySelected 0
+uvopt showCursor2D 0
+uvopt showGizmo 0
+selmode face
+select none
+select face 0
+uvopt bar vert
+uvopt click 0.25 0.375
+uvopt press onlysel
+uvopt shown 1
+uvopt accentat 0.25 0.375 1
+uvopt accentat 0.5 0.625 0
+select all
+uvopt bar edge
+uvopt click 0.375 0.375
+uvopt accentat 0.375 0.375 1
+uvopt accentat 0.875 0.375 0
+uvopt bar face
+uvopt click 0.375 0.5
+uvopt accentat 0.375 0.5 1
+uvopt accentat 0.375 0.625 1
+uvopt accentat 0.875 0.5 0
+uvopt accentat 0.875 0.625 0
+uvopt shown 6

@@ -115,6 +115,7 @@ bool ScriptTexturesCmd(const std::string& cmd, std::istringstream& ss, std::stri
         std::string msg;
         const std::string path = W3dCreateTextureProject(name, type, w, h, col, alphaS == "alpha", msg);
         if (path.empty()) { err = "newtex: " + msg; return false; }
+        UVSetTexProject(path);
         Texture* t = TextureFind(path);
         if (!t || !t->iID) { err = "newtex: la textura no quedo cargada: " + path; return false; }
         if (t->width != w || t->height != h) { char b[160]; sprintf(b, "newtex: tamano %dx%d, se esperaba %dx%d", t->width, t->height, w, h); err = b; return false; }

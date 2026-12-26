@@ -36,6 +36,11 @@ void CollectSameNamedVGroups(Object* node, Armature* a, const std::string& name,
 
 // hay Edit Mode de armature? (InteractionMode==EditMode y el objeto activo es un armature)
 bool BoneEditActive();
+struct W3dBone;
+// Centro de transformación en espacio del armature. El cuerpo aporta su raíz, las puntas su posición.
+bool BoneTransformPivotLocal(Armature* arm, bool activeOnly, Vector3& center);
+Vector3 BoneElementPivot(const W3dBone& bone, bool posed);
+bool BoneSelectionCenterWorld(Armature* arm, bool activeOnly, Vector3& center);
 Armature* BoneEditArm(); // el armature en edicion (NULL si no aplica)
 
 // --- SELECCION por puntas/huesos (mantienen la punta compartida sincronizada) ---
@@ -90,10 +95,13 @@ void BoneGrabStart(Armature* a, const std::vector<int>& bones, const std::vector
 // arranca el drag de LA SELECCION (puntas seleccionadas, o huesos enteros; la punta compartida
 // arrastra a su soldada; sin seleccion usa el activo entero)
 void BoneGrabStartSelection(Armature* a, bool byClick);
+void BoneSnapSelection(Armature* arm, const Vector3& worldDelta);
 bool BoneGrabActive();
 // Cierra un arrastre por click cuyo soltar no llego todavia (ver BoneEdit.cpp). Llamar al entrar una tecla.
 void BoneGrabSettleClick();
 bool BoneGrabByClick();
+void BoneXformStep(int dx, int dy);
+void BoneRebasePointer(int x, int y);
 void BoneGrabMotion3D(Viewport3D* vp, int mx, int my);   // arrastre en el plano de la vista (3D)
 void BoneGrabMotionUV(float du, float dv);               // delta ABSOLUTO (desde el arranque) en UV: X/Y local, Z fijo
 void BoneGrabConfirm();
@@ -108,15 +116,18 @@ void BoneXformStart(Armature* a, int mode);
 int  BoneXformMode();                      // 0=no hay 1=grab 2=rotate 3=scale (solo el modal con ejes)
 float BoneXformHeaderValue();              // valor para la barra de estado (grab: mag, scale: factor)
 void BoneXformNumValue(float v);           // valor numerico exacto tipeado (NumInput)
+void BoneXformChangePivot();
 void BoneXformReapply();                   // re-aplica con el eje/orientacion nuevos (toolbar/menu Orient)
 void BoneCycleAxis(int axis);              // X/Y/Z (0/1/2): constrinie; re-apretar cicla la orientacion
 void BoneCyclePlane(int axis);             // Shift+X/Y/Z: al plano (grab/scale)
-void BoneCycleOrient();                    // R de nuevo: cicla Global->Local->View
+void BoneCycleOrient(bool orbitalOnly = false);                    // R de nuevo: cicla Global->Local->View
+class Matrix4;
+Vector3 BoneAxisWorld(Armature* arm, const Matrix4& world, int axis);
 bool BoneAxesWorld(Vector3& ex, Vector3& ey, Vector3& ez); // ejes del transform en MUNDO (para la linea-guia)
 
 // pick de hueso para EDIT (head/tail crudos, no la pose): las PUNTAS tienen prioridad (radio en px);
 // si no, el cuerpo. outMask: 1=head 2=tail 3=cuerpo. lmx/lmy en coords LOCALES del viewport.
-int BonePickEdit(Viewport3D* vp, Armature* a, float lmx, float lmy, int* outMask);
+int BonePick3D(Viewport3D* vp, Armature* a, float lmx, float lmy, int* outMask);
 // click completo del 3D en Edit-de-armature: seleccion explicita de punta/hueso (shift agrega) +
 // arranca el drag de LO SELECCIONADO. true = consumio el click (lo llama ScenePick3D).
 bool BoneEditClick3D(Viewport3D* vp, int mx, int my, int vx, int vy, bool shift);

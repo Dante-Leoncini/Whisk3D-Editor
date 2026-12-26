@@ -1328,6 +1328,7 @@ Opening project...	Apertura progetto...
 Operation	Operazione
 Optimize Vertex Groups	Ottimizza gruppi di vertici
 Options	Opzioni
+Orbit	Orbita
 Orbit locked	Orbita bloccata
 Orbit unlocked	Orbita sbloccata
 Orbital	Orbitale
@@ -2367,3 +2368,9 @@ New sound created	Nuovo suono creato
 Apply as New Sound	Applica come nuovo suono
 Outgoing Speed	Velocità in uscita
 Incoming Speed	Velocità in entrata
+Link folder...	Collega cartella...
+Link folder	Collega cartella
+Refresh folder	Aggiorna cartella
+Directory not found	Cartella non trovata
+The folder and project must be on the same volume	La cartella e il progetto devono trovarsi nella stessa unità
+Sensitivity	Sensibilità

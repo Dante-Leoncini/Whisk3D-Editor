@@ -1,0 +1,43 @@
+scenedefault
+add plane
+objpos 0 -1 0
+objscale 3 3 3
+deselectall
+vporbit 0 0 0 7 -24 36
+vpview solid
+vpoverlays off
+cavity render 0 both 2 2
+vpref
+cavity render 1 both 2 2
+vpdiff 2 0 0
+cavity view 1 world 0 0
+vpdiff 2 0 0
+cavity view 1 world 2 0
+vpdiff 3 12
+vpref
+cavity view 1 screen 2 0
+vpdiff 3 12
+vpview material
+cavity view 0 both 2 2
+vpref
+cavity view 1 both 2 2
+vpdiff 3 12
+vpview wire
+vpref
+cavity view 0 both 2 2
+vpdiff 2 0 0
+vpview rendered
+cavity render 0 world 1 1
+vpref
+cavity render 1 both 2 2
+vpdiff 2 0 0
+vpcamera on
+cavity render 0 world 1 1
+vpref
+cavity view 1 both 2.5 2.5
+vpdiff 2 0 0
+cavity render 1 screen 0 2
+vpdiff 3 12
+vpdiff 2 0 0 outside
+cavity render 0 screen 0 2
+vpdiff 2 0 0

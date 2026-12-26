@@ -13,10 +13,10 @@ visible 0 Luz
 rtrender 256 192 4
 rtpixel 128 138 144 144 144 15
 rtpixel 146 95 3 3 3 12
-matlayer Material 0 force 0.5
+matlayer Material baked 0 force 0.5
 rtrender 256 192 4
 rtpixel 128 138 72 72 72 12
-matlayer Material 0 off
+matlayer Material baked 0 off
 rtrender 256 192 4
 rtpixel 128 138 0 0 0 10
 
@@ -39,16 +39,16 @@ importgltf prueba_capas_uv.glb
 loadtex
 selobj capas_piso
 bakelightnamed LuzUvRT 64 64 2 1
-matlayer capas_piso 1 tex capas_lightmap.png
+matlayer capas_piso baked 1 tex capas_lightmap.png
 vpview rendered
 vporbit 0 0 0 5 -50 0
 rtrender 128 96 4
 rtpixel 64 44 111 20 20 35
-matlayer capas_piso 1 uv 0
+matlayer capas_piso baked 1 uv 0
 rtrender 128 96 4
 rtpixel 64 44 6 1 1 20
 rtgpu 1 skip
-matlayer capas_piso 1 uv 1
+matlayer capas_piso baked 1 uv 1
 rtrender 128 96 4
 rtongpu si
 rtpixel 64 44 111 20 20 35

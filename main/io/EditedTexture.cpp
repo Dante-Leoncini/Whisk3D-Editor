@@ -298,6 +298,7 @@ bool TexEditSaveModifiedExternals(std::string& msg) {
     return ok;
 }
 void TexEditClearAll() {
+    extern void PropsBakeForget(); PropsBakeForget();
     TexModsClear();
     for (size_t i = 0; i < g_tex.size(); i++) delete g_tex[i];
     g_tex.clear();

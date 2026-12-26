@@ -591,9 +591,9 @@ void CheckWarpMouseInViewport(int mx, int my, const ViewportBase* vp) {
     int vh = vp->height;
 
     int left   = vx + borderGS;
-    int right  = vx + vw - borderGS;
+    int right  = vx + vw - (borderGS > 0 ? borderGS : 1);
     int top    = vy + borderGS;            // arbol arriba-izq: sin flip
-    int bottom = vy + vh - borderGS;
+    int bottom = vy + vh - (borderGS > 0 ? borderGS : 1);
 
     //std::cout << "winW: " << winW << " winH: " << winH << std::endl;
     //std::cout << "top: " << top << " bottom: " << bottom << std::endl;

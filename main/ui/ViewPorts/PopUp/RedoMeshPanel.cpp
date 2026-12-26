@@ -1,6 +1,7 @@
 #include "w3dGraphics.h" // abstraccion de graficos (independencia de OpenGL)
 #include "W3dLang.h"   // T(): los textos salen en el idioma del sistema
 #include "RedoMeshPanel.h"
+#include "Undo.h"
 #include "WhiskUI/Propieties/PropBool.h"
 #include "objects/Mesh.h"          // Mesh + Regenerar + MeshType
 #include "ViewPorts/LayoutInput.h" // LayoutKey
@@ -35,22 +36,12 @@ static RedoMeshPanel* gRedoPanel = NULL;
 // ============================================================================
 static void RedoMeshUnlink(Object* deleted){
     if (!deleted || (Object*)gRedoMesh != deleted) return;
-    gRedoMesh = NULL;                                  // el onChange comun ya no toca nada
-    if (gRedoPanel){                                   // ...y el panel se va con ella
-        if (PopUpActive == gRedoPanel) PopUpActive = NULL;
-        delete gRedoPanel; gRedoPanel = NULL;          // su dtor solo libera widgets: no lee la malla
-    }
+    RedoMeshPanelClose();
 }
 struct RedoMeshHook { RedoMeshHook(){ W3dUnlinkRegister(RedoMeshUnlink); } };
 static RedoMeshHook g_redoMeshHook;
-// idem el VIEWPORT 3D que creo la forma: de el se lee el rect para ubicar el panel (vpCreator) y
-// si muere (cambiar el tipo del viewport, abrir un proyecto: LayoutTree.h) el panel se cierra,
-// igual que con su malla. g_redoVpCreator es el mismo puntero que el vpCreator del panel abierto.
-static Viewport3D* g_redoVpCreator = NULL;
-static void RedoMeshForgetViewport(ViewportBase* vp){
-    if (!gRedoPanel || !g_redoVpCreator || (ViewportBase*)g_redoVpCreator != vp) return;
-    g_redoVpCreator = NULL;
-    RedoMeshPanelClose();   // el mismo cierre que el undo: panel + su malla
+static void RedoMeshForgetViewport(ViewportBase* vp) {
+    if (gRedoPanel && gRedoPanel->OwnedBy(vp)) RedoMeshPanelClose();
 }
 struct RedoMeshHookVp { RedoMeshHookVp(){ ViewportForgetRegister(RedoMeshForgetViewport); } };
 static RedoMeshHookVp g_redoMeshHookVp;
@@ -67,7 +58,7 @@ static void RedoOnChange(){
 // Las caras ya son coherentes. Cambiar Inside invierte ese resultado, también en superficies abiertas.
 static void RedoNormalsOnChange(){
     if (!gRedoMesh) return;
-    gRedoMesh->FlipNormalsEdit();
+    gRedoMesh->FlipNormalsEdit(false);
 }
 
 // Loop Cut: cambiar cortes o factor -> re-corta desde el snapshot (en el modulo de loop cut)
@@ -91,12 +82,19 @@ static void BevelPanelOnChange() {
     BevelRedoApply();
 }
 
-RedoMeshPanel::RedoMeshPanel(Mesh* m, int mode)
-    : PopUpBase(mode == TrianglesToQuads ? "Triangles to Quads" : "Add"),
-      group(NULL),
-      panelWidth(mode == TrianglesToQuads ? 280 : 200) {
+RedoMeshPanel::RedoMeshPanel(Mesh* m, Mode mode, const void* historyStep, const char* label)
+    : ViewportOperationPanel(viewPortActive && viewPortActive->ViewportKind() == 1 ? viewPortActive : Viewport3DActive, mode == TrianglesToQuads ? 280 : 200), history(historyStep) {
     gRedoMesh = m;
+    if (label) group = new GroupPropertie(T(label));
+    else Build(m, mode);
+    AddActions();
+    group->arrow = true;
+    group->open = false;
+    ResizeGroup();
+    Relocate();
+}
 
+void RedoMeshPanel::Build(Mesh* m, Mode mode) {
     if (mode == TrianglesToQuads) {
         TrianglesToQuadsOptions& o = LayoutTrianglesToQuadsOptions();
         group = new GroupPropertie(T("Triangles to Quads"));
@@ -134,15 +132,10 @@ RedoMeshPanel::RedoMeshPanel(Mesh* m, int mode)
             p->onChange = LayoutTrianglesToQuadsAdjust;
             group->properties.push_back(p);
         }
-        group->selectIndex = 0;
-        group->arrow = true;
-        vpCreator = Viewport3DActive; g_redoVpCreator = vpCreator;
-        ResizeGroup();
-        Relocate();
         return;
     }
 
-    if (mode == 5) { // VERTEX SLIDE (G G / Shift+V),: cada cambio rehace el deslizar desde como estaba
+    if (mode == VertexSlide) { // VERTEX SLIDE (G G / Shift+V),: cada cambio rehace el deslizar desde como estaba
         VertexSlideOptions& o = VertexSlideCurrentOptions();
         group = new GroupPropertie(T("Vertex Slide"));
         group->valueWidth = 0.5f;
@@ -156,14 +149,10 @@ RedoMeshPanel::RedoMeshPanel(Mesh* m, int mode)
             PropBool* b = new PropBool(T(checks[i].name)); b->value = checks[i].value; b->onChange = VertexSlideRedoApply;
             group->properties.push_back(b);
         }
-        group->selectIndex = 0;
-        vpCreator = Viewport3DActive; g_redoVpCreator = vpCreator;
-        ResizeGroup();
-        Relocate();
         return;
     }
 
-    if (mode == 4) { // Bevel: Cada cambio re-bisela desde la malla de antes
+    if (mode == Bevel) { // Bevel: Cada cambio re-bisela desde la malla de antes
         BevelOptions& o = BevelCurrentOptions();
         gBvF[0] = (float)o.affects; gBvF[1] = (float)o.widthType; gBvF[2] = (float)o.segments; gBvF[3] = (float)o.material;
         gBvF[4] = (float)o.miterOutside; gBvF[5] = (float)o.miterInside; gBvF[6] = (float)o.intersection;
@@ -205,14 +194,10 @@ RedoMeshPanel::RedoMeshPanel(Mesh* m, int mode)
         }
         group->properties.push_back(List::New("Intersection Type", &gBvF[6], kInter, 2));
         group->properties.push_back(List::New("Face Strength", &gBvF[7], kForce, 4));
-        group->selectIndex = 0;
-        vpCreator = Viewport3DActive; g_redoVpCreator = vpCreator;
-        ResizeGroup();
-        Relocate();
         return;
     }
 
-    if (mode == 3) { // Inset Faces: Cada cambio re-inseta desde la malla de antes
+    if (mode == Inset) { // Inset Faces: Cada cambio re-inseta desde la malla de antes
         InsetOptions& o = InsetCurrentOptions();
         group = new GroupPropertie(T("Inset Faces"));
         group->valueWidth = 0.5f;
@@ -237,28 +222,20 @@ RedoMeshPanel::RedoMeshPanel(Mesh* m, int mode)
             PropBool* b = new PropBool(T(down[i].name)); b->value = down[i].value; b->onChange = InsetRedoApply;
             group->properties.push_back(b);
         }
-        group->selectIndex = 0;
-        vpCreator = Viewport3DActive; g_redoVpCreator = vpCreator;
-        ResizeGroup();
-        Relocate();
         return;
     }
 
-    if (mode == 1) { // Recalculate Normals: una tarjeta con la tilde "Inside"
+    if (mode == Normals) { // Recalculate Normals: una tarjeta con la tilde "Inside"
         group = new GroupPropertie(T("Recalculate Normals"));
         group->valueWidth = 0.5f;
         gRedoInside = false;
         PropBool* inside = new PropBool(T("Inside"));
         inside->value = &gRedoInside; inside->onChange = RedoNormalsOnChange;
         group->properties.push_back(inside);
-        group->selectIndex = 0;
-        vpCreator = Viewport3DActive; g_redoVpCreator = vpCreator;
-        ResizeGroup();
-        Relocate();
         return;
     }
 
-    if (mode == 2) { // Loop Cut and Slide: Number of Cuts + Factor
+    if (mode == LoopCut) { // Loop Cut and Slide: Number of Cuts + Factor
         group = new GroupPropertie(T("Loop Cut and Slide"));
         group->valueWidth = 0.5f;
         gRedoCutsF   = (float)LoopCutGetCuts();
@@ -290,10 +267,6 @@ RedoMeshPanel::RedoMeshPanel(Mesh* m, int mode)
             edge->integer = true; edge->centered = true; edge->arrows = true;
             group->properties.push_back(edge);
         }
-        group->selectIndex = 0;
-        vpCreator = Viewport3DActive; g_redoVpCreator = vpCreator;
-        ResizeGroup();
-        Relocate();
         return;
     }
 
@@ -432,210 +405,38 @@ RedoMeshPanel::RedoMeshPanel(Mesh* m, int mode)
         group->properties.push_back(size);
     }
 
-    group->selectIndex = 0; // abrir con el primer campo ya seleccionado
-
-    // recordar el viewport3D que creo la forma; sus bounds se leen en cada
-    // Render (en el constructor todavia valen 0, antes del primer layout)
-    vpCreator = Viewport3DActive; g_redoVpCreator = vpCreator;
-    ResizeGroup();
-    Relocate();
 }
 
-void RedoMeshPanel::Relocate(){
-    int vx, vy, vh;
-    if (vpCreator){ vx = vpCreator->x; vy = vpCreator->y; vh = vpCreator->height; }
-    else { vx = 0; vy = 0; vh = MenuScreenH; }
-    int margin = gapGS * 2;
-    x = vx + margin;
-    y = vy + vh - popUpWindow->height - margin; // pegado al borde inferior-IZQ
-    // NUNCA salirse de la pantalla (en vertical el viewport3D es angosto y el panel sobresalia a la
-    // derecha / abajo). Se reencuadra dentro de [margen, Pantalla-margen].
-    if (x + popUpWindow->width  + margin > MenuScreenW) x = MenuScreenW - popUpWindow->width  - margin;
-    if (y + popUpWindow->height + margin > MenuScreenH) y = MenuScreenH - popUpWindow->height - margin;
-    if (x < margin) x = margin;
-    if (y < margin) y = margin;
+void RedoMeshPanel::CancelOperation() {
+    const bool revert = history && UndoLast() == history;
+    Close();
+    if (revert) UndoUndo();
 }
 
-RedoMeshPanel::~RedoMeshPanel(){
-    delete group;
-}
-
-void RedoMeshPanel::ResizeGroup(){
-    int w = panelWidth * GlobalScale;
-    int maxW = MenuScreenW - gapGS * 4; // que quepa en pantalla (en vertical el ancho es chico)
-    if (w > maxW) w = maxW;             // al achicarse, la tarjeta trunca los labels sola (RenderBitmapText)
-    group->Resize(w, 0);
-    popUpWindow->Resize(w, group->height);
-}
-
-void RedoMeshPanel::Render(){
-    if (!group) return;
-    ResizeGroup();
-    Relocate(); // por si el viewport cambio de tamano
-    // cada popup arma su propio ortho/viewport/scissor local (patron FileBrowser).
-    // group->Render() dibuja en coords locales: (0,0) = esquina sup-izq del panel.
-    initView();
-    // ARRASTRANDO un valor: la tarjeta translucida (se ve detras el cambio) y la fila que se edita opaca, al final
-    const int rowDrag = group->IndexOf(numberDrag.MovingField());
-    if (rowDrag >= 0) w3dEngine::g_alphaColor = kAlphaCardDrag;
-    w3dEngine::PushMatrix();
-    group->Render();
-    w3dEngine::PopMatrix();
-    // borde VERDE = panel activo (mismo accent que el viewport activo)
-    const float* green = ColorList[static_cast<int>(ColorID::accent)];
-    w3dEngine::Color4f(green[0], green[1], green[2], 1.0f);
-    group->card->RenderBorder(false);
-    w3dEngine::g_alphaColor = 1.0f;
-    if (rowDrag >= 0) group->RenderRow(rowDrag);
-    endView();
-}
-
-bool RedoMeshPanel::Click(int mx, int my){
-    if (!Contains(mx, my)) return false; // afuera -> el caller cierra el panel
-    int myL = my - y; // a coordenadas locales del panel
-    int lx  = mx - x;
-    // el TITULO pliega / despliega la tarjeta
-    if (myL < borderGS + RowHeightGS + gapGS) { group->open = !group->open; g_redraw = true; return true; }
-    if (!group->open) return true;
-    // rect de la columna de valores (igual que el render: titulo + box)
-    int boxStart = group->colLabel + 2 * borderGS;
-    int boxW = group->propertiBox->width - bordersGS;
-    int aw = RowHeightGS; // ancho de cada flecha < >
-    const int index = group->SelectableRowAt(myL);
-    if (index < 0) return true;
-    group->selectIndex = index;
-    PropertieBase* row = group->properties[index];
-    if (row->GetType() == PropertyType::Float) {
-        PropFloat* pf = static_cast<PropFloat*>(row);
-        if (pf->arrows) {
-            if (lx >= boxStart && lx < boxStart + aw) { pf->button_left(); return true; }
-            if (lx >= boxStart + boxW - aw && lx < boxStart + boxW) { pf->button_right(); return true; }
-        }
-        numberDrag.Begin(pf, mx);
-    } else if (row->GetType() == PropertyType::Bool) {
-        row->EditPropertie();
-    }
-    return true;
-}
-
-bool RedoMeshPanel::Motion(int mx, int my) {
-    numberDrag.Move(mx);
-    return true;
-}
-
-bool RedoMeshPanel::Key(int key){
-    if (!group || group->properties.empty()) return true;
-    // PLEGADO: OK / derecha lo despliega, C lo cierra; lo demas sigue de largo (se sigue trabajando)
-    if (!group->open) {
-        if (key == LayoutKey::Enter || key == LayoutKey::Right) { group->open = true; g_redraw = true; return true; }
-        if (key == LayoutKey::Cancel) { Close(); return true; }
-        return false;
-    }
-    int n = (int)group->properties.size();
-    switch (key){
-        // arriba/abajo: navegar entre campos con WRAP (sin los estados -1/-2 de
-        // NextSelect/PrevSelect, que son para navegar entre VARIOS grupos)
-        case LayoutKey::Up:
-        case LayoutKey::Down: {
-            int dir = (key == LayoutKey::Down) ? +1 : -1;
-            int s = group->selectIndex;
-            if (s < 0) s = (dir > 0) ? -1 : 0; // arrancar antes/en el 0
-            for (int k = 0; k < n; k++){
-                s += dir;
-                if (s < 0)  s = n - 1;
-                if (s >= n) s = 0;
-                if (group->properties[s]->Selectable() &&
-                    group->properties[s]->GetType() != PropertyType::Gap) break;
-            }
-            group->selectIndex = s;
-            break;
-        }
-        case LayoutKey::Left:
-        case LayoutKey::Right: {
-            if (group->selectIndex < 0) group->selectIndex = 0;
-            PropertieBase* sel = (group->selectIndex >= 0 && group->selectIndex < n)
-                                 ? group->properties[group->selectIndex] : NULL;
-            if (sel && sel->GetType() == PropertyType::Bool) sel->EditPropertie(); // togglea
-            else if (key == LayoutKey::Left) group->button_left();  // -paso
-            else group->button_right();                             // +paso
-            break;
-        }
-        case LayoutKey::Cancel: Close(); break; // Escape / soft-izq: cerrar
-        case LayoutKey::Enter:  Close(); break; // Enter / OK: confirmar y cerrar
-    }
-    return true;
-}
-
-void RedoMeshPanel::Release() {
-    numberDrag.Release();
-}
-
-// el panel sigue vivo? (para el test 'uipunteros': despues de borrar SU malla tiene que dar
-// false, sino quedan colgados gRedoMesh y los PropFloat::value que apuntan adentro de ella)
-// undo/redo: el panel trabaja sobre un snapshot PRE-operacion que ya no corresponde a la malla -> se cierra
-// LOS PANELES DE "AJUSTAR LA ULTIMA OPERACION" NACEN PLEGADOS: solo la flecha y el titulo de la operacion. Lo normal
-// es que ya haya quedado bien y se quiera seguir trabajando (en el N95 un panel grande desplegado de golpe interrumpia
-// todo); se despliega con un click en el titulo u OK. Plegado no se queda con las teclas ni con el mouse de afuera
-void RedoMeshPanel::Collapse() { if (group) { group->open = false; group->arrow = true; } }
-static void RedoCollapse(RedoMeshPanel* p) { if (p) p->Collapse(); }
 void RedoMeshPanelClose(){
     if (!gRedoPanel) return;
-    if (PopUpActive == gRedoPanel) PopUpActive = NULL;
+    if (PopUpActive == gRedoPanel) gRedoPanel->Close();
     delete gRedoPanel; gRedoPanel = NULL;
     gRedoMesh = NULL;
 }
-bool RedoMeshPanelActive(){ return gRedoPanel != NULL || gRedoMesh != NULL; }
+bool RedoMeshPanelActive(){ return gRedoPanel && PopUpActive == gRedoPanel; }
 
-void OpenRedoTrianglesToQuadsPanel(Mesh* m){
-    if (!m) return;
+static void OpenPanel(Mesh* mesh, RedoMeshPanel::Mode mode, const char* label, const void* step) {
+    if (!mesh) return;
     RedoMeshPanelClose();
-    gRedoPanel = new RedoMeshPanel(m, RedoMeshPanel::TrianglesToQuads);
+    gRedoPanel = new RedoMeshPanel(mesh, mode, step, label);
     PopUpActive = gRedoPanel;
+    g_redraw = true;
 }
 
-void OpenRedoMeshPanel(Mesh* m){
-    if (!m) return;
-    if (gRedoPanel){ delete gRedoPanel; gRedoPanel = NULL; } // reemplaza el anterior
-    gRedoPanel = new RedoMeshPanel(m);
-    RedoCollapse(gRedoPanel);
-    PopUpActive = gRedoPanel;
+void OpenMeshOperationPanel(Mesh* mesh, RedoMeshPanel::Mode mode, const void* step) {
+    OpenPanel(mesh, mode, NULL, step);
 }
 
-void OpenRedoNormalsPanel(Mesh* m){
-    if (!m) return;
-    if (gRedoPanel){ delete gRedoPanel; gRedoPanel = NULL; }
-    gRedoPanel = new RedoMeshPanel(m, 1); // modo 1 = Recalculate Normals
-    RedoCollapse(gRedoPanel);
-    PopUpActive = gRedoPanel;
+void OpenMeshCommandPanel(Mesh* mesh, const char* label, const void* step) {
+    if (step) OpenPanel(mesh, RedoMeshPanel::Command, label, step);
 }
 
-void OpenRedoBevelPanel(Mesh* m){
-    if (!m) return;
-    if (gRedoPanel){ delete gRedoPanel; gRedoPanel = NULL; }
-    gRedoPanel = new RedoMeshPanel(m, 4); // modo 4 = Bevel
-    RedoCollapse(gRedoPanel);
-    PopUpActive = gRedoPanel;
-}
-
-void OpenRedoInsetPanel(Mesh* m){
-    if (!m) return;
-    if (gRedoPanel){ delete gRedoPanel; gRedoPanel = NULL; }
-    gRedoPanel = new RedoMeshPanel(m, 3); // modo 3 = Inset Faces
-    RedoCollapse(gRedoPanel);
-    PopUpActive = gRedoPanel;
-}
-
-void OpenRedoVertexSlidePanel(Mesh* m){
-    if (!m) return;
-    if (gRedoPanel){ delete gRedoPanel; gRedoPanel = NULL; }
-    gRedoPanel = new RedoMeshPanel(m, 5); // modo 5 = Vertex Slide
-    RedoCollapse(gRedoPanel);
-    PopUpActive = gRedoPanel;
-}
-void OpenRedoLoopCutPanel(Mesh* m){
-    if (!m) return;
-    if (gRedoPanel){ delete gRedoPanel; gRedoPanel = NULL; }
-    gRedoPanel = new RedoMeshPanel(m, 2); // modo 2 = Loop Cut and Slide
-    RedoCollapse(gRedoPanel);
-    PopUpActive = gRedoPanel;
+void RedoMeshQuadsHistory(const void* step) {
+    if (gRedoPanel && PopUpActive == gRedoPanel) gRedoPanel->SetHistoryStep(step);
 }

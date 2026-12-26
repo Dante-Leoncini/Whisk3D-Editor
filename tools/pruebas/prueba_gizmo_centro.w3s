@@ -8,3 +8,9 @@ selobj Cubo.001
 viewtouch 1
 gizmocenter
 viewtouch 0
+
+keyreal 3d R
+keyreal 3d R
+xformactive 1 orbital
+keyreal 3d Esc
+xformactive 0

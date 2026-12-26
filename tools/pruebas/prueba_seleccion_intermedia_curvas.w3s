@@ -1,0 +1,23 @@
+window 1280 900
+scale 1
+add cube
+frame 1
+objpos 1 0 0
+keychan 0 0
+frame 10
+objpos 2 0 0
+keychan 0 0
+frame 15
+objpos 3 1 0
+keychan 0 1
+frame 20
+objpos 4 1 0
+keychan 0 0
+frame 30
+objpos 6 1 0
+keychan 0 0
+frame 40
+objpos 8 1 0
+keychan 0 0
+curverange timeline
+curverange spatial

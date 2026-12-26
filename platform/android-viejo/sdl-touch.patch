@@ -1,0 +1,22 @@
+--- SDLActivity.java
++++ SDLActivity.java
+@@ -1262,10 +1262,16 @@
+         int i = -1;
+         float x,y,p;
+ 
+-        // !!! FIXME: dump this SDK check after 2.0.4 ships and require API14.
+-        if (event.getSource() == InputDevice.SOURCE_MOUSE && SDLActivity.mSeparateMouseAndTouch) {
++        // Route physical mouse contacts independently of SDL's touch-to-mouse synthesis.
++        boolean mouse = (event.getSource() & InputDevice.SOURCE_MOUSE) == InputDevice.SOURCE_MOUSE;
++        if (Build.VERSION.SDK_INT >= 14) {
++            int tool = event.getToolType(event.getActionIndex());
++            mouse = tool == MotionEvent.TOOL_TYPE_MOUSE || (mouse &&
++                    !(tool == MotionEvent.TOOL_TYPE_FINGER && (event.getSource() & InputDevice.SOURCE_TOUCHSCREEN) == InputDevice.SOURCE_TOUCHSCREEN));
++        }
++        if (mouse) {
+             if (Build.VERSION.SDK_INT < 14) {
+-                mouseButton = 1; // all mouse buttons are the left button
++                mouseButton = action == MotionEvent.ACTION_UP ? 0 : 1; // primary button state
+             } else {
+                 try {
+                     mouseButton = (Integer) event.getClass().getMethod("getButtonState").invoke(event);

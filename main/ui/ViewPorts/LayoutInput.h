@@ -179,7 +179,8 @@ void LayoutPureGameToggle(); // MODO JUEGO PURO (N95 VERDE+0): 3D fullscreen con
 
 // menu TRANSFORM PIVOT POINT (objeto + edit): sale cerca de (mx,my). Setea el
 // pivote (g_transformPivot) que usan rotar/escalar.
-void LayoutMenuPivot(int mx, int my);
+int TransformPivotIcon();
+void LayoutMenuPivot(int mx, int my, bool above = false);
 // variante 2D del mismo menu (editor UV): sin "Active Element" (el UV no tiene elemento
 // activo). Mismo g_transformPivot y misma accion.
 void LayoutMenuPivotUV(int mx, int my);
@@ -195,7 +196,7 @@ bool EditXformActive();              // hay un transform de malla en curso
 void EditXformSnapshot();            // snapshot de la seleccion (lo llaman los starters G/R/S)
 void ClipMirrorReset();              // (def. en MeshEdit.cpp) olvida los verts "pegados" al plano del mirror clipping
 // (def. en MeshEdit.cpp) MERGE de la seleccion: 0 At Center, 1 At Cursor (cursorLocal), 2 Collapse, 3 By Distance(<dist)
-void MergeVertsEdit(Mesh* m, int mode, float dist, const Vector3& cursorLocal);
+void MergeVertsEdit(Mesh* m, int mode, float dist, const Vector3& cursorLocal, bool captureUndo = true);
 void EditXformRestart();          // restaura al snapshot (cambio de eje X/Y/Z)
 void EditXformConfirm();          // fija: recalcula bordes + normales de lo movido (salvo Mesh > Normals > Lock Normals)
 void EditXformCancel();           // descarta: restaura el snapshot
@@ -302,6 +303,7 @@ PopupMenu* LayoutSubmenuEditTransform(bool includeSlide);
 void LayoutMenuArmEdit(int mx, int my);
 // submenus reutilizables para embeber en los menus de barra construidos en ViewPort3D.cpp
 // (el menu "Mesh" de Edit Mode: Transform arriba, Snap y Delete; y el menu Object: Set/Clear Parent):
+PopupMenu* LayoutSubmenuBoneSnap();
 PopupMenu* LayoutSubmenuSnap();        // Snap (cursor/seleccion) -> menu Mesh
 PopupMenu* LayoutSubmenuDelete();      // Delete (vertices/aristas/caras/loops) -> menu Mesh
 PopupMenu* LayoutSubmenuMerge();       // Merge (At Center/Cursor/Collapse/By Distance) -> menu Mesh
@@ -319,7 +321,7 @@ void EditXformRotAxis(int dx, int dy);
 void EditXformRotOrbital(int dx, int dy);
 void EditXformRotAbs(const Quaternion& qAbs); // trackball (delta absoluto desde el inicio)
 void EditXformScale(int dx, int dy, float factor);
-void EditXformScaleSet(float f);   // el factor ABSOLUTO desde el inicio (el mouse: distancia al pivote / la inicial)
+void EditXformScaleSet(float f);   // el factor absoluto respecto de la seleccion al iniciar
 Vector3 EditXformPivotWorld();     // el pivote del transform de malla en curso (mundo)
 // valores acumulados para la barra de estado (Translate/Scale; la rotacion usa gAngleTransform)
 Vector3 EditXformTransDelta();
@@ -331,6 +333,7 @@ void LayoutRenderMenu(int screenW, int screenH);
 
 // FPS: llamar 1x por frame con el reloj de pared en ms (cada plataforma el suyo)
 void LayoutTickFPS(unsigned long wallMs);
+void LayoutFPSIdle();
 
 // Tab: alterna Object<->Edit Mode si el activo es una malla (true si alterno)
 bool LayoutToggleEditMode();

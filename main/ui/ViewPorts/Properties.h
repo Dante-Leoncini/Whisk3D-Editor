@@ -301,6 +301,8 @@ struct PropertiesRows {
     PropButton* propBtnPalBorder;
     PropButton* propBtnPalHover;
     PropButton* propBtnTex;      // textura de fondo (9 pedazos) opcional
+    PropBool*   propBtnFilter;
+    PropFloat*  propBtnIconUV[4];
     PropFloat*  propBtnTexBX;
     PropFloat*  propBtnTexBY;
     PropFloat*  propBtnTexEsc;
@@ -402,6 +404,7 @@ struct PropertiesRows {
     PropFloat*  propLightDist;     // la distancia en metros (hasta donde alumbra; el largo del cono)
     PropFloat*  propLightSpotCut;  // spot: angulo del cono
     PropFloat*  propLightSpotExp;  // spot: concentracion del haz
+    PropFloat*  propLightShadowStrength;
     PropFloat*  propLightRTRadius; // trazado de rayos: tamano de la lampara (0 = puntual, sombra dura)
     PropFloat*  propLightSunAngle; // el SOL: su Angulo (0..180) = 2 x rtRadius
     PropFloat*  propLightRTRays;   // trazado de rayos: rayos de sombra hacia esta lampara (0 = global)
@@ -496,8 +499,8 @@ struct PropertiesRows {
     GroupPropertie* propProbe;
     // PRECALCULAR LA ILUMINACION (ViewPorts/PropsBake.cpp): debajo de la tarjeta Material
     GroupPropertie* propBake;
-    PropButton* propBakeTex;
-    PropButton* propBakeUV;
+    std::vector<PropButton*> propBakeMaps;
+    PropBool* propBakeSeparate;
     PropFloat*  propBakeSamples;
     PropBool*   propBakeIndirect;
     PropFloat*  propBakeBounces;
@@ -507,7 +510,6 @@ struct PropertiesRows {
     PropButton* propBakeBar;
     PropButton* propBakeCancel;      // Cancelar (la cruz), abajo de la barra mientras hornea
     PropLabel*  propBakeNoticeTex;   // la textura elegida ya tiene la luz de OTRO objeto (hornear ahi pisa lo que se cruce)
-    PropLabel*  propBakeNotice;
     PropFloat*  propSlSize[3];
     PropFloat*  propSlPoints[3];
     PropFloat*  propSlRays;
@@ -525,6 +527,11 @@ struct PropertiesRows {
     PropButton* propSrBar; PropButton* propSrCancel;   // el progreso mientras hornea y Cancelar
     // LAS SOMBRAS EN TIEMPO REAL (ViewPorts/PropsShadows.cpp): debajo de la tarjeta Render
     GroupPropertie* propShadows;
+    PropFloat* propCavityRidge;
+    PropFloat* propCavityValley;
+    PropButton* propCavitySpace;
+    GroupPropertie* propPSX;
+    PropBool* propPSXCorrection;
     PropBool*   propShadowOn;
     PropBool*   propShadowRenderOnly;
     PropFloat*  propShadowMinDist;
@@ -533,7 +540,7 @@ struct PropertiesRows {
     PropFloat*  propShadowCut[3];
     PropFloat*  propShadowBorder;
     PropFloat*  propShadowBlur;
-    PropButton* propShadowRes;
+    PropButton *propShadowRes, *propShadowPreviewRes;
     PropBool*   propShadowSoft;
     PropFloat*  propShadowInt;
     PropColor*  propShadowColor;   // el color de la sombra
@@ -970,7 +977,6 @@ struct PropertiesRows {
     PropBool*   propMatSSR;      // REFLEJOS EN PANTALLA (luz por pixel)
     // SHADER ESCRITO (objects/WrittenShader.h): el tilde, el archivo, Compile (+ el lapiz: editar en el IDE) y el resultado
     PropButton* propBtnShaderModel;
-    PropFloat* propPSXSnap;
     PropColor* propPSXSpecular;
     PropButton* propBtnShader;
     PropButton* propBtnShaderComp;
@@ -980,6 +986,14 @@ struct PropertiesRows {
     PropButton* propShaderTexture[w3dEngine::ShaderTextureInputs];
     PropButton* propBtnReflectMode; // dropdown del MODO de Reflection (Matcap/Sphere Map/Equirect; visible si Reflection ON)
     PropButton* propBtnShading;
+    GroupPropertie* propBakedCard;
+    PropButton* propBakedShader;
+    std::vector<PropButton*> propBakedMaps;
+    PropFloat* propBakedRoughness;
+    PropFloat* propBakedMetallic;
+    PropBool* propBakedFilter;
+    PropBool* propBakedLight;
+    PropBool*   propBakedMaterial;
     PropBool*   propMatLightInd;      // "Indirect light": la sonda de luz por vertice en el pipeline fijo (Material::lightIndirect)   // dropdown del SOMBREADO: por vertice / por pixel (solo con shaders y Lighting ON)
     // ---- CAPAS DE TEXTURA (TexLayer): hasta 4 capas. El boton + de la lista abre el selector
     //      de textura; "No Texture" borra la capa elegida. ----

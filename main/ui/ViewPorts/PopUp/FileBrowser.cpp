@@ -42,8 +42,63 @@ namespace {
     PopupMenu* gFBContext = NULL;
 }
 
+#if defined(__ANDROID__) && !defined(W3D_ANDROID_OLD)
+// Solo el hilo SDL guarda el explorador. El callback Java envia un token, nunca un puntero.
+static FileBrowser* permissionBrowser = NULL;
+static unsigned int folderToken = 0;
+static std::string pendingFolder;
+static bool pendingHistory;
+static const int storageEvent = 0x57334641;
+
+extern "C" JNIEXPORT void JNICALL Java_com_whisk3d_Whisk3DActivity_nativeStorageGranted(JNIEnv*, jclass, jint token) {
+    SDL_Event e;
+    SDL_zero(e);
+    e.type = SDL_USEREVENT;
+    e.user.code = storageEvent;
+    e.user.windowID = (Uint32)token;
+    SDL_PushEvent(&e);
+}
+
+bool W3dFileBrowserPermissionEvent(const SDL_Event& e) {
+    if (e.type != SDL_USEREVENT || e.user.code != storageEvent) return false;
+    if (permissionBrowser && PopUpActive == permissionBrowser && e.user.windowID == folderToken) {
+        const std::string dir = pendingFolder;
+        permissionBrowser->Navigate(dir, pendingHistory);
+    }
+    return true;
+}
+
+static bool BrowseAndroidFolder(FileBrowser* browser, const std::string& dir, bool history) {
+    permissionBrowser = NULL;
+    const unsigned int token = ++folderToken;
+    if (SDL_GetAndroidSDKVersion() < 23) return true;
+    JNIEnv* env = static_cast<JNIEnv*>(SDL_AndroidGetJNIEnv());
+    if (!env || env->PushLocalFrame(6) < 0) return true;
+    jobject activity = static_cast<jobject>(SDL_AndroidGetActivity());
+    jclass cls = activity ? env->GetObjectClass(activity) : NULL;
+    jmethodID method = cls ? env->GetMethodID(cls, "w3dBrowseFolder", "([BZI)Z") : NULL;
+    jbyteArray path = method ? env->NewByteArray((jsize)dir.size()) : NULL;
+    bool ready = true;
+    if (path) {
+        env->SetByteArrayRegion(path, 0, (jsize)dir.size(), (const jbyte*)dir.data());
+        ready = env->CallBooleanMethod(activity, method, path, (jboolean)browser->modeSave, (jint)token);
+    }
+    if (env->ExceptionCheck()) { env->ExceptionClear(); ready = true; }
+    env->PopLocalFrame(NULL);
+    if (!ready) { permissionBrowser = browser; pendingFolder = dir; pendingHistory = history; }
+    return ready;
+}
+#endif
+
 static void DiskBookmarks(std::vector<w3dFileSystem::Bookmark>& bookmarks) {
     w3dFileSystem::GetBookmarks(bookmarks);
+#if defined(__ANDROID__) && !defined(W3D_ANDROID_OLD)
+    // Si Home cayó en la carpeta privada, el almacenamiento compartido debe seguir accesible para pedir permiso.
+    if (SDL_GetAndroidSDKVersion() >= 23 && w3dFileSystem::GetHomeDir() == w3dFileSystem::GetUserDataDir()) {
+        w3dFileSystem::Bookmark shared; shared.name = T("Shared storage"); shared.path = "/sdcard"; shared.user = false;
+        bookmarks.insert(bookmarks.begin(), shared);
+    }
+#endif
 #ifdef __ANDROID__
     JNIEnv* env = static_cast<JNIEnv*>(SDL_AndroidGetJNIEnv());
     if (!env || env->PushLocalFrame(8) < 0) return;
@@ -254,6 +309,7 @@ FileBrowser::FileBrowser(const std::string& title, const std::string& newActionL
                          const std::string& filter, void (*accept)(const std::string&))
     : PopUpBase(title) {
     onAccept = accept; actionLabel = newActionLabel; filterExt = filter;
+    foldersOnly = false;
     modeSave = false;
     withName = false; confirming = false; nameX = nameY = nameW = nameH = 0;
     projectView = -1;
@@ -292,6 +348,9 @@ FileBrowser::FileBrowser(const std::string& title, const std::string& newActionL
 }
 
 FileBrowser::~FileBrowser() {
+#if defined(__ANDROID__) && !defined(W3D_ANDROID_OLD)
+    if (permissionBrowser == this) permissionBrowser = NULL;
+#endif
     delete card; delete pane;
     delete btnBack; delete btnFwd; delete btnUp; delete btnRefresh; delete btnView; delete btnNewFolder;
     delete btnBmAdd; delete btnBmDel; delete btnCancel; delete btnAction;
@@ -307,7 +366,7 @@ bool FileBrowser::fileSelected() const {
 // seleccionado) confirma ESA carpeta -> "Usar carpeta actual"; si tocaste un archivo pasa
 // a la accion del caller (Guardar/Elegir = sobrescribir ese archivo).
 std::string FileBrowser::LabelAction() const {
-    if (withName) return actionLabel;
+    if (withName || foldersOnly) return actionLabel;
     if (!libBrowse.empty()) {   // (la libreria: dice QUE se va a agregar)
         std::string e = PickedLib();
         if (e.empty()) return actionLabel;
@@ -330,12 +389,13 @@ static std::string BarName(const std::string& t) {
 bool FileBrowser::selectionValid() const {
     if (withName) return !BarName(fileName.text).empty();
     if (!libBrowse.empty()) return !PickedLib().empty();
-    if (modeSave) return true; // guardar: el boton "elige la carpeta actual" (siempre activo)
+    if (modeSave || foldersOnly) return true; // guardar: el boton "elige la carpeta actual" (siempre activo)
     return fileSelected();
 }
 
 bool FileBrowser::PassesFilter(const w3dFileSystem::DirEntry& e) const {
     if (e.isDir) return true;
+    if (foldersOnly) return false;
     if (filterExt.empty()) return true;
     // filterExt = lista de extensiones separadas por espacio (".png .jpg ...")
     size_t pos = 0;
@@ -384,6 +444,9 @@ static std::string StartFolder() {
 #ifdef W3D_3DS
     return w3dFileSystem::GetDefaultOutputDir();
 #else
+#if defined(__ANDROID__) && !defined(W3D_ANDROID_OLD)
+    if (SDL_GetAndroidSDKVersion() >= 23 && w3dFileSystem::IsDir("/sdcard")) return "/sdcard";
+#endif
     return w3dFileSystem::GetHomeDir();
 #endif
 }
@@ -490,7 +553,17 @@ void FileBrowser::Update() {
     Layout();
     ScrollByTouch(0, 0);
 }
-void FileBrowser::Navigate(const std::string& dir, bool pushHistory) {
+void FileBrowser::Navigate(const std::string& requested, bool pushHistory) {
+#if defined(__ANDROID__) && !defined(W3D_ANDROID_OLD)
+    std::string dir = requested;
+    if (!Virtual() && !BrowseAndroidFolder(this, dir, pushHistory)) {
+        if (!currentPath.empty()) return;
+        dir = w3dFileSystem::GetUserDataDir();
+        pushHistory = false;
+    }
+#else
+    const std::string& dir = requested;
+#endif
     std::vector<w3dFileSystem::DirEntry> test;
     if (!Virtual() && !w3dFileSystem::ListDir(dir, test)) return;
     FBFreeThumbs(); // cambiar de carpeta libera TODAS las miniaturas (no acumular RAM/VRAM)
@@ -512,7 +585,7 @@ void FileBrowser::Navigate(const std::string& dir, bool pushHistory) {
     // boton verde pasaria solo a "sobrescribir ese" en vez de "Usar carpeta actual"
     // (y confirmar guardaria en el archivo equivocado). Las flechas siguen entrando
     // a la zona de archivos por MoveFocus.
-    if (pushHistory && !entries.empty() && !modeSave) {
+    if (pushHistory && !entries.empty() && !modeSave && !foldersOnly) {
         focusZone = FZ_FILES; selected = 0;
     }
 }
@@ -589,7 +662,10 @@ void FileBrowser::Accept() {
         Close(); if (cb) cb(full);
         return;
     }
-    if (modeSave) {
+    if (foldersOnly) {
+        full = selected >= 0 && selected < (int)entries.size() ?
+            w3dFileSystem::JoinPath(currentPath, entries[selected].name) : currentPath;
+    } else if (modeSave) {
         // guardar: si hay un archivo sel -> su ruta (sobrescribir); si no -> la carpeta actual
         if (fileSelected())
             full = w3dFileSystem::JoinPath(currentPath, entries[selected].name);
@@ -1721,6 +1797,14 @@ const char* const kUseCurrentFolder = "Use this folder";     // pantalla angosta
 #else
 const char* const kUseCurrentFolder = "Use current folder";
 #endif
+
+void OpenFolderBrowser(const std::string& title, const std::string& actionLabel, void (*accept)(const std::string&)) {
+    if (PopUpActive) PopUpActive->Close();
+    FileBrowser* fb = new FileBrowser(title, actionLabel, "", accept);
+    fb->foldersOnly = true;
+    PopUpActive = fb;
+    fb->Open(StartFolder());
+}
 
 void OpenFileBrowser(const std::string& title, const std::string& actionLabel,
                       const std::string& filter, void (*accept)(const std::string&),

@@ -1,0 +1,134 @@
+window 1100 800
+scale 1
+layoutdefault
+viewtouch 1
+trpanel off
+add cube
+keyreal 3d S
+xformactive 1
+finger down 200 200
+finger move 320 200
+finger up
+objscaleat 2 2 2
+xformactive 1
+finger down 414 322
+objscaleat 2 2 2
+finger move 414 202
+finger up
+objscaleat 4 4 4
+finger down 210 170
+finger move 150 230
+finger up
+objscaleat 2 2 2
+tbtap accept
+xformactive 0
+undo
+objscaleat 1 1 1
+
+# Dragging the sensitivity slider changes only subsequent strokes.
+keyreal 3d S
+finger down 300 200
+finger move 420 200
+finger up
+objscaleat 2 2 2
+finger down 270 670
+finger move 370 670
+finger up
+objscaleat 2 2 2
+finger down 400 300
+finger move 460 300
+finger up
+objscaleat 4 4 4
+# Restore 1x sensitivity, then cancel the whole gesture.
+finger down 370 670
+finger move 270 670
+finger up
+objscaleat 4 4 4
+tbtap cancel
+objscaleat 1 1 1
+
+# The X handle and the next free touch belong to the same undo step.
+view3d gizmo 1
+gizmomode 2
+fingergizmo 0 120 0 10
+xformactive 1
+objscaleat 2 1 1
+finger down 205 315
+finger move 205 195
+finger up
+objscaleat 4 1 1
+tbtap accept
+undo
+objscaleat 1 1 1
+
+# Leave touch navigation so drags edit the mesh selection.
+viewtouch 0
+modemenu edit
+selmode vertex
+select all
+keyreal 3d S
+finger down 300 200
+finger move 300 80
+finger up
+scalegesturevalue 2
+finger down 410 360
+finger move 290 360
+finger up
+scalegesturevalue 1
+tbtap cancel
+xformactive 0
+selmode edge
+select all
+keyreal 3d S
+finger down 300 200
+finger move 300 80
+finger up
+scalegesturevalue 2
+finger down 410 360
+finger move 290 360
+finger up
+scalegesturevalue 1
+tbtap cancel
+xformactive 0
+selmode face
+select all
+keyreal 3d S
+finger down 300 200
+finger move 300 80
+finger up
+scalegesturevalue 2
+finger down 410 360
+finger move 290 360
+finger up
+scalegesturevalue 1
+tbtap cancel
+xformactive 0
+modemenu object
+addarmature
+modemenu edit
+keyreal 3d A
+keyreal 3d S
+finger down 300 200
+finger move 300 80
+finger up
+scalegesturevalue 2
+finger down 410 360
+finger move 290 360
+finger up
+scalegesturevalue 1
+tbtap cancel
+xformactive 0
+modemenu object
+modemenu pose
+keyreal 3d A
+keyreal 3d S
+finger down 300 200
+finger move 300 80
+finger up
+scalegesturevalue 2
+finger down 410 360
+finger move 290 360
+finger up
+scalegesturevalue 1
+tbtap cancel
+xformactive 0

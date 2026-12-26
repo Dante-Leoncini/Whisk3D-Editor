@@ -24,6 +24,16 @@
 class ViewportBase;
 class Button;
 
+// Pointer deltas are weighted when received, so changing sensitivity between
+// strokes never rescales the part of a transform that is already applied.
+bool TransformSensitivityVisible(const ViewportBase* vp);
+float TransformSensitivity();
+void SetTransformSensitivity(float value);
+float TransformScaleFromPixels(float pixels);
+void ResetScaleDrag();
+float DragScaleFactor(int dx, int dy);
+float TransformAngleStep(float angle, float& previous, bool& captured);
+
 // float -> texto portable (sin %f, que no anda en Symbian). Extraido del 3D (era W3dFmtF).
 std::string W3dFmtFloat(float v, int dec);
 

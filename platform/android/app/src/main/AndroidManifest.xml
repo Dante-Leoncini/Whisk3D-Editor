@@ -7,11 +7,8 @@
     <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
     <uses-feature android:name="android.hardware.camera.front" android:required="false" />
 
-    <!-- Leer texturas/modelos del almacenamiento (Descargas, etc.) en Android <=10: el pedido en runtime lo hace
-         main.cpp (SDL_AndroidRequestPermission, solo API<=29). Desde Android 11 todo pasa por MANAGE_EXTERNAL_STORAGE.
-         NO va READ_MEDIA_IMAGES: nadie lo pedia en runtime (no servia de nada; las texturas se leen con "All files
-         access") y Google Play obliga a justificar los permisos de fotos y videos o usar el selector de fotos. -->
-    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
+    <!-- El explorador nativo pide almacenamiento compartido al navegar. -->
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
     <!-- Escribir el OBJ/MTL exportado y el render PNG. WRITE_EXTERNAL_STORAGE es no-op
          en API 30+ (scoped storage); con requestLegacyExternalStorage vale en API<=29,
          que es donde el file browser escribe a /sdcard por fopen. -->
@@ -60,14 +57,52 @@
 
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-            <!-- abrir un proyecto .w3d desde el gestor de archivos (equivale al
-                 doble click de PC). Se filtra por EXTENSION porque .w3d no tiene
-                 MIME registrado en Android (llega como octet-stream o texto). -->
+            <!-- Project MIME also works when the provider exposes only a document ID. -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
-                <data android:scheme="file" android:host="*" android:pathPattern=".*\\.w3d" android:mimeType="*/*" />
-                <data android:scheme="content" android:host="*" android:pathPattern=".*\\.w3d" android:mimeType="*/*" />
+                <data android:mimeType="application/vnd.whisk3d.project+zip" />
+                <data android:mimeType="application/x-whisk3d" />
+            </intent-filter>
+            <!-- Generic content URIs from Downloads and archive-aware file managers.
+                 The activity checks the document name or the Whisk3D container signature. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" />
+                <data android:mimeType="application/octet-stream" />
+                <data android:mimeType="application/zip" />
+                <data android:mimeType="application/x-zip-compressed" />
+            </intent-filter>
+            <!-- Named files may arrive with an arbitrary MIME type, or without one. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" android:host="*" />
+                <data android:scheme="file" android:host="*" />
+                <data android:pathPattern=".*\\.w3d" />
+                <data android:pathPattern=".*\\..*\\.w3d" />
+                <data android:pathPattern=".*\\..*\\..*\\.w3d" />
+                <data android:pathPattern=".*\\.W3D" />
+                <data android:pathSuffix=".w3d" />
+                <data android:pathSuffix=".w3D" />
+                <data android:pathSuffix=".W3d" />
+                <data android:pathSuffix=".W3D" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" android:host="*" />
+                <data android:scheme="file" android:host="*" />
+                <data android:pathPattern=".*\\.w3d" />
+                <data android:pathPattern=".*\\..*\\.w3d" />
+                <data android:pathPattern=".*\\..*\\..*\\.w3d" />
+                <data android:pathPattern=".*\\.W3D" />
+                <data android:pathSuffix=".w3d" />
+                <data android:pathSuffix=".w3D" />
+                <data android:pathSuffix=".W3d" />
+                <data android:pathSuffix=".W3D" />
             </intent-filter>
         </activity>
         <activity android:name="com.whisk3d.camera.TextureCameraActivity"

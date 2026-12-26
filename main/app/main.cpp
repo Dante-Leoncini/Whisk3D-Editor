@@ -1,3 +1,4 @@
+#include "ui/ViewPorts/TransformUI.h"
 #include "io/VideoProxy.h"
 #include "objects/Sound.h"
 #ifndef _WIN32
@@ -95,7 +96,10 @@ static void W3dPresent(SDL_Window* w) {
     return;
 #endif
 #ifdef W3D_VULKAN
-    if (w3dEngine::ActiveBackend() == w3dEngine::BackendVulkan) { VkGLPresent(); return; }
+    if (w3dEngine::ActiveBackend() == w3dEngine::BackendVulkan) {
+        if (VkGLPresent()) g_redraw = true;
+        return;
+    }
 #endif
     SDL_GL_SwapWindow(w);
 }
@@ -364,6 +368,9 @@ EM_JS(void, WebUnloadFile, (const char* pathPtr, const char* namePtr), {
     #include <GLES/glext.h>
     // para pasarle el AAssetManager del APK al Core (que lee texturas sin SDL)
     #include <jni.h>
+#ifndef W3D_ANDROID_OLD
+    #include <mutex>
+#endif
     #include <android/asset_manager.h>
     #include <android/asset_manager_jni.h>
 #else
@@ -668,6 +675,7 @@ Config loadConfig(const std::string& filename) {
             else if (key == "viewportAAVulkan") cfg.viewportAntialias[w3dEngine::BackendVulkan] = atoi(value.c_str());
             else if (key == "mipmaps") { cfg.mipmaps = (value == "true" || value == "1");
                                          w3dEngine::SetMipmapsGlobal(cfg.mipmaps); }
+            else if (key == "transformSensitivity") SetTransformSensitivity((float)atof(value.c_str()));
             else if (key == "liveTextureModifiers") cfg.liveTextureModifiers = (value == "true" || value == "1");
             else if (key == "width") cfg.width = std::stoi(value);
             else if (key == "height") cfg.height = std::stoi(value);
@@ -919,6 +927,20 @@ static void WindowRearrange() {
     if (!W3dKeyboardVisible() && !W3dKeyboardIDECurrentHeight()) { extern void LayoutScreenSize(int, int); LayoutScreenSize(winW, winH); }
 }
 
+#if defined(__linux__) && !defined(__ANDROID__) && !defined(__EMSCRIPTEN__)
+// El compositor puede terminar de maximizar mientras se carga el proyecto. SDL
+// informa el tamaño lógico del cliente, la misma unidad que los eventos del mouse.
+static void SyncLinuxWindowSize() {
+    int width, height;
+    SDL_GetWindowSize(window, &width, &height);
+    if (width <= 0 || height <= 0 || (width == winW && height == winH)) return;
+    winW = width;
+    winH = height;
+    WindowRearrange();
+    g_redraw = true;
+}
+#endif
+
 // LA WEB RENDERIZANDO UN VIDEO (Render Animation a MP4, Properties.cpp): va de a unos cuadros por vuelta del bucle del
 // navegador y el editor queda bloqueado como al compilar un juego
 #ifdef __EMSCRIPTEN__
@@ -927,7 +949,38 @@ extern bool W3dWebRenderTick();
 #else
 static bool W3dWebRenderInProgress() { return false; }
 #endif
+// The compositor must confine the mouse before the next motion event. A warp in
+// response to motion alone cannot keep a fast pointer inside an unfocused window.
+static void SyncTransformMouseGrab(const SDL_Event* event) {
+#if (defined(_WIN32) || defined(__linux__) || defined(__APPLE__)) && !defined(__ANDROID__) && !defined(__EMSCRIPTEN__) && SDL_VERSION_ATLEAST(2, 0, 16)
+    static bool physicalMouse = true;
+    static bool ownsGrab = false;
+    if (!window) return;
+    if (event) {
+        if (event->type == SDL_MOUSEBUTTONDOWN) physicalMouse = event->button.which != SDL_TOUCH_MOUSEID;
+        else if (event->type == SDL_MOUSEMOTION) physicalMouse = event->motion.which != SDL_TOUCH_MOUSEID;
+        else if (event->type == SDL_FINGERDOWN) physicalMouse = false;
+        else if (event->type == SDL_KEYDOWN) physicalMouse = true;
+    }
+    const bool transform = state == translation || state == rotation || state == EditScale;
+    const bool wanted = transform && Viewport3DActive && physicalMouse && !PopUpActive &&
+        !LayoutMenuOpen() && SDL_GetKeyboardFocus() == window;
+    if (wanted && !ownsGrab && !SDL_GetWindowMouseGrab(window)) {
+        SDL_SetWindowMouseGrab(window, SDL_TRUE);
+        ownsGrab = true;
+    } else if (!wanted && ownsGrab) {
+        SDL_SetWindowMouseGrab(window, SDL_FALSE);
+        ownsGrab = false;
+    }
+#else
+    (void)event;
+#endif
+}
+
 static void ProcessEvent(SDL_Event& e) {
+#if defined(__ANDROID__) && !defined(W3D_ANDROID_OLD)
+    if (W3dFileBrowserPermissionEvent(e)) { g_redraw = true; return; }
+#endif
 #ifdef _WIN32
     if (e.type == SDL_WINDOWEVENT && e.window.event == SDL_WINDOWEVENT_FOCUS_GAINED &&
         g_windowsTitleBarTheme == W3dTitleBarSystem)
@@ -997,6 +1050,10 @@ static void ProcessEvent(SDL_Event& e) {
         return;
     }
 #endif
+#if defined(__ANDROID__)
+    // SDL forwards the undecoded URI path on startup. Java resolves the granted URI separately.
+    if (e.type == SDL_DROPFILE) { SDL_free(e.drop.file); return; }
+#endif
 #if !defined(__ANDROID__) && !defined(__EMSCRIPTEN__)
     // un ARCHIVO soltado desde el explorador del sistema (Windows / Linux / Mac): al viewport que queda bajo el puntero
     // (ver UI/ViewPorts/DropResource.cpp). Wayland entrega la posicion local al soltar. Los otros
@@ -1024,6 +1081,18 @@ static void ProcessEvent(SDL_Event& e) {
         return;
     }
 #endif
+#if defined(__linux__) && !defined(__ANDROID__) && !defined(__EMSCRIPTEN__)
+    if (e.type == SDL_WINDOWEVENT &&
+        (e.window.event == SDL_WINDOWEVENT_RESIZED || e.window.event == SDL_WINDOWEVENT_SIZE_CHANGED ||
+         e.window.event == SDL_WINDOWEVENT_EXPOSED || e.window.event == SDL_WINDOWEVENT_SHOWN ||
+         e.window.event == SDL_WINDOWEVENT_MAXIMIZED || e.window.event == SDL_WINDOWEVENT_RESTORED)) {
+        if (window && e.window.windowID == SDL_GetWindowID(window)) {
+            SyncLinuxWindowSize();
+            g_redraw = true;
+        }
+        return;
+    }
+#endif
     if (e.type == SDL_WINDOWEVENT && e.window.event == SDL_WINDOWEVENT_RESIZED) {
 #ifdef __EMSCRIPTEN__
         // WEB: el SDL avisa el tamano CSS (sin el devicePixelRatio). El tamano de verdad lo pone MainLoopFrame en el
@@ -1035,13 +1104,49 @@ static void ProcessEvent(SDL_Event& e) {
         WindowRearrange();
     } else {
         InputUserSDL3(e);
+        SyncTransformMouseGrab(&e);
     }
 }
 
 // "--render-image" / "--render-animation" (main, abajo): 1 = una imagen, 2 = la animacion. Se lanza desde el bucle,
 // con el proyecto ya dibujado una vez (la vista del render, el contexto y el tamanio de la ventana ya estan)
 static int g_renderAtStart = 0, g_renderAtStartFrames = 0;
+#if defined(__ANDROID__) && !defined(W3D_ANDROID_OLD)
+// ACTION_VIEW can arrive before SDL initializes or while the editor is asleep.
+// Only the editor thread may prompt for unsaved changes or replace the scene.
+static std::mutex androidProjectMutex;
+static std::string androidProjectRequest;
+extern "C" JNIEXPORT void JNICALL Java_com_whisk3d_Whisk3DActivity_nativeOpenProject(
+        JNIEnv* env, jclass, jbyteArray utf8Path) {
+    const jsize size = env->GetArrayLength(utf8Path);
+    if (!size) return;
+    std::string path(size, '\0');
+    env->GetByteArrayRegion(utf8Path, 0, size, reinterpret_cast<jbyte*>(&path[0]));
+    if (env->ExceptionCheck()) return;
+    std::lock_guard<std::mutex> lock(androidProjectMutex);
+    androidProjectRequest.swap(path);
+}
+static void AndroidOpenRequestedProject() {
+    std::string path;
+    {
+        std::lock_guard<std::mutex> lock(androidProjectMutex);
+        if (androidProjectRequest.empty()) return;
+        extern bool CompileGameInProgress();
+        if (CompileGameInProgress()) return;
+        androidProjectRequest.swap(path);
+    }
+    extern void OpenProjectFrom(const std::string&);
+    OpenProjectFrom(path);
+}
+#endif
 static void MainLoopFrame() {
+    extern void W3dExtLibPollDirectories();
+    W3dExtLibPollDirectories();
+#if defined(__ANDROID__) && !defined(W3D_ANDROID_OLD)
+    AndroidOpenRequestedProject();
+    extern void W3dPollCardSave();
+    W3dPollCardSave();
+#endif
 #ifdef W3D_MCP
     W3dHistoryFrame();   // la grabadora de pasos: lo que cambio (sin W3D_HISTORY no hace nada)
     // el MCP (--mcp): los pedidos de la IA se atienden aca, entre cuadros. Si el cliente se va, el editor se cierra
@@ -1068,6 +1173,10 @@ static void MainLoopFrame() {
     // stack limpio, porque el boton que la pidio vive en el layout a destruir
     // (y el NUEVO PROYECTO de la tarjeta Archivo / la pantalla de inicio, igual: import_w3d.cpp)
     { extern void ProcessPendingProject(); ProcessPendingProject(); }
+#if defined(__linux__) && !defined(__ANDROID__) && !defined(__EMSCRIPTEN__)
+    // Las operaciones bloqueantes pueden haber consumido el evento de tamaño.
+    SyncLinuxWindowSize();
+#endif
     Counters();
     // EL TITULO de la ventana dice el proyecto y un '*' si hay algo sin guardar (cada medio segundo: listar lo
     // sucio recorre la biblioteca)
@@ -1203,7 +1312,10 @@ static void MainLoopFrame() {
     {
       extern bool W3dInertiaActive();   // un panel que sigue deslizando solo despues de soltarlo (controls.cpp)
       bool _animPre = HasAnimationActive() || !VertexAnimationActives.empty() || PlayAnimation || W3dInertiaActive();
-      if (!_animPre && !_needRender && !g_redraw && !W3dProfLogOn() && SDL_WaitEventTimeout(&e, KeyboardPad::RepeatWait(200))) ProcessEvent(e); }
+      if (!_animPre && !_needRender && !g_redraw && !W3dProfLogOn()) {
+          LayoutFPSIdle();
+          if (SDL_WaitEventTimeout(&e, KeyboardPad::RepeatWait(200))) ProcessEvent(e);
+      } }
 #endif
 #ifdef W3D_DREAMCAST
     {   // el control de la consola como mouse (fuera del modo juego; con el juego corriendo el control es del juego)
@@ -1229,7 +1341,8 @@ static void MainLoopFrame() {
         W3dPspControls(AnimIsGame && PlayAnimation && SimActive());
     }
 #endif
-    while (SDL_PollEvent(&e)) ProcessEvent(e); // manejo compartido (mismo que la espera de reposo)
+    while (SDL_PollEvent(&e)) ProcessEvent(e);
+    SyncTransformMouseGrab(NULL); // manejo compartido (mismo que la espera de reposo)
     // la PULSACION LARGA tactil (agarrar una fila del outliner): se mide con el reloj, no con eventos
     { extern void ControlsTick(); ControlsTick(); }
 #ifdef __EMSCRIPTEN__
@@ -1440,6 +1553,7 @@ static void MainLoopFrame() {
 #endif
     g_didRender = doRender; // el loop de escritorio lo lee: si dibujo -> pacea 60fps; si no -> bloquea en eventos (0% CPU)
     g_prof.logic = _renderNowMs - _profFrame0; // profiler: input + anim + notificaciones + carga diferida de texturas
+    if (!doRender) LayoutFPSIdle();
     if (doRender) {
         lastRenderTime = now;
         double _profRender0 = W3dNowMs();
@@ -1744,6 +1858,17 @@ int main(int argc, char* argv[]) {
         if (env && activity) {
             jclass clazz = env->GetObjectClass(activity);
             AndroidPackageVersion(env, activity, clazz);
+            // SDL reports touchscreen positions in window pixels, the same units as ViewConfiguration.
+            jclass configType = env->FindClass("android/view/ViewConfiguration");
+            jmethodID getConfig = env->GetStaticMethodID(configType, "get", "(Landroid/content/Context;)Landroid/view/ViewConfiguration;");
+            jobject config = env->CallStaticObjectMethod(configType, getConfig, activity);
+            if (config) {
+                jmethodID getSlop = env->GetMethodID(configType, "getScaledDoubleTapSlop", "()I");
+                extern int g_androidDoubleTapSlopPx;
+                g_androidDoubleTapSlopPx = env->CallIntMethod(config, getSlop);
+                env->DeleteLocalRef(config);
+            }
+            env->DeleteLocalRef(configType);
             jmethodID mid = env->GetMethodID(clazz, "getAssets", "()Landroid/content/res/AssetManager;");
             jobject amJava = env->CallObjectMethod(activity, mid);
             AAssetManager* am = AAssetManager_fromJava(env, amJava);
@@ -1753,20 +1878,6 @@ int main(int argc, char* argv[]) {
             env->DeleteLocalRef(activity);
         }
     }
-    // PERMISOS por NIVEL DE API. OJO: SDL_AndroidRequestPermission BLOQUEA el arranque esperando el callback del
-    // sistema; pedir un permiso NO declarado para esa API (ej. WRITE_EXTERNAL_STORAGE en API>=30, maxSdkVersion=29)
-    // es inutil (scoped storage: no se puede otorgar) y RIESGOSO (puede no llegar el callback y colgar el inicio ->
-    // "no anda en Android 11+"). Por eso se piden SOLO los que corresponden.
-    int androidApi = SDL_GetAndroidSDKVersion();
-    if (androidApi <= 29) {
-        // Android <=10 (legacy storage): permisos clasicos. Con requestLegacyExternalStorage, el fopen a /sdcard anda.
-        SDL_AndroidRequestPermission("android.permission.READ_EXTERNAL_STORAGE");
-        SDL_AndroidRequestPermission("android.permission.WRITE_EXTERNAL_STORAGE");
-    }
-    // Android 11+ (API>=30): "All files access" (MANAGE_EXTERNAL_STORAGE) para leer/escribir ARCHIVOS arbitrarios
-    // (modelos/texturas) con el file browser interno; lo pide el Activity (Whisk3DActivity.onCreate abre Settings).
-    // Los permisos de media NO sirven (solo imagenes/videos). Con "All files access" otorgado, Descargas vuelve a ser
-    // escribible por fopen -> la salida por defecto sigue siendo Descargas (ver GetDefaultOutputDir), como en Android<=10.
     #endif
 
     // Configuración OpenGL
@@ -1991,6 +2102,11 @@ int main(int argc, char* argv[]) {
     // Constructor de Whisk3D universal (Android, PC)
     // LAS PRUEBAS arrancan con la escena de siempre (el cubo en el origen, sin piso): ver W3dCreateDefaultScene
     { extern bool g_w3dTestScene; for (int ai = 1; ai < argc; ai++) if (std::string(argv[ai]) == "--script") g_w3dTestScene = true; }
+    // A project passed on the command line opens inside ConstructUniversal.
+    g_swapWindow = window;
+    LayoutSwapBuffers = PCSwapBuffers;
+    W3dScreenHeight = MenuScreenH = winH;
+    MenuScreenW = winW;
     ConstructUniversal(argc, argv);
 
     // "Add > import Wavefront" del menu + Load Texture + warp/swap: hooks de ESCRITORIO (Windows + Linux). En Android
@@ -2003,7 +2119,6 @@ int main(int argc, char* argv[]) {
     LayoutImportStl = PCImportStl;
     DialogLoadTexture = PCLoadTextureIn; // "Load Texture" (base Y normal map) -> browser compartido
     LayoutWarpMouse = PCWarpMouse;
-    g_swapWindow = window; LayoutSwapBuffers = PCSwapBuffers; // barra de progreso (export/import)
     { extern void (*W3dProgressPoll)(); W3dProgressPoll = PCProgressPoll; }   // (Cancelar en la barra)
 #endif
 #ifdef __ANDROID__
@@ -2016,7 +2131,6 @@ int main(int argc, char* argv[]) {
     LayoutImportGlb = PCImportGlb;
     LayoutImportStl = PCImportStl;
     DialogLoadTexture = PCLoadTextureIn;
-    g_swapWindow = window; LayoutSwapBuffers = PCSwapBuffers;
     { extern void (*W3dProgressPoll)(); W3dProgressPoll = PCProgressPoll; }   // (Cancelar en la barra)
 #endif
 #ifdef __EMSCRIPTEN__
@@ -2034,6 +2148,10 @@ int main(int argc, char* argv[]) {
     { extern void W3dControlsOpenThatHas(); W3dControlsOpenThatHas(); }
 
     running = true;
+#if defined(__linux__) && !defined(__ANDROID__) && !defined(__EMSCRIPTEN__)
+    SDL_PumpEvents();
+    SDL_GetWindowSize(window, &winW, &winH);
+#endif
     // arbol en coordenadas ARRIBA-izquierda (unificado con Symbian);
     // el flip a GL pasa solo en glViewport/glScissor con este alto
     W3dScreenHeight = winH;
@@ -2117,6 +2235,11 @@ int main(int argc, char* argv[]) {
                 Viewport3DActive->showOverlays = true;   // el overlay de stats esta gateado por "Show Overlays"
             }
             g_redraw = true;
+        }
+        // Device profiling: measure playback after the same texture load used by the game's Play button.
+        if (std::string(argv[ai]) == "--preload-textures") {
+            extern bool GameWaitTextures();
+            GameWaitTextures();
         }
         if (std::string(argv[ai]) == "--play")  { extern bool PlayAnimation;     PlayAnimation = true;     g_redraw = true; }
         // "--render-image" / "--render-animation": renderiza al abrir con la tarjeta Render del proyecto (y sigue abierto)

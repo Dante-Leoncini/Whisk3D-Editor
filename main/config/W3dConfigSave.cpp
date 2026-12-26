@@ -1,3 +1,4 @@
+#include "ui/ViewPorts/TransformUI.h"
 // ============================================================================
 //  Guardar el config.start. El load vive en main.cpp desde siempre; el SAVE no existia -- el config se editaba a mano
 //  con un editor de texto. La tarjeta "Ajustes" de Properties necesita escribirlo, asi que aca esta el otro lado.
@@ -78,6 +79,7 @@ void W3dConfigLoadEditorPreferences() {
         std::string key, separator, value;
         if (!(entry >> key >> separator >> value) || separator != "=") continue;
         if (key == "theme") cfg.themeKey = W3dThemeKey(W3dThemeFromKey(value));
+        else if (key == "transformSensitivity") SetTransformSensitivity((float)atof(value.c_str()));
         else if (key == "liveTextureModifiers") cfg.liveTextureModifiers = (value == "true" || value == "1");
         else W3dThemeReadVideoColor(key, value);
     }
@@ -98,6 +100,7 @@ bool W3dConfigSave(){
     fprintf(f, "viewportAAGLES2 = %d\n", cfg.viewportAntialias[w3dEngine::BackendGLES2]);
     fprintf(f, "viewportAAVulkan = %d\n", cfg.viewportAntialias[w3dEngine::BackendVulkan]);
     fprintf(f, "mipmaps = %s\n",            cfg.mipmaps ? "true" : "false");
+    fprintf(f, "transformSensitivity = %.9g\n", (double)TransformSensitivity());
     fprintf(f, "liveTextureModifiers = %s\n", cfg.liveTextureModifiers ? "true" : "false");
     fprintf(f, "scale = %d\n",              cfg.scale);
     fprintf(f, "width = %d\n",              cfg.width);

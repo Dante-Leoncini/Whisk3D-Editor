@@ -114,7 +114,7 @@ UVEditor::UVEditor() {
     // costuras) porque el pick iba a la seleccion del 3D y volvia expandido por posRep: inusable
     // para editar UVs. El modo espejo sigue disponible en el menu View.
     syncSelection = false;
-    nextFilter = 0; filterSerial = 0; filterSync = false; // sin inicializar (el 1er frame inicializa)
+    nextFilter = shownFilter = 0; filterSerial = 0; filterSync = false; // sin inicializar (el 1er frame inicializa)
     repeatTexture = false;
     unfilteredTexture = false;
     uvSnapEnabled = false;
@@ -222,7 +222,7 @@ UVEditor::UVEditor() {
     // "editar solo lo seleccionado" (mascara de pintura): toggle GLOBAL compartido con la
     // toolbar del 3D (WeightPaintOnlySel); icono de seleccion, tinte accent cuando esta ON
     b = new Button("", (int)IconType::selection); b->role = TBR_OnlySel; b->centered = true; b->square = true; b->visible = false; ToolButtons.push_back(b);
-    b = new Button(T("Extrude"));    b->role = TBR_BoneExtrude; b->centered = true; b->visible = false; ToolButtons.push_back(b);
+    b = new Button("", IconType::extrude); b->help = T("Extrude"); b->square = true; b->role = TBR_BoneExtrude; b->centered = true; b->visible = false; ToolButtons.push_back(b);
     b = new Button(T("Duplicate"), IconType::copy);  b->role = TBR_BoneDup;     b->centered = true; b->visible = false; ToolButtons.push_back(b);
     b = new Button("", (int)IconType::trash); b->role = TBR_BoneDel; b->centered = true; b->square = true; b->visible = false; ToolButtons.push_back(b);
     b = new Button(T("Disconnect")); b->role = TBR_BoneDesc;    b->centered = true; b->visible = false; ToolButtons.push_back(b);
@@ -1928,10 +1928,6 @@ void UVEditor::Render() {
     if (m) {
 
         // --- el wireframe de las UV encima: caras LOGICAS (quads/ngons), SIN triangular ---
-        // SYNC SELECTION: ON -> dibuja TODO; las caras seleccionadas en 3D van verde (accent) y el
-        // resto gris. OFF -> SOLO las caras seleccionadas. En Object Mode (sin seleccion) = todo verde.
-        // en OBJECT MODE no se dibuja el wireframe de la malla sobre la textura: solo se ve
-        // la textura. El wireframe (para editar las UV) aparece solo en EDIT MODE de esta malla.
         const bool inEdit = ((Object*)m == g_editMesh);
 
         // --- RELLENO por PESO (UVModeWeights): caras logicas trianguladas (fan) y coloreadas con la
@@ -1986,15 +1982,15 @@ void UVEditor::Render() {
             std::vector<char> shown; FacesShown(m, sel3d, shown);   // (todo el mapa, o solo lo seleccionado; lo oculto con el ojo)
             std::vector<float> Lsel, Luns;          // ARISTAS: cara sel en 3D (accent) / no (gris)
             std::vector<float> Psel, Puns;          // PUNTOS del sub-modo (vertex/face)
-            std::vector<float> Lwhite, Pwhite;      // SELECCION del editor UV (blanco): aristas / puntos
+            std::vector<float> selectedLines, selectedPoints; // selección UV sobre el wireframe
             // SUB-ELEMENTOS (puntitos de vertice/cara, aristas blancas de la seleccion UV): NO se
             // dibujan en MODO OBJETO. Ahi no hay sub-seleccion que operar (el click elige la
             // entidad: geometria o armature) y el 3D tampoco muestra los verts en Object Mode.
             // Antes quedaban los puntos BLANCOS de la ultima edicion flotando sobre el mapa.
             const bool subEl = inEdit && (uvMode != UVModeObject);
             const bool hasSelUV = subEl && (int)m->uvSelVert.size() == nVerts;
+            const bool localHighlight = inEdit && uvMode == UVModeEdit && uvOnlySel;
             const int curUVMode = UVMode();            // vertex/edge/face efectivo (propio o sincronizado)
-#ifdef __ANDROID__
             // En sync, los extremos por si solos no identifican una arista seleccionada.
             const bool exactEdges = subEl && curUVMode == SelEdge && syncSelection && m->edit;
             const bool hasRep = (int)m->posRep.size() == nVerts;
@@ -2005,10 +2001,9 @@ void UVEditor::Render() {
                     if (!edit.edgeSel[e]) continue;
                     const int a = edit.editVerts[edit.lineIdx[e * 2]];
                     const int b = edit.editVerts[edit.lineIdx[e * 2 + 1]];
-                    selectedEdges.insert(std::make_pair(std::min(a, b), std::max(a, b)));
+                    selectedEdges.insert(std::make_pair((std::min)(a, b), (std::max)(a, b)));
                 }
             }
-#endif
             for (size_t f = 0; f < m->faces3d.size(); f++) {
                 const std::vector<int>& id = m->faces3d[f].idx;
                 const int nc = (int)id.size();
@@ -2016,41 +2011,43 @@ void UVEditor::Render() {
                 // en Object Mode todo cuenta como "seleccionado" (no hay sub-seleccion)
                 const bool selFace = inEdit ? (f < sel3d.size() && sel3d[f]) : true;
                 if (!(f < shown.size() && shown[f])) continue;   // (lo que se ve: FacesShown)
-                std::vector<float>& L = selFace ? Lsel : Luns;
-                std::vector<float>& P = selFace ? Psel : Puns;
+                bool faceSelectedUV = subEl && curUVMode == SelFace && hasSelUV;
+                for (int c = 0; faceSelectedUV && c < nc; ++c) {
+                    const int v = id[c];
+                    faceSelectedUV = v >= 0 && v < nVerts && m->uvSelVert[v];
+                }
+                const bool highlightFace = localHighlight ? faceSelectedUV : selFace;
+                std::vector<float>& L = highlightFace ? Lsel : Luns;
+                std::vector<float>& P = highlightFace ? Psel : Puns;
                 float fcu = 0, fcv = 0; int fn = 0;     // para el centro de la cara (modo face)
-                bool faceAllSel = hasSelUV;             // modo face: TODOS los verts UV seleccionados?
                 for (int c = 0; c < nc; c++) {            // arista c -> c+1 (cierra el poligono)
                     int ka = id[c], kb = id[(c+1) % nc];
-                    if (ka < 0 || ka >= nVerts || kb < 0 || kb >= nVerts) { faceAllSel = false; continue; }
+                    if (ka < 0 || ka >= nVerts || kb < 0 || kb >= nVerts) continue;
                     float ax,ay,bx,by;
                     UVtoScreen(m->uv[ka*2], m->uv[ka*2+1], cx,cy,s, ax,ay); L.push_back(ax); L.push_back(ay);
                     UVtoScreen(m->uv[kb*2], m->uv[kb*2+1], cx,cy,s, bx,by); L.push_back(bx); L.push_back(by);
                     // sub-modo VERTEX: un punto en cada UV-vert (blanco si esta seleccionado en el editor UV)
                     if (subEl && curUVMode == SelVertex) {
                         P.push_back(ax); P.push_back(ay);
-                        if (hasSelUV && m->uvSelVert[ka]) { Pwhite.push_back(ax); Pwhite.push_back(ay); }
+                        if (hasSelUV && m->uvSelVert[ka]) { selectedPoints.push_back(ax); selectedPoints.push_back(ay); }
                     } else if (subEl && curUVMode == SelEdge) {
                         bool edgeSelected = hasSelUV && m->uvSelVert[ka] && m->uvSelVert[kb];
-#ifdef __ANDROID__
                         if (exactEdges) {
                             const int a = hasRep ? m->posRep[ka] : ka;
                             const int b = hasRep ? m->posRep[kb] : kb;
-                            edgeSelected = selectedEdges.count(std::make_pair(std::min(a, b), std::max(a, b))) != 0;
+                            edgeSelected = selectedEdges.count(std::make_pair((std::min)(a, b), (std::max)(a, b))) != 0;
                         }
-#endif
                         if (edgeSelected) {
-                            Lwhite.push_back(ax); Lwhite.push_back(ay); Lwhite.push_back(bx); Lwhite.push_back(by);
+                            selectedLines.push_back(ax); selectedLines.push_back(ay); selectedLines.push_back(bx); selectedLines.push_back(by);
                         }
                     }
-                    if (hasSelUV && !m->uvSelVert[ka]) faceAllSel = false;
                     fcu += m->uv[ka*2]; fcv += m->uv[ka*2+1]; fn++;
                 }
                 // sub-modo FACE: un punto en el centro UV de la cara (blanco si TODA la cara esta seleccionada)
                 if (subEl && curUVMode == SelFace && fn > 0) {
                     float vx,vy; UVtoScreen(fcu/fn, fcv/fn, cx,cy,s, vx,vy);
                     P.push_back(vx); P.push_back(vy);
-                    if (faceAllSel) { Pwhite.push_back(vx); Pwhite.push_back(vy); }
+                    if (faceSelectedUV) { selectedPoints.push_back(vx); selectedPoints.push_back(vy); }
                 }
             }
             const float* gr = ColorList[static_cast<int>(ColorID::grayUI)];
@@ -2068,17 +2065,18 @@ void UVEditor::Render() {
             }
             if (!Lsel.empty()) { gfx::Color4f(ac[0],ac[1],ac[2],1.0f); gfx::VertexPointer2f(0,&Lsel[0]); gfx::DrawLines((int)(Lsel.size()/2)); }
             gfx::LineWidth(1.0f);
-            // SELECCION del editor UV en BLANCO, encima de todo (aristas mas gruesas)
-            if (!Lwhite.empty()) {
-                gfx::Color4f(1,1,1,1);
+            const float white[] = {1,1,1};
+            const float* selectionColor = localHighlight ? ac : white;
+            if (!selectedLines.empty()) {
+                gfx::Color4f(selectionColor[0],selectionColor[1],selectionColor[2],1);
 #ifdef __ANDROID__
                 // GLES puede limitar glLineWidth a 1 px. Dibujar la seleccion como quads de 8 px a escala 1.
                 std::vector<float> thickEdges;
-                thickEdges.reserve(Lwhite.size() * 3);
+                thickEdges.reserve(selectedLines.size() * 3);
                 const float halfWidth = 4.0f * GlobalScale;
-                for (size_t i = 0; i + 3 < Lwhite.size(); i += 4) {
-                    const float ax = Lwhite[i], ay = Lwhite[i + 1];
-                    const float bx = Lwhite[i + 2], by = Lwhite[i + 3];
+                for (size_t i = 0; i + 3 < selectedLines.size(); i += 4) {
+                    const float ax = selectedLines[i], ay = selectedLines[i + 1];
+                    const float bx = selectedLines[i + 2], by = selectedLines[i + 3];
                     const float dx = bx - ax, dy = by - ay;
                     const float length = sqrtf(dx * dx + dy * dy);
                     if (length < 1e-4f) continue;
@@ -2093,17 +2091,17 @@ void UVEditor::Render() {
                 }
 #else
                 gfx::LineWidth(2.0f);
-                gfx::VertexPointer2f(0, &Lwhite[0]);
-                gfx::DrawLines((int)(Lwhite.size() / 2));
+                gfx::VertexPointer2f(0, &selectedLines[0]);
+                gfx::DrawLines((int)(selectedLines.size() / 2));
                 gfx::LineWidth(1.0f);
 #endif
             }
-            // los puntos del sub-modo (vertex/face) ENCIMA de las aristas; los blancos arriba de todo
-            if (!Puns.empty() || !Psel.empty() || !Pwhite.empty()) {
+            // Los puntos seleccionados se dibujan por encima de las aristas y de los otros puntos.
+            if (!Puns.empty() || !Psel.empty() || !selectedPoints.empty()) {
                 gfx::PointSize((float)GlobalScale * 3.0f);
                 if (!Puns.empty()) { gfx::Color4f(gr[0],gr[1],gr[2],1.0f); gfx::VertexPointer2f(0,&Puns[0]); gfx::DrawPoints((int)(Puns.size()/2)); }
                 if (!Psel.empty()) { gfx::Color4f(ac[0],ac[1],ac[2],1.0f); gfx::VertexPointer2f(0,&Psel[0]); gfx::DrawPoints((int)(Psel.size()/2)); }
-                if (!Pwhite.empty()) { gfx::PointSize((float)GlobalScale * 4.0f); gfx::Color4f(1,1,1,1); gfx::VertexPointer2f(0,&Pwhite[0]); gfx::DrawPoints((int)(Pwhite.size()/2)); }
+                if (!selectedPoints.empty()) { gfx::PointSize((float)GlobalScale * 4.0f); gfx::Color4f(selectionColor[0],selectionColor[1],selectionColor[2],1); gfx::VertexPointer2f(0,&selectedPoints[0]); gfx::DrawPoints((int)(selectedPoints.size()/2)); }
             }
         }
 
@@ -2381,6 +2379,111 @@ void UVEditor::ParamsUV(float& cx, float& cy, float& s) const {
     CalcAspectUV(PreviewTextureId(m));
 }
 
+// ============================================================================================
+//  SELECT LINKED (L / menu Select) en EDICION de UVs: la ISLA UV conectada.
+//
+//  ADYACENCIA POR BORDE UV, NUNCA por posicion 3D. Dos caras estan en la MISMA isla si comparten
+//  un borde de la malla (el mismo par de vertices 3D) Y ADEMAS las UV de esas dos esquinas
+//  COINCIDEN en las dos caras. Si no coinciden hay una COSTURA: el mapa se ABRE ahi y son islas
+//  DISTINTAS aunque compartan los vertices 3D. Es el mismo modelo de seleccion propio del UV
+//  (una copia de una costura no arrastra a sus hermanas).
+//
+//  Por que la clave NO puede ser "comparten el indice de render-vert": en una malla FLAT (un cubo)
+//  cada cara tiene sus PROPIAS copias de render de cada esquina (24 verts / 6 caras) -> ningun par
+//  de caras compartiria indice y cada cara seria una isla suelta. Por eso la clave del borde se
+//  arma con el VERTICE 3D (posRep) + las DOS UV, cuantizadas para no pelearse con el ultimo bit
+//  del float (dos esquinas de la misma costura tienen el UV copiado, no calculado).
+// ============================================================================================
+static const float UV_ISLAND_QUANT = 16384.0f; // ~6e-5 de tolerancia al comparar las UV de un borde
+static inline int UVQuant(float x) { return (int)floorf(x * UV_ISLAND_QUANT + 0.5f); }
+
+// un borde de UNA cara con su clave de union (el borde 3D + las UV de sus dos esquinas)
+struct UVBorderIsland {
+    int rA, rB;           // vertices 3D (posRep) del borde, ordenados: rA <= rB
+    int uA, vA, uB, vB;   // UV cuantizadas de la esquina de rA y de la de rB (en ese orden)
+    int a, b;             // render-verts en el mismo orden que rA y rB
+    int face;             // que cara aporto este borde
+};
+static bool UVBorderSameKey(const UVBorderIsland& a, const UVBorderIsland& b) {
+    return a.rA == b.rA && a.rB == b.rB && a.uA == b.uA && a.vA == b.vA && a.uB == b.uB && a.vB == b.vB;
+}
+static bool UVBorderLower(const UVBorderIsland& a, const UVBorderIsland& b) {
+    if (a.rA != b.rA) return a.rA < b.rA;
+    if (a.rB != b.rB) return a.rB < b.rB;
+    if (a.uA != b.uA) return a.uA < b.uA;
+    if (a.vA != b.vA) return a.vA < b.vA;
+    if (a.uB != b.uB) return a.uB < b.uB;
+    return a.vB < b.vB;
+}
+
+static void UVVisibleBorders(const Mesh* m, const std::vector<char>& fsel,
+                             std::vector<UVBorderIsland>& borders, int vertexA=-1, int vertexB=-1) {
+    const int nV = m->vertexSize, nF = (int)m->faces3d.size();
+    const bool hasRep = ((int)m->posRep.size() == nV);
+
+    const int repA=hasRep && vertexA>=0 ? m->posRep[vertexA] : vertexA;
+    const int repB=hasRep && vertexB>=0 ? m->posRep[vertexB] : vertexB;
+
+    for (int f = 0; f < nF; f++) {
+        if (f < (int)fsel.size() && !fsel[f]) continue;
+        const std::vector<int>& id = m->faces3d[f].idx;
+        const int nc = (int)id.size();
+        if (nc < 2) continue;
+        for (int c = 0; c < nc; c++) {
+            int ka = id[c], kb = id[(c + 1) % nc];
+            if (ka < 0 || ka >= nV || kb < 0 || kb >= nV) continue;
+            int ra = hasRep ? m->posRep[ka] : ka;
+            int rb = hasRep ? m->posRep[kb] : kb;
+            if (ra == rb) continue;
+            if (vertexA>=0 && ra!=repA && rb!=repA && ra!=repB && rb!=repB) continue;
+            UVBorderIsland e2;
+            e2.face = f;
+            if (ra>rb) { std::swap(ra,rb); std::swap(ka,kb); }
+            e2.rA=ra; e2.rB=rb; e2.a=ka; e2.b=kb;
+            e2.uA=UVQuant(m->uv[ka*2]); e2.vA=UVQuant(m->uv[ka*2+1]);
+            e2.uB=UVQuant(m->uv[kb*2]); e2.vB=UVQuant(m->uv[kb*2+1]);
+            borders.push_back(e2);
+        }
+    }
+    // 2) mismas claves juntas -> esas caras son vecinas EN EL UV (comparten el borde ya cosido)
+    std::sort(borders.begin(), borders.end(), UVBorderLower);
+}
+
+// Las copias de render de un vértice UV pertenecen al mismo grupo si están
+// cosidas a través de bordes visibles. Una costura interrumpe el recorrido.
+static int UVGroupRoot(std::vector<int>& parents, int v) {
+    while (parents[v] != v) {
+        parents[v] = parents[parents[v]];
+        v = parents[v];
+    }
+    return v;
+}
+static void UVVertexGroups(const Mesh* m, const std::vector<char>& shown, std::vector<int>& groups,
+                           int vertexA=-1, int vertexB=-1) {
+    groups.resize(m->vertexSize);
+    for (int i=0; i<m->vertexSize; ++i) groups[i]=i;
+    std::vector<UVBorderIsland> borders;
+    UVVisibleBorders(m,shown,borders,vertexA,vertexB);
+    for (size_t i=1; i<borders.size(); ++i) {
+        const UVBorderIsland& a=borders[i-1];
+        const UVBorderIsland& b=borders[i];
+        if (!UVBorderSameKey(a,b)) continue;
+        groups[UVGroupRoot(groups,b.a)]=UVGroupRoot(groups,a.a);
+        groups[UVGroupRoot(groups,b.b)]=UVGroupRoot(groups,a.b);
+    }
+    for (int i=0; i<m->vertexSize; ++i) groups[i]=UVGroupRoot(groups,i);
+}
+
+template<class Flag>
+static void UVExpandSelection(const Mesh* m, const std::vector<char>& shown, std::vector<Flag>& selected) {
+    if (std::find(selected.begin(),selected.end(),1)==selected.end() ||
+        std::find(selected.begin(),selected.end(),0)==selected.end()) return;
+    std::vector<int> groups;
+    UVVertexGroups(m,shown,groups);
+    for (int i=0; i<m->vertexSize; ++i) if (selected[i]) selected[groups[i]]=1;
+    for (int i=0; i<m->vertexSize; ++i) selected[i]=selected[groups[i]];
+}
+
 // caras LOGICAS seleccionadas para el transform en modo CARA. En sync = las caras seleccionadas
 // en el 3D (el filtro, lo mismo que resalta el render); fuera de sync = las caras cuyos corners
 // estan TODOS en uvSelVert (la seleccion PROPIA del UV, por copia).
@@ -2411,19 +2514,9 @@ static void UVFacesSel(UVEditor* uv, Mesh* m, std::vector<char>& fsel) {
 //  (posRep / vertCtrlPoint / uvSelVert / uv2dRest) y los keyframes de vertex anim (RemapVertexAnims:
 //  el vert duplicado SIGUE la animacion de su origen). Si se cancela, se restaura el snapshot.
 // ===================================================================================================
-static void UVSeparateFacesSel(Mesh* m, const std::vector<char>& fsel) {
+static void UVSeparateFacesSel(Mesh* m, const std::vector<char>& fsel, const std::vector<char>& split) {
     const int oldN = m->vertexSize;
-    if (oldN <= 0) return;
-    // COW: arma arrays nuevos LEYENDO los viejos y despues los libera: si son de un recurso
-    // compartido, primero se copian (los de los demas usuarios no se tocan)
     m->UninstantiateData(W3DMD_ALL);
-    std::vector<char> usesSel(oldN, 0), usesUnsel(oldN, 0);
-    for (size_t f = 0; f < m->faces3d.size(); f++) {
-        const std::vector<int>& id = m->faces3d[f].idx;
-        std::vector<char>& dst = (f < fsel.size() && fsel[f]) ? usesSel : usesUnsel;
-        for (size_t c = 0; c < id.size(); c++)
-            if (id[c] >= 0 && id[c] < oldN) dst[id[c]] = 1;
-    }
     std::vector<int> newOf(oldN, -1); // render-vert compartido -> su copia para las caras sel
     std::vector<int> dupSrc;          // origen de cada vert nuevo
     for (size_t f = 0; f < m->faces3d.size(); f++) {
@@ -2431,7 +2524,7 @@ static void UVSeparateFacesSel(Mesh* m, const std::vector<char>& fsel) {
         std::vector<int>& id = m->faces3d[f].idx;
         for (size_t c = 0; c < id.size(); c++) {
             int k = id[c];
-            if (k < 0 || k >= oldN || !usesUnsel[k]) continue; // no compartido: queda como esta
+            if (k < 0 || k >= oldN || !split[k]) continue; // no compartido: queda como esta
             if (newOf[k] < 0) { newOf[k] = oldN + (int)dupSrc.size(); dupSrc.push_back(k); }
             id[c] = newOf[k];
         }
@@ -2509,27 +2602,53 @@ static void UVSeparateFacesSel(Mesh* m, const std::vector<char>& fsel) {
     m->RegroupMeshParts(); // rearma faces[] desde faces3d (y bumpea skinGeomVersion -> VBO/CSR)
 }
 
-// habra SPLIT de esquinas? (mismo criterio que UVSeparateFacesSel: algun render-vert compartido
-// entre una cara SELECCIONADA y una NO seleccionada). Se decide ANTES de mutar nada para elegir
-// el TIPO de undo del transform de cara: con split va MeshGeoUndo COMPLETO (cambia la topologia
-// de render, el snapshot liviano de la capa uv no puede deshacer eso); sin split alcanza el
-// liviano (ver la decision documentada en Undo.cpp).
-static bool UVSplitNeeded(Mesh* m, const std::vector<char>& fsel) {
-    const int oldN = m->vertexSize;
-    if (oldN <= 0) return false;
-    std::vector<char> usesSel(oldN, 0), usesUnsel(oldN, 0);
-    for (size_t f = 0; f < m->faces3d.size(); f++) {
-        const std::vector<int>& id = m->faces3d[f].idx;
-        std::vector<char>& dst = (f < fsel.size() && fsel[f]) ? usesSel : usesUnsel;
-        for (size_t c = 0; c < id.size(); c++)
-            if (id[c] >= 0 && id[c] < oldN) dst[id[c]] = 1;
+// Un render-vert puede pertenecer también a una cara fuera del filtro. Sólo
+// duplicamos las esquinas compartidas que este transform realmente va a mover.
+static void UVBeginEdit(Mesh* m, const std::vector<char>& faces, std::vector<char>& selected) {
+    std::vector<char> split(m->vertexSize,0);
+    for (size_t f=0; f<faces.size(); ++f) {
+        if (faces[f]) continue;
+        const std::vector<int>& id=m->faces3d[f].idx;
+        for (size_t c=0; c<id.size(); ++c) {
+            const int v=id[c];
+            if (v>=0 && v<m->vertexSize && selected[v]) split[v]=1;
+        }
     }
-    for (int i = 0; i < oldN; i++) if (usesSel[i] && usesUnsel[i]) return true;
-    return false;
+    if (std::find(split.begin(),split.end(),1)==split.end()) { UndoUVStart(m); return; }
+    UndoUVStartComplete(m);
+    const int oldN=m->vertexSize;
+    UVSeparateFacesSel(m,faces,split);
+    selected.resize(m->vertexSize,1);
+    for (int v=0; v<oldN; ++v) if (split[v]) selected[v]=0;
+}
+
+static void UVTransformSelection(UVEditor* uv, Mesh* m, std::vector<char>& faces,
+                                 std::vector<char>& selected, bool slide=false) {
+    std::vector<char> sel3d, chosen;
+    UVFacesFilter3D(m,sel3d);
+    uv->FacesShown(m,sel3d,faces);
+    const bool faceMode = uv->UVMode()==SelFace;
+    if (faceMode) UVFacesSel(uv,m,chosen);
+    selected.assign(m->vertexSize,0);
+    if (!faceMode && (int)m->uvSelVert.size()!=m->vertexSize) return;
+    for (size_t f=0; f<faces.size(); ++f) {
+        if (!faces[f]) continue;
+        if (faceMode && !chosen[f]) {
+            // El deslizamiento usa también los rieles de las caras vecinas visibles.
+            if (!slide) faces[f]=0;
+            continue;
+        }
+        const std::vector<int>& id=m->faces3d[f].idx;
+        for (size_t c=0; c<id.size(); ++c) {
+            const int v=id[c];
+            if (v>=0 && v<m->vertexSize && (faceMode || m->uvSelVert[v])) selected[v]=1;
+        }
+    }
+    if ((slide || !faceMode) && !uv->syncSelection) UVExpandSelection(m,faces,selected);
 }
 
 // Cierra una edicion de UV tanto en el buffer de render como en la capa que guarda el archivo.
-static void CommitUVEdit(Mesh* m, const std::vector<char>& changed) {
+void CommitUVEdit(Mesh* m, const std::vector<char>& changed) {
     m->Armature2DRestFromUV();
     const int layer = m->uvActiveMap;
     if (layer >= 0 && layer < (int)m->uvMaps.size() && m->uvMaps[layer]) {
@@ -2555,14 +2674,22 @@ static void CommitUVEdit(Mesh* m, const std::vector<char>& changed) {
 }
 
 // Los rieles se capturan desde los UV originales y siguen las aristas de cada isla.
-static bool UVSlideDirections(const Mesh* m, const std::vector<int>& selected,
+static bool UVSlideDirections(const Mesh* m, const std::vector<int>& selected, const std::vector<char>& faces,
                               std::vector<std::vector<std::pair<float, float> > >& directions) {
     std::vector<int> slot(m->vertexSize, -1);
-    for (size_t i = 0; i < selected.size(); i++) slot[selected[i]] = (int)i;
+    std::vector<int> groups;
+    UVVertexGroups(m,faces,groups);
+    std::vector<int> representative(m->vertexSize,-1);
+    for (size_t i=0; i<selected.size(); ++i) {
+        int& first = representative[groups[selected[i]]];
+        if (first < 0) first = (int)i;
+        slot[selected[i]] = first;
+    }
     directions.assign(selected.size(), std::vector<std::pair<float, float> >());
     std::vector<std::vector<std::pair<float, float> > > boundary(selected.size());
     bool hasRail = false;
     for (size_t f = 0; f < m->faces3d.size(); f++) {
+        if (!faces[f]) continue;
         const std::vector<int>& indices = m->faces3d[f].idx;
         const size_t n = indices.size();
         for (size_t c = 0; c < n; c++) {
@@ -2585,6 +2712,10 @@ static bool UVSlideDirections(const Mesh* m, const std::vector<int>& selected,
     }
     for (size_t i = 0; i < selected.size(); i++)
         if (!boundary[i].empty()) directions[i].swap(boundary[i]);
+    for (size_t i=0; i<selected.size(); ++i) {
+        const int first=slot[selected[i]];
+        if ((size_t)first!=i) directions[i]=directions[first];
+    }
     return hasRail;
 }
 
@@ -2601,45 +2732,19 @@ void UVEditor::StartXform(Mesh* m, int mode) {
     uvSnapVertices.clear();
     uvSnapVerticesReady = uvSnapHit = false;
     const int curUVMode = UVMode();
-    std::vector<char> fsel;
-    if (curUVMode == SelFace) {
-        // MODO CARA: el transform afecta EXACTAMENTE las esquinas de las caras seleccionadas
-        // (con split previo de las esquinas compartidas con caras NO seleccionadas; ver arriba).
-        UVFacesSel(this, m, fsel);
-        bool has = false; for (size_t f = 0; f < fsel.size(); f++) if (fsel[f]) { has = true; break; }
-        if (!has) return;
-        // UNDO (pendiente hasta confirmar): el tipo de snapshot se decide ANTES de mutar. Con
-        // split de esquinas el liviano no alcanza -> MeshGeoUndo completo PRE-split.
-        if (mode != UVSlide) {
-            if (UVSplitNeeded(m, fsel)) {
-                UndoUVStartComplete(m);
-                UVSeparateFacesSel(m, fsel);
-            } else UndoUVStart(m);
-        }
-        std::vector<char> seen(m->vertexSize, 0);
-        for (size_t f = 0; f < fsel.size(); f++) {
-            if (!fsel[f]) continue;
-            const std::vector<int>& id = m->faces3d[f].idx;
-            for (size_t c = 0; c < id.size(); c++) {
-                int k = id[c];
-                if (k < 0 || k >= m->vertexSize || seen[k]) continue;
-                seen[k] = 1;
-                uvXIdx.push_back(k);
-                uvXOrig.push_back(m->uv[k*2]); uvXOrig.push_back(m->uv[k*2+1]);
-            }
-        }
-    } else {
-        if ((int)m->uvSelVert.size() != m->vertexSize) return;
-        for (int i = 0; i < m->vertexSize; i++) if (m->uvSelVert[i]) {
-            uvXIdx.push_back(i);
-            uvXOrig.push_back(m->uv[i*2]); uvXOrig.push_back(m->uv[i*2+1]);
-        }
+    std::vector<char> fsel, selected;
+    UVTransformSelection(this,m,fsel,selected,mode==UVSlide);
+    if (std::find(selected.begin(),selected.end(),1)==selected.end()) return;
+    UVBeginEdit(m,fsel,selected);
+    for (int i=0; i<m->vertexSize; ++i) if (selected[i]) {
+        uvXIdx.push_back(i);
+        uvXOrig.push_back(m->uv[i*2]); uvXOrig.push_back(m->uv[i*2+1]);
     }
-    if (uvXIdx.empty()) { UndoUVCancel(); return; } // nada seleccionado -> no arranca (descarta el pendiente)
-    // UNDO liviano para verts/bordes: recien aca se sabe que el transform ARRANCA (nada muto todavia).
-    // El modo cara ya inicio el suyo arriba (antes del split).
-    if (mode == UVSlide && !UVSlideDirections(m, uvXIdx, uvSlideDirs)) return;
-    if (curUVMode != SelFace || mode == UVSlide) UndoUVStart(m);
+    if (mode == UVSlide && !UVSlideDirections(m, uvXIdx, fsel, uvSlideDirs)) {
+        UndoUVRestoreSplit();
+        UndoUVCancel();
+        return;
+    }
     // PIVOT segun el menu (mismo g_transformPivot que el 3D): 3D Cursor = el cursor 2D;
     // Individual (en modo cara) = cada cara alrededor de su centro; el resto = MEDIANA.
     if (g_transformPivot == PivotCursor3D) { uvXPivotU = uvCursorU; uvXPivotV = uvCursorV; }
@@ -2993,24 +3098,29 @@ bool UVVertsSelEffective(Mesh* m, std::vector<char>& sv) {
     return false;
 }
 
-// NUCLEO COMPARTIDO (tarjeta "Transform UV" del panel Properties): mueve (dU,dV) los UV de la
-// SELECCION EFECTIVA (UVVertsSelEffective: la propia del UV si la hay, si no la del 3D), con el
-// mismo tratamiento que el confirmar de un G de UVs: undo LIVIANO (UndoUV*, punto 1),
-// invalidacion del rest 2D con pose identidad y re-subida del VBO. No hace split de caras (solo
-// cambia valores de uv -> el liviano alcanza SIEMPRE aca).
-bool UVMoveSelectionEdit(Mesh* m, float dU, float dV) {
-    if (!m || !m->uv || m->vertexSize <= 0) return false;
-    if ((Object*)m != g_editMesh) return false;              // solo en Edit Mode de esta malla
-    if (dU == 0.0f && dV == 0.0f) return false;              // no-op: ni undo ni redraw
-    m->UninstantiateData(W3DMD_UV);                          // COW (recurso compartido)
-    std::vector<char> sv;
-    if (!UVVertsSelEffective(m, sv)) return false;
-    UndoUVStart(m);                                        // snapshot ANTES (pendiente)
+// La tarjeta de propiedades y el snap al cursor comparten el movimiento y
+// el mismo snapshot que el editor si hay esquinas para separar.
+static bool UVMoveBy(Mesh* m, float dU, float dV, UVEditor* editor, std::vector<char>& sv) {
+    if (dU == 0 && dV == 0) return false;
+    m->UninstantiateData(W3DMD_UV);
+    if (editor && editor->uvMode==UVModeEdit &&
+        std::find(m->uvSelVert.begin(),m->uvSelVert.end(),1)!=m->uvSelVert.end()) {
+        std::vector<char> faces;
+        UVTransformSelection(editor,m,faces,sv);
+        if (std::find(sv.begin(),sv.end(),1)==sv.end()) return false;
+        UVBeginEdit(m,faces,sv);
+    } else UndoUVStart(m);
     for (int i = 0; i < m->vertexSize; i++) if (sv[i]) { m->uv[i*2] += dU; m->uv[i*2+1] += dV; }
     UndoUVConfirm(true);                                   // un paso de undo por edicion de campo
     CommitUVEdit(m, sv);
     g_redraw = true;
     return true;
+}
+
+bool UVMoveSelectionEdit(Mesh* m, float dU, float dV) {
+    if (!m || !m->uv || (Object*)m!=g_editMesh) return false;
+    std::vector<char> selected;
+    return UVVertsSelEffective(m,selected) && UVMoveBy(m,dU,dV,UVEditorInEditModeUV(),selected);
 }
 
 // ===== hooks del TRANSFORM UI COMPARTIDO (ver TransformUI.h): el UV editor los implementa
@@ -3341,7 +3451,14 @@ void UVEditor::event_key_down(int keyCode, bool repeat) {
     if (PopUpActive) return;                    // un popup modal abierto (file browser) tiene prioridad
     const int k = keyCode;
     if (k == W3dK_TAB) {
-        if (!repeat && !XformInProgress()) UVToggleEditTexture(this);
+        if (repeat) return;
+        if (LShiftPressed) {
+            uvSnapEnabled = !uvSnapEnabled;
+            if (uvXform == 1 && !uvXformTouchStyle && !Gizmo2DDragging() && !NumInputActive())
+                ApplyXform((Mesh*)g_editMesh,uvXCurU,uvXCurV);
+            Notify(T(uvSnapEnabled ? "Snap: ON" : "Snap: OFF"),false);
+            g_redraw = true;
+        } else if (!XformInProgress()) UVToggleEditTexture(this);
         return;
     }
     if (!LCtrlPressed && !LAltPressed && !LShiftPressed && !XformInProgress() && !StencilKeyActive()) {
@@ -3680,7 +3797,6 @@ void UVEditor::SnapCursorToSel() {         // cursor 2D -> centro de la seleccio
 void UVEditor::SnapSelToCursor() {
     Mesh* m = (ActiveObj && ActiveObj->getType() == ObjectType::mesh) ? (Mesh*)ActiveObj : NULL;
     if (!m || !m->uv) return;
-    m->UninstantiateData(W3DMD_UV);   // COW (recurso compartido)
     std::vector<char> sel;                 // seleccion EFECTIVA (la propia del UV, o la del 3D en sync)
     if (!UVVertsSelEffective(m, sel)) return;
     const int nV = m->vertexSize;
@@ -3688,12 +3804,7 @@ void UVEditor::SnapSelToCursor() {
     for (int i = 0; i < nV; i++) if (sel[i]) { su += m->uv[i*2]; sv += m->uv[i*2+1]; n++; }
     if (n == 0) return;
     float dU = uvCursorU - (float)(su/n), dV = uvCursorV - (float)(sv/n);
-    if (dU == 0.0f && dV == 0.0f) return;  // ya esta en el cursor: ni undo ni redraw
-    UndoUVStart(m);                        // snapshot ANTES de escribir (liviano: no hay split de caras)
-    for (int i = 0; i < nV; i++) if (sel[i]) { m->uv[i*2] += dU; m->uv[i*2+1] += dV; }
-    UndoUVConfirm(true);                 // un paso de undo por snap
-    CommitUVEdit(m, sel);
-    g_redraw = true;
+    UVMoveBy(m,dU,dV,this,sel);
 }
 
 void UVEditor::CursorToCenter() { uvCursorU = 0.5f; uvCursorV = 0.5f; g_redraw = true; }
@@ -3891,6 +4002,7 @@ int UVEditor::BoxSelectApply(Mesh* m, bool add) {
             }
         }
     }
+    if (!syncSelection && curUVMode==SelEdge) UVExpandSelection(m,shown,newValue);
     if (!add) m->uvSelVert.assign(nV, 0);
     for (int i = 0; i < nV; i++) if (newValue[i]) m->uvSelVert[i] = 1;
     // SYNC ON (modo espejo): la seleccion del UV es la del 3D -> hay que escribirla ALLA y
@@ -3962,21 +4074,24 @@ void UVEditor::SyncFilter3D(Mesh* m, std::vector<char>* outFilter) {
     const int nV = m->vertexSize;
     // (arranca seleccionado lo seleccionado en el 3D QUE SE VE; y se vuelve a arrancar si cambia eso o lo que se ve)
     std::vector<char> shown; FacesShown(m, fsel, shown);
-    for (size_t f = 0; f < fsel.size(); f++) if (!(f < shown.size() && shown[f])) fsel[f] = 0;
-    unsigned next = UVFilterSignature(fsel) * 31u + UVFilterSignature(shown);
-    if (!next) next = 1u;
-    const bool sizeBad = ((int)m->uvSelVert.size() != nV); // la topologia cambio por afuera
-    if (!sizeBad && nextFilter == next && filterSerial == m->serial && !filterSync) return; // nada cambio
-    nextFilter = next; filterSerial = m->serial; filterSync = false;
-    // INICIALIZAR: seleccionadas TODAS las esquinas visibles (las de las caras del filtro), y
-    // NADA de lo que no se ve (sino un G movia UVs invisibles).
-    m->uvSelVert.assign((size_t)nV, 0);
-    for (size_t f = 0; f < m->faces3d.size() && f < fsel.size(); f++) {
-        if (!fsel[f]) continue;
+    const unsigned selected = UVFilterSignature(fsel), visible = UVFilterSignature(shown);
+    const bool keepSelection = (int)m->uvSelVert.size() == nV && filterSerial == m->serial &&
+                               !filterSync && nextFilter == selected;
+    if (keepSelection && shownFilter == visible) return;
+    nextFilter = selected; shownFilter = visible; filterSerial = m->serial; filterSync = false;
+
+    // Cambiar solo la visibilidad conserva la selección UV que siga en pantalla.
+    std::vector<unsigned char> corners(nV,0);
+    for (size_t f = 0; f < shown.size(); ++f) {
+        if (!shown[f] || (!keepSelection && !(f < fsel.size() && fsel[f]))) continue;
         const std::vector<int>& id = m->faces3d[f].idx;
-        for (size_t c = 0; c < id.size(); c++) { int k = id[c];
-            if (k >= 0 && k < nV) m->uvSelVert[k] = 1; }
+        for (size_t c = 0; c < id.size(); ++c) {
+            const int v = id[c];
+            if (v >= 0 && v < nV) corners[v] = keepSelection ? m->uvSelVert[v] : 1;
+        }
     }
+    if (UVMode()!=SelFace) UVExpandSelection(m,shown,corners);
+    m->uvSelVert.swap(corners);
 }
 
 // pick: encuentra el elemento mas cercano (segun EditSelectMode) y actualiza Mesh::uvSelVert.
@@ -4069,15 +4184,15 @@ void UVEditor::PickUV(Mesh* m, int lx, int ly, bool add, bool touch) {
         return;
     }
 
-    // SYNC OFF (DEFAULT): seleccion PROPIA del UV y POR RENDER-VERT. Se escribe EXACTAMENTE el
-    // vert (o los 2 del borde, o los corners de la cara) que se clickeo: las otras copias UV del
-    // mismo vertice 3D (costuras) NO se tocan, y la seleccion del viewport 3D tampoco.
-    if (!add) m->uvSelVert.assign(nV, 0); // sin shift: reemplaza
-    if (curUVMode == SelVertex && hitVert >= 0) {
-        m->uvSelVert[hitVert] = add ? (m->uvSelVert[hitVert] ? 0 : 1) : 1;
-    } else if (curUVMode == SelEdge && hitEA >= 0) {
-        unsigned char nv = add ? ((m->uvSelVert[hitEA] && m->uvSelVert[hitEB]) ? 0 : 1) : 1;
-        m->uvSelVert[hitEA] = nv; m->uvSelVert[hitEB] = nv;
+    if (!add) m->uvSelVert.assign(nV, 0);
+    if (hitVert >= 0 || hitEA >= 0) {
+        std::vector<int> groups;
+        const int a = hitVert >= 0 ? hitVert : hitEA;
+        const int b = hitVert >= 0 ? hitVert : hitEB;
+        UVVertexGroups(m,shown,groups,a,b);
+        const bool select = !add || !(m->uvSelVert[a] && m->uvSelVert[b]);
+        for (int i=0; i<nV; ++i)
+            if (groups[i]==groups[a] || groups[i]==groups[b]) m->uvSelVert[i]=select;
     } else if (curUVMode == SelFace && hitFace >= 0) {
         const std::vector<int>& id = m->faces3d[hitFace].idx;
         bool allSel = true;
@@ -4724,42 +4839,6 @@ void UVEditor::InvertSelectionUV(Mesh* m) {
     g_redraw = true;
 }
 
-// ============================================================================================
-//  SELECT LINKED (L / menu Select) en EDICION de UVs: la ISLA UV conectada.
-//
-//  ADYACENCIA POR BORDE UV, NUNCA por posicion 3D. Dos caras estan en la MISMA isla si comparten
-//  un borde de la malla (el mismo par de vertices 3D) Y ADEMAS las UV de esas dos esquinas
-//  COINCIDEN en las dos caras. Si no coinciden hay una COSTURA: el mapa se ABRE ahi y son islas
-//  DISTINTAS aunque compartan los vertices 3D. Es el mismo modelo de seleccion propio del UV
-//  (una copia de una costura no arrastra a sus hermanas).
-//
-//  Por que la clave NO puede ser "comparten el indice de render-vert": en una malla FLAT (un cubo)
-//  cada cara tiene sus PROPIAS copias de render de cada esquina (24 verts / 6 caras) -> ningun par
-//  de caras compartiria indice y cada cara seria una isla suelta. Por eso la clave del borde se
-//  arma con el VERTICE 3D (posRep) + las DOS UV, cuantizadas para no pelearse con el ultimo bit
-//  del float (dos esquinas de la misma costura tienen el UV copiado, no calculado).
-// ============================================================================================
-static const float UV_ISLAND_QUANT = 16384.0f; // ~6e-5 de tolerancia al comparar las UV de un borde
-static inline int UVQuant(float x) { return (int)floorf(x * UV_ISLAND_QUANT + 0.5f); }
-
-// un borde de UNA cara con su clave de union (el borde 3D + las UV de sus dos esquinas)
-struct UVBorderIsland {
-    int rA, rB;           // vertices 3D (posRep) del borde, ordenados: rA <= rB
-    int uA, vA, uB, vB;   // UV cuantizadas de la esquina de rA y de la de rB (en ese orden)
-    int face;             // que cara aporto este borde
-};
-static bool UVBorderSameKey(const UVBorderIsland& a, const UVBorderIsland& b) {
-    return a.rA == b.rA && a.rB == b.rB && a.uA == b.uA && a.vA == b.vA && a.uB == b.uB && a.vB == b.vB;
-}
-static bool UVBorderLower(const UVBorderIsland& a, const UVBorderIsland& b) {
-    if (a.rA != b.rA) return a.rA < b.rA;
-    if (a.rB != b.rB) return a.rB < b.rB;
-    if (a.uA != b.uA) return a.uA < b.uA;
-    if (a.vA != b.vA) return a.vA < b.vA;
-    if (a.uB != b.uB) return a.uB < b.uB;
-    return a.vB < b.vB;
-}
-
 bool UVEditor::UVSelectLinked(Mesh* m, int seed, bool extend) {
     if (!m || m->vertexSize <= 0 || m->faces3d.empty() || !m->uv) return false;
     // SYNC ON (modo ESPEJO): la seleccion del UV es la del 3D, asi que el "vinculado" es el DEL 3D
@@ -4789,34 +4868,8 @@ bool UVEditor::UVSelectLinked(Mesh* m, int seed, bool extend) {
     // seguir -> se ve todo el mapa (misma regla que el pick).
     std::vector<char> fsel; UVFacesFilter3D(m, fsel);
     { std::vector<char> sh; FacesShown(m, fsel, sh); fsel.swap(sh); }   // (lo que se ve: FacesShown)
-    const bool hasRep = ((int)m->posRep.size() == nV);
-
-    // 1) todos los bordes de las caras visibles, con su clave
     std::vector<UVBorderIsland> borders;
-    for (int f = 0; f < nF; f++) {
-        if (f < (int)fsel.size() && !fsel[f]) continue;
-        const std::vector<int>& id = m->faces3d[f].idx;
-        const int nc = (int)id.size();
-        if (nc < 2) continue;
-        for (int c = 0; c < nc; c++) {
-            int ka = id[c], kb = id[(c + 1) % nc];
-            if (ka < 0 || ka >= nV || kb < 0 || kb >= nV) continue;
-            int ra = hasRep ? m->posRep[ka] : ka;
-            int rb = hasRep ? m->posRep[kb] : kb;
-            if (ra == rb) continue;                 // borde degenerado
-            UVBorderIsland e2;
-            e2.face = f;
-            if (ra <= rb) { e2.rA = ra; e2.rB = rb;
-                            e2.uA = UVQuant(m->uv[ka*2]); e2.vA = UVQuant(m->uv[ka*2+1]);
-                            e2.uB = UVQuant(m->uv[kb*2]); e2.vB = UVQuant(m->uv[kb*2+1]); }
-            else          { e2.rA = rb; e2.rB = ra;
-                            e2.uA = UVQuant(m->uv[kb*2]); e2.vA = UVQuant(m->uv[kb*2+1]);
-                            e2.uB = UVQuant(m->uv[ka*2]); e2.vB = UVQuant(m->uv[ka*2+1]); }
-            borders.push_back(e2);
-        }
-    }
-    // 2) mismas claves juntas -> esas caras son vecinas EN EL UV (comparten el borde ya cosido)
-    std::sort(borders.begin(), borders.end(), UVBorderLower);
+    UVVisibleBorders(m,fsel,borders);
     std::vector<std::vector<int> > ady((size_t)nF);
     for (size_t i = 0; i < borders.size(); ) {
         size_t j = i + 1;

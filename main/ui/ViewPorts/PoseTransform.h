@@ -10,18 +10,24 @@
  */
 #include "math/Vector3.h"
 
+void PoseClickSelect(class Viewport3D* vp, class Armature* arm, float lmx, float lmy, bool shift);
 void PoseSelectBone(class Armature* arm, int bone, bool extend);
 // click de Pose: las PUNTAS (vertices de cada hueso) tienen prioridad sobre el cuerpo, igual que en Edit Mode
 void PoseClickSelect(class Viewport3D* vp, class Armature* arm, float lmx, float lmy, bool shift);
 void PoseXformStart(int mode);      // G/R/S: arranca el transform (1=mover 2=rotar 3=escalar)
+float PoseHeaderValue();
+void PoseXformStep(int dx, int dy);
+void PoseRebasePointer(int x, int y);
 void PoseXformMotion(int mx, int my);
 void PoseXformNumValue(float v);    // valor numerico exacto tipeado
 void PoseXformConfirm();            // click/Enter/tick
 void PoseXformCancel();             // Esc/click-der/cruz
 void PoseCycleAxis(int axis);       // X/Y/Z: constrinie a un eje
 void PoseCyclePlane(int axis);      // Shift+X/Y/Z: al plano
-void PoseCycleOrient();             // "R de nuevo": Global->Local->View
+void PoseCycleOrient(bool orbitalOnly = false);             // "R de nuevo": Global->Local->View
 bool PoseAxesWorld(Vector3& ex, Vector3& ey, Vector3& ez);
+void PoseSnapSelection(const Vector3& worldDelta);
+void PoseXformChangePivot();
 int  PoseHeaderMode();              // 0=none 1=grab 2=rotate 3=scale (para la barra de estado)
 void PoseInsertKeyframe(int channels = 0); // canales = mascara KfCanal* (0 = Loc+Rot+Scl)
 void PoseDeleteKeyframe(); // Animation > Delete Keyframe en el Modo Pose: los del frame actual de los huesos elegidos

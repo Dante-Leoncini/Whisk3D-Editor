@@ -1,0 +1,18 @@
+# Con el monitor activo, el dedo navega y la barra sigue mostrando el tamaño del pincel.
+window 1200 900
+layoutdefault
+touch 1
+add cube
+mode sculpt
+viewtouch 1
+brushradius 20
+tick
+finger down 150 729
+finger move 190 729
+brushradius is 60
+# En este layout la vista mide 864 x 792. Muestrear el borde a la derecha del centro.
+vppx 491 396 es 255 255 255 20
+finger move 214 729
+brushradius is 84
+vppx 515 396 es 255 255 255 20
+finger up

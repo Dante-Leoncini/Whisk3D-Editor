@@ -6,6 +6,7 @@
 #include "edit/Modifier.h"
 #include "edit/WeightPaint.h"
 #include "edit/BoneEdit.h"
+#include "ViewPorts/Gizmo.h"
 #include "render/RenderOptions.h"
 #include "ViewPorts/LayoutInput.h"
 #include "ViewPorts/ViewPort3D.h"
@@ -40,6 +41,49 @@ bool ScriptRiggingCmd(const std::string& cmd, std::istringstream& ss, std::strin
         DeselectAll();
         a->Select();
         return true;
+    }
+    if (cmd == "bonepivot") {
+        Vector3 expected;
+        Viewport3D* vp = Viewport3DActive;
+        if (!vp || !(ss >> expected.x >> expected.y >> expected.z)) {
+            err = "bonepivot: falta vista 3D o posición esperada";
+            return false;
+        }
+        vp->BindView();
+        if (state != editNavigation) {
+            printf("      [bonepivot] transform (%g, %g, %g)\n", TransformPivotPoint.x, TransformPivotPoint.y, TransformPivotPoint.z);
+            if ((TransformPivotPoint - expected).LengthSq() < 1e-6f) return true;
+        } else {
+            float x, y, gx, gy;
+            if (GizmoHandleInScreen(vp, GizmoCenter, gx, gy) && vp->ProjectPoint(expected, x, y)) {
+                printf("      [bonepivot] gizmo (%g, %g), esperado (%g, %g)\n", gx, gy, x, y);
+                if (fabsf(x - gx) < 0.1f && fabsf(y - gy) < 0.1f) return true;
+            }
+        }
+        err = "el pivote del hueso no coincide con el punto esperado";
+        return false;
+    }
+    if (cmd == "boneworld") {
+        Armature* arm = ActiveObj && ActiveObj->getType() == ObjectType::armature ? static_cast<Armature*>(ActiveObj) : NULL;
+        int index;
+        std::string end;
+        Vector3 expected;
+        if (!(ss >> index >> end >> expected.x >> expected.y >> expected.z) || !arm ||
+            index < 0 || index >= (int)arm->bones.size() || (end != "head" && end != "tail")) {
+            err = "boneworld: uso con armature activo: indice head|tail x y z";
+            return false;
+        }
+        if (Viewport3DActive) Viewport3DActive->BindView();
+        Matrix4 world;
+        arm->GetWorldMatrix(world);
+        const bool pose = InteractionMode == PoseMode;
+        if (pose) EvaluatePoseSkeleton(arm, CurrentFrame);
+        const W3dBone& b = arm->bones[index];
+        Vector3 point = world * (end == "head" ? (pose ? b.poseHead : b.head) : (pose ? b.poseTail : b.tail));
+        printf("      [boneworld] %s %s (%g, %g, %g)\n", b.name.c_str(), end.c_str(), point.x, point.y, point.z);
+        if ((point - expected).LengthSq() < 1e-6f) return true;
+        err = "la punta no coincide con la posicion mundial esperada";
+        return false;
     }
     // ---- animkey <bone> <pos|rot|scale> <frame> <x> <y> <z> : setea un keyframe en el clip activo ----
     if (cmd == "animkey") {

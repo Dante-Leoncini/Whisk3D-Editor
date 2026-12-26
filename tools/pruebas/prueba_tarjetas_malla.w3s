@@ -1,0 +1,79 @@
+window 1000 720
+layoutdefault
+scenedefault
+mode edit
+selmode face
+select all
+keyreal 3d Ctrl+T
+expect tris3d 12
+trtouch mousecancel
+expect quads 6
+keyreal 3d Ctrl+T
+trtouch accept
+expect tris3d 12
+undo
+expect quads 6
+
+normalcheck save
+keyreal 3d Shift+N
+meshpanelrow 0
+trtouch cancel
+normalcheck changed 0
+expect quads 6
+redo
+expect quads 6
+undo
+
+selmode vertex
+vporbit 0 0 0 6 0 0
+knife start
+knife at -1 0 1 edge
+knife at 1 0 1 edge
+tbtap accept
+expect faces 7
+trtouch cancel
+expect faces 6
+
+selmode edge
+touch 0
+loopcutmodal 0
+tbtap cancel
+expect faces 6
+touch 0
+loopcutmodal 0
+tbtap accept
+expect faces 10
+trtouch cancel
+expect faces 6
+loopcutui 0
+expect faces 10
+trtouch mousecancel
+expect faces 6
+
+selmode face
+select all
+keyreal 3d Ctrl+T
+trtouch mouseaccept
+select all
+keyreal 3d Alt+J
+expect quads 6
+trtouch cancel
+expect tris3d 12
+
+# Dos triángulos separados no se pueden unir. Cancelar conserva la selección.
+selfaces 0 4
+keyreal 3d Alt+J
+trtouch mousecancel
+expect tris3d 12
+expect sel 2
+
+mode object
+add plane
+mode edit
+selmode vertex
+vporbit 0 0 0 6 -65 15
+selverts 0 2
+keyreal 3d J
+expect tris3d 2
+trtouch cancel
+expect quads 1

@@ -37,6 +37,12 @@ int  W3dExtLibProjectUses(int i);
 bool W3dExtLibList(int i, std::vector<W3dResourceItem>& items, std::vector<std::string>& folders,
                        std::string* error);
 void W3dExtLibsInvalidate();
+void W3dExtLibRefreshDirectory(int index);
+void W3dExtLibPollDirectories();
+bool W3dExtLibDirectoryMissing(int index);
+// Loose resource files usable by the library and the game packager.
+bool W3dExtLibDirectoryFiles(const std::string& path, const std::string& exclude,
+                             std::vector<std::string>& files);
 // la firma del registro (lo no guardado: CambiosProyecto)
 std::string W3dExtLibsSignature();
 

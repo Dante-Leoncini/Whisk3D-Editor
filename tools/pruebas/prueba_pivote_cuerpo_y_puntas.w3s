@@ -1,0 +1,134 @@
+window 1100 800
+scale 1
+layoutdefault
+addarmature
+objpos 2 0 0
+vporbit 2 1 0 7 12 -16
+pivot 2
+gizmomode 0
+gizmoon 1
+modemenu edit
+
+# Cuerpo: la cabeza queda fija y la articulación del hijo sigue a la punta.
+worldclick 2 0.5 0
+gizmoon 1
+gizmomode 0
+bonepivot 2 0 0
+keyreal 3d G
+bonepivot 2 0 0
+keyreal 3d X
+text 1
+boneworld 0 head 3 0 0
+key Escape
+keyreal 3d R
+keyreal 3d Y
+text 90
+bonepivot 2 0 0
+boneworld 0 head 2 0 0
+boneworld 0 tail 1 0 0
+boneworld 1 head 1 0 0
+key Escape
+keyreal 3d S
+text 2
+boneworld 0 head 2 0 0
+boneworld 0 tail 2 2 0
+key Escape
+
+# Elegir las puntas por separado, incluidas las que también representan un extremo vecino.
+worldclick 2 0 0
+mod shift
+worldclick 2 1 0
+mod
+gizmoon 1
+bonepivot 2 0.5 0
+keyreal 3d R
+keyreal 3d Y
+text 90
+bonepivot 2 0.5 0
+boneworld 0 head 2.5 0.5 0
+boneworld 0 tail 1.5 0.5 0
+boneworld 1 head 1.5 0.5 0
+key Return
+undo
+boneworld 0 head 2 0 0
+boneworld 1 head 2 1 0
+pivot 1
+keyreal 3d S
+text 2
+boneworld 0 head 2 -0.5 0
+boneworld 0 tail 2 1.5 0
+boneworld 1 head 2 1.5 0
+key Escape
+pivot 2
+modemenu object
+modemenu pose
+
+# Cuerpo: la cabeza queda fija y la articulación del hijo sigue a la punta.
+worldclick 2 0.5 0
+gizmoon 1
+gizmomode 0
+bonepivot 2 0 0
+keyreal 3d G
+bonepivot 2 0 0
+keyreal 3d X
+text 1
+boneworld 0 head 3 0 0
+key Escape
+keyreal 3d R
+keyreal 3d Y
+text 90
+bonepivot 2 0 0
+boneworld 0 head 2 0 0
+boneworld 0 tail 1 0 0
+boneworld 1 head 1 0 0
+key Escape
+keyreal 3d S
+text 2
+boneworld 0 head 2 0 0
+boneworld 0 tail 2 2 0
+key Escape
+
+# Elegir las puntas por separado, incluidas las que también representan un extremo vecino.
+worldclick 2 0 0
+mod shift
+worldclick 2 1 0
+mod
+gizmoon 1
+bonepivot 2 0.5 0
+keyreal 3d R
+keyreal 3d Y
+text 90
+bonepivot 2 0.5 0
+boneworld 0 head 2.5 0.5 0
+boneworld 0 tail 1.5 0.5 0
+boneworld 1 head 1.5 0.5 0
+key Return
+undo
+boneworld 0 head 2 0 0
+boneworld 1 head 2 1 0
+pivot 1
+keyreal 3d S
+text 2
+boneworld 0 head 2 -0.5 0
+boneworld 0 tail 2 1.5 0
+boneworld 1 head 2 1.5 0
+key Escape
+pivot 2
+
+# Las dos puntas del hijo en pose: la raíz del padre queda en su sitio y el extremo compartido acompaña.
+worldclick 2 1 0
+mod shift
+worldclick 2 2 0
+mod
+bonepivot 2 1.5 0
+keyreal 3d R
+keyreal 3d Y
+text 90
+boneworld 0 head 2 0 0
+boneworld 0 tail 2.5 1.5 0
+boneworld 1 head 2.5 1.5 0
+boneworld 1 tail 1.5 1.5 0
+key Return
+undo
+boneworld 0 tail 2 1 0
+boneworld 1 tail 2 2 0

@@ -14,3 +14,11 @@ Para armar interfaces de juego, HUD y juegos 2D: textos, imágenes, rectángulos
 | Cursor 2D | Se coloca con <kbd>Shift</kbd>+click en el vacío. | <kbd>Shift</kbd>+click |
 | Vista de juego | El lienzo se ve exactamente como en el dispositivo, sin guías. | <kbd>Num0</kbd> (<kbd>Esc</kbd> sale) |
 | Encuadrar / Zoom 1:1…4:1 | Encuadra la selección; zoom exacto píxel a píxel. | <kbd>Num.</kbd> / menú Vista |
+
+## Botones táctiles con pixel art
+
+En la tarjeta **Botón**, cargá el dibujo en **Ícono** y dejá **Filtrado** desactivado para usar Nearest. Si usás un atlas, los campos **U0, V0, U1, V1** eligen las dos esquinas del ícono en coordenadas de 0 a 1, con el origen arriba a la izquierda. Por ejemplo, para el primero de dos dibujos contiguos del mismo ancho, usá `0, 0, 0.5, 1`. Desde Lua podés elegir la misma región con `setUVRect(boton, 0, 0, 0.5, 1)`.
+
+Para que un ícono de 32 × 16 ocupe 32 × 16 píxeles del lienzo, dejá vacío **Texto**, elegí **Unidad → Píxeles** y poné **Padding** en cero. En la fila o columna del contenedor elegí **Ajuste → Mínimo** y dejá **Expandir** desactivado en el botón. Si la celda es más chica, el ícono se reduce manteniendo su proporción. **Escalado** adapta su tamaño al lado menor del lienzo. En ambos modos el editor calcula la escala, sin llamar a `getScale()` desde Lua.
+
+**Textura** es el fondo de nueve partes. Si el botón lleva solo un fondo, podés elegir su **Ancho** y **Alto** en la misma tarjeta. Para un d-pad o un dibujo con transparencia que deba conservar sus píxeles interiores, usá **Ícono**.

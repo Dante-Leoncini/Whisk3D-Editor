@@ -214,10 +214,13 @@ public class SDLSurface extends SurfaceView implements SurfaceHolder.Callback,
             touchDevId -= 1;
         }
 
-        // 12290 = Samsung DeX mode desktop mouse
-        // 12290 = 0x3002 = 0x2002 | 0x1002 = SOURCE_MOUSE | SOURCE_TOUCHSCREEN
-        // 0x2   = SOURCE_CLASS_POINTER
-        if (event.getSource() == InputDevice.SOURCE_MOUSE || event.getSource() == (InputDevice.SOURCE_MOUSE | InputDevice.SOURCE_TOUCHSCREEN)) {
+        // A hybrid device can advertise both sources. Use the tool for this contact
+        // to distinguish its touchscreen from an attached mouse or DeX pointer.
+        final int tool = event.getToolType(event.getActionIndex());
+        final boolean mouseSource = event.isFromSource(InputDevice.SOURCE_MOUSE);
+        final boolean touchContact = event.isFromSource(InputDevice.SOURCE_TOUCHSCREEN)
+                && tool == MotionEvent.TOOL_TYPE_FINGER;
+        if (tool == MotionEvent.TOOL_TYPE_MOUSE || (mouseSource && !touchContact)) {
             int mouseButton = 1;
             try {
                 Object object = event.getClass().getMethod("getButtonState").invoke(event);

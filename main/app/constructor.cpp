@@ -5,6 +5,7 @@
 #include "objects/Routine.h"      // el CONSTRUCTOR y el "Limpiar pantalla" que trae todo proyecto
 #include "WhiskUI/theme/colors.h" // el fondo del tema: el "Clear color" de un proyecto nuevo
 #include "W3dLang.h"
+#include "ViewPorts/PopUp/ProgressPopup.h"
 
 #define STB_IMAGE_IMPLEMENTATION
 #include "stb/stb_image.h"
@@ -134,7 +135,9 @@ void ConstructUniversal(int argc, char* argv[]) {
             // Convertir a ruta absoluta
             w3dPath = std::filesystem::absolute(w3dPath).string();
 
+            ProgressStart(T("Opening project..."));
             OpenW3D();
+            ProgressEnd();
             return;
         }
         std::cerr << "Warning: no existe el archivo: " << argv[1]

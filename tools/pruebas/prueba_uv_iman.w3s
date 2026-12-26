@@ -1,10 +1,15 @@
 window 1000 720
 layoutdefault
 add plane
-selobj Plano
 newtex atlas 8 16 blank
 texassign
 vpkind 5 3
+uvopt snap3D 0
+keyreal 3d Shift+Tab
+uvopt is snap3D 1
+uvopt is snapEnabled 0
+keyreal 3d Shift+Tab
+uvopt is snap3D 0
 vpmenutype 4
 menupick Maximize
 uvui bar snap 1
@@ -35,6 +40,15 @@ uvui bar snap 1
 # Enganche por proximidad a otro vértice y al origen UV.
 uvopt movecheck 0 0.99 0.005 1 0
 uvopt movecheck 0 0.51 0.12 0.51 0.12
+keyreal uv Shift+Tab
+uvopt is snap3D 0
+uvopt is snapEnabled 0
+uvui bar snap 1
+uvopt movecheck 0 0.99 0.005 0.99 0.005
+keyreal uv Shift+Tab
+uvopt is snap3D 0
+uvopt is snapEnabled 1
+uvui bar snap 1
 uvopt snapTarget 1
 uvopt movecheck 0 0.01 0.01 0 0
 
@@ -56,5 +70,8 @@ uvopt is snapClosest 0
 uvopt snapTargetIs 3
 uvopt mode texture
 uvui bar snap 0
+keyreal uv Shift+Tab
+uvopt is snapEnabled 0
+uvopt is snap3D 0
 uvopt mode object
 uvui bar snap 1

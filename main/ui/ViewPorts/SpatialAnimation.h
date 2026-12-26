@@ -8,6 +8,7 @@ class AnimProperty;
 class ViewportBase;
 class Viewport3D;
 class Timeline;
+class PopupMenu;
 
 // Identidad de un canal existente, compartida con el timeline y sus propiedades.
 struct SpatialCurveRef {
@@ -23,7 +24,8 @@ struct SpatialKeyRef {
 void SpatialObjectCurves(Object *object, std::vector<SpatialCurveRef> &out);
 AnimProperty *SpatialResolveCurve(const SpatialCurveRef &ref, bool edit = false);
 bool SpatialKeySelected(const SpatialCurveRef &ref, int frame);
-void SpatialSelectKeys(const std::vector<SpatialKeyRef> &keys, bool extend, bool toggle);
+void SpatialSelectKeys(const std::vector<SpatialKeyRef> &keys, bool extend, bool toggle, bool updateActive = true);
+bool SpatialActiveFrame(const SpatialCurveRef& ref, int& frame);
 void SpatialClearSelection();
 void SpatialEndSelection();
 void SpatialUseSelection();
@@ -46,8 +48,10 @@ bool SpatialAnimationFocus(ViewportBase *view);
 int SpatialAnimationTimingMask(const ViewportBase *view);
 bool SpatialAnimationTimingKeyMode(const ViewportBase *view);
 const char *SpatialAnimationTimingLabel(const ViewportBase *view, int side);
+int SpatialAnimationTimingSideAt(const ViewportBase* view, int mx);
+bool SpatialAnimationTimingContext(ViewportBase* view, int mx, int my);
 bool SpatialAnimationTimingVisible(const ViewportBase *view);
-float SpatialAnimationTimingValue(const ViewportBase *view, int side);
+float SpatialAnimationTimingValue(const ViewportBase *view, int side, bool* modified = NULL);
 bool SpatialAnimationTimingBegin(ViewportBase *view);
 void SpatialAnimationTimingSet(ViewportBase *view, int side, float value);
 void SpatialAnimationTimingEnd(ViewportBase *view, bool cancel = false);
@@ -61,6 +65,7 @@ bool SpatialAnimationTap(ViewportBase *view, int mx, int my);
 bool SpatialAnimationObjectDrag(ViewportBase* view, int mx, int my);
 bool SpatialAnimationObjectTarget(const ViewportBase* view);
 bool SpatialAnimationDrag(ViewportBase *view, int mx, int my, bool begin);
+bool SpatialAnimationMouseHandleMotion(ViewportBase *view, int mx, int my);
 bool SpatialAnimationMotion(ViewportBase *view, int mx, int my);
 void SpatialAnimationTouchAnchor(ViewportBase *view, int mx, int my);
 bool SpatialAnimationTouchMotion(ViewportBase *view, int mx, int my, bool pressed);
@@ -72,6 +77,7 @@ void SpatialAnimationNumeric(ViewportBase *view, float value);
 void SpatialAnimationAxis(ViewportBase *view, int axis);
 bool SpatialAnimationAxisGuide(ViewportBase *view, Vector3 &center, Vector3 &direction, int &axis);
 std::string SpatialAnimationText(ViewportBase *view);
+PopupMenu* SpatialAnimationSelectMenu(ViewportBase* view);
 void SpatialAnimationContextMenu(ViewportBase *view, int mx, int my);
 void SpatialAnimationSnapMenu(ViewportBase *view, int mx, int my, bool above = false);
 bool SpatialSnapTarget(Viewport3D *view, int mx, int my, bool keyframes, Vector3 &target, float &sx, float &sy);

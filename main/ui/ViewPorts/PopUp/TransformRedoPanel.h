@@ -10,7 +10,7 @@
 //    - si no entra en la mitad del alto de la pantalla se recorta y se desplaza (dedo, rueda o flechas)
 //  Cambiar un valor DESHACE el paso y lo vuelve a hacer con los valores nuevos (queda UN paso de undo).
 // ============================================================================
-#include "PopUpBase.h"
+#include "ViewportOperationPanel.h"
 #include "WhiskUI/Propieties/GroupPropertie.h"
 class Viewport3D; class ViewportBase; class Card; class Vector3;
 
@@ -28,21 +28,19 @@ bool TransformRedoSet(int field, float value);
 void TransformRedoButton(bool accept);
 int  TransformRedoType();                 // translacion / rotacion / EditScale; -1 = cerrado
 
-class TransformRedoPanel : public CardPanel {
+class TransformRedoPanel : public ViewportOperationPanel {
     public:
         TransformRedoPanel();
         ~TransformRedoPanel();
-        void Render() W3D_OVERRIDE;
+        void CancelOperation() W3D_OVERRIDE;
+        void ChoiceExtent(int& top, int& bottom) const W3D_OVERRIDE;
+        void DrawChoices() W3D_OVERRIDE;
         bool Click(int mx, int my) W3D_OVERRIDE;
         bool Key(int key) W3D_OVERRIDE;
         void Close() W3D_OVERRIDE;
         int listOpen;   // 0 = ninguna, 1 = orientacion, 2 = curva proporcional
         int listSel;
-        Card* list;
-        Card* frame;                 // el borde verde de lo que se ve (el contenido puede estar desplazado)
         void Build();
-        void ResizeGroup();
-        void Relocate();
         void ListRect(int& lx, int& ly, int& lw, int& lh) const;
         int  ListCount() const;
 };

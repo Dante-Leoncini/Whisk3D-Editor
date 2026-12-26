@@ -1,8 +1,7 @@
 #ifndef GIZMO_H
 #define GIZMO_H
 // ============================================================================
-//  GIZMO DE TRANSFORMACION (mover / rotar / escalar) del viewport 3D. Para PC y pantallas tactiles; en
-//  Symbian arranca apagado (Overlays > Gizmo).
+//  GIZMO DE TRANSFORMACION (mover / rotar / escalar) del viewport 3D (Overlays > Gizmo).
 //
 //  Se dibuja sobre el pivote de la seleccion (objetos en Object Mode, verts en Edit Mode)
 //  con tamanio constante en pantalla:
@@ -13,14 +12,14 @@
 //    - un circulo blanco de borde blando en el centro: arrastrarlo es como apretar G y
 //      mover en la vista (libre).
 //  Apretar una manija arranca la MISMA traslacion de siempre (BeginTranslate / EditXformStart
-//  con el eje ya elegido); moverse la aplica; SOLTAR el mouse o el dedo la confirma.
+//  con el eje ya elegido). Al escalar con el dedo, soltar permite otro trazo antes de confirmar.
 //  Sigue la orientacion Global/Local del menu (View/Normal se tratan como Global).
 // ============================================================================
 class Vector3;
 class ViewportBase;
 class Viewport3D;
 
-extern bool g_gizmoOn;   // Overlays > Gizmo. PC/tactil: ON; Symbian: OFF
+extern bool g_gizmoOn;   // Overlays > Gizmo.
 
 enum GizmoHandle { GizmoNone = -1, GizmoAxisX = 0, GizmoAxisY, GizmoAxisZ, GizmoPlaneX, GizmoPlaneY, GizmoPlaneZ, GizmoCenter,
                    GizmoRingView, GizmoFree };   // (rotar) el anillo blanco = girar sobre la vista; el interior = giro libre
@@ -41,6 +40,7 @@ void GizmoRelease(Viewport3D* vp);                 // soltar: confirma la trasla
 bool GizmoSpatialTranslation(Viewport3D* vp, int axis, const Vector3& pivot, int startX, int startY,
                              int mx, int my, Vector3& delta);
 void GizmoSuspendSpatialDrag(ViewportBase* vp);
+void GizmoRebaseAfterWarp(int oldX, int oldY, int x, int y);
 bool GizmoDragging();                              // hay un arrastre del gizmo en curso
 // harness: donde cae cada manija en pantalla (coords LOCALES del viewport). false = no hay gizmo
 bool GizmoHandleInScreen(Viewport3D* vp, int handle, float& sx, float& sy);

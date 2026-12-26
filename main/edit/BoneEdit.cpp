@@ -1,3 +1,4 @@
+#include "ui/ViewPorts/TransformUI.h"
 // ===================================================================================================
 //  EDIT MODE de HUESOS (Fase 3). Ver BoneEdit.h. Comparte las operaciones entre el viewport 3D, el
 //  UV editor (armature 2D = mismos huesos con Z=0) y el harness headless (bonetest).
@@ -115,11 +116,80 @@ bool BoneEditSanitizeConnected(Armature* a){
     return change;
 }
 
+Vector3 BoneElementPivot(const W3dBone& bone, bool posed) {
+    const Vector3& head = posed ? bone.poseHead : bone.head;
+    const Vector3& tail = posed ? bone.poseTail : bone.tail;
+    if (bone.select || !bone.selTail) return head;
+    return bone.selHead ? (head + tail) * 0.5f : tail;
+}
+
+static bool BoneSelectionCenterLocal(Armature* arm, bool activeOnly, bool transform, Vector3& center) {
+    if (!arm) return false;
+    const bool posed = InteractionMode == PoseMode;
+    if (posed) EvaluatePoseSkeleton(arm, CurrentFrame);
+    if (activeOnly) {
+        if (arm->activeBone < 0 || arm->activeBone >= (int)arm->bones.size()) return false;
+        const W3dBone& bone = arm->bones[arm->activeBone];
+        const Vector3& head = posed ? bone.poseHead : bone.head;
+        const Vector3& tail = posed ? bone.poseTail : bone.tail;
+        if (transform) center = BoneElementPivot(bone, posed);
+        else if (!bone.select && bone.selHead && (!bone.selTail || bone.activeTip == 1))
+            center = head;
+        else if (!bone.select && bone.selTail && (!bone.selHead || bone.activeTip == 2))
+            center = tail;
+        else
+            center = (head + tail) * 0.5f;
+        return true;
+    }
+    // A connected joint has a tail and one or more child heads. Count it once,
+    // even when only siblings are selected and their parent is unselected.
+    std::vector<char> countedTail(arm->bones.size(), 0);
+    Vector3 sum(0, 0, 0);
+    int count = 0;
+    for (size_t i = 0; i < arm->bones.size(); ++i) {
+        const W3dBone& bone = arm->bones[i];
+        const Vector3& head = posed ? bone.poseHead : bone.head;
+        if (bone.select || bone.selHead) {
+            const int p = bone.parent;
+            bool shared = BoneIsConnected(arm, (int)i);
+            if (shared && posed)
+                shared = (head - arm->bones[p].poseTail).LengthSq() < 1e-8f;
+            if (!shared || !countedTail[p]) {
+                sum += head;
+                ++count;
+                if (shared) countedTail[p] = 1;
+            }
+        }
+        if ((!transform || !bone.select) && (bone.select || bone.selTail) && !countedTail[i]) {
+            sum += posed ? bone.poseTail : bone.tail;
+            ++count;
+            countedTail[i] = 1;
+        }
+    }
+    if (!count) return false;
+    center = sum * (1.0f / count);
+    return true;
+}
+
+bool BoneTransformPivotLocal(Armature* arm, bool activeOnly, Vector3& center) {
+    if (BoneSelectionCenterLocal(arm, activeOnly, true, center)) return true;
+    return BoneSelectionCenterLocal(arm, !activeOnly, true, center);
+}
+
+bool BoneSelectionCenterWorld(Armature* arm, bool activeOnly, Vector3& center) {
+    if (!BoneSelectionCenterLocal(arm, activeOnly, false, center)) return false;
+    Matrix4 world;
+    arm->GetWorldMatrix(world);
+    center = world * center;
+    return true;
+}
+
 void BoneSelClear(Armature* a){
     if (!a) return;
     for (size_t i = 0; i < a->bones.size(); i++){
         a->bones[i].select  = false;
         a->bones[i].selHead = false;
+        a->bones[i].activeTip = 0;
         a->bones[i].selTail = false;
     }
 }
@@ -129,6 +199,7 @@ void BoneSelBone(Armature* a, int b, bool sel){
     a->bones[b].select  = sel;
     a->bones[b].selHead = sel;
     a->bones[b].selTail = sel;
+    a->bones[b].activeTip = 0;
 }
 // prende/apaga el flag crudo de la punta (sin sincronizar la soldada)
 static void SelTipRaw(Armature* a, int b, int tip, bool sel){
@@ -142,6 +213,7 @@ static void SelTipRaw(Armature* a, int b, int tip, bool sel){
 void BoneSelTip(Armature* a, int b, int tip, bool sel){
     if (!a || b < 0 || b >= (int)a->bones.size()) return;
     SelTipRaw(a, b, tip, sel);
+    a->bones[b].activeTip = sel ? tip : 0;
     int dueTail = -1; // el hueso cuyo TAIL es esta punta compartida (si existe)
     if (tip == 2) dueTail = b;
     else if (BoneIsConnected(a, b)) dueTail = a->bones[b].parent;
@@ -636,7 +708,7 @@ bool BoneRename(Armature* a, int idx, const std::string& newValue){
 //   - modal 3D (BoneXformStart, G/R/S): usa estado/axisSelect/transformOrientation + el pivote del
 //     viewport (g_transformPivot) -> mismos ejes, orientaciones, barra y NumInput que Object/Pose.
 // ---------------------------------------------------------------------------------------------------
-struct BoneGrabEntry { int b; int mask; Vector3 head0, tail0; Vector3 piv; }; // piv = pivote propio (Individual)
+struct BoneGrabEntry { int b; int mask; Vector3 head0, tail0; Vector3 headPivot, tailPivot; };
 static std::vector<BoneGrabEntry> g_grab;
 static Armature* g_grabArm = NULL;
 static bool g_grabActive = false;
@@ -649,8 +721,11 @@ static bool g_grabConsumedClick = false; // el click que CONFIRMO un grab no deb
 static int  g_grabMode = 1;        // 1=grab 2=rotate 3=scale
 static bool g_grabAxes = false;    // true: el modal usa estado/axisSelect/transformOrientation
 static Vector3 g_grabPivotLocal;   // pivote comun en espacio LOCAL del armature
+static Vector3 g_grabLocalAxes[3];
+static Vector3 g_grabMedianLocal, g_grabActiveLocal;
 static Matrix4 g_grabW, g_grabInvW;// world del armature al arrancar (local<->world)
 static float g_grabAccX = 0.0f, g_grabAccY = 0.0f; // delta de mouse acumulado (modal con ejes)
+static float g_grabMoveWpp = 0.01f;
 static bool  g_grabTrackCap = false; static float g_grabTrackAng0 = 0.0f; // trackball (rotate libre)
 static bool  g_grabNum = false; static float g_grabNumV = 0.0f; // valor exacto tipeado (NumInput)
 
@@ -667,12 +742,11 @@ static Vector3 BCam(int which){ // ejes de camara en mundo: 0=right 1=up 2=forwa
 // Y=(0,0,1) profundidad, Z=(0,1,0) arriba (misma convencion que AxisWorld/Pose). View: right/fwd/up.
 // Local: la base del HUESO ACTIVO con Y A LO LARGO del hueso (los edit-bones no tienen rotacion
 // propia: el eje util es su direccion).
-static Vector3 BoneAxisWorld(int ax){
-    if (transformOrientation == LocalOrient && g_grabArm){
-        Armature* a = g_grabArm;
+static Vector3 BoneAxisWorldForOrientation(Armature* a, const Matrix4& world, int ax, int orientation){
+    if (orientation == LocalOrient && a){
         int act = a->activeBone;
         if (act >= 0 && act < (int)a->bones.size()){
-            Vector3 hw = g_grabW * a->bones[act].head, tw = g_grabW * a->bones[act].tail;
+            Vector3 hw = world * a->bones[act].head, tw = world * a->bones[act].tail;
             Vector3 ey = tw - hw; float l = ey.Length();
             if (l > 1e-6f){
                 ey = ey * (1.0f / l);
@@ -684,41 +758,41 @@ static Vector3 BoneAxisWorld(int ax){
             }
         }
     }
-    if (transformOrientation == ViewOrient) return (ax==0)?BCam(0):(ax==1)?BCam(2):BCam(1);
+    if (orientation == ViewOrient) return (ax==0)?BCam(0):(ax==1)?BCam(2):BCam(1);
     return (ax==0)?Vector3(1,0,0):(ax==1)?Vector3(0,0,1):Vector3(0,1,0); // GLOBAL (engine Y-up)
 }
-
-// puntos EN MOVIMIENTO del snapshot, sin repetir la punta compartida (el head conectado cuyo padre
-// tambien mueve el tail cuenta una sola vez): para la mediana del pivote.
-static Vector3 BoneGrabMedian(Armature* a){
-    Vector3 acc(0,0,0); int n = 0;
-    std::vector<char> tailMoves(a->bones.size(), 0);
-    for (size_t k = 0; k < g_grab.size(); k++)
-        if ((g_grab[k].mask & 2) && g_grab[k].b >= 0 && g_grab[k].b < (int)a->bones.size())
-            tailMoves[g_grab[k].b] = 1;
-    for (size_t k = 0; k < g_grab.size(); k++){
-        BoneGrabEntry& e = g_grab[k];
-        if (e.b < 0 || e.b >= (int)a->bones.size()) continue;
-        if (e.mask & 1){
-            int p = a->bones[e.b].parent;
-            bool shared = BoneIsConnected(a, e.b) && p >= 0 && p < (int)a->bones.size() && tailMoves[p];
-            if (!shared){ acc = acc + e.head0; n++; }
-        }
-        if (e.mask & 2){ acc = acc + e.tail0; n++; }
-    }
-    return (n > 0) ? acc * (1.0f / (float)n) : acc;
+Vector3 BoneAxisWorld(Armature* a, const Matrix4& world, int axis) {
+    return BoneAxisWorldForOrientation(a, world, axis, transformOrientation);
 }
-// pivote comun en espacio LOCAL segun g_transformPivot (cursor 3D / hueso activo / mediana).
-// Individual usa los pivotes POR ENTRADA (e.piv); este igual se calcula para la linea/trackball.
-static Vector3 BoneGrabPivotLocal(Armature* a){
+static Vector3 BoneAxisWorld(int axis) {
+    return transformOrientation == LocalOrient ? g_grabLocalAxes[axis] : BoneAxisWorld(g_grabArm, g_grabW, axis);
+}
+
+
+static Vector3 BoneGrabPivotLocal(){
     if (g_transformPivot == PivotCursor3D) return g_grabInvW * cursor3D.pos;
-    if (g_transformPivot == PivotActive && a->activeBone >= 0 && a->activeBone < (int)a->bones.size()){
-        W3dBone& b = a->bones[a->activeBone];
-        if (b.selHead && !b.selTail && !b.select) return b.head;   // la punta elegida manda
-        if (b.selTail && !b.selHead && !b.select) return b.tail;
-        return (b.head + b.tail) * 0.5f;                            // hueso entero: su centro
+    return g_transformPivot == PivotActive ? g_grabActiveLocal : g_grabMedianLocal;
+}
+
+// Las dos representaciones de una articulación soldada usan el mismo origen individual.
+// Si se eligieron ambos cuerpos, el extremo del padre conduce la articulación compartida.
+static void BoneGrabJointPivots(Armature* arm) {
+    std::vector<int> owner(arm->bones.size(), -1);
+    for (size_t i = 0; i < g_grab.size(); ++i) {
+        const BoneGrabEntry& e = g_grab[i];
+        const W3dBone& bone = arm->bones[e.b];
+        if (!bone.select && !(bone.selHead && bone.selTail)) continue;
+        owner[e.b] = (int)i;
+        if (BoneIsConnected(arm, e.b) && owner[bone.parent] < 0) owner[bone.parent] = (int)i;
     }
-    return BoneGrabMedian(a);
+    for (size_t i = 0; i < g_grab.size(); ++i) {
+        BoneGrabEntry& e = g_grab[i];
+        const int parent = arm->bones[e.b].parent;
+        if (BoneIsConnected(arm, e.b) && owner[parent] >= 0)
+            e.headPivot = BoneElementPivot(arm->bones[g_grab[owner[parent]].b], false);
+        if (owner[e.b] >= 0)
+            e.tailPivot = BoneElementPivot(arm->bones[g_grab[owner[e.b]].b], false);
+    }
 }
 
 // arranque comun. modo/withAxes: ver arriba. byClick solo tiene sentido con modo=1.
@@ -733,10 +807,7 @@ static void BoneGrabStartEx(Armature* a, const std::vector<int>& bones, const st
         e.b = b;
         e.mask = (k < masks.size()) ? masks[k] : 3;
         e.head0 = a->bones[b].head; e.tail0 = a->bones[b].tail;
-        // pivote propio (modo Individual): la mediana de SUS puntos en movimiento
-        if (e.mask == 3)      e.piv = (e.head0 + e.tail0) * 0.5f;
-        else if (e.mask == 1) e.piv = e.head0;
-        else                  e.piv = e.tail0;
+        e.headPivot = e.tailPivot = BoneElementPivot(a->bones[b], false);
         g_grab.push_back(e);
     }
     if (g_grab.empty()) return;
@@ -759,10 +830,16 @@ static void BoneGrabStartEx(Armature* a, const std::vector<int>& bones, const st
     if (Viewport3DActive) Viewport3DActive->BindView();
     a->GetWorldMatrix(g_grabW);
     g_grabInvW = g_grabW.Inverse();
-    g_grabPivotLocal = BoneGrabPivotLocal(a);
-    if (withAxes){
+    for (int k = 0; k < 3; ++k)
+        g_grabLocalAxes[k] = BoneAxisWorldForOrientation(a, g_grabW, k, LocalOrient);
+    if (withAxes) {
+        BoneTransformPivotLocal(a, false, g_grabMedianLocal);
+        BoneTransformPivotLocal(a, true, g_grabActiveLocal);
+        if (mode != 1) BoneGrabJointPivots(a);
+        g_grabPivotLocal = BoneGrabPivotLocal();
         // pivote en MUNDO: ahi se dibujan la linea de eje, la punteada y se mide el trackball
         TransformPivotPoint = g_grabW * g_grabPivotLocal;
+        g_grabMoveWpp = Viewport3DActive ? Viewport3DActive->DragVelocityWorld() : 0.01f;
         // estado COMPARTIDO con Object/Pose -> barra de estado + numerico + tilde/cruz de la toolbar
         state = (mode == 1) ? translation : (mode == 2) ? rotation : EditScale;
         axisSelect = (mode == 3) ? XYZ : ViewAxis;
@@ -813,6 +890,16 @@ static void BoneGrabApply(){
     AppliedBoneEdit(g_grabArm);
 }
 
+void BoneSnapSelection(Armature* arm, const Vector3& worldDelta) {
+    BoneGrabSettleClick();
+    if (g_grabActive) return;
+    BoneGrabStartSelection(arm, false);
+    if (!g_grabActive) return;
+    g_grabAcc = BDirWorldToLocal(worldDelta);
+    BoneGrabApply();
+    BoneGrabConfirm();
+}
+
 // re-aplica el transform MODAL desde el snapshot (absoluto -> sin drift). Traduce el delta de mouse
 // (o el valor numerico) al espacio LOCAL del armature segun modo/eje/orientacion y pivote.
 static void BoneXformApply(){
@@ -821,7 +908,7 @@ static void BoneXformApply(){
     bool axFree  = (axisSelect == ViewAxis || axisSelect == XYZ);
     bool isPlane = (axisSelect == PlaneX || axisSelect == PlaneY || axisSelect == PlaneZ);
     int  ax = (axisSelect==X||axisSelect==PlaneX)?0 : (axisSelect==Y||axisSelect==PlaneY)?1 : (axisSelect==Z||axisSelect==PlaneZ)?2 : 0;
-    float wpp = Viewport3DActive ? Viewport3DActive->DragVelocityWorld() : 0.01f;
+    const float wpp = g_grabMoveWpp;
 
     Vector3 tLocal(0, 0, 0);       // modo 1
     Matrix4 M; M.Identity();       // modos 2/3: la parte rotacion/escala (el pivote se compone aparte)
@@ -850,26 +937,31 @@ static void BoneXformApply(){
                 float lmx = (float)g_grabLastX - (float)Viewport3DActive->x;
                 float lmy = (float)g_grabLastY - (float)Viewport3DActive->y;
                 float aM = 180.0f - atan2f(lmy - py, lmx - px) * 180.0f / 3.14159265f;
-                if (!g_grabTrackCap){ g_grabTrackCap = true; g_grabTrackAng0 = aM; }
-                ang = g_grabTrackAng0 - aM; // negado: el hueso sigue al mouse (igual que Object/Pose)
+                ang = gAngleTransform - TransformAngleStep(aM, g_grabTrackAng0, g_grabTrackCap);
             } else ang = g_grabAccX * 0.5f;
         } else ang = g_grabAccX * 0.5f;
         gAngleTransform = ang; // barra de estado
-        Vector3 axisW = axFree ? BCam(2) : BoneAxisWorld(ax);
-        Vector3 axisL = BDirWorldToLocal(axisW);
-        float l = axisL.Length(); if (l > 1e-8f) axisL = axisL * (1.0f / l);
-        M = Quaternion::FromAxisAngle(axisL, ang).ToMatrix();
+        const Vector3 axisW = axFree ? BCam(2) : BoneAxisWorld(ax);
+        Matrix4 worldRotation = Quaternion::FromAxisAngle(axisW, ang).ToMatrix();
+        if (axisSelect == OrbitalAxis && !g_grabNum) {
+            const Quaternion yaw = Quaternion::FromAxisAngle(BCam(1), g_grabAccX * 0.1f);
+            const Quaternion pitch = Quaternion::FromAxisAngle(BCam(0), g_grabAccY * 0.1f);
+            worldRotation = (yaw * pitch).ToMatrix();
+        }
+        M = g_grabInvW * worldRotation * g_grabW;
+        M.m[12] = M.m[13] = M.m[14] = 0; // offsets from the pivot are directions
     } else {                       // ---- SCALE alrededor del pivote ----
-        float f = g_grabNum ? g_grabNumV : (1.0f + g_grabAccX * 0.01f);
-        if (!g_grabNum && f < 0.01f) f = 0.01f;
+        float f = g_grabNum ? g_grabNumV : TransformScaleFromPixels(g_grabAccX - g_grabAccY);
+
         if (axFree){ M.m[0] = f; M.m[5] = f; M.m[10] = f; }
         else {       // escala f a lo largo del eje n:  I + (f-1)*n n^T   (m[col*4+fila], column-major)
             Vector3 n = BDirWorldToLocal(BoneAxisWorld(ax));
             float l = n.Length(); if (l > 1e-8f) n = n * (1.0f / l);
-            float g = f - 1.0f;
-            M.m[0]=1+g*n.x*n.x; M.m[1]=g*n.x*n.y;   M.m[2]=g*n.x*n.z;
-            M.m[4]=g*n.y*n.x;   M.m[5]=1+g*n.y*n.y; M.m[6]=g*n.y*n.z;
-            M.m[8]=g*n.z*n.x;   M.m[9]=g*n.z*n.y;   M.m[10]=1+g*n.z*n.z;
+            const float base = isPlane ? f : 1.0f;
+            const float g = isPlane ? 1.0f - f : f - 1.0f;
+            M.m[0]=base+g*n.x*n.x; M.m[1]=g*n.x*n.y;   M.m[2]=g*n.x*n.z;
+            M.m[4]=g*n.y*n.x;   M.m[5]=base+g*n.y*n.y; M.m[6]=g*n.y*n.z;
+            M.m[8]=g*n.z*n.x;   M.m[9]=g*n.z*n.y;   M.m[10]=base+g*n.z*n.z;
         }
     }
     // aplicar sobre el snapshot. Individual: cada hueso alrededor de SU pivote (rotar/escalar)
@@ -884,9 +976,8 @@ static void BoneXformApply(){
             if (e.mask & 1) a->bones[e.b].head = e.head0 + tLocal;
             if (e.mask & 2) a->bones[e.b].tail = e.tail0 + tLocal;
         } else {
-            Matrix4 D = indiv ? (BMatTrans(e.piv) * M * BMatTrans(e.piv * -1.0f)) : Delta;
-            if (e.mask & 1) a->bones[e.b].head = D * e.head0;
-            if (e.mask & 2) a->bones[e.b].tail = D * e.tail0;
+            if (e.mask & 1) a->bones[e.b].head = indiv ? e.headPivot + M * (e.head0 - e.headPivot) : Delta * e.head0;
+            if (e.mask & 2) a->bones[e.b].tail = indiv ? e.tailPivot + M * (e.tail0 - e.tailPivot) : Delta * e.tail0;
         }
     }
     AppliedBoneEdit(a);
@@ -894,6 +985,17 @@ static void BoneXformApply(){
 
 // 3D sin ejes (drag por click): el delta de mouse va al plano de la vista (world por pixel a la
 // profundidad del pivot) y de ahi al espacio LOCAL del armature. Con ejes: acumula y re-aplica.
+void BoneXformStep(int dx, int dy) {
+    BoneGrabMotion3D(Viewport3DActive, g_grabLastX + dx, g_grabLastY + dy);
+}
+void BoneRebasePointer(int x, int y) {
+    g_grabLastX = x; g_grabLastY = y;
+    float px, py;
+    g_grabTrackCap = state == rotation && axisSelect == ViewAxis && Viewport3DActive &&
+        Viewport3DActive->ProjectPoint(TransformPivotPoint, px, py);
+    if (g_grabTrackCap)
+        g_grabTrackAng0 = 180.0f - atan2f(y - Viewport3DActive->y - py, x - Viewport3DActive->x - px) * 57.2957795f;
+}
 void BoneGrabMotion3D(Viewport3D* vp, int mx, int my){
     if (!g_grabActive || !g_grabArm || !vp) return;
     extern bool NumInputActive();
@@ -907,12 +1009,12 @@ void BoneGrabMotion3D(Viewport3D* vp, int mx, int my){
     if (dx == 0.0f && dy == 0.0f) return;
     if (g_grabAxes){
         g_grabNum = false;
-        g_grabAccX += dx; g_grabAccY += dy;
+        g_grabAccX += dx * TransformSensitivity(); g_grabAccY += dy * TransformSensitivity();
         vp->UpdateLineTransform(mx, my); // linea punteada pivot->mouse (rotar/escalar)
         BoneXformApply();
         return;
     }
-    float wpp = vp->DragVelocityWorld();
+    float wpp = vp->DragVelocityWorld() * TransformSensitivity();
     const Quaternion vr = vp->RotView();   // (mirando por la camara: la suya)
     Vector3 wd = (vr * Vector3(1, 0, 0)) * (dx * wpp)
                + (vr * Vector3(0, 1, 0)) * (-dy * wpp);
@@ -942,6 +1044,13 @@ void BoneXformNumValue(float v){
     BoneXformApply();
 }
 // re-aplica con el eje/orientacion nuevos SIN resetear el arrastre (toolbar de ejes / menu Orient)
+void BoneXformChangePivot() {
+    if (!BoneXformMode()) return;
+    g_grabPivotLocal = BoneGrabPivotLocal();
+    TransformPivotPoint = g_grabW * g_grabPivotLocal;
+    if (g_grabMode != 1) BoneXformReapply();
+}
+
 void BoneXformReapply(){
     if (!g_grabActive || !g_grabAxes) return;
     g_grabTrackCap = false;
@@ -951,13 +1060,13 @@ void BoneXformReapply(){
 float BoneXformHeaderValue(){
     if (!g_grabActive || !g_grabAxes) return 0.0f;
     if (g_grabNum) return g_grabNumV;
-    float wpp = Viewport3DActive ? Viewport3DActive->DragVelocityWorld() : 0.01f;
+    const float wpp = g_grabMoveWpp;
     if (g_grabMode == 1){
         bool axFree = (axisSelect == ViewAxis || axisSelect == XYZ);
         return axFree ? (Vector3(g_grabAccX, g_grabAccY, 0.0f).Length() * wpp)
                       : ((g_grabAccX - g_grabAccY) * wpp);
     }
-    if (g_grabMode == 3){ float f = 1.0f + g_grabAccX * 0.01f; return (f < 0.01f) ? 0.01f : f; }
+    if (g_grabMode == 3) return TransformScaleFromPixels(g_grabAccX - g_grabAccY);
     return gAngleTransform; // rotate (la barra igual lo toma de gAngleTransform)
 }
 
@@ -982,10 +1091,16 @@ void BoneCyclePlane(int axis){ // Shift+X/Y/Z: constrinie al PLANO (los otros do
     g_grabNum = false; g_grabTrackCap = false; NumInputReset();
     BoneXformApply();
 }
-void BoneCycleOrient(){ // "R de nuevo": cicla la orientacion del eje actual (Global->Local->View)
+void BoneCycleOrient(bool orbitalOnly){ // "R de nuevo": cicla la orientacion del eje actual (Global->Local->View)
     if (!BoneXformMode()) return;
-    transformOrientation = (transformOrientation==GlobalOrient)?LocalOrient:(transformOrientation==LocalOrient)?ViewOrient:GlobalOrient;
-    g_grabAccX = g_grabAccY = 0.0f; g_grabLastX = lastMouseX; g_grabLastY = lastMouseY; g_grabTrackCap = false;
+    if (orbitalOnly || axisSelect == ViewAxis || axisSelect == XYZ || axisSelect == OrbitalAxis)
+        axisSelect = axisSelect == OrbitalAxis ? ViewAxis : OrbitalAxis;
+    else
+        transformOrientation = (transformOrientation==GlobalOrient)?LocalOrient:(transformOrientation==LocalOrient)?ViewOrient:GlobalOrient;
+    g_grabNum = false;
+    NumInputReset();
+    g_grabAccX = g_grabAccY = 0.0f;
+    g_grabTrackCap = false;
     BoneXformApply();
 }
 // EJES del modal en MUNDO, para que la GUIA (DrawLineAxisWorld) dibuje EXACTAMENTE el mismo eje
@@ -1026,15 +1141,19 @@ void BoneGrabCancel(){
 // ---------------------------------------------------------------------------------------------------
 // pick sobre head/tail CRUDOS (rest autorada), no la pose: en Edit se edita el rest. Las PUNTAS
 // tienen prioridad (radio propio en px); si ninguna cae cerca, gana el CUERPO mas cercano.
-int BonePickEdit(Viewport3D* vp, Armature* a, float lmx, float lmy, int* outMask){
+int BonePick3D(Viewport3D* vp, Armature* a, float lmx, float lmy, int* outMask){
     if (outMask) *outMask = 3;
     if (!vp || !a || a->bones.empty()) return -1;
     vp->BindView();   // el pick proyecta con la camara de ESTE viewport (ver BoneGrabStartSelection)
+    const bool posed = InteractionMode == PoseMode;
+    if (posed) EvaluatePoseSkeleton(a, CurrentFrame);
     Matrix4 W; a->GetWorldMatrix(W);
     int bestP = -1, bestPMask = 0; float bestPD = 12.0f;  // mejor PUNTA (radio 12 px)
     int bestB = -1;                float bestBD = 14.0f;  // mejor CUERPO (umbral como PickBone)
     for (size_t i = 0; i < a->bones.size(); i++){
-        Vector3 h = W * a->bones[i].head, t = W * a->bones[i].tail;
+        const W3dBone& bone = a->bones[i];
+        Vector3 h = W * (posed ? bone.poseHead : bone.head);
+        Vector3 t = W * (posed ? bone.poseTail : bone.tail);
         float hx, hy, tx, ty;
         if (!vp->ProjectPoint(h, hx, hy) || !vp->ProjectPoint(t, tx, ty)) continue;
         float dH = sqrtf((lmx-hx)*(lmx-hx) + (lmy-hy)*(lmy-hy));
@@ -1060,7 +1179,7 @@ bool BoneEditClick3D(Viewport3D* vp, int mx, int my, int vx, int vy, bool shift)
     if (!a || !vp) return false;
     if (g_grabConsumedClick){ g_grabConsumedClick = false; return true; } // el click ya confirmo un grab modal
     int mask = 3;
-    int b = BonePickEdit(vp, a, (float)(mx - vx), (float)(my - vy), &mask);
+    int b = BonePick3D(vp, a, (float)(mx - vx), (float)(my - vy), &mask);
     if (!shift) BoneSelClear(a);
     if (b >= 0){
         // shift sobre algo ya seleccionado -> lo saca; si no, seleccion nueva (o agregada)
@@ -1074,10 +1193,7 @@ bool BoneEditClick3D(Viewport3D* vp, int mx, int my, int vx, int vy, bool shift)
             // arrancar el drag de LO SELECCIONADO (termina al soltar). El pivote de profundidad del
             // arrastre (DragVelocityWorld) va al punto agarrado.
             Matrix4 W; a->GetWorldMatrix(W);
-            Vector3 p = (mask == 2) ? a->bones[b].tail
-                      : (mask == 1) ? a->bones[b].head
-                      : (a->bones[b].head + a->bones[b].tail) * 0.5f;
-            TransformPivotPoint = W * p;
+            TransformPivotPoint = W * BoneElementPivot(a->bones[b], false);
             BoneGrabStartSelection(a, true);
             g_grabLastX = mx; g_grabLastY = my;
         }

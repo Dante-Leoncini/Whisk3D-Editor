@@ -150,6 +150,8 @@
 "..\..\..\res\Skins\Whisk3D\atlas\icons\move.png"   -"!:\private\A00D021D\atlas\icons\move.png"
 "..\..\..\res\Skins\Whisk3D\atlas\icons\scale.png"   -"!:\private\A00D021D\atlas\icons\scale.png"
 "..\..\..\res\Skins\Whisk3D\atlas\icons\rotate.png"   -"!:\private\A00D021D\atlas\icons\rotate.png"
+"..\..\..\res\Skins\Whisk3D\atlas\icons\autoMerge.png"   -"!:\private\A00D021D\atlas\icons\autoMerge.png"
+"..\..\..\res\Skins\Whisk3D\atlas\icons\extrude.png"   -"!:\private\A00D021D\atlas\icons\extrude.png"
 "..\..\..\res\Skins\Whisk3D\atlas\icons\handle_free.png"   -"!:\private\A00D021D\atlas\icons\handle_free.png"
 "..\..\..\res\Skins\Whisk3D\atlas\icons\handle_aligned.png"   -"!:\private\A00D021D\atlas\icons\handle_aligned.png"
 "..\..\..\res\Skins\Whisk3D\atlas\icons\handle_vector.png"   -"!:\private\A00D021D\atlas\icons\handle_vector.png"

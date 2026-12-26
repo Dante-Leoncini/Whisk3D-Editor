@@ -78,7 +78,7 @@ getVelocity	getVelocity(obj, vx [, vy, vz])	You give it a velocity and the engin
 importW3D	importW3D(path) -> obj | nil	Adds another .w3d file to the scene while the game is running.
 info	info(msg)	Info, warning or error messages in the log. error does not stop the script.
 inside	inside(area, x [, y])	Keep an element inside another one, or ask whether a point is inside.
-instantiate	instantiate(prefab [, x, y, z [, rotY [, parent]]]) -> obj | nil	Creates a copy of a prefab at that position (rotY in degrees). "Libreria/Escena" creates the one from a linked library. With parent it hangs from that object (position and rotation relative to it).
+instantiate	instantiate(prefab [, x, y, z [, rotZ [, parent]]]) -> obj | nil	Creates a copy of a prefab at that position (rotZ in degrees). "Libreria/Escena" creates the one from a linked library. With parent it hangs from that object (position and rotation relative to it).
 isDebug	isDebug()	Messages only in debug builds.
 isLoaded	isLoaded(obj) -> bool	Whether that part is already loaded.
 isMuted	isMuted()	Mute everything.

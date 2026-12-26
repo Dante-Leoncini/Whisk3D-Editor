@@ -2,6 +2,8 @@
 #include "animation/W3dVrm.h"   // datos VRM del armature (humanoide/expresiones/meta)
 #include "WhiskUI/render/UIOverlay.h"
 #include "objects/Particles.h"
+#include "ui/ViewPorts/TransformUI.h"
+#include "ui/ViewPorts/NumInput.h"
 #include "objects/W3dStrip.h"
 #include "objects/W3dVideoModifiers.h"
 #include <map>
@@ -27,6 +29,8 @@
 #include "Undo.h"      // Ctrl+Z: capturar transform / limpiar al borrar
 #include "ViewPorts/LayoutInput.h" // SNAP en modo objeto (SnapFindTarget, g_snap, enums)
 #include "ViewPorts/ViewPort3D.h"
+#include "edit/BoneEdit.h"
+#include "ViewPorts/PoseTransform.h"
 #include "edit/Modifier.h" // deep-copy de modificadores al duplicar
 #include "edit/MeshEdit.h" // Separate: CompactLayers (cirugia del mesh nuevo)
 #include "objects/Camera.h"   // AnimFov: fov/ortografica de la camara (animables)
@@ -1539,6 +1543,8 @@ Object* W3dDuplicateOne(Object* src, bool linked) {
         for (size_t i = 0; i < m->colorLayers.size(); i++)  d->colorLayers.push_back(new ColorLayer(*m->colorLayers[i]));
         for (size_t i = 0; i < m->vertexGroups.size(); i++) d->vertexGroups.push_back(new VertexGroup(*m->vertexGroups[i]));
         for (size_t i = 0; i < m->uvGroups.size(); i++)     d->uvGroups.push_back(new UVGroup(*m->uvGroups[i]));
+        d->bakeLayerTargets = m->bakeLayerTargets;
+        d->bakedColorLayer = m->bakedColorLayer;
         d->uvActiveMap = m->uvActiveMap; d->activeColor = m->activeColor; d->activeGroup = m->activeGroup;
         d->uvActiveGroup = m->uvActiveGroup;
         d->vertCtrlPoint = m->vertCtrlPoint; // vertice-render -> control-point (skinning / weight paint)
@@ -1574,6 +1580,9 @@ Object* W3dDuplicateOne(Object* src, bool linked) {
             // el resto de las propiedades editables tambien viajan (antes el
             // duplicado volvia a los defaults: direccional/atenuacion/spot)
             l->directional = sl->directional;
+            l->rtRadius = sl->rtRadius;
+            l->rtRays = sl->rtRays;
+            l->shadowStrength = sl->shadowStrength;
             l->attConstant = sl->attConstant; l->attLinear = sl->attLinear; l->attQuadratic = sl->attQuadratic;
             l->spotCutoff = sl->spotCutoff; l->spotExponent = sl->spotExponent; l->intensity = sl->intensity; l->distance = sl->distance;
             l->area = sl->area; l->areaShape = sl->areaShape; l->areaSizeX = sl->areaSizeX; l->areaSizeY = sl->areaSizeY;   // (la de area)
@@ -1776,6 +1785,8 @@ Object* W3dDuplicateOne(Object* src, bool linked) {
         d->textureBackground = sb->textureBackground;
         d->borderTexX = sb->borderTexX; d->borderTexY = sb->borderTexY;
         d->borderScaleTex = sb->borderScaleTex;
+        d->filtered = sb->filtered;
+        for (int i = 0; i < 4; ++i) d->iconUV[i] = sb->iconUV[i];
         for (int i = 0; i < 4; i++) {
             d->backgroundColor[i] = sb->backgroundColor[i];
             d->textColor[i]       = sb->textColor[i];
@@ -2653,7 +2664,7 @@ void RollViewedCamera(float angle) {
 
 void SetRotation(int dx, int dy){
 	RestoreObjectSnapPreview();
-	float ang = (dx + dy) * 0.1f;   // sensibilidad (ajustable)
+	float ang = (dx + dy) * 0.1f * TransformSensitivity();   // sensibilidad (ajustable)
 	gAngleTransform += ang;         // total acumulado (para la barra de estado)
 
 	for (size_t o = 0; o < objectState.size(); o++) {
@@ -2678,9 +2689,9 @@ void SetRotation(int dx, int dy){
 // BeginRotate), con quaterniones (sin gimbal-lock). Tecla V (PC) / 0 (Symbian).
 void RotateOrbital(int dx, int dy){
 	if (dx == 0 && dy == 0) return;
-	float yaw   = dx * 0.1f;
-	float pitch = dy * 0.1f;
-	gAngleTransform += (dx + dy) * 0.1f; // total para la barra de estado
+	const float gain = 0.1f * TransformSensitivity();
+	float yaw = dx * gain, pitch = dy * gain;
+	gAngleTransform += yaw + pitch; // total para la barra de estado
 	Quaternion q = Quaternion::FromAxisAngle(camUp, yaw)      // izq/der: era -yaw (invertido)
 	             * Quaternion::FromAxisAngle(camRight, pitch);
 	if (TransformingViewedCamera()) {
@@ -2736,7 +2747,7 @@ void BeginRotate(){
 void SetScale(int dx, int dy, float factor){
 	RestoreObjectSnapPreview();
 	//std::cout << "objectState size: " << objectState.size() << std::endl;
-	float d0 = (dx + dy) * factor;
+	float d0 = (dx + dy) * factor * TransformSensitivity();
 	for (size_t o = 0; o < objectState.size(); o++) {
 		Object& obj = *objectState[o].obj;
 		const float d = d0 * objectState[o].weight; // proportional editing: parte de la escala
@@ -2797,6 +2808,7 @@ void BeginScale(){
 	//XYZ tiene escala. En Edit Mode NO se transforma el objeto (es para editar la malla)
 	if (ActiveObj && InteractionMode == ObjectMode && ActiveObj->select && state == editNavigation){
 		if (!saveState()) return;
+		ResetScaleDrag();
 		state = EditScale; g_xformFirstMov = true; // primer motion en cero (no salta)
 		axisSelect = XYZ;
 		ToolbarRegisterAction(TBScale); // historial de la barra de herramientas
@@ -2880,6 +2892,7 @@ void SetNumericTransform(float v, bool fromPointer){
 }
 
 void SetTranslationObjects(int dx, int dy, float speed){
+    speed *= TransformSensitivity();
 	RestoreObjectSnapPreview();
 	const bool cameraPan = TransformingViewedCamera() && axisSelect == ViewAxis;
 	if (cameraPan) speed = -speed; // la imagen se desplaza con el puntero al mover su cámara
@@ -2950,6 +2963,26 @@ static void SetInGlobal(Object* o, const Vector3& g) {
 // Reposiciona los objetos seleccionados ALREDEDOR del pivote (TransformPivotPoint),
 // segun cuanto rotaron/escalaron desde el estado guardado. Se llama tras cada apply
 // de rotar/escalar. En modo "Individual Origins" NO hace nada (cada uno en su origen).
+void ObjectXformChangePivot() {
+    if (objectState.empty()) return;
+    if (state != translation) RestoreObjectSnapPreview();
+    Vector3 sum(0,0,0);
+    int count = 0;
+    for (size_t i = 0; i < objectState.size(); ++i) {
+        const SaveState& s = objectState[i];
+        if (s.distProp >= 0.0f) continue;
+        if (g_transformPivot == PivotActive && s.obj == ActiveObj) { sum = s.worldPos; count = 1; break; }
+        sum += s.worldPos;
+        ++count;
+    }
+    TransformPivotPoint = g_transformPivot == PivotCursor3D ? cursor3D.pos : sum * (count ? 1.0f / count : 0.0f);
+    if (state == translation) return;
+    if (g_transformPivot == PivotIndividual) {
+        for (size_t i = 0; i < objectState.size(); ++i) objectState[i].obj->pos = objectState[i].pos;
+    } else ApplyPivotToTransform();
+    if (!NumInputActive()) RefreshObjectSnapPreview();
+}
+
 void ApplyPivotToTransform(){
     if (g_transformPivot == PivotIndividual) return; // cada uno rota/escala en su lugar
     if (TransformingViewedCamera()) return; // desde su vista, R conserva la posición de la cámara
@@ -3182,6 +3215,17 @@ void MoveSelectionEditLocal(Mesh* m, const Vector3& delta) {
 }
 
 void SnapSelectionToCursor(bool keepOffset) {
+    if (BoneEditActive() || (InteractionMode == PoseMode && ActiveObj && ActiveObj->getType() == ObjectType::armature)) {
+        Armature* arm = static_cast<Armature*>(ActiveObj);
+        if (Viewport3DActive) Viewport3DActive->BindView();
+        Vector3 center;
+        if (!BoneSelectionCenterWorld(arm, false, center)) return;
+        const Vector3 delta = cursor3D.pos - center;
+        if (delta.LengthSq() < 1e-14f) return;
+        if (BoneEditActive()) BoneSnapSelection(arm, delta);
+        else PoseSnapSelection(delta);
+        return;
+    }
     // Edit Mode: traslada RIGIDO los sub-elementos seleccionados para que su CENTRO caiga en el cursor 3d
     // (el inverso exacto de "Cursor to Selected"). Conservan su forma; solo se desplaza el grupo. En edicion
     // de malla no hay "activo" con offset propio, asi que ambas variantes hacen lo mismo (keepOffset se ignora).
@@ -3406,6 +3450,12 @@ int ForgetOriginSelected() {
 //  honesto (ahi es donde el cursor puede devolverlo), y no toca ningun archivo.
 // ----------------------------------------------------------------------------
 void SnapCursorToSelected() {
+    if (InteractionMode == PoseMode || BoneEditActive()) {
+        if (Viewport3DActive) Viewport3DActive->BindView();
+        if (ActiveObj && ActiveObj->getType() == ObjectType::armature)
+            BoneSelectionCenterWorld(static_cast<Armature*>(ActiveObj), false, cursor3D.pos);
+        return;
+    }
     // Edit Mode: el cursor al CENTRO de los sub-elementos seleccionados de la malla
     // (mismo calculo que el foco; en mundo via LocalToWorldBase). Da igual vertex/edge/face.
     if (InteractionMode == EditMode && g_editMesh) {
@@ -3425,6 +3475,12 @@ void SnapCursorToSelected() {
 }
 
 void SnapCursorToActive() {
+    if (InteractionMode == PoseMode || BoneEditActive()) {
+        if (Viewport3DActive) Viewport3DActive->BindView();
+        if (ActiveObj && ActiveObj->getType() == ObjectType::armature)
+            BoneSelectionCenterWorld(static_cast<Armature*>(ActiveObj), true, cursor3D.pos);
+        return;
+    }
     // Edit Mode: por ahora el centro de la seleccion de la malla (igual que Selected).
     // TODO: el sub-elemento ACTIVO exacto (vertice/arista/cara activa) cuando este.
     if (InteractionMode == EditMode && g_editMesh) {

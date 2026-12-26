@@ -12,6 +12,7 @@
 #include "render/RayTracer.h"
 #include "base/W3dInteractionState.h"
 #include "Undo.h"
+#include "ui/ViewPorts/PopUp/RedoMeshPanel.h"
 #include <cmath>
 
 extern bool g_redraw;
@@ -409,10 +410,16 @@ void NormalEditFinish(bool accept) {
 
 void NormalEditApply(NormalOperation operation) {
     if (!NormalEditActive() || preview != Idle) return;
+    const void* before = UndoLast();
     Selection selection;
     selection.Read(*target);
     if (operation == NormalAverage) Apply(*target, selection, SetDirection, selection.Average(*target));
     else Apply(*target, selection, operation == NormalRecalculate ? Recalculate : Invert);
+    if (UndoLast() != before) {
+        const char* label = operation == NormalAverage ? "Average Normals" :
+                            operation == NormalRecalculate ? "Recalculate Normals" : "Flip Normals";
+        OpenMeshCommandPanel(target, label, UndoLast());
+    }
 }
 
 // La misma direccion local que muestra Propiedades, tanto desde Malla como

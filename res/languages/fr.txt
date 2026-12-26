@@ -1328,6 +1328,7 @@ Opening project...	Ouverture du projet...
 Operation	Opération
 Optimize Vertex Groups	Optimiser groupes de sommets
 Options	Options
+Orbit	Orbiter
 Orbit locked	Orbite verrouillée
 Orbit unlocked	Orbite déverrouillée
 Orbital	Orbital
@@ -2367,3 +2368,9 @@ New sound created	Nouveau son créé
 Apply as New Sound	Appliquer comme nouveau son
 Outgoing Speed	Vitesse de sortie
 Incoming Speed	Vitesse d’entrée
+Link folder...	Lier un dossier...
+Link folder	Lier le dossier
+Refresh folder	Actualiser le dossier
+Directory not found	Dossier introuvable
+The folder and project must be on the same volume	Le dossier et le projet doivent être sur le même volume
+Sensitivity	Sensibilité

@@ -59,14 +59,15 @@ static void MarkOriginRec(Object* o, const std::string& path, unsigned int fromS
 // ES LA PUERTA UNICA: cualquier camino que importe un modelo (file browser, menu Add > Import,
 // --open, el picker de la web, el comando 'import' del harness) tiene que entrar por aca, o la
 // malla queda sin origen y el .w3d guardado sale sin EXTERNALS.txt.
-bool ImportModelByExtension(const std::string& path) {
+bool ImportModelByExtension(const std::string& path) { return ImportModelByExtension(path,false); }
+bool ImportModelByExtension(const std::string& path, bool forLibrary) {
     size_t d = path.find_last_of('.');
     std::string ext = (d == std::string::npos) ? std::string() : path.substr(d);
     for (size_t i = 0; i < ext.size(); i++) if (ext[i] >= 'A' && ext[i] <= 'Z') ext[i] += 32;
     const unsigned int prev = SerialMaxRec(SceneCollection);
     bool ok;
     if (ext == ".fbx") ok = ImportFBX(path);
-    else if (ext == ".gltf" || ext == ".glb" || ext == ".vrm") ok = ImportGLTF(path);
+    else if (ext == ".gltf" || ext == ".glb" || ext == ".vrm") ok = ImportGLTF(path,forLibrary);
     else if (ext == ".stl") ok = ImportSTL(path);
     else               ok = ImportOBJ(path, false);
     MarkOriginRec(SceneCollection, path, prev);

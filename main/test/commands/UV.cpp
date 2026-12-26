@@ -466,6 +466,7 @@ bool ScriptUVCmd(const std::string& cmd, std::istringstream& ss, std::string& er
             for (size_t k = 0; k < e->faceSrc.size() && fe1 < 0; k++) if (e->faceSrc[k] == 0) fe1 = (int)k;
             if (fe1 < 0) { err = "uvsync: no encontre la cara edit de faces3d[0]"; delete uvi; return false; }
             e->SelectAll(false); e->ToggleFace(fe1, true);
+            uvi->uvOnlySel = true;
             uvi->SyncFilter3D(m);                    // filtro nuevo: solo esa cara
             const std::vector<int>& idVis = m->faces3d[0].idx;
             std::vector<unsigned char> visible((size_t)nV, 0);
@@ -1519,6 +1520,24 @@ bool ScriptUVCmd(const std::string& cmd, std::istringstream& ss, std::string& er
     }
     // ---- uvcheck [islas N] [enrango] [sinflips] [angmax X] [area X tol] [areamax X] [ancho X tol] : analiza los UV
     //      [extension X tol] : analiza los UV de las caras seleccionadas (ver UVParse) y falla si no cumple ----
+    // Cuenta esquinas de TODAS las caras, incluso si el editor las oculta.
+    if (cmd == "uvcornersat") {
+        Mesh* m=ScriptActiveMesh();
+        float u,v;
+        int expected;
+        if (!m || !m->uv || !(ss >> u >> v >> expected)) { err="uvcornersat U V cantidad"; return false; }
+        int count=0;
+        for (size_t f=0; f<m->faces3d.size(); ++f) {
+            const std::vector<int>& ids=m->faces3d[f].idx;
+            for (size_t c=0; c<ids.size(); ++c) {
+                const int k=ids[c];
+                if (fabsf(m->uv[k*2]-u)<1e-5f && fabsf(m->uv[k*2+1]-v)<1e-5f) ++count;
+            }
+        }
+        printf("      [uvcornersat] (%.3f,%.3f) %d esquinas, esperadas %d\n",u,v,count,expected);
+        if (count!=expected) { err="cantidad de esquinas UV inesperada"; return false; }
+        return true;
+    }
     if (cmd == "uvcheck") {
         Mesh* m = ScriptActiveMesh(); if (!m) { err = "no hay malla activa"; return false; }
         int islands = 0, flips = 0; bool enrango = false; double angMax = 0, angMed = 0, area = 0, bbox[4];

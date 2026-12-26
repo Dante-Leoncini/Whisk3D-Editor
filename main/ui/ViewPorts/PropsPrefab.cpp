@@ -105,6 +105,7 @@ static void ActionPxLibMenu() {
     if (!gMenuPxLib) { gMenuPxLib = new PopupMenu(); gMenuPxLib->action = ActionPickedPxLib; }
     gMenuPxLib->Clear();
     for (int i = 0; i < W3dLibsCount(); i++) {
+        if (W3dLibsRow(i).directory) continue; // raw folders have no prefabs
         const bool current = (W3dLibsRow(i).name == px->Lib());
         MenuItem* it = gMenuPxLib->Add(W3dLibsRow(i).name, i + 1, current ? (int)IconType::notifOk : (int)IconType::lib);
         if (it) it->green = current;

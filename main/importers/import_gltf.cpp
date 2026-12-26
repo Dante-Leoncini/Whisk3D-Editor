@@ -2,6 +2,10 @@
 #include "animation/W3dVrm.h"    // datos VRM del armature: humanoide/expresiones/meta
 #include "W3dLang.h"   // T(): los avisos salen en el idioma del editor
 #include "import_gltf.h"
+#include "undo/Undo.h"
+#include "io/ProjectResources.h"
+#include "io/W3dContainer.h"
+#include "animation/W3dAnimSet.h"
 #include "VrmMToon.h"          // materiales MToon de los VRM (shader embebido + entradas)
 #include "importers/import_obj.h" // Wavefront / Face / FaceCorner / ExtractBaseName / EnqueueTexture
 #include "objects/Mesh.h"
@@ -228,6 +232,7 @@ Matrix4 QuatMat(float x, float y, float z, float w) { Quaternion q(w, x, y, z); 
 //  modelo glTF + lectura de accessors
 // ---------------------------------------------------------------------------
 struct GltfDoc {
+    bool embeddedOnly;
     JVal root;
     std::vector<std::vector<unsigned char> > buffers; // datos crudos de cada buffer
     std::string dir;
@@ -568,11 +573,7 @@ float LinASrgb(float c) {
 }
 
 // ---------------------------------------------------------------------------
-//  IMAGENES: la ruta en disco de la imagen de una textura glTF. Una imagen EMBEBIDA (la de un .glb, en un bufferView,
-//  o un data: URI) se MATERIALIZA a un archivo junto al modelo, como hace el importador de FBX con las suyas: la carga
-//  de texturas es por ruta (cache con refcount, cola diferida) y al guardar el proyecto entra al .w3d igual que una
-//  suelta. Antes se descartaba en silencio y todo .glb de Blender entraba sin texturas.
-// ---------------------------------------------------------------------------
+// Images live in the project container, including before its first save.
 std::string ExtDeMime(const std::string& mime) {
     if (mime == "image/jpeg") return ".jpg";
     if (mime == "image/webp") return ".webp";
@@ -587,12 +588,13 @@ std::string NombreSeguro(const std::string& s) {
     }
     return o;
 }
-bool EscribirArchivo(const std::string& path, const unsigned char* data, size_t n) {
-    FILE* f = fopen(path.c_str(), "wb");
-    if (!f) return false;
-    const bool ok = (n == 0) || fwrite(data, 1, n, f) == n;
-    fclose(f);
-    return ok;
+static std::string ProjectImage(const std::string& path) {
+    std::vector<unsigned char> bytes;
+    if (!w3dFileSystem::ReadFileBytes(path,bytes) || bytes.empty()) {
+        w3dLogfW("ImportGLTF: no pude leer %s",path.c_str());
+        return std::string();
+    }
+    return W3dImportTextureBytes(path,bytes);
 }
 // la ruta (o "" si no hay / no se pudo) de la imagen 'im'. 'cache': imagen -> ruta (una sola materializacion por imagen)
 std::string RutaImagen(const GltfDoc& doc, int im, const std::string& baseName, std::map<int, std::string>& cache) {
@@ -603,7 +605,7 @@ std::string RutaImagen(const GltfDoc& doc, int im, const std::string& baseName, 
     if (jimg && im >= 0 && im < (int)jimg->size()) {
         const JVal& ji = jimg->arr[im];
         const std::string uri = ji.getS("uri", "");
-        if (!uri.empty() && uri.compare(0, 5, "data:") != 0) out = doc.dir + UrlDecode(uri);
+        if (!uri.empty() && uri.compare(0, 5, "data:") != 0) out = ProjectImage(doc.dir + UrlDecode(uri));
         else {
             std::vector<unsigned char> bytes;
             std::string mime = ji.getS("mimeType", "");
@@ -622,11 +624,7 @@ std::string RutaImagen(const GltfDoc& doc, int im, const std::string& baseName, 
                 nm = NombreSeguro(nm.empty() ? std::string("imagen") + num : nm);
                 const size_t pt = nm.rfind('.');
                 if (pt != std::string::npos && pt > 0) nm = nm.substr(0, pt);   // (la extension la da el mime)
-                const std::string path = doc.dir + NombreSeguro(baseName) + "_" + nm + ExtDeMime(mime);
-                if (EscribirArchivo(path, &bytes[0], bytes.size())) {
-                    out = path;
-                    w3dLogf("ImportGLTF: imagen embebida extraida -> %s (%d bytes)", path.c_str(), (int)bytes.size());
-                } else w3dLogfW("ImportGLTF: no pude escribir la imagen embebida %s", path.c_str());
+                out = W3dImportTextureBytes(NombreSeguro(baseName) + "_" + nm + ExtDeMime(mime), bytes);
             }
         }
     }
@@ -648,8 +646,8 @@ std::string RutaTexturaExtra(const GltfDoc& doc, const JVal* info, const std::st
                              std::map<int, std::string>& cache) {
     if (!info) return std::string();
     if (info->t == JVal::OBJ) return RutaTextura(doc, info, baseName, cache);
-    if (info->t == JVal::STR && !info->str.empty() && info->str.compare(0, 5, "data:") != 0)
-        return doc.dir + UrlDecode(info->str);
+    if (!doc.embeddedOnly && info->t == JVal::STR && !info->str.empty() && info->str.compare(0, 5, "data:") != 0)
+        return ProjectImage(doc.dir + UrlDecode(info->str));
     return std::string();
 }
 // el sampler de una textura: filtro (NEAREST = pixel perfect) y repeticion (CLAMP = sin repetir)
@@ -666,7 +664,7 @@ void SamplerDe(const GltfDoc& doc, const JVal* info, bool& filtrada, bool& repit
 }
 // UNA COPIA DE LA IMAGEN CON UN CANAL (o el color multiplicado por un factor): los mapas de Whisk3D leen el R de su
 // textura (rugosidad, metalico) o su RGB tal cual (emision), y glTF empaqueta rugosidad en G y metalico en B, y
-// multiplica los mapas por su factor. Se escribe junto a la imagen original (<imagen>_<sufijo>.png).
+// multiplica los mapas por su factor. Cada canal generado queda dentro del proyecto.
 // canal 0..2 = ese canal a gris; -1 = RGB por el factor de cada canal
 std::string CopiaCanal(const std::string& src, int canal, const float fac[3], const char* sufijo) {
     if (src.empty()) return std::string();
@@ -678,8 +676,9 @@ std::string CopiaCanal(const std::string& src, int canal, const float fac[3], co
     const size_t n = (size_t)w * (size_t)h;
     for (size_t i = 0; i < n; i++) {
         unsigned char* px = rgba + i * 4;
+        const unsigned char channel = canal>=0 ? px[canal] : 0;
         for (int c = 0; c < 3; c++) {
-            const float v = (float)px[canal >= 0 ? canal : c] * (canal >= 0 ? fac[0] : fac[c]);
+            const float v = (float)(canal>=0 ? channel : px[c]) * (canal >= 0 ? fac[0] : fac[c]);
             px[c] = (unsigned char)(v > 255.0f ? 255.0f : (v < 0.0f ? 0.0f : v + 0.5f));
         }
         px[3] = 255;
@@ -689,10 +688,13 @@ std::string CopiaCanal(const std::string& src, int canal, const float fac[3], co
     (void)sl;
     if (pt != std::string::npos && (sl == std::string::npos || pt > sl)) dst = dst.substr(0, pt);
     dst += std::string("_") + sufijo + ".png";
-    const bool ok = w3dEngine::SavePNG(dst.c_str(), rgba, w, h, false);
+    int length=0;
+    unsigned char* png=w3dEngine::EncodePNG(rgba,w,h,false,&length);
     w3dEngine::FreeImage(rgba);
-    if (!ok) { w3dLogfW("ImportGLTF: no pude escribir %s", dst.c_str()); return std::string(); }
-    return dst;
+    if (!png) return std::string();
+    std::vector<unsigned char> bytes(png,png+length);
+    delete[] png;
+    return W3dImportTextureBytes(dst,bytes);
 }
 
 // ---------------------------------------------------------------------------
@@ -801,7 +803,38 @@ Object* CrearLuz(const GltfDoc& doc, const JVal& node, Object* padre, bool& esSo
     return l;
 }
 
-} // namespace
+// Time accessors are in seconds. Sparse authoring keys do not imply a low playback rate.
+int ClipTiming(const GltfDoc& doc, const JVal& anim, const JVal& samplers, bool blockbench, float& duration) {
+    duration=0;
+    float shortest=1e9f;
+    for (size_t i=0;i<samplers.size();++i) {
+        std::vector<float> times;
+        int count=0, components=0;
+        if (!doc.readFloats(samplers.arr[i].getI("input",-1),times,count,components) || components!=1) continue;
+        for (int k=0;k<count;++k) {
+            duration=(std::max)(duration,times[k]);
+            if (k && times[k]-times[k-1]>1e-5f) shortest=(std::min)(shortest,times[k]-times[k-1]);
+        }
+    }
+    const JVal* extra=anim.find("extras");
+    int fps=extra ? extra->getI("frameRate",0) : 0;
+    if (fps<=0) {
+        fps=shortest<1e8f ? (int)(1.f/shortest+0.5f) : 30;
+        if (blockbench) fps=(std::max)(60,fps);
+    }
+    return fps<1 ? 30 : (std::min)(240,fps);
+}
+
+void ImportCurve(AnimProperty& curve, const std::vector<int>& frames, const std::vector<Vector3>& values,
+                 int axis, const std::string& interpolation) {
+    for (size_t k=0;k<frames.size();++k) {
+        const Vector3& value=values[k];
+        SetKeyCurve(curve,frames[k],axis==0 ? value.x : axis==1 ? value.y : value.z);
+    }
+    const int mode=interpolation=="STEP" ? KfConstant : interpolation=="LINEAR" ? KfLinear : KfBezier;
+    for (size_t k=0;k<curve.keyframes.size();++k) curve.keyframes[k].Interpolation=mode;
+}
+
 
 // ============================================================================
 //  MATERIALES: reuso por nombre SOLO si es el mismo material
@@ -1137,13 +1170,7 @@ static bool VrmImageData(const GltfDoc& doc, int im, std::vector<unsigned char>&
     mime = ji.getS("mimeType", "");
     const std::string uri = ji.getS("uri", "");
     if (!uri.empty() && uri.compare(0, 5, "data:") != 0) {
-        if (!w3dFileSystem::ReadFileBytes(doc.dir + UrlDecode(uri), bytes)) return false;
-        if (mime.empty()) {   // extension del archivo
-            std::string low = uri; for (size_t i = 0; i < low.size(); i++) if (low[i] >= 'A' && low[i] <= 'Z') low[i] = (char)(low[i] - 'A' + 'a');
-            if (low.size() >= 5 && low.compare(low.size() - 5, 5, ".jpeg") == 0) mime = "image/jpeg";
-            else if (low.size() >= 4 && low.compare(low.size() - 4, 4, ".jpg") == 0) mime = "image/jpeg";
-            else if (low.size() >= 4 && low.compare(low.size() - 4, 4, ".png") == 0) mime = "image/png";
-        }
+        return false;  // Una miniatura VRM debe viajar dentro del avatar.
     } else if (!uri.empty()) {   // data:image/png;base64,....
         const size_t coma = uri.find(',');
         if (coma == std::string::npos) return false;
@@ -1158,7 +1185,7 @@ static bool VrmImageData(const GltfDoc& doc, int im, std::vector<unsigned char>&
     if (bytes.empty()) return false;
     if (bytes.size() >= 8 && bytes[0] == 0x89 && bytes[1] == 'P' && bytes[2] == 'N' && bytes[3] == 'G') mime = "image/png";
     else if (bytes.size() >= 3 && bytes[0] == 0xff && bytes[1] == 0xd8 && bytes[2] == 0xff) mime = "image/jpeg";
-    if (mime.empty()) mime = "image/png";
+    else return false;
     return true;
 }
 static void VrmReadMeta(const JVal* jm, std::vector<W3dVrmMetaField>& out) {
@@ -1342,7 +1369,7 @@ static void ImportVrmData(const GltfDoc& doc, const std::vector<Armature*>& arms
             if (!body || body->t != JVal::OBJ) continue;
             c.weight = (float)body->getN("weight", 1.0);
             c.axis = c.kind == "roll" ? body->getS("rollAxis", "X") : (c.kind == "aim" ? body->getS("aimAxis", "PositiveY") : std::string());
-            const int srcNode = body->getI("sourceNode", -1);
+            const int srcNode = body->find("source") ? body->getI("source", -1) : body->getI("sourceNode", -1);
             for (size_t si = 0; si < jointsOfSkin.size(); si++) {
                 if (arms[si] != target) continue;
                 std::map<int, int>::const_iterator ja = jointsOfSkin[si].find((int)ni), jb = jointsOfSkin[si].find(srcNode);
@@ -1496,7 +1523,7 @@ static void ImportVrmData(const GltfDoc& doc, const std::vector<Armature*>& arms
             (int)d.meta.fields0.size(), (int)d.meta.fields1.size(), (int)d.thumbnail.size());
 }
 
-bool ImportGLTF(const std::string& filepath) {
+bool ReadGLTF(const std::string& filepath, bool forLibrary) {
     std::vector<unsigned char> file;
     if (!w3dFileSystem::ReadFileBytes(filepath, file) || file.size() < 12) {
         w3dLogfE("ImportGLTF: no pude leer %s", filepath.c_str());
@@ -1533,6 +1560,25 @@ bool ImportGLTF(const std::string& filepath) {
         Notify(T("glTF: invalid JSON"), true); return false;
     }
 
+    const JVal* extensions = doc.root.find("extensions");
+    std::string suffix = filepath.size() >= 4 ? filepath.substr(filepath.size()-4) : "";
+    for (size_t k = 0; k < suffix.size(); ++k)
+        if (suffix[k] >= 'A' && suffix[k] <= 'Z') suffix[k] += 'a' - 'A';
+    doc.embeddedOnly = suffix == ".vrm" || (extensions && (extensions->find("VRM") || extensions->find("VRMC_vrm")));
+    if (doc.embeddedOnly) {
+        const char* resources[] = {"buffers", "images"};
+        for (size_t k = 0; k < 2; ++k) {
+            const JVal* items = doc.arr(resources[k]);
+            if (!items) continue;
+            for (size_t i = 0; i < items->size(); ++i) {
+                const std::string uri = items->arr[i].getS("uri", "");
+                if (!uri.empty() && uri.compare(0, 5, "data:") != 0) {
+                    Notify(T("VRM resources must be embedded"), true);
+                    return false;
+                }
+            }
+        }
+    }
     ProgressStart(T("Importing glTF...")); // barra de progreso (no-op sin GUI; clave en el N95). Faltaba en glTF.
     ProgressUpdate(0.1f);
 
@@ -1601,6 +1647,34 @@ bool ImportGLTF(const std::string& filepath) {
     //  canales de animacion se perdian
     const JVal* skins = doc.arr("skins");
     const size_t nSkins = (skins && skins->t == JVal::ARR) ? skins->size() : 0;
+    const JVal* anims = doc.arr("animations");
+    const JVal* asset = doc.root.find("asset");
+    const bool blockbench = asset && asset->getS("generator","").find("Blockbench") != std::string::npos;
+    // A prefab needs its own animation owner. Keep bone-only imports on the skeleton path.
+    Object* clipOwner = NULL;
+    if (forLibrary && anims && anims->size()) {
+        std::set<int> joints;
+        for (size_t i=0; i<nSkins; ++i) {
+            const JVal* jointList=skins->arr[i].find("joints");
+            if (jointList) for (size_t j=0;j<jointList->size();++j) joints.insert(jointList->arr[j].intOr(-1));
+        }
+        for (size_t i=0; i<anims->size() && !clipOwner; ++i) {
+            const JVal* channels=anims->arr[i].find("channels");
+            if (!channels) continue;
+            for (size_t j=0;j<channels->size();++j) {
+                const JVal* target=channels->arr[j].find("target");
+                if (!target) continue;
+                const int node=target->getI("node",-1);
+                const std::string path=target->getS("path","");
+                if (node<0 || node>=nNodes || joints.count(node) ||
+                    (path!="translation" && path!="rotation" && path!="scale")) continue;
+                clipOwner=new Empty(collection);
+                clipOwner->SetNameObj(baseName);
+                collection=clipOwner;
+                break;
+            }
+        }
+    }
     std::vector<Armature*> arms(nSkins, (Armature*)NULL);      // el de cada piel (NULL: una piel sin joints)
     std::vector< std::map<int, int> > jointsOfSkin(nSkins);    // por piel: nodo glTF -> indice de hueso
     std::map<int, int> skinOfJoint;                            // nodo glTF -> su piel (la primera que lo nombra)
@@ -1746,7 +1820,6 @@ bool ImportGLTF(const std::string& filepath) {
     ImportVrmSprings(doc, nodes, arms, jointsOfSkin, globalM, nNodes);   // VRM 0.x / 1.0: pelo y ropa
 
     // ---- animaciones -> clips ----
-    const JVal* anims = doc.arr("animations");
     for (size_t si = 0; si < arms.size() && anims; si++) {
         // (cada piel con SU armature: una animacion que mueve huesos de dos pieles da un clip en cada una)
         Armature* arm = arms[si];
@@ -1763,17 +1836,8 @@ bool ImportGLTF(const std::string& filepath) {
                   if (tg && jointOfNode.count(tg->getI("node", -1))) tocaHueso = true; }
               if (!tocaHueso) continue; }
             SkeletalAnimation* clip = new SkeletalAnimation(an.getS("name", "Animation"));
-            // fps del clip: los tiempos glTF son SEGUNDOS y glTF NO guarda fps. PRIMERO leer extras.frameRate (lo
-            // escribe nuestro exporter -> round-trip exacto). Si no esta (archivos de terceros), ADIVINAR del menor
-            // delta entre tiempos -> OJO: con keyframes sparse (ej solo frame 1 y 20) el unico delta es grande y da
-            // fps=1, colapsando el rango a 1..2. Por eso extras es la fuente confiable; la deteccion es solo fallback.
-            float dtMin = 1e9f, tMax = 0.0f;
-            for (size_t s = 0; s < samps->size(); s++) { int inAcc = samps->arr[s].getI("input", -1); if (inAcc < 0) continue;
-                std::vector<float> ts; int c = 0, nc = 0; if (!doc.readFloats(inAcc, ts, c, nc)) continue;
-                for (int k = 0; k < c; k++) { if (ts[k] > tMax) tMax = ts[k]; if (k > 0) { float d = ts[k] - ts[k-1]; if (d > 1e-5f && d < dtMin) dtMin = d; } } }
-            int fps = 0; { const JVal* ex = an.find("extras"); if (ex) fps = ex->getI("frameRate", 0); } // fuente confiable
-            if (fps <= 0) fps = (dtMin < 1e8f && dtMin > 1e-5f) ? (int)(1.0f / dtMin + 0.5f) : 30;        // fallback: adivinar
-            if (fps < 1) fps = 30; if (fps > 240) fps = 240;
+            float tMax;
+            const int fps=ClipTiming(doc,an,*samps,blockbench,tMax);
             clip->FrameRate = fps; clip->startFrame = 1; clip->endFrame = (int)(tMax * fps + 0.5f) + 1;
 
             for (size_t c = 0; c < chans->size(); c++) {
@@ -1862,9 +1926,8 @@ bool ImportGLTF(const std::string& filepath) {
                 }
                 // repartir en las 3 curvas. OJO: PropertyOf puede CREAR la propiedad (realloc del vector) -> se
                 // resuelve una por bloque y se usa dentro del bloque (nunca dos referencias vivas a la vez).
-                { AnimProperty& a = tr.PropertyOf(prop, AnimX); for (int k=0;k<tc;k++) SetKeyCurve(a, kfr[k], kv[k].x); }
-                { AnimProperty& a = tr.PropertyOf(prop, AnimY); for (int k=0;k<tc;k++) SetKeyCurve(a, kfr[k], kv[k].y); }
-                { AnimProperty& a = tr.PropertyOf(prop, AnimZ); for (int k=0;k<tc;k++) SetKeyCurve(a, kfr[k], kv[k].z); }
+                for (int axis=0;axis<3;++axis)
+                    ImportCurve(tr.PropertyOf(prop,axis),kfr,kv,axis,interp);
             }
             arm->animations.push_back(clip);
         }
@@ -1879,7 +1942,7 @@ bool ImportGLTF(const std::string& filepath) {
     // ---- materiales ----
     std::vector<Material*> mats;
     const JVal* jmats = doc.arr("materials");
-    std::map<int, std::string> imgCache;   // imagen glTF -> su ruta en disco (las embebidas se extraen UNA vez)
+    std::map<int, std::string> imgCache;   // imagen glTF -> entrada interna
     std::string mtoonShader;               // la ruta del shader MToon (se deja en disco la primera vez que un material lo pide)
     if (jmats) for (size_t i = 0; i < jmats->size(); i++) {
         const JVal& jm = jmats->arr[i];
@@ -2384,7 +2447,7 @@ bool ImportGLTF(const std::string& filepath) {
             for (size_t c = 0; c < chans->size(); c++) { const JVal* t = chans->arr[c].find("target");
                 if (t && nodeToObj.count(t->getI("node", -1))) ns.insert(t->getI("node", -1)); }
             if (ns.empty()) continue;
-            size_t g = 0;
+            size_t g = (blockbench || clipOwner) ? grupos.size() : 0;
             for (; g < grupos.size(); g++) {
                 bool choca = false;
                 for (std::set<int>::iterator it = ns.begin(); it != ns.end() && !choca; ++it) if (nodosGrupo[g].count(*it)) choca = true;
@@ -2397,24 +2460,25 @@ bool ImportGLTF(const std::string& filepath) {
         if (!grupos.empty()) InitSceneAnimations();
         const Quaternion qSol(0.70710678f, 0.70710678f, 0.0f, 0.0f);   // +90 en X (el sol: ver CrearLuz)
         for (size_t g = 0; g < grupos.size(); g++) {
-            NewScene();   // (guarda la activa y deja AnimationObjects vacio)
-            // el nombre unico lo resuelve RenameActiveScene (LA regla comun)
-            RenameActiveScene(grupos[g].size() == 1 ? anims->arr[(size_t)grupos[g][0]].getS("name", "Scene") : baseName);
-            ActiveAnimKind = 0; // modo ESCENA (para que AnimSet* toquen esta escena, no un clip de armature)
+            const std::string name=grupos[g].size()==1 ? anims->arr[(size_t)grupos[g][0]].getS("name","Scene") : baseName;
+            std::vector<AnimationObject> prefabCurves;
+            W3dClipHier* clip = NULL;
+            if (clipOwner) {
+                clip=W3dHierNewClip(clipOwner,name);
+                if (!clip) { ProgressEnd(); return false; }
+            } else {
+                NewScene();
+                RenameActiveScene(name);
+                ActiveAnimKind=0;
+            }
+            std::vector<AnimationObject>& curves=clip ? prefabCurves : AnimationObjects;
             int maxFrame = 1, fpsEsc = 0;
             for (size_t ga = 0; ga < grupos[g].size(); ga++) {
                 const JVal& an = anims->arr[(size_t)grupos[g][ga]];
                 const JVal* chans = an.find("channels"); const JVal* samps = an.find("samplers");
                 if (!chans || !samps) continue;
-                int fps = 0; { const JVal* ex = an.find("extras"); if (ex) fps = ex->getI("frameRate", 0); }
-                if (fps <= 0) {
-                    float dtMin = 1e9f;
-                    for (size_t s = 0; s < samps->size(); s++) { std::vector<float> ts; int c = 0, nc = 0;
-                        if (!doc.readFloats(samps->arr[s].getI("input", -1), ts, c, nc)) continue;
-                        for (int k = 1; k < c; k++) { const float d = ts[(size_t)k] - ts[(size_t)k - 1]; if (d > 1e-5f && d < dtMin) dtMin = d; } }
-                    fps = (dtMin < 1e8f) ? (int)(1.0f / dtMin + 0.5f) : 30;
-                    if (fps < 1) fps = 30; if (fps > 240) fps = 240;
-                }
+                float duration;
+                const int fps=ClipTiming(doc,an,*samps,blockbench,duration);
                 if (fpsEsc == 0) fpsEsc = fps;
                 for (size_t c = 0; c < chans->size(); c++) {
                     const JVal& ch = chans->arr[c];
@@ -2455,8 +2519,8 @@ bool ImportGLTF(const std::string& filepath) {
                     const bool sol = soles.count(nd) != 0;
                     const bool sinEscala = (obj->getType() == ObjectType::camera || obj->getType() == ObjectType::light);
                     AnimationObject* ao = NULL;
-                    for (size_t i=0;i<AnimationObjects.size();i++) if (AnimationObjects[i].obj == obj){ ao=&AnimationObjects[i]; break; }
-                    if (!ao){ AnimationObject newValue; newValue.obj=obj; AnimationObjects.push_back(newValue); ao=&AnimationObjects.back(); }
+                    for (size_t i=0;i<curves.size();i++) if (curves[i].obj == obj){ ao=&curves[i]; break; }
+                    if (!ao){ AnimationObject newValue; newValue.obj=obj; curves.push_back(newValue); ao=&curves.back(); }
                     std::vector<int> kfr((size_t)tc); std::vector<Vector3> kv((size_t)tc);
                     for (int k=0;k<tc;k++){
                         kfr[(size_t)k] = (int)(times[(size_t)k]*fps + 0.5f) + 1;
@@ -2486,13 +2550,21 @@ bool ImportGLTF(const std::string& filepath) {
                         const float dB = fabsf(vb.x-pv.x)+fabsf(vb.y-pv.y)+fabsf(vb.z-pv.z);
                         kv[k] = (dB < dA) ? vb : va;
                     }
-                    const int interpKf = (interp == "STEP") ? KfConstant : (interp == "LINEAR") ? KfLinear : KfBezier;
-                    for (int comp=0;comp<3;comp++){ AnimProperty& ap = ListProperty(ao->Properties, prop, comp);
-                        for (int k=0;k<tc;k++){ const float v3[3]={kv[(size_t)k].x,kv[(size_t)k].y,kv[(size_t)k].z}; SetKeyCurve(ap, kfr[(size_t)k], v3[comp]); }
-                        if (interpKf != KfBezier) for (size_t q = 0; q < ap.keyframes.size(); q++) ap.keyframes[q].Interpolation = interpKf; }
+                    for (int axis=0;axis<3;++axis)
+                        ImportCurve(ListProperty(ao->Properties,prop,axis),kfr,kv,axis,interp);
                     ao->UpdateFirstLastFrame();
                     for (int k=0;k<tc;k++) if (kfr[(size_t)k] > maxFrame) maxFrame = kfr[(size_t)k];
                 }
+            }
+            if (clip) {
+                clip->start=1; clip->end=maxFrame; clip->fps=fpsEsc;
+                for (size_t k=0;k<curves.size();++k) {
+                    W3dHierTrack track;
+                    track.path=W3dHierPath(clipOwner,curves[k].obj);
+                    track.props.swap(curves[k].Properties);
+                    clip->tracks.push_back(track);
+                }
+                continue;
             }
             // la TIRA del esqueleto: con UN solo clip es la animacion del personaje en esta misma linea de tiempo
             for (size_t si = 0; si < arms.size(); si++) {
@@ -2515,4 +2587,15 @@ bool ImportGLTF(const std::string& filepath) {
     w3dLogf("ImportGLTF: %d malla(s), %s", imported, filepath.c_str());
     Notify(T("glTF imported successfully!"), false);
     return true;
+}
+
+} // namespace
+
+bool ImportGLTF(const std::string& filepath) { return ImportGLTF(filepath, false); }
+
+bool ImportGLTF(const std::string& filepath, bool forLibrary) {
+    ModelImportUndo* before=UndoBeginModelImport();
+    const bool success=ReadGLTF(filepath,forLibrary);
+    UndoFinishModelImport(before,success);
+    return success;
 }
