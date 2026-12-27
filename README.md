@@ -9,11 +9,11 @@
     <a href="https://cafecito.app/danteleoncini"><img src="https://cdn.cafecito.app/imgs/buttons/button_1.png" height="40" alt="Invitame un café en cafecito.app"></a>
 </p>
 
-## Motor multiplataforma 2D y 3D estilo retro
+## Editor multiplataforma de creación 2D y 3D
 
-Whisk3D es una herramienta de creación 2D/3D estilo retro, con el objetivo de llevar el modelado, render, animación y desarrollo de videojuegos a cualquier dispositivo, incluso aquellos “Obsoletos”.
+Whisk3D es un editor libre para crear modelos, animaciones y videojuegos. Podés esculpir un personaje, pintar sus texturas, armar su esqueleto y animarlo. Después podés llevarlo a un juego con Lua o renderizar una escena y montar el video en la línea de tiempo.
 
-Es un entorno creativo, centrado en la estética low-poly y la identidad visual de PlayStation, Dreamcast y la PC retro. Whisk3D prioriza la velocidad, la accesibilidad y la diversión por encima de la complejidad excesiva.
+El estilo visual lo elegís vos. Podés usar materiales PBR para trabajar el brillo de un metal o la rugosidad de una superficie, o elegir el shader PSX para recrear el aspecto de la primera PlayStation. El editor funciona en computadoras, teléfonos y navegadores, incluidos equipos con pocos recursos.
 
 ## ¡Software Libre!
 
