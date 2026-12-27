@@ -2,6 +2,7 @@
 #include <algorithm>
 #include "ViewPorts/TextureSourceMenu.h"
 #include "ViewPorts/PopUp/TransformRedoPanel.h"
+#include "animation/W3dVrm.h"
 #include "ViewPorts/SpatialAnimation.h"
 #include "edit/MeshKeyframes.h"
 #include "edit/NormalEdit.h"
@@ -2084,6 +2085,60 @@ void AddArmature(){
     arm->bones.push_back(b);
     AfterCreateAdd(arm);
 }
+// Add > Armature > VTuber Skeleton: 22 huesos en pose T, ~1,6 m, en el cursor 3D, con el humanoide VRM ya mapeado.
+// Y = arriba. El personaje mira a -Z (lo que asume la exportacion VRM), o sea que SU izquierda es -X.
+// Los nombres son los de las ranuras VRM.
+void AddVtuberSkeleton(){
+    struct Def { const char* name; const char* parent; float hx, hy, hz, tx, ty, tz; };
+    static const Def defs[] = {
+        { "hips",       NULL,         0, 0.90f, 0,   0, 1.00f, 0 },
+        { "spine",      "hips",       0, 1.00f, 0,   0, 1.12f, 0 },
+        { "chest",      "spine",      0, 1.12f, 0,   0, 1.24f, 0 },
+        { "upperChest", "chest",      0, 1.24f, 0,   0, 1.36f, 0 },
+        { "neck",       "upperChest", 0, 1.36f, 0,   0, 1.44f, 0 },
+        { "head",       "neck",       0, 1.44f, 0,   0, 1.60f, 0 },
+        { "leftEye",    "head",      -0.035f, 1.52f, -0.07f,  -0.035f, 1.52f, -0.11f },
+        { "rightEye",   "head",       0.035f, 1.52f, -0.07f,   0.035f, 1.52f, -0.11f },
+        { "leftShoulder",  "upperChest",    -0.02f, 1.33f, 0,  -0.15f, 1.33f, 0 },
+        { "leftUpperArm",  "leftShoulder",  -0.15f, 1.33f, 0,  -0.40f, 1.33f, 0 },
+        { "leftLowerArm",  "leftUpperArm",  -0.40f, 1.33f, 0,  -0.63f, 1.33f, 0 },
+        { "leftHand",      "leftLowerArm",  -0.63f, 1.33f, 0,  -0.75f, 1.33f, 0 },
+        { "rightShoulder", "upperChest",     0.02f, 1.33f, 0,   0.15f, 1.33f, 0 },
+        { "rightUpperArm", "rightShoulder",  0.15f, 1.33f, 0,   0.40f, 1.33f, 0 },
+        { "rightLowerArm", "rightUpperArm",  0.40f, 1.33f, 0,   0.63f, 1.33f, 0 },
+        { "rightHand",     "rightLowerArm",  0.63f, 1.33f, 0,   0.75f, 1.33f, 0 },
+        { "leftUpperLeg",  "hips",          -0.09f, 0.90f, 0,  -0.09f, 0.50f, 0 },
+        { "leftLowerLeg",  "leftUpperLeg",  -0.09f, 0.50f, 0,  -0.09f, 0.08f, 0 },
+        { "leftFoot",      "leftLowerLeg",  -0.09f, 0.08f, 0,  -0.09f, 0.02f, -0.13f },
+        { "rightUpperLeg", "hips",           0.09f, 0.90f, 0,   0.09f, 0.50f, 0 },
+        { "rightLowerLeg", "rightUpperLeg",  0.09f, 0.50f, 0,   0.09f, 0.08f, 0 },
+        { "rightFoot",     "rightLowerLeg",  0.09f, 0.08f, 0,   0.09f, 0.02f, -0.13f }
+    };
+    Armature* arm = new Armature(NULL, cursor3D.pos);
+    W3dVrmData vrm;
+    vrm.spec = 2;
+    for (size_t i = 0; i < sizeof(defs) / sizeof(defs[0]); i++) {
+        const Def& d = defs[i];
+        W3dBone b;
+        b.name = d.name;
+        b.parent = -1;
+        b.head = Vector3(d.hx, d.hy, d.hz);
+        b.tail = Vector3(d.tx, d.ty, d.tz);
+        for (size_t k = 0; d.parent && k < arm->bones.size(); k++)
+            if (arm->bones[k].name == d.parent) b.parent = (int)k;
+        // soldado solo si nace justo en la punta del padre
+        b.connected = false;
+        if (b.parent >= 0) {
+            const Vector3& t = arm->bones[(size_t)b.parent].tail;
+            b.connected = (t.x == b.head.x && t.y == b.head.y && t.z == b.head.z);
+        }
+        arm->bones.push_back(b);
+        W3dVrmHumanBone h; h.slot = d.name; h.bone = d.name;
+        vrm.human.push_back(h);
+    }
+    W3dVrmPut(arm, vrm);
+    AfterCreateAdd(arm);
+}
 void AddCollection(){
     AfterCreateAdd(new Collection(CollectionActive ? CollectionActive : SceneCollection));
 }
@@ -2506,6 +2561,13 @@ static const MenuDef ADD_MODIFIERS[] = {
 
 // submenu Curve: las curvas (Bezier y circulo con manijas; el path de nodos de siempre, que admite ramas)
 static PopupMenu* MenuCurvesAdd = NULL;
+
+// submenu Armature: un hueso suelto o el esqueleto humanoide completo
+static PopupMenu* MenuArmatureAdd = NULL;
+static const MenuDef ADD_ARMATURES[] = {
+    { "Bone",            AddArmature,       NULL, ICON(IconType::armature) },
+    { "VTuber Skeleton", AddVtuberSkeleton, NULL, ICON(IconType::armature) },
+};
 static const MenuDef ADD_CURVES[] = {
     { "Bezier",     AddBezierCurve,     NULL, ICON(IconType::curve) },
     { "Circle",     AddBezierCircle,    NULL, ICON(IconType::circle) },
@@ -2536,7 +2598,7 @@ static const MenuDef ADD[] = {
     { "Physics",    AddPhysics,          NULL, ICON(IconType::object) },
     { "Hitbox",     AddHitbox,          NULL, ICON(IconType::hitbox) },
     { "Curve",      NULL,               NULL, ICON(IconType::curve),  &MenuCurvesAdd },   // Bezier, circulo y el path de nodos
-    { "Armature",   AddArmature,        NULL, ICON(IconType::armature) },
+    { "Armature",   NULL,               NULL, ICON(IconType::armature), &MenuArmatureAdd },
     { "Camera",     AddCamera,          NULL, ICON(IconType::camera) },
     { "Lights",     NULL,               NULL, ICON(IconType::light),  &MenuLightsAdd },   // luz, sol, foco y la sonda de luz
     { "Sound",      AddSound,          NULL, ICON(IconType::sound) },
@@ -2570,6 +2632,8 @@ void LayoutBuildMenuAdd(){
     if (!MenuCurvesAdd) MenuCurvesAdd = new PopupMenu();   // (tiene que existir antes de armar el Add: la fila apunta a el)
     MenuCurvesAdd->Build(ADD_CURVES, (int)(sizeof(ADD_CURVES)/sizeof(ADD_CURVES[0])));
     if (MenuCore) W3dRoutineMenuSteps(MenuCore, gSubsCore, AddRoutineWith, true);
+    if (!MenuArmatureAdd) MenuArmatureAdd = new PopupMenu();
+    MenuArmatureAdd->Build(ADD_ARMATURES, (int)(sizeof(ADD_ARMATURES)/sizeof(ADD_ARMATURES[0])));
     MenuAdd->Build(ADD, (int)(sizeof(ADD)/sizeof(ADD[0])));
 }
 // opcion del menu Select: 0 All / 1 None / 2 Invert

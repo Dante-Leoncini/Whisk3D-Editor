@@ -5984,11 +5984,9 @@ void Viewport3D::event_mouse_motion(int mx, int my){
             PivotZ -= dy * factor * cosY;
             PivotX += dx * factor * cosX - dy * factor * sinY * sinX;
             PivotY += dx * factor * sinX + dy * factor * sinY * cosX;*/
+            // Shift sigue apretado despues de panear: LShiftPressed solo se apaga al soltar la tecla,
+            // asi la seleccion siguiente SUMA a lo que ya estaba elegido
             Pan();
-        #if !defined(W3D_SYMBIAN)
-            LShiftPressed = false;
-        #endif   // (en Symbian LShiftPressed ES el shift del teclado BT: apagarlo cortaba el paneo al primer movimiento)
-
         }
         else if (ViewFromCameraActive && CameraActive && !middleMouseDown && g_lastDownTouch) {
             // En la vista de cámara, el arrastre con un dedo panea, igual que el gesto con dos dedos.
