@@ -9,13 +9,9 @@
     <a href="https://cafecito.app/danteleoncini"><img src="https://cdn.cafecito.app/imgs/buttons/button_1.png" height="40" alt="Invitame un café en cafecito.app"></a>
 </p>
 
-## Editor multiplataforma de creación 2D y 3D
+## Motor multiplataforma 2D y 3D
 
-Whisk3D es un editor libre para crear modelos, animaciones y videojuegos. Podés esculpir un personaje, pintar sus texturas, armar su esqueleto y animarlo. Después podés llevarlo a un juego con Lua o renderizar una escena y montar el video en la línea de tiempo.
-
-El estilo visual lo elegís vos. Podés usar materiales PBR para trabajar el brillo de un metal o la rugosidad de una superficie, o elegir el shader PSX para recrear el aspecto de la primera PlayStation. El editor funciona en computadoras, teléfonos y navegadores, incluidos equipos con pocos recursos.
-
-## Funciones
+### Funciones
 
 - **Modelado:** Modo Objeto y Modo Edición (vértices, aristas y caras). Mover, rotar y escalar con el gizmo o con atajos, selección por caja, loop cut, edición proporcional, snap y X-Ray.
 - **Modificadores:** Mirror, Array, Screw, Subdivision Surface, Boolean, Armature y Oclusión.
@@ -30,6 +26,10 @@ El estilo visual lo elegís vos. Podés usar materiales PBR para trabajar el bri
 - **Archivos:** importa OBJ, FBX, glTF y GLB; exporta OBJ y glTF. Los proyectos se guardan en `.w3d`, un formato abierto (ver más abajo).
 
 El [manual del editor](https://leoncini.com.ar/manual.php?id=editor&lang=es) y el [manual de Lua](https://leoncini.com.ar/manual.php?id=lua&lang=es) explican cada una en detalle.
+
+Whisk3D es un editor libre para crear modelos, animaciones y videojuegos. Podés esculpir un personaje, pintar sus texturas, armar su esqueleto y animarlo. Después podés llevarlo a un juego con Lua o renderizar una escena y montar el video en la línea de tiempo.
+
+El estilo visual lo elegís vos. Podés usar materiales PBR para trabajar el brillo de un metal o la rugosidad de una superficie, o elegir el shader PSX para recrear el aspecto de la primera PlayStation. El editor funciona en computadoras, teléfonos y navegadores, incluidos equipos con pocos recursos.
 
 ## ¡Software Libre!
 
