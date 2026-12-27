@@ -6,6 +6,7 @@
 #include "WhiskUI/text/font.h"   // UTF8_Largo
 #include "ViewPorts/Timeline.h"
 #include "ViewPorts/NumericExpression.h"
+#include "ui/W3dColors.h"
 #include "ViewPorts/StripEditor.h"
 #include "ViewPorts/NumInput.h"
 #include "ViewPorts/ViewPort3D.h"
@@ -900,7 +901,7 @@ static void DopeJoin(std::vector<int>& dst, const std::vector<int>& src){
 }
 // UNION de los frames de las 3 propiedades (lo que marca la fila PADRE, este o no desplegada)
 static std::vector<int> DopeUnionProps(const std::vector<AnimProperty>& props){
-    const int propId[] = { AnimPosition, AnimRotation, AnimScale, AnimVisible, AnimRender, AnimSound, AnimElement2D, AnimScript };
+    const int propId[] = { AnimPosition, AnimRotation, AnimScale, AnimVisible, AnimRender, AnimSound, AnimElement2D, AnimScript, AnimConstraint, AnimSceneBoneRotation };
     std::vector<int> uni;
     for (size_t g = 0; g < sizeof propId / sizeof propId[0]; ++g){ std::vector<int> ks; DopeKeysOfProp(props, propId[g], ks); DopeJoin(uni, ks); }
     return uni;
@@ -944,6 +945,31 @@ static void DopeChannels(const std::vector<AnimProperty>& props, std::vector<Tim
         out.push_back(r);
     }
     for (size_t i = 0; i < props.size(); ++i) {
+        if (props[i].Property==AnimSceneBoneRotation && !props[i].keyframes.empty() && obj && obj->getType()==ObjectType::armature) {
+            Armature* arm=static_cast<Armature*>(obj);
+            const int channel=props[i].component, axis=channel%4;
+            if (channel<4 || axis>2) continue;
+            for (size_t b=0;b<arm->bones.size();++b) if (arm->bones[b].sceneRotationBinding==channel/4) {
+                Timeline::DopeRow r; r.type=3; r.level=level; r.icon=IconType::armature; r.ownerKey=ownerKey;
+                r.name=arm->bones[b].name+" · "+T(nR[axis]); r.propId=AnimSceneBoneRotation; r.compId=channel;
+                DopeCurveKeys(props,r.propId,channel,r.keys);
+                char suffix[48]; snprintf(suffix,sizeof suffix,"|p%d|c%d",r.propId,channel);
+                r.keyRow=ownerKey+suffix; out.push_back(r); break;
+            }
+            continue;
+        }
+        if (props[i].Property==AnimConstraint && !props[i].keyframes.empty()) {
+            const int c=props[i].component;
+            W3dConstraint* constraint=W3dConstraintForChannel(obj ? obj : ActiveAnimArm,c);
+            float* number; bool* flag;
+            const char* label=W3dConstraintField(constraint,c%128,number,flag);
+            if (!label) continue;
+            Timeline::DopeRow r; r.type=3; r.level=level; r.icon=IconType::constraint; r.ownerKey=ownerKey;
+            r.name=constraint->name+" · "+T(label); r.propId=AnimConstraint; r.compId=c;
+            DopeCurveKeys(props,AnimConstraint,c,r.keys);
+            char suffix[48]; snprintf(suffix,sizeof suffix,"|p%d|c%d",AnimConstraint,c);
+            r.keyRow=ownerKey+suffix; out.push_back(r); continue;
+        }
         if (props[i].Property != AnimScript || props[i].keyframes.empty()) continue;
         const int c = props[i].component;
         const W3dScriptChannel* channel = W3dScriptChannelOf(obj, c);
@@ -2041,6 +2067,29 @@ void Timeline::Render(){
     SetCol(ColorID::checkboxMark);
     CenteredText(labelX, numY + (barH2 - LetterHeightGS)/2, curTxt);
 
+    if (mode!=W3D_TIMELINE_VIDEO) {
+        W3dAnimationCache* cache=W3dCurrentAnimationCache();
+        if (cache && cache->enabled) {
+            const float* color=W3dThemeVideoColor(VideoColorCache);
+            gfx::Color4fv(color);
+            static std::vector<int> frames;
+            W3dStripPreviewCachedFrames(frames);
+            const size_t videoCount=frames.size();
+            for (std::map<int,W3dCachedSceneFrame>::const_iterator i=cache->frames.begin();i!=cache->frames.end();++i)
+                frames.push_back(i->first);
+            if (videoCount) std::sort(frames.begin(),frames.end());
+            for (size_t i=0;i<frames.size();) {
+                const int first=frames[i++];
+                if (!cache->Contains(first)) continue;
+                int last=first;
+                while (i<frames.size() && cache->Contains(frames[i]) && (long long)frames[i]-last<=1)
+                    last=frames[i++];
+                const int x0=std::max(panelW,(int)FrameToX((float)first));
+                const int x1=std::min(width,(int)ceilf(FrameToX((float)last+1.f)));
+                if (x1>x0) FillRect(x0,stripY-2*GlobalScale,x1-x0,2*GlobalScale);
+            }
+        }
+    }
     // ---------------- PANEL del dope sheet: TAPA el playhead/recuadro (van detras) ----------------
     if (mode != W3D_TIMELINE_VIDEO) RenderDopePanel();
     // ---------------- la CAJA de seleccion (si la armo este timeline) ----------------

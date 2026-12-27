@@ -1802,6 +1802,13 @@ static void WriteArmature(std::string& s, Armature* a, int ind) {
         // el ROLL del marco del hueso (solo lo usan los constraints) y su STACK de constraints: solo si hay
         // (un armature sin constraints de hueso sale byte a byte igual que antes de que existieran)
         if (b.displayShape) { s += ", \"displayShape\": "; JEsc(s, b.displayShape->name); }
+        if (b.sceneRotationBinding) { s+=", \"sceneRotationBinding\": "; JInt(s,b.sceneRotationBinding); }
+        if (b.useShapeColor) s += ", \"useShapeColor\": true";
+        if (b.useShapeColor || b.shapeColor[0]!=.28f || b.shapeColor[1]!=.55f || b.shapeColor[2]!=1.f || b.shapeColor[3]!=1.f) {
+            s += ", \"shapeColor\": [";
+            for (int j=0;j<4;++j) { if (j) s += ", "; JNum(s,b.shapeColor[j]); }
+            s += "]";
+        }
         if (!b.showParentLine) s += ", \"showParentLine\": false";
         if (!b.visible) s += ", \"visible\": false";
         if (b.displayScale != 1.0f) { s += ", \"displayScale\": "; JNum(s, b.displayScale); }
@@ -1825,26 +1832,7 @@ static void WriteArmature(std::string& s, Armature* a, int ind) {
     JSang(s, ind); s += "]";
     // SPRING BONES (pelo/ropa): solo si hay. Campos = los de VRM (stiffness, drag, gravityPower/Dir, hitRadius) + eje de la
     // punta simulada, grupos de colliders y los colliders importados (esfera/capsula pegada a un hueso)
-    { const W3dSpringList* sl = W3dSpringListOf(a);
-      if (sl && !sl->empty()) {
-          s += ",\n"; JSang(s, ind); s += "\"springs\": [\n";
-          for (size_t k = 0; k < sl->size(); k++) {
-              const W3dSpringParams& p = (*sl)[k].second;
-              JSang(s, ind + 1); s += "{ \"bone\": "; JEsc(s, (*sl)[k].first);
-              s += ", \"on\": "; s += p.enabled ? "true" : "false";
-              s += ", \"stiff\": "; JNum(s, p.stiffness);
-              s += ", \"drag\": "; JNum(s, p.drag);
-              s += ", \"grav\": "; JNum(s, p.gravityPower);
-              s += ", \"gdir\": "; JVec(s, p.gravityDir.x, p.gravityDir.y, p.gravityDir.z);
-              s += ", \"hit\": "; JNum(s, p.hitRadius);
-              if (p.colRadius > 0.0f) { s += ", \"colR\": "; JNum(s, p.colRadius); s += ", \"colAt\": "; JNum(s, p.colAt); }
-              if (p.hasAxis) { s += ", \"axis\": "; JVec(s, p.axis.x, p.axis.y, p.axis.z); }
-              if (p.colMask != 0xFFFFFFFFu) { s += ", \"mask\": "; JInt(s, (int)p.colMask); }
-              s += " }"; if (k + 1 < sl->size()) s += ",";
-              s += "\n";
-          }
-          JSang(s, ind); s += "]";
-      }
+    {
       const W3dSpringColList* cl = W3dSpringColsOf(a);
       if (cl && !cl->empty()) {
           s += ",\n"; JSang(s, ind); s += "\"springCols\": [\n";
@@ -2241,6 +2229,7 @@ static const char* ConsTypeStr(int t) {
         case W3dConstraintType::Pivot:          return "pivot";
         case W3dConstraintType::FollowPath:     return "followPath";
         case W3dConstraintType::ClampTo:        return "clampTo";
+        case W3dConstraintType::Spring:         return "spring";
         case W3dConstraintType::IK:             return "ik";
     }
     return NULL;   // un tipo nuevo se agrega aca y en el lector (ConsTypeInt)
@@ -2279,6 +2268,16 @@ static void WriteConstraintPhase2(std::string& s, const W3dConstraint* c, bool b
     W3dConstraint d(c->type);                 // el default de ESTE tipo...
     if (bone) W3dConstraintBoneDefaults(&d);  // ...y de este dueno
     ConsW w(s);
+    if (c->animationId) w.I("animationId",c->animationId);
+    if (c->type==W3dConstraintType::Spring) {
+        const W3dSpringParams& p=c->spring;
+        w.B("animated",p.animated); w.B("simulate",p.enabled);
+        w.F("stiffness",p.stiffness); w.F("drag",p.drag); w.F("gravityPower",p.gravityPower);
+        w.V("gravityDir",p.gravityDir); w.F("hitRadius",p.hitRadius);
+        w.F("colliderRadius",p.colRadius); w.F("colliderAt",p.colAt);
+        if (p.hasAxis) w.V("springAxis",p.axis);
+        if (p.colMask!=0xffffffffu) w.I("mask",(int)p.colMask);
+    }
     // el hueso del target ("bone") ya lo escribe el Child Of en su bloque; para los demas, aca
     if (c->type != W3dConstraintType::ChildOf && !c->bone.empty()) w.S("bone", c->bone);
     if (c->headTail != d.headTail) w.F("headTail", c->headTail);
@@ -3413,6 +3412,7 @@ static bool AnimationsAreDefault() {
     if (esc.size() != 1 || W3dAnimIsClip(ActiveSceneAnim)) return false;
     const SceneAnimation* e = SceneAnimations[(size_t)esc[0]];
     if (e->name != "Scene" || e->startFrame != 1 || e->endFrame != 250 || e->fps != 30) return false;
+    if (!e->cache.enabled || e->cache.start!=0 || e->cache.count!=250) return false;
     if (!e->skeletons.empty()) return false;   // (tiene tiras)
     if (!e->camTrack.empty() && !e->camTrack[0].keyframes.empty()) return false;   // tiene cortes de camara
     if (MatTracksSaved(e)) return false;   // anima materiales
@@ -3480,6 +3480,11 @@ static void WriteAnimationsScene(std::string& s) {
         s += ", \"start\": "; JInt(s, e ? e->startFrame : 1);
         s += ", \"end\": ";    JInt(s, e ? e->endFrame : 250);
         s += ", \"fps\": ";    JInt(s, e ? e->fps : 30);
+        if (e) {
+            if (!e->cache.enabled) s += ", \"cacheEnabled\": false";
+            if (e->cache.start!=0) { s += ", \"cacheStart\": "; JInt(s,e->cache.start); }
+            if (e->cache.count!=250) { s += ", \"cacheFrames\": "; JInt(s,e->cache.count); }
+        }
         // pista "CAMARA ACTIVA" (los cortes de una cinematica): frame -> nombre de la camara
         if (e && !e->camTrack.empty() && !e->camTrack[0].keyframes.empty()) {
             s += ",\n        \"activeCamera\": [";

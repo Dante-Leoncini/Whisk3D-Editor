@@ -347,7 +347,9 @@ int BoneEditDuplicate(Armature* a){
     int oldAct = a->activeBone, newAct = -1;
     size_t base = a->bones.size();
     for (size_t k = 0; k < sel.size(); k++){
-        W3dBone nb = a->bones[sel[k]];             // copia por valor (head/tail/rest/pose)
+        W3dBone nb = a->bones[sel[k]];
+        nb.sceneRotationBinding=0;
+        for (int j=0;j<nb.constraints.size();++j) nb.constraints.list[j]->animationId=0;             // copia por valor (head/tail/rest/pose)
         nb.name = BoneUniqueName(a, nb.name, -1);
         nb.constraints.RenewSerials();             // sus constraints vienen con el: son OTROS (otra identidad)
         nb.select = true; nb.selHead = true; nb.selTail = true;

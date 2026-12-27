@@ -3336,7 +3336,7 @@ static void ActionMenuAddConstraint(){
         // el menu agrupa Motion Tracking, Transform, Tracking y Relationship, con los
         // tipos de la fase 1 primero para mantener el orden de las operaciones mas comunes
         static const int order[] = {
-            W3dConstraintType::IK, W3dConstraintType::CopyLocation, W3dConstraintType::CopyRotation,
+            W3dConstraintType::IK, W3dConstraintType::Spring, W3dConstraintType::CopyLocation, W3dConstraintType::CopyRotation,
             W3dConstraintType::CopyScale, W3dConstraintType::CopyTransforms, W3dConstraintType::Billboard,
             W3dConstraintType::ChildOf, W3dConstraintType::TrackTo, W3dConstraintType::DampedTrack,
             W3dConstraintType::LockedTrack, W3dConstraintType::StretchTo, W3dConstraintType::LimitLocation,
@@ -3346,7 +3346,7 @@ static void ActionMenuAddConstraint(){
         for (size_t k = 0; k < sizeof(order) / sizeof(order[0]); k++) {
             const int t = order[k];
             if (bone ? !W3dConstraintTypeForBone(t) : !W3dConstraintTypeForObject(t)) continue;
-            MenuAddConstraint->Add(W3dConstraintTypeName(t), t, (int)IconType::constraint);
+            MenuAddConstraint->Add(T(W3dConstraintTypeName(t)), t, (int)IconType::constraint);
         }
     }
     if (BoneConsArmUI())
@@ -3416,7 +3416,7 @@ static void CloneConstraintsToSelectedBones() {
         W3dBoneConstraints& dst = a->bones[bones[i]].constraints;
         dst = src;
         dst.RenewSerials();
-        for (size_t j = 0; j < dst.list.size(); ++j) dst.list[j]->noticeCycle = false;
+        for (size_t j=0;j<dst.list.size();++j) { dst.list[j]->noticeCycle=false; dst.list[j]->animationId=0; }
     }
     a->poseDirty = true;
 }
@@ -3664,6 +3664,8 @@ enum { CE_OwnerSpace, CE_TargetSpace, CE_Mix, CE_Track, CE_Up, CE_Lock, CE_Volum
        CE_FreeAxis, CE_VolMode, CE_MapFrom, CE_MapTo, CE_MapX, CE_MapY, CE_MapZ, CE_PivotAxis, CE_ClampAxis,
        CE_COUNT };
 struct W3dConsUI {
+    PropBool* springAnimated;
+    PropFloat* springParams[9];
     PropButton* en[CE_COUNT];
     PropFloat *headTail, *power, *restLength, *bulge, *distance, *volume, *floorOffset;
     PropFloat *offsetFactor, *pathOffset, *pathDuration, *poleAngle, *chainLength, *iterations;
@@ -3828,6 +3830,22 @@ static void ActionConsIntChanged(){
 static void ActionConsBake(){
     Armature* a = BoneConsArmUI();
     if (!a || a->ActiveBoneConstraint() < 0) return;
+    W3dConstraint* selected=a->bones[a->activeBone].constraints.list[a->ActiveBoneConstraint()];
+    if (selected->type==W3dConstraintType::Spring) {
+        UndoGroupStart();
+        UndoBonesStart(a);
+        const int count=W3dBakeSpringAnimations(a,a->activeBone,a->ActiveBoneConstraint(),UndoKeyframesStart,UndoKeyframesConfirm);
+        if (count>0) {
+            UndoBonesConfirm(true); SelInListConstraint();
+            char message[144]; snprintf(message,sizeof message,T("Spring baked into %d clips and scenes"),count); Notify(message,false);
+        } else {
+            UndoBonesCancel();
+            Notify(T(count==-2 ? "The remaining constraints or curves prevent baking this pose" :
+                     count==-1 ? "This rig does not support baking to keys" : "No animation to bake"),true);
+        }
+        UndoGroupSequentialEnd();
+        PropertiesLayoutDirty=true; g_redraw=true; return;
+    }
     if (a->activeAnim < 0 || a->activeAnim >= (int)a->animations.size() || !a->animations[a->activeAnim]) {
         Notify(T("Bake needs an active animation clip"), true); return; }
     UndoBonesStart(a);
@@ -3878,6 +3896,10 @@ static W3dConsUI* ConsUIBuild(GroupPropertie* g){
     u->poleAngle = ConsUIFloat(g, "Pole Angle", "\xC2\xB0", -180.0f, 180.0f);
     u->chainLength = ConsUIFloat(g, "Chain Length", "", 0.0f, 255.0f, true);
     u->iterations  = ConsUIFloat(g, "Iterations", "", 1.0f, 1000.0f, true);
+    u->springAnimated=ConsUIBool(g,"Animated");
+    const char* springNames[]={"Stiffness","Drag","Gravity","Hit Radius","Collider Radius","Collider At","Gravity Dir X","Gravity Dir Y","Gravity Dir Z"};
+    const float bounds[][2]={{0,4},{0,1},{0,2},{0,.5f},{0,1},{0,1},{-1,1},{-1,1},{-1,1}};
+    for (int i=0;i<9;++i) u->springParams[i]=ConsUIFloat(g,springNames[i],"",bounds[i][0],bounds[i][1]);
     u->useTail = ConsUIBool(g, "Use Tail");
     u->stretch = ConsUIBool(g, "Stretch");
     u->headTail = ConsUIFloat(g, "Head/Tail", "", 0.0f, 1.0f);
@@ -4045,6 +4067,19 @@ static void ConsUIBind(W3dConsUI* u, W3dConstraint* c, bool bone){
         if (pb) { const std::string txt = c->poleBone.empty() ? std::string(T("None")) : c->poleBone;
                   if (u->poleBone->button->text != txt) { u->poleBone->button->text = txt; g_redraw = true; } }
     }
+    const bool spring=bone && TY(Spring);
+    u->springAnimated->value=spring ? &c->spring.animated : NULL;
+    for (int k=0;k<9;++k) {
+        float* value=NULL;
+        if (spring) {
+            float* fields[]={&c->spring.stiffness,&c->spring.drag,&c->spring.gravityPower,&c->spring.hitRadius,
+                             &c->spring.colRadius,&c->spring.colAt,&c->spring.gravityDir.x,&c->spring.gravityDir.y,&c->spring.gravityDir.z};
+            value=fields[k];
+        }
+        u->springParams[k]->value=value;
+    }
+    PropButton* bake=static_cast<PropButton*>(u->keyframes->properties[0]);
+    bake->name=T(spring ? "Bake Animation" : "Bake to Keyframes"); bake->button->text=bake->name;
     u->keyframes->visible = bone && c;
     #undef BF
     #undef BB
@@ -4066,6 +4101,16 @@ static void BindConstraintSelection(Properties* panel,Armature* arm,W3dConstrain
         PropertieBase* row=rows[i];
         if (row->GetType()!=PropertyType::Float && row->GetType()!=PropertyType::Bool) continue;
         row->onBeforeChange=arm ? BeforeConstraintField : NULL;
+        float* fv=row->GetType()==PropertyType::Float ? static_cast<PropFloat*>(row)->value : NULL;
+        bool* bv=row->GetType()==PropertyType::Bool ? static_cast<PropBool*>(row)->value : NULL;
+        row->animProp=-1;
+        for (int f=0;src && (fv || bv) && f<W3dConstraintFieldCount;++f) {
+            float* number; bool* flag;
+            if (!W3dConstraintField(src,f,number,flag)) break;
+            if ((fv && fv==number) || (bv && bv==flag)) {
+                row->animProp=AnimConstraint; row->animComp=W3dConstraintBinding(src)*W3dConstraintFieldCount+f; break;
+            }
+        }
         bool mixed=false;
         for (size_t k=0;k<others.size() && !mixed;++k) {
             W3dConstraint* other=others[k];
@@ -7388,6 +7433,25 @@ template<bool parentLine> static void SetBoneDisplayFlag() {
     }
     g_redraw=true;
 }
+static bool useShapeColor;
+static float shapeColor[4];
+static void SetShapeColorEnabled() {
+    Armature* arm=ActiveArm();
+    const std::vector<int> ids=PropertyBones(arm);
+    if (ids.empty()) return;
+    UndoBoneDisplayCapture(arm);
+    for (size_t i=0;i<ids.size();++i) arm->bones[ids[i]].useShapeColor=useShapeColor;
+    PropertiesLayoutDirty=g_redraw=true;
+}
+static void CommitShapeColor() {
+    Armature* arm=ActiveArm();
+    const std::vector<int> ids=PropertyBones(arm);
+    if (ids.empty()) return;
+    UndoBoneDisplayCapture(arm);
+    for (size_t i=0;i<ids.size();++i)
+        std::copy(shapeColor,shapeColor+4,arm->bones[ids[i]].shapeColor);
+    g_redraw=true;
+}
 static float g_shapeScale = 1.f;
 static const char* const boneDisplays[] = {"Wire", "Octahedral", "B-Bone"};
 static PopupMenu *boneDisplayMenu=NULL, *boneShapeMenu=NULL;
@@ -7707,69 +7771,7 @@ static void SyncShapePanel(bool show){
     if (m != g_shapeMesh) { g_shapeMesh = m; PropertiesLayoutDirty = true; }
 }
 
-// ===== SPRING BONES (pelo/ropa): los datos viven en animation/W3dSpring.h (tabla por nombre de hueso). Solo rigs
-// glTF/autorados (skinGltf). Los campos son los de VRM. Filas 0-3 = resorte, 4-5 = collider propio, 6-8 = direccion de la gravedad. =====
-static bool  g_spOn = false;
-static float g_spStiff = 1.0f, g_spDrag = 0.4f, g_spGrav = 0.0f, g_spHit = 0.02f, g_spColR = 0.0f, g_spColAt = 0.0f;
-static float g_spGX = 0.0f, g_spGY = -1.0f, g_spGZ = 0.0f;
-static PropBool*  g_pSpOn = NULL;
-static PropFloat*  g_pSpF[9];
-static PropButton* g_pSpReset = NULL;           // (value=NULL oculta una fila PropFloat; hidden, un boton)
-static PropButton* g_pSpChildren = NULL;
-static float* const g_spVal[9] = { &g_spStiff, &g_spDrag, &g_spGrav, &g_spHit, &g_spColR, &g_spColAt, &g_spGX, &g_spGY, &g_spGZ };
-// DESHACER: los deslizadores disparan onChange sin parar; un paso por gesto (el estado de ANTES, tomado si pasaron >700 ms
-// desde la ultima edicion de este armature). Los springs viajan con el snapshot de huesos (BonesUndo).
-static void SpringUndoStep(Armature* a){
-    static Armature* lastA = NULL; static Uint32 lastT = 0;
-    const Uint32 now = SDL_GetTicks();
-    if (lastA != a || now - lastT > 700) UndoBonesCapture(a);
-    lastA = a; lastT = now;
-}
-static float& SpringField(W3dSpringParams& p,int index) {
-    switch (index) {
-        case 0:return p.stiffness; case 1:return p.drag; case 2:return p.gravityPower;
-        case 3:return p.hitRadius; case 4:return p.colRadius; case 5:return p.colAt;
-        default:return p.gravityDir[index-6];
-    }
-}
-template<int field> static void SetSpringField(){
-    Armature* a=ActiveArm(); const std::vector<int> ids=PropertyBones(a);
-    if (ids.empty()) return;
-    SpringUndoStep(a);
-    for (size_t i=0;i<ids.size();++i) {
-        const std::string& name=a->bones[ids[i]].name;
-        W3dSpringParams* p=W3dSpringGet(a,name,true);
-        if (field<0) p->enabled=g_spOn;
-        else SpringField(*p,field)=*g_spVal[field];
-        if (!p->enabled && p->colRadius<=0) W3dSpringRemove(a,name);
-    }
-    W3dSpringWake(a); a->poseDirty=true; g_redraw=true;
-}
-static void ActionSpringReset(){
-    Armature* a = ActiveArm(); if (!a) return;
-    W3dSpringReset(a); a->poseDirty = true; g_redraw = true;
-}
-// copia los parametros del hueso activo a TODOS sus descendientes (armar un mechon o una falda de una vez)
-static void ActionSpringChildren(){
-    Armature* a = ActiveArm();
-    if (!a || a->activeBone < 0 || a->activeBone >= (int)a->bones.size() || !W3dSpringFind(a, a->bones[a->activeBone].name)) return;
-    UndoBonesCapture(a);
-    const int n = W3dSpringApplyToChildren(a, a->activeBone);
-    a->poseDirty = true; g_redraw = true;
-    char b[96]; snprintf(b, sizeof b, T("Spring settings copied to %d bone(s)"), n); Notify(b, false);
-}
-static void SyncFieldsSpring(){
-    Armature* a = ActiveArm();
-    const W3dSpringParams* p = (a && a->activeBone >= 0 && a->activeBone < (int)a->bones.size())
-                             ? W3dSpringFind(a, a->bones[a->activeBone].name) : NULL;
-    W3dSpringParams d; if (!p) p = &d;
-    g_spOn = p->enabled; g_spStiff = p->stiffness; g_spDrag = p->drag; g_spGrav = p->gravityPower;
-    g_spHit = p->hitRadius; g_spColR = p->colRadius; g_spColAt = p->colAt;
-    g_spGX = p->gravityDir.x; g_spGY = p->gravityDir.y; g_spGZ = p->gravityDir.z;
-}
-// mirrors <- hueso activo (Rebind / cambio de seleccion): los campos muestran la POSE actual del hueso elegido.
 static void SyncFieldsBone(){
-    SyncFieldsSpring();
     W3dBone* b = ActiveBoneUI();
     if (!b) { g_bonePosX=g_bonePosY=g_bonePosZ=0; g_boneRotX=g_boneRotY=g_boneRotZ=0; g_boneSclX=g_boneSclY=g_boneSclZ=1; return; }
     g_bonePosX=b->poseT.x; g_bonePosY=b->poseT.y; g_bonePosZ=b->poseT.z;
@@ -8693,7 +8695,27 @@ static void ActiveCamToggle(){
 static int PropertyFrame() {
     return ActiveObj && UI2D_IsElement2D(ActiveObj) ? W3dStripAnimationFrame(ActiveObj, CurrentFrame) : CurrentFrame;
 }
+static BoneTrack* ConstraintKeyTrack(bool create) {
+    Armature* a=BoneConsArmUI();
+    if (!a || a!=ActiveAnimArm || ActiveAnimKind!=1 || a->activeAnim<0 || a->activeAnim>=(int)a->animations.size()) return NULL;
+    if (create) { W3dOwnArmatureAnims(a); return &a->animations[a->activeAnim]->TrackOf(a->activeBone); }
+    SkeletalAnimation* clip=a->animations[a->activeAnim];
+    for (size_t i=0;i<clip->tracks.size();++i) if (clip->tracks[i].bone==a->activeBone) return &clip->tracks[i];
+    return NULL;
+}
+static int ConstraintClipKeyState(int component) {
+    BoneTrack* track=ConstraintKeyTrack(false); if (!track) return 0;
+    for (size_t i=0;i<track->Properties.size();++i) {
+        AnimProperty& p=track->Properties[i];
+        if (p.Property!=AnimConstraint || p.component!=component || p.keyframes.empty()) continue;
+        for (size_t j=0;j<p.keyframes.size();++j) if (p.keyframes[j].frame==CurrentFrame)
+            return fabsf(p.keyframes[j].value-W3dConstraintValue(ActiveObj,component))<1e-5f ? 2 : 3;
+        return 1;
+    }
+    return 0;
+}
 static int PropKeyStateHook(int prop, int comp){
+    if (prop==AnimConstraint && ActiveAnimKind==1) return ConstraintClipKeyState(comp);
     if (ActiveAnimKind == 2) return 0;   // "Juego": los rombos no muestran keyframes (no tiene)
     // un canal de MATERIAL (la tarjeta Material): el material que muestra la tarjeta, en la animacion de escena activa
     if (W3dIsMatChannel(prop)) return AnimMatChannelState(ActiveMaterialUI(), prop, comp, CurrentFrame);
@@ -8705,6 +8727,23 @@ static int PropKeyStateHook(int prop, int comp){
     return ActiveObj ? AnimChannelState(ActiveObj, prop, comp, PropertyFrame()) : 0;
 }
 static void PropKeyToggleHook(int prop, int comp){
+    if (prop==AnimConstraint && ActiveAnimKind==1) {
+        Armature* arm=BoneConsArmUI(); if (!arm || arm!=ActiveAnimArm) return;
+        const int state=ConstraintClipKeyState(comp);
+        UndoBonesStart(arm);
+        BoneTrack* track=ConstraintKeyTrack(true);
+        if (!track) { UndoBonesCancel(); return; }
+        AnimProperty& curve=track->PropertyOf(prop,comp);
+        if (state==2) DeleteKeyframeKeepingShape(curve,CurrentFrame);
+        else {
+            SetKeyCurve(curve,CurrentFrame,W3dConstraintValue(arm,comp));
+            float* number; bool* flag;
+            W3dConstraintField(ConstraintActiveUI(),comp%128,number,flag);
+            if (flag) for (size_t i=0;i<curve.keyframes.size();++i) if (curve.keyframes[i].frame==CurrentFrame)
+                curve.keyframes[i].Interpolation=KfConstant;
+        }
+        UndoBonesConfirm(true); W3dAnimCurvesInvalidate(); arm->lastPoseFrame=-999999; g_redraw=true; return;
+    }
     if (prop == AnimCamActive) { if (comp == AnimY) CamCheckToggle(ActiveObj); else ActiveCamToggle(); return; }
     if (W3dIsMatChannel(prop)) {   // un canal de MATERIAL: pone / saca su keyframe en el frame actual (con Ctrl+Z)
         UndoKeyframesStart();
@@ -8719,9 +8758,10 @@ static void PropKeyToggleHook(int prop, int comp){
         return;
     }
     if (ActiveObj) {
-        const bool element = UI2D_IsElement2D(ActiveObj) || prop == AnimScript;
+        const bool element = UI2D_IsElement2D(ActiveObj) || prop == AnimScript || prop==AnimConstraint;
         if (element) UndoKeyframesStart();
         AnimChannelToggle(ActiveObj, prop, comp, PropertyFrame());
+        if (prop==AnimConstraint) W3dAnimCurvesInvalidate();
         if (element) UndoKeyframesConfirm();
         PropertiesLayoutDirty = true;
         g_redraw = true;
@@ -8730,6 +8770,17 @@ static void PropKeyToggleHook(int prop, int comp){
 
 // Start/End/FPS de la animacion del objeto seleccionada (espejos float; AnimSet*
 // rutean a la animacion PROPIA cuando kind 3)
+static float cacheStartValue=0,cacheFrameCount=250;
+static void ChangeAnimationCache() {
+    W3dAnimationCache* c=W3dCurrentAnimationCache();
+    if (!c) return;
+    c->start=(int)cacheStartValue; c->count=std::max(1,(int)cacheFrameCount);
+    c->Clear(); g_redraw=true;
+}
+static void ClearAnimationCache() {
+    ChangeAnimationCache();
+    W3dClearStripPreviewFrames();
+}
 float g_objAnimStartF=1, g_objAnimEndF=250, g_objAnimFpsF=30;
 PropFloat *gPropObjAnimStart=0, *gPropObjAnimEnd=0, *gPropObjAnimFps=0;
 static void ActionObjAnimStart(){ int v=(int)(g_objAnimStartF+0.5f); if(v<0)v=0; AnimSetStart(v); if(CurrentFrame<StartFrame)CurrentFrame=StartFrame; g_redraw=true; }
@@ -10818,7 +10869,17 @@ void Properties::BuildGroups(){
     propClipRetarget->action = ActionMenuClipRetarget;
     propClipRetarget->hidden = true;
     propAnimation->properties.push_back(propClipRetarget);
+    propAnimCache=new GroupPropertie(T("Animation Cache"));
+    propCacheEnabled=new PropBool(T("Enabled")); propCacheEnabled->onChange=ChangeAnimationCache;
+    propCacheStart=new PropFloat(T("Start Frame"));
+    propCacheFrames=new PropFloat(T("Frame Count")); propCacheFrames->SetRange(1,1000000);
+    propCacheStart->integer=propCacheFrames->integer=true;
+    propCacheStart->onChange=propCacheFrames->onChange=ChangeAnimationCache;
+    PropButton* clearCache=new PropButton(T("Clear Cache"),IconType::trash); clearCache->action=ClearAnimationCache;
+    propAnimCache->properties.push_back(propCacheEnabled); propAnimCache->properties.push_back(propCacheStart);
+    propAnimCache->properties.push_back(propCacheFrames); propAnimCache->properties.push_back(clearCache);
     GroupProperties.push_back(propAnimation);
+    GroupProperties.push_back(propAnimCache);
 
     // ===== MIX (pestania Animacion): el arbol de capas + la capa elegida =====
     propMix = new GroupPropertie(T("Mix"));
@@ -11334,18 +11395,28 @@ void Properties::BuildGroups(){
     propArmBones = new GroupPropertie(T("Bones"));
     propListBones = new PropListMeshParts(T("Bones")); propListBones->mode = 6; // lee arm->bones (mismo componente de lista)
     propArmBones->properties.push_back(propListBones);
+    propBoneAppearance=new GroupPropertie(T("Bone Shape"));
+    propBoneAppearance->icon=IconType::armature;
+    propChooseShapeBone=new PropLabel(T("Select a bone in the viewport or the list below"),true);
+    propBoneAppearance->properties.push_back(propChooseShapeBone);
     propBoneVisible=new PropBool(T("Visible"));
     propBoneVisible->onChange=SetBoneDisplayFlag<false>;
-    propArmBones->properties.push_back(propBoneVisible);
+    propBoneAppearance->properties.push_back(propBoneVisible);
     propBoneShape=new PropButton(T("Custom Shape")); propBoneShape->withLabel=true;
     propBoneShape->button->dropdown=true; propBoneShape->action=MenuBoneShape;
-    propArmBones->properties.push_back(propBoneShape);
+    propBoneAppearance->properties.push_back(propBoneShape);
     propBoneShapeScale=new PropFloat(T("Shape Scale")); propBoneShapeScale->value=&g_shapeScale;
     propBoneShapeScale->SetRange(.001f,1000000.f); propBoneShapeScale->onBeforeChange=BeforeShapeScale;
-    propBoneShapeScale->onChange=SetBoneScale; propArmBones->properties.push_back(propBoneShapeScale);
+    propBoneShapeScale->onChange=SetBoneScale; propBoneAppearance->properties.push_back(propBoneShapeScale);
+    propUseShapeColor=new PropBool(T("Custom Color"));
+    propUseShapeColor->onChange=SetShapeColorEnabled;
+    propBoneAppearance->properties.push_back(propUseShapeColor);
+    propShapeColor=new PropColor(T("Color"));
+    propShapeColor->onCommit=CommitShapeColor;
+    propBoneAppearance->properties.push_back(propShapeColor);
     propBoneParentLine=new PropBool(T("Relationship Lines"));
     propBoneParentLine->onChange=SetBoneDisplayFlag<true>;
-    propArmBones->properties.push_back(propBoneParentLine);
+    propBoneAppearance->properties.push_back(propBoneParentLine);
     // fila "Name": cuadro editable inline (patron del Name del objeto). Al confirmar renombra el hueso
     // Y su vertex group asociado (SyncBoneName -> BoneRename; binding por nombre).
     propBoneName = new PropText(T("Name"), "");
@@ -11369,27 +11440,7 @@ void Properties::BuildGroups(){
         row->onChange=poseActions[i]; row->onBeforeChange=BeforeBonePose;
         propArmBones->properties.push_back(row);
     }
-    { // SPRING BONE: casilla + parametros (VRM). Cada fila se oculta (value=NULL) si no hay hueso activo o el rig no es glTF.
-      g_pSpOn = new PropBool(T("Spring Bone")); g_pSpOn->value = &g_spOn; g_pSpOn->onChange = SetSpringField<-1>;
-      propArmBones->properties.push_back(g_pSpOn);
-      struct R { const char* n; float* v; float lo, hi, step; };
-      R rr[] = { {"Stiffness", &g_spStiff, 0.0f, 4.0f, 0.01f}, {"Drag", &g_spDrag, 0.0f, 1.0f, 0.005f},
-                 {"Gravity", &g_spGrav, 0.0f, 2.0f, 0.005f}, {"Hit Radius", &g_spHit, 0.0f, 0.5f, 0.001f},
-                 {"Collider Radius", &g_spColR, 0.0f, 1.0f, 0.001f}, {"Collider At", &g_spColAt, 0.0f, 1.0f, 0.01f},
-                 {"Gravity Dir X", &g_spGX, -1.0f, 1.0f, 0.01f}, {"Gravity Dir Y", &g_spGY, -1.0f, 1.0f, 0.01f},
-                 {"Gravity Dir Z", &g_spGZ, -1.0f, 1.0f, 0.01f} };
-      for (size_t q = 0; q < sizeof(rr) / sizeof(rr[0]); q++) {
-          PropFloat* f = new PropFloat(T(rr[q].n)); f->value = rr[q].v; void (*const actions[])()={SetSpringField<0>,SetSpringField<1>,SetSpringField<2>,SetSpringField<3>,SetSpringField<4>,SetSpringField<5>,SetSpringField<6>,SetSpringField<7>,SetSpringField<8>};
-          f->onChange=actions[q];
-          f->hasRange = true; f->minVal = rr[q].lo; f->maxVal = rr[q].hi; f->dragStep = rr[q].step;
-          f->slider = true; f->fineStep = rr[q].step * 2.0f; f->defaultValue = (q == 1) ? 0.4f : (q == 0 ? 1.0f : (q == 3 ? 0.02f : (q == 7 ? -1.0f : 0.0f)));
-          propArmBones->properties.push_back(f); g_pSpF[q] = f;
-      }
-      PropButton* cb = new PropButton(T("Spring: Apply to Children"), -1); cb->action = ActionSpringChildren;
-      propArmBones->properties.push_back(cb); g_pSpChildren = cb;
-      PropButton* rb = new PropButton(T("Reset Springs"), -1); rb->action = ActionSpringReset;
-      propArmBones->properties.push_back(rb); g_pSpReset = rb;
-    }
+    GroupProperties.push_back(propBoneAppearance);
     GroupProperties.push_back(propArmBones);
 
     // ===== tarjeta "ARMATURE 2D" (huesos 2D del mesh): lista + Name inline + Parent desplegable +
@@ -12378,7 +12429,7 @@ static void TypeDestinations(Properties* p, int type, std::vector<PropButton*>& 
             if (mat && p->propMap[k] && !p->propMap[k]->hidden) out.push_back(p->propMap[k]);
         return;
     }
-    if (type==W3D_VIEW_MESHES && ActiveArm() && p->propArmBones && p->propArmBones->visible &&
+    if (type==W3D_VIEW_MESHES && ActiveArm() && p->propBoneAppearance && p->propBoneAppearance->visible &&
         p->propBoneShape && !p->propBoneShape->hidden) out.push_back(p->propBoneShape);
     PropButton* b = TypeDestination(p, type);
     if (b) out.push_back(b);
@@ -14295,6 +14346,13 @@ void Properties::UpdateTabs(){
     // Post Processing: la tarjeta del OBJETO Postproceso (pestania del objeto)
     if (propPost)      propPost->visible      = (activeTab == 2 && ActiveObj && ActiveObj->getType() == ObjectType::postProcess);
     UpdatePostColorPanel(*this);
+    W3dAnimationCache* timelineCache=activeTab==9 ? W3dCurrentAnimationCache() : NULL;
+    propAnimCache->visible=timelineCache!=NULL;
+    if (timelineCache) {
+        propCacheEnabled->value=&timelineCache->enabled;
+        cacheStartValue=(float)timelineCache->start; cacheFrameCount=(float)timelineCache->count;
+        propCacheStart->value=&cacheStartValue; propCacheFrames->value=&cacheFrameCount;
+    }
     if (propAnimation) propAnimation->visible = (activeTab == 9); // tarjeta Animation: su propia pestania
     // la tarjeta STENCIL: sus filas siguen al stencil (lo mueven el gizmo, el teclado y la barra de pintura)
     if (propStencil) {
@@ -14719,6 +14777,8 @@ void Properties::UpdateTabs(){
         if (propBtnRenameAnim) propBtnRenameAnim->hidden = (na < 1); // Rename: solo si hay un clip activo
     }
     // tarjeta "Bones": lista de huesos + Name editable + Parent desplegable + transform del hueso activo
+    propBoneAppearance->visible=armTab;
+    propChooseShapeBone->hidden=!armTab || ActiveBoneUI();
     if (propArmBones) propArmBones->visible = armTab;
     if (armTab) {
         Armature* a = (Armature*)ActiveObj;
@@ -14735,6 +14795,15 @@ void Properties::UpdateTabs(){
         if (b) g_boneVisible=b->visible;
         for (size_t k=0;k<ids.size();++k)
             if (a->bones[ids[k]].visible!=g_boneVisible) propBoneVisible->mixed=true;
+        propUseShapeColor->value=b && b->displayShape ? &useShapeColor : NULL;
+        propUseShapeColor->mixed=false;
+        propShapeColor->value=b && b->displayShape && b->useShapeColor ? shapeColor : NULL;
+        if (b) {
+            useShapeColor=b->useShapeColor;
+            if (!PopUpActive) std::copy(b->shapeColor,b->shapeColor+4,shapeColor);
+            for (size_t k=0;k<ids.size();++k)
+                if (a->bones[ids[k]].useShapeColor!=useShapeColor) propUseShapeColor->mixed=true;
+        }
         propBoneShape->hidden=!b; propBoneShapeScale->value=b ? &g_shapeScale : NULL;
         if (b) {
             g_shapeScale=b->displayScale; propBoneShapeScale->mixed=false;
@@ -14774,24 +14843,7 @@ void Properties::UpdateTabs(){
             propBoneConnected->value = withParent ? &g_boneConnected : NULL;
             if (withParent) g_boneConnected = BoneIsConnected(a, a->activeBone);
         }
-        // SPRING BONE: solo con hueso activo en un rig glTF/autorado (el FK que soporta el solver). Los parametros del
-        // resorte aparecen con la casilla prendida; el collider (esfera para que el pelo/ropa no atraviese el cuerpo) siempre.
-        { const bool ok = (b != NULL) && a->skinGltf;
-          if (g_pSpOn) g_pSpOn->value = ok ? &g_spOn : NULL;
-          for (int q = 0; q < 9; q++) if (g_pSpF[q]) g_pSpF[q]->value = (ok && ((q == 4 || q == 5) || g_spOn)) ? g_spVal[q] : NULL;   // el collider propio siempre
-          if (g_pSpChildren) g_pSpChildren->hidden = !(ok && g_spOn);
-          if (g_pSpReset) g_pSpReset->hidden = !ok; }
         SyncFieldsBone();
-        if (b) {
-            g_pSpOn->mixed=false;
-            for (int f=0;f<9;++f) g_pSpF[f]->mixed=false;
-            for (size_t k=0;k<ids.size();++k) {
-                const W3dSpringParams* ref=W3dSpringFind(a,a->bones[ids[k]].name);
-                W3dSpringParams params=ref ? *ref : W3dSpringParams();
-                if (params.enabled!=g_spOn) g_pSpOn->mixed=true;
-                for (int f=0;f<9;++f) if (SpringField(params,f)!=*g_spVal[f]) g_pSpF[f]->mixed=true;
-            }
-        }
     }
     // tarjeta "ARMATURE 2D" (rigs 2D del mesh): vive en su PROPIA pestania (6), que existe mientras
     // un editor UV esta en Edit Bones / Pose / MODO OBJETO sobre la malla activa en Edit Mode

@@ -336,6 +336,7 @@ std::vector<AnimProperty>& ActiveCurves(Object* o){
 #include "script/W3dScript.h"
 #include "script/W3dEditorScript.h"
 static float ChannelCurrentValue(Object* o, int prop, int comp){
+    if (prop==AnimConstraint) return W3dConstraintValue(o,comp);
     if (prop == AnimScript) return W3dScriptChannelValue(o, comp, false);
     if (prop == AnimElement2D && UI2D_IsElement2D(o)) {
         if (comp >= MediaStride) {
@@ -421,7 +422,7 @@ int AnimChannelState(Object* o, int prop, int comp, int frame){
 	}
     for (size_t i = 0; i < c->keyframes.size(); ++i) {
         if (c->keyframes[i].frame != frame) continue;
-        if (prop == AnimScript || (UI2D_IsElement2D(o) && (prop == AnimElement2D || prop == AnimPosition || prop == AnimScale))) {
+        if (prop == AnimConstraint || prop == AnimScript || (UI2D_IsElement2D(o) && (prop == AnimElement2D || prop == AnimPosition || prop == AnimScale))) {
             int components[4];
             const int n = CompsOfChannel(o, prop, comp, components);
             for (int j = 0; j < n; ++j) {
@@ -503,6 +504,13 @@ static bool ChannelEditable(Object* o){
 }
 // visible/render/el on de un paso son SI/NO: su key es un ESCALON (como en el rombo)
 static void KeyStepIfVa(Object* o, AnimProperty& ap, int prop, int comp, int frame){
+    if (prop==AnimConstraint) {
+        float* number; bool* flag;
+        W3dConstraintField(W3dConstraintForChannel(o,comp),comp%128,number,flag);
+        if (flag) for (size_t k=0;k<ap.keyframes.size();++k)
+            if (ap.keyframes[k].frame==frame) ap.keyframes[k].Interpolation=KfConstant;
+        return;
+    }
 	const W3dScriptChannel* lua = prop == AnimScript ? W3dScriptChannelOf(o, comp) : NULL;
 	if (!((lua && lua->type != ScriptNumber) || prop == AnimVisible || prop == AnimRender || prop == AnimLightMisc ||
 	      (prop == AnimStep && comp % AnimStepFields == AnimStepOn) ||
@@ -923,6 +931,7 @@ void W3dApplyCurvesInFrame(Object* o, std::vector<AnimProperty>& props, int fram
 		else if (P==AnimAtten)    hasAtt=true; else if (P==AnimSpot)      hasSpot=true;
 		else if (P==AnimLightMisc)hasMisc=true;
         else if (P==AnimSound)   hasCol=true;
+        else if (P==AnimConstraint) W3dApplyConstraintValue(o,props[p].component,props[p].Eval(frame,0));
         else if (P == AnimScript && previewScripts) W3dScriptChannelApply(o, props[p].component, props[p].Eval(frame, 0));
         else if (P==AnimElement2D && UI2D_IsElement2D(o)) o->posedByCurves = true;
 		else if (P==AnimLightIntens)hasCol=true;
@@ -1024,6 +1033,7 @@ static void ApplyObjectAnimationPoseBase(){
 	W3dActiveCamApply(ActiveSceneAnim, CurrentFrame);   // pista "Camara activa": los cortes de la cinematica
 }
 void ApplyObjectAnimationPose() {
+    W3dSceneSampleScope sampling(CurrentFrame);
     ApplyObjectAnimationPoseBase();
     W3dEditorScriptsTick(SceneCollection,CurrentFrame,g_animCurvesGen);
 }
@@ -1085,6 +1095,29 @@ void SeekSceneParticles() {
 
 		float values[PartChannelCount];
 		for (int c = 0; c < PartChannelCount; ++c) values[c] = W3dParticleChannelGet(emitter, c);
+        W3dAnimationCache* sceneCache=W3dCurrentAnimationCache();
+        const bool cacheable=sceneCache && sceneCache->Contains(CurrentFrame);
+        W3dCachedParticleFrame* checkpoint=NULL;
+        if (cacheable) {
+            W3dCachedSceneFrame& frame=sceneCache->frames[CurrentFrame];
+            std::map<unsigned,W3dCachedParticleFrame>::iterator found=frame.particles.find(emitter.serial);
+            if (found!=frame.particles.end()) checkpoint=&found->second;
+            if (checkpoint && checkpoint->first==StartFrame && checkpoint->fps==fps &&
+                checkpoint->offset==offset && checkpoint->visible==visible &&
+                checkpoint->values.size()==PartChannelCount &&
+                !memcmp(&checkpoint->values[0],values,sizeof(values))) {
+                if (restart || !state.ready || state.frame!=CurrentFrame) {
+                    emitter.sys.parts.resize(checkpoint->particles.size()/sizeof(w3dEngine::Particle));
+                    if (!emitter.sys.parts.empty()) memcpy(&emitter.sys.parts[0],&checkpoint->particles[0],checkpoint->particles.size());
+                    emitter.sys.rng=checkpoint->random; emitter.appliedSeed=checkpoint->seed;
+                    emitter.emAcc=checkpoint->emission; emitter.sys.acc=checkpoint->acc; emitter.sys.phase=checkpoint->phase;
+                    emitter.runtimeElapsed=checkpoint->elapsed; emitter.runtimeStarted=checkpoint->started;
+                    emitter.RefreshDrawConfig();
+                }
+                state.frame=CurrentFrame; state.first=StartFrame; state.fps=fps; state.offset=offset;
+                state.ready=true; state.visible=visible; memcpy(state.values,values,sizeof(values)); continue;
+            }
+        }
 		if (!restart && state.frame == CurrentFrame) {
 			// Cada partícula ya tiene una posición de mundo. Mover el emisor solo cambia el próximo nacimiento.
 			const bool same = state.visible == visible &&
@@ -1150,6 +1183,16 @@ void SeekSceneParticles() {
 		state.offset = offset;
 		state.ready = true;
 		state.visible = visible;
+        if (cacheable) {
+            W3dCachedParticleFrame& point=sceneCache->frames[CurrentFrame].particles[emitter.serial];
+            point.particles.resize(emitter.sys.parts.size()*sizeof(w3dEngine::Particle));
+            if (!point.particles.empty()) memcpy(&point.particles[0],&emitter.sys.parts[0],point.particles.size());
+            point.values.assign(values,values+PartChannelCount);
+            point.random=emitter.sys.rng; point.seed=emitter.appliedSeed;
+            point.emission=emitter.emAcc; point.acc=emitter.sys.acc; point.phase=emitter.sys.phase;
+            point.elapsed=emitter.runtimeElapsed; point.started=emitter.runtimeStarted;
+            point.visible=visible; point.first=StartFrame; point.fps=fps; point.offset=offset;
+        }
 		memcpy(state.values, values, sizeof(values));
 	}
 }
@@ -1685,6 +1728,7 @@ Object* W3dDuplicateOne(Object* src, bool linked) {
         Armature* sa = (Armature*)src;
         Armature* d = new Armature(src->Parent, src->pos);
         d->display = sa->display;
+        d->lastSceneRotationBinding=sa->lastSceneRotationBinding;
         d->bones = sa->bones;
         // los constraints de HUESO que apuntaban a un hueso del ORIGINAL apuntan al de la copia: sin esto el IK de la copia seguiria al controlador del original
         for (size_t b = 0; b < d->bones.size(); b++)

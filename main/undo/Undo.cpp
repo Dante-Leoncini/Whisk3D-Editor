@@ -2086,6 +2086,7 @@ static void EvictOld() {
 extern void W3dTouchedChanges();
 int g_undoNoRoot = 0;
 static void Push(UndoCmd* c) {
+    ++g_animationCacheGeneration;
     if (!c) return;
     ClearRedo(); // una accion NUEVA invalida el redo
     if (g_undoNoRoot <= 0) c->rootOf = SceneCollection;
@@ -3189,7 +3190,7 @@ public:
         W3dOwnArmatureAnims(a);   // devuelve las pistas A LOS CLIPS: nunca a unos compartidos
         a->bones.swap(bones); std::swap(a->display,display);
         int cur = a->activeBone; a->activeBone = activeBone; activeBone = cur;
-        { W3dSpringData now; W3dSpringTake(a, now); W3dSpringPut(a, springs); springs = now; }   // (swap: sirve para rehacer)
+        W3dSpringSwapColliders(a, springs.cols); // the constraints themselves travelled with bones
         // cada entrada vuelve A SU CLIP (por indice remapeado), sin comparar conteos: si el
         // clip se borro la entrada esta muerta (idx = -1) y si hay clips NUEVOS no se tocan.
         for (size_t i = 0; i < tracks.size(); i++){
@@ -3218,7 +3219,7 @@ public:
 };
 static BonesUndo* g_pendingBones = NULL;
 class BoneDisplayUndo : public UndoCmd {
-    struct Shape { Object* object; float scale; bool visible, parentLine; };
+    struct Shape { Object* object; float scale; bool visible, parentLine, useColor; float color[4]; };
     Armature* arm;
     Armature::Display display;
     std::vector<Shape> shapes;
@@ -3227,6 +3228,8 @@ public:
     void RemapList(const W3dRenameDest&, int, int) {}
     explicit BoneDisplayUndo(Armature* a) : arm(a), display(a->display), shapes(a->bones.size()) {
         for (size_t i=0;i<shapes.size();++i) {
+            shapes[i].useColor=a->bones[i].useShapeColor;
+            std::copy(a->bones[i].shapeColor,a->bones[i].shapeColor+4,shapes[i].color);
             shapes[i].parentLine=a->bones[i].showParentLine;
             shapes[i].visible=a->bones[i].visible; shapes[i].object=a->bones[i].displayShape; shapes[i].scale=a->bones[i].displayScale;
         }
@@ -3240,6 +3243,8 @@ public:
         std::swap(arm->display,display);
         for (size_t i=0;i<shapes.size();++i) {
             W3dBone& b=arm->bones[i];
+            std::swap(b.useShapeColor,shapes[i].useColor);
+            std::swap_ranges(b.shapeColor,b.shapeColor+4,shapes[i].color);
             std::swap(b.showParentLine,shapes[i].parentLine);
             std::swap(b.visible,shapes[i].visible); std::swap(b.displayShape,shapes[i].object); std::swap(b.displayScale,shapes[i].scale);
             b.displayShapeName=b.displayShape ? b.displayShape->name : "";
@@ -4056,6 +4061,7 @@ void UndoBoneConstraintInsertCopy(Armature* a, int bone, int index, const W3dCon
     if (index < 0 || index > stack.size()) return;
     UndoBoneConstraintsCapture(a);
     W3dConstraint* copy = new W3dConstraint(source);
+    copy->animationId=0;
     copy->name = W3dUniqueName(source.name, "Constraint", WithBoneConsNameExists, &stack);
     copy->boneCache = copy->poleBoneCache = -1;
     copy->cacheTOk = copy->cachePOk = copy->noticeCycle = false;
@@ -4088,6 +4094,7 @@ extern void RedoMeshPanelClose();    // RedoMeshPanel.cpp: el panel redo (Add/No
 void (*g_undoChangeHook)() = NULL;   // el panel de la ultima operacion (TransformRedoPanel) se cierra con Ctrl+Z / Ctrl+Y
 const void* UndoLast() { return g_undo.empty() ? NULL : (const void*)g_undo.back(); }
 void UndoUndo() {
+    ++g_animationCacheGeneration;
     if (LoopCutActive()) { LoopCutCancel(); return; }
     extern bool W3dStripCancelPendingEdit();
     if (W3dStripCancelPendingEdit()) return;
@@ -4104,6 +4111,7 @@ void UndoUndo() {
     W3dResourcesCheckPurged();   // un material purgado de vuelta en una malla: vuelve con su textura
 }
 void UndoRedo() {
+    ++g_animationCacheGeneration;
     if (LoopCutActive()) { LoopCutCancel(); return; }
     extern bool W3dStripCancelPendingEdit();
     if (W3dStripCancelPendingEdit()) return;

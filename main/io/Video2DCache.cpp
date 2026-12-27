@@ -2317,6 +2317,12 @@ unsigned PresentStripFrame(PreviewCache& cache, int width, int height, const std
 
 } // namespace
 
+void W3dClearStripPreviewFrames() {
+#ifdef W3D_STRIP_FFMPEG
+    StripPreviewCache().Clear();
+#endif
+}
+
 void W3dStripPreviewCachedFrames(std::vector<int>& frames) {
     frames.clear();
 #ifdef W3D_STRIP_FFMPEG

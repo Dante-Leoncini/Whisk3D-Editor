@@ -3658,6 +3658,7 @@ void Viewport3D::RenderArmaturesOnTop(Object* node){
                     for (size_t q = 0; q < arm->bones.size() && wpBone < 0; q++)
                         if (arm->bones[q].name == wm->vertexGroups[wm->activeGroup]->name) wpBone = (int)q;
             }
+            std::vector<GLfloat> coloredLines; std::vector<GLubyte> lineColors;
             std::vector<GLfloat> buf, dash, bufSel, bufAct, bufIK, ikDash; buf.reserve(arm->bones.size() * 6);
             std::vector<GLfloat> pts, ptsSel; // extremos (solo editArm): normal / del hueso seleccionado-activo
             // EDIT: punta "cubierta" por un hueso ENTERO seleccionado (el suyo o el de un vecino conectado que la comparte):
@@ -3714,9 +3715,14 @@ void Viewport3D::RenderArmaturesOnTop(Object* node){
                     else dst = &bufIK;
                 }
                 if ((int)i == wpBone) dst = &bufAct;
+                const bool tinted=b.displayShape && b.useShapeColor && (dst==&buf || (dst==&bufIK && !b.select)) &&
+                                  (poseMode || editArm || !arm->select);
+                if (tinted) dst=&coloredLines;
                 BoneBuildDisplay(arm,(int)i,!editArm,displayGeometry);
                 for (size_t k=0;k<displayGeometry.lines.size();++k) {
                     const Vector3& v=displayGeometry.lines[k];
+                    if (tinted) for (int j=0;j<4;++j)
+                        lineColors.push_back((GLubyte)(255.f*std::max(0.f,std::min(1.f,b.shapeColor[j]))));
                     dst->push_back(v.x); dst->push_back(v.y); dst->push_back(v.z);
                 }
                 const float normalColor[3]={.36f,.61f,.94f}, activeColor[3]={1.f,.92f,.65f};
@@ -3771,6 +3777,11 @@ void Viewport3D::RenderArmaturesOnTop(Object* node){
                 if (!culled) gfx::Disable(gfx::CullFace);
             }
             gfx::LineWidth(2.0f);
+            if (!coloredLines.empty()) {
+                gfx::EnableArray(gfx::ColorArray); gfx::ColorPointer4ub(&lineColors[0]);
+                gfx::VertexPointer3f(0,&coloredLines[0]); gfx::DrawLines((int)coloredLines.size()/3);
+                gfx::DisableArray(gfx::ColorArray);
+            }
             if (!buf.empty()){
                 gfx::Color4f(col[0], col[1], col[2], 1.0f);
                 gfx::VertexPointer3f(0, &buf[0]);

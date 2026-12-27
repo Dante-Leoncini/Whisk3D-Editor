@@ -2873,3 +2873,30 @@ Add IK	Añadir IK
 Target Selected Bone	Usar el hueso seleccionado como objetivo
 Select the target bone first, then the bone to constrain	Seleccioná primero el hueso objetivo y después el hueso que debe seguirlo
 The IK target is a descendant of the active bone	El objetivo de IK desciende del hueso activo
+
+Custom Color	Color personalizado
+
+Bone Shape	Forma del hueso
+
+Animated	Animado
+
+Bake Animation	Hornear animación
+
+Animation Cache	Caché de animación
+
+Clear Cache	Borrar caché
+
+Frame Count	Cantidad de fotogramas
+
+Spring baked into %d clips and scenes	Resorte horneado en %d clips y escenas
+No animation to bake	No hay animación para hornear
+Select a bone in the viewport or the list below	Seleccioná un hueso en la vista 3D o en la lista de abajo
+Spring	Resorte
+Stiffness	Rigidez
+Drag	Amortiguación
+Hit Radius	Radio de contacto
+Collider Radius	Radio del colisionador
+Collider At	Posición del colisionador
+Gravity Dir X	Dirección X de gravedad
+Gravity Dir Y	Dirección Y de gravedad
+Gravity Dir Z	Dirección Z de gravedad

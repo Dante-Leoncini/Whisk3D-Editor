@@ -58,12 +58,12 @@ menuopen no
 # Termina la supresión de eventos de mouse sintéticos que sigue al toque.
 wait 650
 # Al pie de la ventana, la forma personalizada se elige por encima del botón.
-window 1024 400
+window 1024 300
 drawframe
-evmouse down 292 360 left
-evmouse up 292 360 left
+evmouse down 292 260 left
+evmouse up 292 260 left
 menuopen si
-evmouse move 292 340 none
+evmouse move 292 248 none
 menuopen si
 menuclick Cube
 menuopen no

@@ -656,6 +656,9 @@ struct PropertiesRows {
     // Recurso -propRecMeshText-)
     PropBool*   propProjNet;    // "Network access" (tarjeta JUEGO): el permiso de la red de este archivo (W3dNetPermissions.h)
     GroupPropertie* propRender;  // pestania RENDER: tarjeta "Render" (output)
+    GroupPropertie* propAnimCache;
+    PropBool* propCacheEnabled;
+    PropFloat *propCacheStart,*propCacheFrames;
     GroupPropertie* propAnimation; // pestania ANIMACION (9): tarjeta "Animation" (selector + New/Delete)
     // ===== pestania ANIMACION (9): el MIX de animaciones (capas) =====
     GroupPropertie* propMix;          // tarjeta "Mix": rango + el arbol objetos/escenas -> capas + Add/Remove/Up/Down
@@ -872,8 +875,11 @@ struct PropertiesRows {
     // tarjeta "Bones": lista de huesos (modo=6) + nombre editable + padre desplegable + transform del hueso activo
     GroupPropertie* propArmDisplay;
     PropButton *propDisplayAs, *propBoneShape;
+    PropLabel* propChooseShapeBone;
+    PropBool* propUseShapeColor;
+    PropColor* propShapeColor;
     PropFloat *propBoneShapeScale, *propBoneTransform[9];
-    GroupPropertie* propArmBones;
+    GroupPropertie *propArmBones, *propBoneAppearance;
     PropListMeshParts* propListBones;  // lista de huesos (modo=6)
     PropText* propBoneName;            // fila "Name": cuadro editable inline; al confirmar renombra hueso + vertex group
     PropButton* propBoneParent;        // fila "Parent": desplegable (Ninguno + huesos validos); elegir re-parenta

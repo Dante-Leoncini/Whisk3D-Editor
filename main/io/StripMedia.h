@@ -33,6 +33,7 @@ const W3dStripThumbnails& W3dStripMediaThumbs(const std::string& path);
 bool W3dStripHasComposite();
 bool W3dStripComposite(unsigned char* rgba, int width, int height, bool alpha);
 void W3dStripDrawComposite(float x, float y, float width, float height, std::vector<UI2DPos>* positions = NULL);
+void W3dClearStripPreviewFrames();
 void W3dStripPreviewCachedFrames(std::vector<int>& frames);
 void W3dRefreshExternalMedia();
 

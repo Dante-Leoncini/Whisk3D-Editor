@@ -1,3 +1,4 @@
+#include "animation/W3dSpring.h"
 #include "Helpers.h"
 #include "config/W3dLang.h"
 #include "WhiskUI/widgets/PopupMenu.h"
@@ -90,6 +91,45 @@ bool ScriptRiggingCmd(const std::string& cmd, std::istringstream& ss, std::strin
             int i; std::string mode;
             if (!(ss>>i>>mode) || i<0 || i>=(int)a->bones.size()) return false;
             panel->propListBones->SelectBoneRows(i,mode=="toggle",mode=="range");
+        } else if (op=="springframes") {
+            std::string action,kind; int take,bone; ss>>action>>kind>>take>>bone;
+            if (bone<0 || bone>=(int)a->bones.size()) return false;
+            const bool scene=kind=="scene";
+            ActiveAnimKind=scene ? 0 : 1; ActiveAnimArm=a;
+            if (scene) { if (take<0 || take>=(int)SceneAnimations.size()) return false; SetActiveScene(take); }
+            else { if (take<0 || take>=(int)a->animations.size()) return false; a->activeAnim=take; }
+            AnimLoadActiveRange(); a->lastPoseFrame=-999999; W3dSpringReset(a);
+            static std::map<std::string,std::vector<Matrix4> > saved;
+            std::ostringstream id; id<<kind<<take<<":"<<bone;
+            std::vector<Matrix4>& reference=saved[id.str()];
+            if (action=="save") reference.clear();
+            const int first=scene ? SceneAnimations[take]->startFrame : a->animations[take]->startFrame;
+            const int last=scene ? SceneAnimations[take]->endFrame : a->animations[take]->endFrame;
+            for (int frame=first;frame<=last;++frame) {
+                CurrentFrame=frame;
+                if (scene) ApplyObjectAnimationPose();
+                EvaluatePoseSkeleton(a,frame);
+                const Matrix4& got=a->bones[bone].poseWorld;
+                if (action=="save") reference.push_back(got);
+                else {
+                    if ((size_t)(frame-first)>=reference.size()) return false;
+                    for (int j=0;j<16;++j) if (fabsf(got.m[j]-reference[frame-first].m[j])>.001f) {
+                        std::ostringstream msg; msg<<"cambió la pose en "<<id.str()<<", fotograma "<<frame;
+                        err=msg.str(); return false;
+                    }
+                }
+            }
+        } else if (op=="hasspring") {
+            int bone,wanted; ss>>bone>>wanted;
+            if (bone<0 || bone>=(int)a->bones.size()) return false;
+            if ((W3dBoneSpring(a,a->bones[bone].name)!=NULL)!=(wanted!=0)) {
+                err="estado inesperado del resorte"; return false;
+            }
+        } else if (op=="constraintrow") {
+            int row;ss>>row;
+            if (a->activeBone<0 || a->activeBone>=(int)a->bones.size() || row<0 ||
+                row>=a->bones[a->activeBone].constraints.size()) return false;
+            a->bones[a->activeBone].constraints.active=row; panel->UpdateTabs();
         } else if (op=="visible") {
             std::string name; ss >> name;
             panel->Resize(panel->width, panel->height);

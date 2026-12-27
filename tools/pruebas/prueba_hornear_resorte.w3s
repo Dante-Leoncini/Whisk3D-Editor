@@ -1,0 +1,36 @@
+openw3d prueba_hornear_resorte.w3d
+layoutdefault
+window 1024 640
+scale 2
+selobj Rig
+activename Rig
+modemenu pose
+rigproperty hasspring 1 1
+drawframe
+propstab 2
+rigproperty select 1 single
+layoutmaximize 3
+drawframe
+evmouse down 201 24 left
+evmouse up 201 24 left
+drawframe
+rigproperty springframes save clip 0 1
+rigproperty springframes save clip 1 1
+rigproperty springframes save scene 0 1
+rigproperty springframes save scene 1 1
+rigproperty constraintrow 0
+drawframe
+propclick Bake Animation
+rigproperty hasspring 1 0
+rigproperty springframes check clip 0 1
+rigproperty springframes check clip 1 1
+rigproperty springframes check scene 0 1
+rigproperty springframes check scene 1 1
+keyreal props Ctrl+Z
+rigproperty hasspring 1 1
+keyreal props Ctrl+Y
+rigproperty hasspring 1 0
+selobj Rig
+activename Rig
+rigproperty springframes check scene 1 1
+rigproperty springframes check clip 1 1
