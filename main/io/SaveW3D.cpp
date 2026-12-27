@@ -2274,6 +2274,7 @@ static void WriteConstraintPhase2(std::string& s, const W3dConstraint* c, bool b
     if (c->type==W3dConstraintType::Spring) {
         const W3dSpringParams& p=c->spring;
         w.B("animated",p.animated); w.B("simulate",p.enabled);
+        if (!p.preview) w.B("preview",false);
         w.F("stiffness",p.stiffness); w.F("drag",p.drag); w.F("gravityPower",p.gravityPower);
         w.V("gravityDir",p.gravityDir); w.F("hitRadius",p.hitRadius);
         w.F("colliderRadius",p.colRadius); w.F("colliderAt",p.colAt);

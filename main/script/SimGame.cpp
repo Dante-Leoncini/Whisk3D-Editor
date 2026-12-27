@@ -11,6 +11,7 @@
 #include "physics/W3dPhysics.h"      // paso de fisica del Core (el MISMO que corre el juego compilado)
 #include "physics/W3dRigid.h"        // cuerpos rigidos del Core (cajas + impulsos + contactos)
 #include "physics/W3dHitbox.h"       // hitbox del Core (alEntrar/alQuedarse/alSalir + alTocar)
+#include "animation/W3dSpring.h"
 #include "W3dScene.h"                // motor multi-escena COMPARTIDO (activa / init perezoso / cambio pendiente)
 #include "W3dRoots.h"                // changeScene() a otra ESCENA 3D del proyecto (el Stop vuelve a la de antes)
 #include "io/Streaming.h"            // las instancias DIFERIDAS cargan/descargan jugando (el Stop las repone)
@@ -1131,6 +1132,7 @@ int SimPerfBreakdown(double out[SIM_PERF_N], bool restart) {
 static void TickReal(float dt) {
     PrepareGameViewport(SimGameViewport());
     if (W3dCinematicActive()) { TickCinematic(dt); return; }
+    W3dSpringsAdvance(dt);
     extern double W3dNowMs();
     double _t = W3dNowMs(), _t2;
     gSimTicks++;

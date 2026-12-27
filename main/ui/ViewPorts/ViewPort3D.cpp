@@ -3059,6 +3059,7 @@ static void UpdateCameraFrame(Viewport3D& v, bool arView) {
 }
 
 void Viewport3D::Render() {
+    W3dSpringPreviewScope springPreview(!onlyScene || gSessionView);
     if (!onlyScene) W3dArUpdate(this);
     const bool arView = !onlyScene && W3dArActive(this);
     const RenderType drawMode = arView ? RenderType(RenderType::MaterialPreview) : view;

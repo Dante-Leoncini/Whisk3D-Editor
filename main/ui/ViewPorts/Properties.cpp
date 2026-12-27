@@ -3472,6 +3472,7 @@ template<> float* ConstraintField(W3dConstraint* src,float* field,W3dConstraint*
     return NULL;
 }
 template<> bool* ConstraintField(W3dConstraint* src,bool* field,W3dConstraint* dest) {
+    if (field==&src->spring.preview) return &dest->spring.preview;
     bool W3dConstraint::*const fields[]={&W3dConstraint::active,&W3dConstraint::showEdit,&W3dConstraint::axisX,&W3dConstraint::axisY,&W3dConstraint::axisZ,&W3dConstraint::coLoc,&W3dConstraint::coRot,&W3dConstraint::coEsc,&W3dConstraint::invX,&W3dConstraint::invY,&W3dConstraint::invZ,&W3dConstraint::useOffset,&W3dConstraint::scaleAdd,&W3dConstraint::targetUp,&W3dConstraint::useRotation,&W3dConstraint::extrapolate,&W3dConstraint::pivotAbs,&W3dConstraint::fixedPosition,&W3dConstraint::followCurve,&W3dConstraint::cyclic,&W3dConstraint::useTail,&W3dConstraint::useStretch};
     for (size_t k=0;k<sizeof(fields)/sizeof(*fields);++k) if (&(src->*fields[k])==field) return &(dest->*fields[k]);
     for (int k=0;k<3;++k) {
@@ -3664,7 +3665,7 @@ enum { CE_OwnerSpace, CE_TargetSpace, CE_Mix, CE_Track, CE_Up, CE_Lock, CE_Volum
        CE_FreeAxis, CE_VolMode, CE_MapFrom, CE_MapTo, CE_MapX, CE_MapY, CE_MapZ, CE_PivotAxis, CE_ClampAxis,
        CE_COUNT };
 struct W3dConsUI {
-    PropBool* springAnimated;
+    PropBool *springAnimated, *springPreview;
     PropFloat* springParams[9];
     PropButton* en[CE_COUNT];
     PropFloat *headTail, *power, *restLength, *bulge, *distance, *volume, *floorOffset;
@@ -3897,6 +3898,7 @@ static W3dConsUI* ConsUIBuild(GroupPropertie* g){
     u->chainLength = ConsUIFloat(g, "Chain Length", "", 0.0f, 255.0f, true);
     u->iterations  = ConsUIFloat(g, "Iterations", "", 1.0f, 1000.0f, true);
     u->springAnimated=ConsUIBool(g,"Animated");
+    u->springPreview=ConsUIBool(g,"Preview");
     const char* springNames[]={"Stiffness","Drag","Gravity","Hit Radius","Collider Radius","Collider At","Gravity Dir X","Gravity Dir Y","Gravity Dir Z"};
     const float bounds[][2]={{0,4},{0,1},{0,2},{0,.5f},{0,1},{0,1},{-1,1},{-1,1},{-1,1}};
     for (int i=0;i<9;++i) u->springParams[i]=ConsUIFloat(g,springNames[i],"",bounds[i][0],bounds[i][1]);
@@ -4069,6 +4071,7 @@ static void ConsUIBind(W3dConsUI* u, W3dConstraint* c, bool bone){
     }
     const bool spring=bone && TY(Spring);
     u->springAnimated->value=spring ? &c->spring.animated : NULL;
+    u->springPreview->value=spring ? &c->spring.preview : NULL;
     for (int k=0;k<9;++k) {
         float* value=NULL;
         if (spring) {

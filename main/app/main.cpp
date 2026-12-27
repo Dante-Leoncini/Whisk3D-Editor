@@ -1,4 +1,5 @@
 #include "io/VideoProxy.h"
+#include "animation/W3dSpring.h"
 #include "objects/Sound.h"
 #ifndef _WIN32
 #include <sys/stat.h>   // mkdir (la carpeta temporal del usuario en --script)
@@ -1259,9 +1260,8 @@ static void MainLoopFrame() {
         { extern void W3dVisZonesTick(); W3dVisZonesTick(); }
         // OCLUSION POR NODOS DE RIEL (.w3dnodos): en PLAY el nodo sigue a la camara activa.
         { extern bool W3dOcclusionTick(); if (W3dOcclusionTick()) g_redraw = true; }
-        // SPRING BONES: mientras el pelo/ropa se mueve hay que seguir redibujando; en reposo no cuesta nada
-        { extern bool W3dSpringsTick(); if (W3dSpringsTick()) g_redraw = true; }
     }
+    if (!PlayAnimation && W3dSpringPreviewTick(dtFrame)) g_redraw = true;
     // CLIP DEL ARMATURE 2D en el timeline (kind 4): el rig 2D de la malla sigue al PLAYHEAD. Se evalua
     // DESPUES de UpdateAnimations a proposito: es la REGLA DE PRECEDENCIA del uv. Si la misma malla
     // tiene ademas una vertex anim con capa uv horneada (proyectos viejos), las dos escriben mesh->uv y
@@ -1456,6 +1456,8 @@ static void MainLoopFrame() {
                 if (dtSim < 0.001f) dtSim = 0.001f;
             }
             lastSimMs = now;
+            // La vista Juego tambien puede reproducir un rig en una escena sin scripts.
+            if (AnimIsGame && ActiveAnimKind==2 && !game) W3dSpringsAdvance(dtSim);
             if (game && AnimPlayDir < 0) {
                 // PLAY EN REVERSA en modo juego: el juego no graba su pasado, no hay nada que rebobinar -> pausa
                 PlayAnimation = false;

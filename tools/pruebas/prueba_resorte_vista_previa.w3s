@@ -1,0 +1,85 @@
+openw3d prueba_resorte_fps.w3d
+layoutdefault
+window 1024 640
+scale 2
+selobj Rig
+modemenu object
+drawframe
+rigproperty springview 1 0 1 -0.001 0.001
+objmove 0.16 0 0
+rigproperty springview 1 0 1 -1 -0.1
+rigproperty springview 1 70 1 -0.01 0.01
+
+# El botón se prueba por el inspector, también al guardar y abrir.
+modemenu pose
+propstab 2
+rigproperty select 1 single
+layoutmaximize 3
+drawframe
+evmouse down 201 24 left
+evmouse up 201 24 left
+drawframe
+rigproperty constraintrow 0
+drawframe
+propclick Preview
+layoutdefault
+drawframe
+rigproperty springview 1 0 0 -0.01 0.01
+modemenu object
+objmove 0.16 0 0
+rigproperty springview 1 3 0 -0.001 0.001
+savew3d resorte_sin_previa_v4.w3d
+openw3d resorte_sin_previa_v4.w3d
+selobj Rig
+drawframe
+rigproperty springview 1 0 0 -0.001 0.001
+
+# Al jugar también simula un rig sin scripts con la vista previa apagada.
+game on
+rigproperty springview 1 1 0 -0.001 0.001
+objmove 0.16 0 0
+rigproperty springview 1 1 0 -1 -0.1
+rigproperty springview 1 70 0 -0.01 0.01
+game off
+
+# En un cuadro ya inclinado, consultar el fotograma para render devuelve siempre la misma pose.
+openw3d prueba_resorte_fps.w3d
+layoutdefault
+selobj Rig
+modemenu object
+posedump Rig Lineal24 0 0
+frame 24
+drawframe
+rigproperty springview 1 0 1 -0.72 -0.69
+objmove 0.16 0 0
+rigproperty springview 1 0 1 -1 -0.83
+modemenu pose
+boneworld 1 tail 2.0468629 0.6131371 0
+frame 25
+boneworld 1 tail 2.1301962 0.6131371 0
+
+# «Animado» tiene prioridad incluso con la vista previa encendida.
+openw3d prueba_resorte_fps.w3d
+layoutdefault
+window 1024 640
+scale 2
+selobj Rig
+modemenu pose
+propstab 2
+rigproperty select 1 single
+layoutmaximize 3
+drawframe
+evmouse down 201 24 left
+evmouse up 201 24 left
+drawframe
+rigproperty constraintrow 0
+propclick Animated
+layoutdefault
+modemenu object
+drawframe
+objmove 0.16 0 0
+rigproperty springview 1 2 1 -0.001 0.001
+game on
+objmove 0.16 0 0
+rigproperty springview 1 3 1 -0.001 0.001
+game off

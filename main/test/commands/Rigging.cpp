@@ -108,6 +108,26 @@ bool ScriptRiggingCmd(const std::string& cmd, std::istringstream& ss, std::strin
                 msg<<"selección del rig: modo="<<InteractionMode<<" activo="<<a->activeBone<<" huesos="<<actual;
                 err=msg.str(); return false;
             }
+        } else if (op=="springview") {
+            int bone, ticks, expectPreview;
+            float lo, hi;
+            if (!(ss>>bone>>ticks>>expectPreview>>lo>>hi) || bone<0 || bone>=(int)a->bones.size() || ticks<0) return false;
+            const W3dSpringParams* spring=W3dSpringFind(a,a->bones[bone].name);
+            if (!spring || spring->preview!=(expectPreview!=0) || !Viewport3DActive) {
+                err="falta el resorte, la vista, o cambió la casilla Vista previa"; return false;
+            }
+            for (int i=0;i<=ticks;++i) {
+                if (i && PlayAnimation) W3dSpringsAdvance(1.f/60);
+                if (i && !PlayAnimation) W3dSpringPreviewTick(1.f/60);
+                Viewport3DActive->Render();
+            }
+            const W3dBone& b=a->bones[bone];
+            const Vector3 direction=(b.poseTail-b.poseHead).Normalized();
+            printf("      [springview] %s: dirección X = %.5f\n",b.name.c_str(),direction.x);
+            if (!(direction.x>=lo && direction.x<=hi)) {
+                std::ostringstream msg; msg<<"inclinación de "<<b.name<<": "<<direction.x<<" fuera de ["<<lo<<", "<<hi<<"]";
+                err=msg.str(); return false;
+            }
         } else if (op=="springframes") {
             std::string action,kind; int take,bone; ss>>action>>kind>>take>>bone;
             if (bone<0 || bone>=(int)a->bones.size()) return false;

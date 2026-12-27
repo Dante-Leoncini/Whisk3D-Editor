@@ -604,7 +604,7 @@ static Result ToolBones(const JVal* args) {
                 if (!c->bone.empty()) out << "/" << c->bone;
                 if (c->poleObj || !c->poleName.empty()) out << " polo=" << (c->poleObj ? c->poleObj->name : c->poleName);
                 if (!c->poleBone.empty()) out << "/" << c->poleBone;
-                if (c->type == W3dConstraintType::Spring) out << " animado=" << c->spring.animated;
+                if (c->type == W3dConstraintType::Spring) out << " animado=" << c->spring.animated << " vista_previa=" << c->spring.preview;
             }
         }
         out << '\n';
