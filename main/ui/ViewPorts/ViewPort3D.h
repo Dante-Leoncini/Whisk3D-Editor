@@ -326,7 +326,7 @@ class Viewport3D : public ViewportBase, public WithBorder {
         void UpdateLineTransform(int mx, int my);
         // "rotar desde la vista" (trackball): rota alrededor del eje de camara
         // segun el angulo del mouse al pivot EN pantalla. Compartido PC/Symbian.
-        void RotateFromView(int mx, int my);
+        void RotateFromView(int mx, int my, bool rebase = false);
 
         void RenderRelationshipsLines();
         void Render3Dcursor();

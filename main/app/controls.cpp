@@ -1032,7 +1032,45 @@ static void MouseUpLost(const SDL_Event& motion, Uint8 button) {
 static Uint32 g_menuDismissButtons = 0;
 static bool g_dismissingTransformPad = false;
 
+// Track physical Shift keys independently of selection and navigation modifiers.
+static unsigned sensitivityShifts = 0;
+static bool sensitivityChanged = false;
+static void TrackSensitivityShift(const SDL_Event& e) {
+    if (e.type == SDL_KEYDOWN || e.type == SDL_KEYUP) {
+        const SDL_Keycode key = e.key.keysym.sym;
+        if (key != SDLK_LSHIFT && key != SDLK_RSHIFT) return;
+        const unsigned bit = key == SDLK_LSHIFT ? 1u : 2u;
+        if (e.type == SDL_KEYDOWN) sensitivityShifts |= bit;
+        else sensitivityShifts &= ~bit;
+    } else if (e.type == SDL_WINDOWEVENT && e.window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
+        sensitivityShifts = 0;
+    } else return;
+    if (!sensitivityShifts && sensitivityChanged) {
+        extern bool W3dConfigSave();
+        W3dConfigSave();
+        sensitivityChanged = false;
+    }
+}
+
+static void AdjustSensitivityWithMouse(Viewport3D* vp, int oldX, int oldY, int mx, int my) {
+    const float travel = (float)(mx - oldX) - (float)(my - oldY);
+    if (travel != 0) {
+        DragTransformSensitivity(TransformSensitivity(), travel);
+        sensitivityChanged = true;
+        g_redraw = true;
+    }
+    CheckWarpMouseInViewport(mx, my, vp);
+    if (GizmoDragging())
+        GizmoRebasePointer(oldX, oldY, lastMouseX, lastMouseY, mx != oldX || my != oldY);
+    if (BoneXformMode()) BoneRebasePointer(lastMouseX, lastMouseY);
+    else if (PoseHeaderMode()) PoseRebasePointer(lastMouseX, lastMouseY);
+    else if (state == rotation && axisSelect == ViewAxis) vp->RotateFromView(lastMouseX, lastMouseY, true);
+    dx = dy = 0;
+    g_xformFirstMov = false;
+}
+
 void InputUserSDL3(SDL_Event &e){
+    TrackSensitivityShift(e);
     // el LAPIZ (presion / inclinacion / goma) llega por otro lado (XInput2): se lee antes de cada evento del mouse
     if (e.type == SDL_MOUSEMOTION || e.type == SDL_MOUSEBUTTONDOWN || e.type == SDL_MOUSEBUTTONUP) { extern void W3dPenPoll(); W3dPenPoll(); }
     if (lastFocusTapView && (e.type == SDL_KEYDOWN || e.type == SDL_MOUSEWHEEL ||
@@ -1446,7 +1484,10 @@ void InputUserSDL3(SDL_Event &e){
             if (middleMouseDown && !(e.motion.state & SDL_BUTTON_MMASK)) MouseUpLost(e, SDL_BUTTON_MIDDLE);
         }
 #endif
-        { extern int g_mouseHoverX, g_mouseHoverY; g_mouseHoverX = (int)e.motion.x; g_mouseHoverY = (int)e.motion.y; }   // (el cartelito de ayuda)
+        extern int g_mouseHoverX, g_mouseHoverY;
+        const int previousX = g_mouseHoverX == -10000 ? (int)(e.motion.x - e.motion.xrel) : g_mouseHoverX;
+        const int previousY = g_mouseHoverY == -10000 ? (int)(e.motion.y - e.motion.yrel) : g_mouseHoverY;
+        g_mouseHoverX = (int)e.motion.x; g_mouseHoverY = (int)e.motion.y;
         // arrastrar sobre la caja de texto enfocada: selecciona (con el boton apretado desde que se apreto ahi)
         if ((e.motion.state & SDL_BUTTON_LMASK) && TextFieldMouseDrag((int)e.motion.x)) { g_redraw = true; return; }
         if (e.motion.which == SDL_TOUCH_MOUSEID && leftMouseDown && !g_tapMoved) {
@@ -1793,6 +1834,11 @@ void InputUserSDL3(SDL_Event &e){
             (state == translation || state == rotation || state == EditScale) &&
             !SpatialAnimationMoving(Viewport3DActive) && !PopUpActive && !LayoutMenuOpen();
         if (mouseTransform) {
+            if (sensitivityShifts && viewPortActive == Viewport3DActive && TransformSensitivityVisible(Viewport3DActive) &&
+                !BrushBarDragActive() && !middleMouseDown && !g_altNavActive && !g_activeTextField && !NumInputActive()) {
+                AdjustSensitivityWithMouse(Viewport3DActive, previousX, previousY, mx, my);
+                return;
+            }
             viewPortActive = Viewport3DActive;
             // The border can also be over a toolbar or the adjacent panel. The
             // initiating viewport owns this final delta and the wrap.
@@ -1802,7 +1848,7 @@ void InputUserSDL3(SDL_Event &e){
                 Viewport3DActive->event_mouse_motion(mx, my);
                 CheckWarpMouseInViewport(mx, my, Viewport3DActive);
                 if (mx != lastMouseX || my != lastMouseY) {
-                    if (GizmoDragging()) GizmoRebaseAfterWarp(mx, my, lastMouseX, lastMouseY);
+                    if (GizmoDragging()) GizmoRebasePointer(mx, my, lastMouseX, lastMouseY);
                     if (BoneXformMode()) BoneRebasePointer(lastMouseX, lastMouseY);
                     else if (PoseHeaderMode()) PoseRebasePointer(lastMouseX, lastMouseY);
                     gTrackballCap = false;
@@ -1869,7 +1915,7 @@ void InputUserSDL3(SDL_Event &e){
             if (GizmoDragging() && state == rotation && axisSelect == OrbitalAxis &&
                 !SpatialAnimationMoving(viewPortActive) && e.motion.which != SDL_TOUCH_MOUSEID) {
                 CheckWarpMouseInViewport(mx, my, viewPortActive);
-                if (mx != lastMouseX || my != lastMouseY) GizmoRebaseAfterWarp(mx, my, lastMouseX, lastMouseY);
+                if (mx != lastMouseX || my != lastMouseY) GizmoRebasePointer(mx, my, lastMouseX, lastMouseY);
             }
         }
         else if ((leftMouseDown || middleMouseDown) && viewPortActive && !viewPortActive->NoWrapCursor() &&

@@ -494,8 +494,7 @@ void BrushBarDragMove(int mx, int my){
         const float delta = (float)(mx - gBBdownX) / (100.0f * GlobalScale);
         SpatialAnimationTimingSet(gBBvp, gBBidx, gBBTimingAtDown + delta);
     } else if (gBBidx == BBSensitivity) {
-        const float delta = (mx - gBBdownX) / (100.0f * (GlobalScale > 0 ? GlobalScale : 1));
-        SetTransformSensitivity(gBBRadius0 * powf(2.0f, delta));
+        DragTransformSensitivity(gBBRadius0, mx - gBBdownX);
     } else if (gBBidx == BBProportional){   // radio del proportional editing: RELATIVO (1% del radio por pixel), sin tope
         ProportionalRadiusSet(gBBRadius0 * (1.0f + (float)(mx - gBBdownX) / (100.0f * GlobalScale)));
         ProportionalReapply();

@@ -1317,7 +1317,11 @@ void Viewport3D::UpdateLineTransform(int mx, int my){
     }
 }
 
-void Viewport3D::RotateFromView(int mx, int my){
+void Viewport3D::RotateFromView(int mx, int my, bool rebase){
+    if (rebase) {
+        gRotationPointerView=this; gRotationPointerX=mx; gRotationPointerY=my;
+        gTrackballCap=false;
+    }
     if (!ActiveObj) return;
     const bool camera = TransformingViewedCamera();
     float px, py;
@@ -1329,7 +1333,9 @@ void Viewport3D::RotateFromView(int mx, int my){
     const float cx = (float)(mx - x) - px, cy = (float)(my - y) - py;
     if (camera && cx*cx + cy*cy < 16.0f) return;
     float ang = 180.0f - atan2f(cy, cx) * 180.0f / 3.14159265f;
-    float delta = gAngleTransform + TransformAngleStep(ang, gTrackballAng0, gTrackballCap);
+    const float step = TransformAngleStep(ang, gTrackballAng0, gTrackballCap);
+    if (rebase) return;
+    float delta = gAngleTransform + step;
     if (camera) {
         gAngleTransform = delta;
         // Turning the camera moves the image in the opposite direction.

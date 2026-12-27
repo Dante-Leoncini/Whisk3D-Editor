@@ -1,0 +1,162 @@
+window 1100 800
+scale 1
+layoutdefault
+viewtouch 0
+trpanel off
+add cube
+objname TestCube
+evmouse move 220 220 none
+key Left_Shift down
+evmouse move 280 180 none
+key Left_Shift up
+sensitivityis 1
+
+# Free scale, including a handover from left to right Shift.
+keyreal 3d S
+evmouse move 280 180 none
+evmouse move 400 180 none
+objscaleat 2 2 2
+key Left_Shift down
+evmouse move 450 130 none
+sensitivityis 2
+objscaleat 2 2 2
+key Right_Shift down
+key Left_Shift up
+evmouse move 350 130 none
+sensitivityis 1
+objscaleat 2 2 2
+evmouse move 450 130 none
+key Right_Shift up
+evmouse move 510 130 none
+objscaleat 4 4 4
+key Left_Shift down
+evmouse move 510 230 none
+key Left_Shift up
+sensitivityis 1
+objscaleat 4 4 4
+key Escape
+objscaleat 1 1 1
+
+# Only new motion on a translation gizmo uses the changed gain.
+view3d gizmo 1
+gizmomode 0
+drawframe
+evmouse down 416 348 left
+evmouse move 446 348 left
+objat TestCube 0.378 0 0 0.005
+key Left_Shift down
+evmouse move 446 248 left
+objat TestCube 0.378 0 0 0.005
+sensitivityis 2
+key Left_Shift up
+evmouse move 446 248 left
+objat TestCube 0.378 0 0 0.005
+evmouse move 476 248 left
+objat TestCube 1.152 0 0 0.005
+evmouse up 476 248 left
+undo
+objat TestCube 0 0 0 0.001
+
+# Keep the angle while adjusting sensitivity on an axis.
+keyreal 3d R
+keyreal 3d X
+evmouse move 300 300 none
+evmouse move 350 300 none
+objroteuler 10 0 0
+key Right_Shift down
+evmouse move 250 300 none
+key Right_Shift up
+sensitivityis 1
+objroteuler 10 0 0
+evmouse move 350 300 none
+objroteuler 20 0 0
+key Escape
+objroteuler 0 0 0
+
+# Re-anchor free view rotation as the Shift motion moves around the pivot.
+evmouse move 350 300 none
+keyreal 3d R
+evmouse move 350 300 none
+key Right_Shift down
+evmouse move 450 300 none
+sensitivityis 2
+key Right_Shift up
+evmouse move 450 300 none
+objroteuler 0 0 0
+key Left_Shift down
+evmouse move 450 400 none
+key Left_Shift up
+sensitivityis 1
+evmouse move 450 400 none
+objroteuler 0 0 0
+key Escape
+
+# A synthetic event at the wrapped position contributes no travel.
+evmouse move 692 300 none
+keyreal 3d S
+evmouse move 692 300 none
+key Left_Shift down
+evmouse move 792 300 none
+sensitivityis 2
+evmouse move 5 300 none
+sensitivityis 2
+evmouse move 5 400 none
+sensitivityis 1
+key Left_Shift up
+objscaleat 1 1 1
+key Escape
+
+# Adjust before the first motion of an edit-mode transform.
+modemenu edit
+selmode face
+select all
+evmouse move 300 300 none
+keyreal 3d S
+key Right_Shift down
+evmouse move 300 200 none
+key Right_Shift up
+sensitivityis 2
+scalegesturevalue 1
+evmouse move 360 200 none
+scalegesturevalue 2
+key Left_Shift down
+evmouse move 260 200 none
+key Left_Shift up
+sensitivityis 1
+scalegesturevalue 2
+key Escape
+modemenu object
+addarmature
+modemenu edit
+keyreal 3d A
+keyreal 3d S
+key Right_Shift down
+evmouse move 310 150 none
+key Right_Shift up
+sensitivityis 2
+scalegesturevalue 1
+evmouse move 370 150 none
+scalegesturevalue 2
+key Left_Shift down
+evmouse move 270 150 none
+key Left_Shift up
+sensitivityis 1
+scalegesturevalue 2
+key Escape
+modemenu object
+modemenu pose
+keyreal 3d A
+keyreal 3d S
+key Left_Shift down
+evmouse move 370 150 none
+key Left_Shift up
+sensitivityis 2
+scalegesturevalue 1
+evmouse move 430 150 none
+scalegesturevalue 2
+key Right_Shift down
+evmouse move 430 250 none
+key Right_Shift up
+sensitivityis 1
+scalegesturevalue 2
+key Escape

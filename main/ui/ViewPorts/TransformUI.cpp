@@ -26,6 +26,11 @@ float TransformSensitivity() { return sensitivity; }
 void SetTransformSensitivity(float value) {
     if (value > 0.0f && value <= FLT_MAX) sensitivity = value;
 }
+void DragTransformSensitivity(float from, float pixels) {
+    const double distance = 100.0 * (std::max)(1, (int)GlobalScale);
+    const double value = from * std::pow(2.0, pixels / distance);
+    SetTransformSensitivity((float)(std::max)((double)FLT_MIN, (std::min)((double)FLT_MAX, value)));
+}
 float TransformScaleFromPixels(float pixels) {
     // A stroke and its reverse cancel, including when starting below unit scale.
     const float exponent = pixels / (120.0f * (GlobalScale > 0 ? GlobalScale : 1));

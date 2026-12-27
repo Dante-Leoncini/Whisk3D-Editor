@@ -8142,7 +8142,8 @@ void EditSlideMouse(int dx, int dy){
     if (!gEVslide || !gEVmesh || gEVsnap.empty() || gEVslideDest.empty()) return;
     if (!viewPortActive || viewPortActive->ViewportKind() != 1) return;
     Viewport3D* vp = (Viewport3D*)viewPortActive; vp->BindView();
-    gEVslideAccX += (float)dx; gEVslideAccY += (float)dy;
+    gEVslideAccX += dx * TransformSensitivity();
+    gEVslideAccY += dy * TransformSensitivity();
     const float length = sqrtf(gEVslideAccX*gEVslideAccX + gEVslideAccY*gEVslideAccY);
     if (length < 4.0f) return;                           // hace falta arrastrar para saber hacia donde
     gEVslideKeyboard = false;                            // se movio el mouse: vuelve a mandar el

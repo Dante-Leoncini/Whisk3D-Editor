@@ -572,6 +572,8 @@ static bool KeepCameraRollCursor(const ViewportBase* vp) {
         axisSelect == ViewAxis && TransformingViewedCamera();
 }
 
+// Keep the last physical pointer position in window coordinates across cursor wraps.
+extern int g_mouseHoverX, g_mouseHoverY;
 #ifndef W3D_SYMBIAN
 // el movimiento que se esta procesando es de un DEDO (controls.cpp lo marca en cada motion): un dedo no se puede
 // teletransportar como el cursor del mouse, asi que no se envuelve en el borde. Queda el delta real y el gesto (orbitar,
@@ -621,6 +623,7 @@ void CheckWarpMouseInViewport(int mx, int my, const ViewportBase* vp) {
     }
 
     if (warped) {
+        g_mouseHoverX = mx; g_mouseHoverY = my;
         SDL_WarpMouseInWindow(window, mx, my);
         dx = 0;
         dy = 0;
@@ -647,7 +650,7 @@ void CheckWarpMouseInViewport(int mx, int my, const ViewportBase* vp) {
         else if (mx >= right)  { mx = left + 1;  warped = true; }
         if (my <= top)         { my = bottom - 1; warped = true; }
         else if (my >= bottom) { my = top + 1;    warped = true; }
-        if (warped) { W3dMouseTeleport(mx, my); dx = 0; dy = 0; }
+        if (warped) { g_mouseHoverX = mx; g_mouseHoverY = my; W3dMouseTeleport(mx, my); dx = 0; dy = 0; }
         else        { dx = mx - lastMouseX; dy = my - lastMouseY; }
         lastMouseX = mx; lastMouseY = my;
         return;

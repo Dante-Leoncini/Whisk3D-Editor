@@ -29,6 +29,7 @@ class Button;
 bool TransformSensitivityVisible(const ViewportBase* vp);
 float TransformSensitivity();
 void SetTransformSensitivity(float value);
+void DragTransformSensitivity(float from, float pixels);
 float TransformScaleFromPixels(float pixels);
 void ResetScaleDrag();
 float DragScaleFactor(int dx, int dy);

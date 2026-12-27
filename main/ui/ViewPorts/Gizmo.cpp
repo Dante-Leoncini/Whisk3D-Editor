@@ -387,7 +387,8 @@ static bool AngleInPlane(Viewport3D* vp, float lx, float ly, float& ang) {
 //  Arranque / confirmacion
 // ---------------------------------------------------------------------------
 static int g_gizmoWrapX = 0, g_gizmoWrapY = 0;
-void GizmoRebaseAfterWarp(int oldX, int oldY, int x, int y) {
+void GizmoRebasePointer(int oldX, int oldY, int x, int y, bool sensitivityDrag) {
+    if (sensitivityDrag) g_gizmoMoved = true;
     g_gizmoWrapX += oldX - x;
     g_gizmoWrapY += oldY - y;
     g_gizmoPrevX = x;
@@ -549,7 +550,9 @@ bool GizmoMotion(Viewport3D* vp, int mx, int my) {
     if (!g_gizmoHasP0) return true;               // no se pudo anclar (eje de frente): se queda quieto
     Vector3 P;
     if (!PointConstraint(vp, g_gizmoHandle, g_gizmoC0, g_gizmoAxes0, lx, ly, P)) return true;
-    Vector3 D = (P - g_gizmoP0) * TransformSensitivity();
+    // Gain changes apply only to subsequent motion on the constrained plane.
+    Vector3 D = g_appliedGizmo + (P - g_gizmoP0) * TransformSensitivity();
+    g_gizmoP0 = P;
     // sin residuo numerico fuera de la restriccion (el cuadrado azul NUNCA mueve en altura, etc)
     if (g_gizmoHandle >= GizmoAxisX && g_gizmoHandle <= GizmoAxisZ) { const Vector3& a = g_gizmoAxes0[g_gizmoHandle - GizmoAxisX]; D = a * D.Dot(a); }
     else if (g_gizmoHandle >= GizmoPlaneX && g_gizmoHandle <= GizmoPlaneZ) { const Vector3& n = g_gizmoAxes0[g_gizmoHandle - GizmoPlaneX]; D = D - n * D.Dot(n); }

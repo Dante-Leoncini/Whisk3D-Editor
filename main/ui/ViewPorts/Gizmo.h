@@ -40,7 +40,7 @@ void GizmoRelease(Viewport3D* vp);                 // soltar: confirma la trasla
 bool GizmoSpatialTranslation(Viewport3D* vp, int axis, const Vector3& pivot, int startX, int startY,
                              int mx, int my, Vector3& delta);
 void GizmoSuspendSpatialDrag(ViewportBase* vp);
-void GizmoRebaseAfterWarp(int oldX, int oldY, int x, int y);
+void GizmoRebasePointer(int oldX, int oldY, int x, int y, bool sensitivityDrag = false);
 bool GizmoDragging();                              // hay un arrastre del gizmo en curso
 // harness: donde cae cada manija en pantalla (coords LOCALES del viewport). false = no hay gizmo
 bool GizmoHandleInScreen(Viewport3D* vp, int handle, float& sx, float& sy);

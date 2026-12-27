@@ -36,6 +36,14 @@ extern int W3dActiveFingers();
 
 bool ScriptInputCmd(const std::string& cmd, std::istringstream& ss, std::string& err, bool& handled) {
     handled = true;
+    if (cmd == "sensitivityis") {
+        float expected;
+        if (!(ss >> expected) || !(fabsf(TransformSensitivity() - expected) < 0.0001f)) {
+            err = "Unexpected transform sensitivity: " + std::to_string(TransformSensitivity());
+            return false;
+        }
+        return true;
+    }
     if (cmd == "scalegesturevalue") {
         float expected;
         if (!(ss >> expected) || state != EditScale) { err = "No active scale gesture"; return false; }
