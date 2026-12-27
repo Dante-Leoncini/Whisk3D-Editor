@@ -8,6 +8,7 @@
 #include "animation/W3dVrm.h"    // datos VRM del armature: humanoide/expresiones/meta
 #include "W3dLang.h"   // T(): los avisos salen en el idioma del editor
 #include "import_gltf.h"
+#include "W3dRoots.h"
 #include "undo/Undo.h"
 #include "io/ProjectResources.h"
 #include "io/W3dContainer.h"
@@ -51,6 +52,8 @@
 //  sin figure-scale, sin NodeToYup). A diferencia del FBX no hay que reconstruir nada.
 // ============================================================================
 
+extern void W3dUndoCreatedGltfScene(const std::string&);
+extern void W3dRenameGltfScene(int,const std::string&);
 namespace {
 
 // ---------------------------------------------------------------------------
@@ -1115,6 +1118,7 @@ static bool SameMaterialImported(const Material* old, const Material& newValue, 
     for (int k = 0; k < 4; k++) if (!MatAlmostEqual(old->diffuse[k], newValue.diffuse[k])) return false;
     if (!MatAlmostEqual(old->shininess, newValue.shininess)) return false;
     if (!std::equal(old->mapSampling,old->mapSampling+W3D_MAPS,newValue.mapSampling)) return false;
+    if (old->perPixel != newValue.perPixel) return false;
     if (old->lighting    != newValue.lighting)    return false;
     if (old->culling     != newValue.culling)     return false;
     if (old->textureOn   != newValue.textureOn)   return false;
@@ -1140,6 +1144,7 @@ static bool SameMaterialImported(const Material* old, const Material& newValue, 
                                     !MatAlmostEqual(old->specular[k], newValue.specular[k])) return false;
     if (!MatAlmostEqual(old->rtRoughness, newValue.rtRoughness) || !MatAlmostEqual(old->rtMetallic, newValue.rtMetallic))
         return false;
+    if (old->normalScale != newValue.normalScale || old->occlusionStrength != newValue.occlusionStrength) return false;
     if (!MatAlmostEqual(old->emissionStrength, newValue.emissionStrength)) return false;
     if (!MatAlmostEqual(old->transmission, newValue.transmission) || !MatAlmostEqual(old->ior, newValue.ior)) return false;
     if (old->normalTexture != newValue.normalTexture) return false;
@@ -1159,6 +1164,7 @@ static void CopyFieldsMaterial(const Material& src, Material* dst) {
     for (int k = 0; k < 4; k++) dst->diffuse[k] = src.diffuse[k];
     dst->shininess   = src.shininess;
     dst->lighting    = src.lighting;
+    dst->perPixel = src.perPixel;
     dst->culling     = src.culling;
     dst->textureOn   = src.textureOn;
     dst->filtered    = src.filtered;
@@ -1184,6 +1190,7 @@ static void CopyFieldsMaterial(const Material& src, Material* dst) {
     dst->rtRoughness   = src.rtRoughness;
     dst->rtMetallic    = src.rtMetallic;
     dst->emissionStrength = src.emissionStrength;
+    dst->normalScale = src.normalScale; dst->occlusionStrength = src.occlusionStrength;
     dst->transmission  = src.transmission;
     dst->ior           = src.ior;
     std::copy(src.mapSampling,src.mapSampling+W3D_MAPS,dst->mapSampling);
@@ -1794,103 +1801,28 @@ static void CopyToRenderVertices(const Mesh& mesh,const std::vector<float>& sour
     }
 }
 
-bool ReadGLTF(const std::string& filepath, bool forLibrary) {
-    std::vector<unsigned char> file;
-    if (!w3dFileSystem::ReadFileBytes(filepath, file) || file.size() < 12) {
-        w3dLogfE("ImportGLTF: no pude leer %s", filepath.c_str());
-        Notify(T("glTF: could not open the file"), true); return false;
-    }
-    GltfDoc doc; doc.dir = DirOf(filepath);
-
-    // ---- GLB (binario) vs .gltf (texto) ----
-    std::string jsonStr;
-    std::vector<unsigned char> glbBin; bool isGlb = (file.size() >= 4 && file[0] == 'g' && file[1] == 'l' && file[2] == 'T' && file[3] == 'F');
-    if (isGlb) {
-        // header: magic(4) version(4) length(4); luego chunks: length(4) type(4) data
-        size_t pos = 12;
-        while (pos + 8 <= file.size()) {
-            uint32_t clen, ctype; memcpy(&clen, &file[pos], 4); memcpy(&ctype, &file[pos + 4], 4); pos += 8;
-            if (clen > file.size() - pos) break;   // (restando: pos + clen da la vuelta en 32 bits)
-            if (ctype == 0x4E4F534A) jsonStr.assign((const char*)&file[pos], clen);           // "JSON"
-            else if (ctype == 0x004E4942) glbBin.assign(file.begin() + pos, file.begin() + pos + clen); // "BIN\0"
-            pos += clen;
-            // Relleno a 4 bytes: la norma lo exige, pero hay exportadores (UniGLTF/VRM) que no lo ponen. Solo se salta
-            // si despues del relleno hay realmente otro chunk.
-            if (clen % 4) {
-                const size_t q = pos + 4 - (clen % 4); uint32_t t2 = 0;
-                if (q + 8 <= file.size()) memcpy(&t2, &file[q + 4], 4);
-                if (t2 == 0x004E4942 || t2 == 0x4E4F534A) pos = q;
-            }
-        }
-    } else {
-        jsonStr.assign((const char*)&file[0], file.size());
-    }
-    JParser jp(jsonStr.c_str(), jsonStr.size());
-    if (!jp.parse(doc.root) || !jp.ok || doc.root.t != JVal::OBJ) {
-        w3dLogfE("ImportGLTF: JSON invalido en %s", filepath.c_str());
-        Notify(T("glTF: invalid JSON"), true); return false;
-    }
-
-    const JVal* extensions = doc.root.find("extensions");
-    std::string suffix = filepath.size() >= 4 ? filepath.substr(filepath.size()-4) : "";
-    for (size_t k = 0; k < suffix.size(); ++k)
-        if (suffix[k] >= 'A' && suffix[k] <= 'Z') suffix[k] += 'a' - 'A';
-    doc.embeddedOnly = suffix == ".vrm" || (extensions && (extensions->find("VRM") || extensions->find("VRMC_vrm")));
-    if (doc.embeddedOnly) {
-        const char* resources[] = {"buffers", "images"};
-        for (size_t k = 0; k < 2; ++k) {
-            const JVal* items = doc.arr(resources[k]);
-            if (!items) continue;
-            for (size_t i = 0; i < items->size(); ++i) {
-                const std::string uri = items->arr[i].getS("uri", "");
-                if (!uri.empty() && uri.compare(0, 5, "data:") != 0) {
-                    Notify(T("VRM resources must be embedded"), true);
-                    return false;
-                }
-            }
-        }
-    }
-    const JVal* required = doc.arr("extensionsRequired");
-    if (required) for (size_t i=0; i<required->size(); ++i) {
-        const std::string name=required->arr[i].sOr();
-        static const char* const supported[] = {
-            "EXT_meshopt_compression", "KHR_meshopt_compression", "KHR_mesh_quantization", "KHR_materials_unlit",
-            "KHR_lights_punctual", "KHR_materials_emissive_strength", "KHR_materials_ior",
-            "KHR_materials_transmission", "VRM", "VRMC_vrm", "VRMC_materials_mtoon",
-            "VRMC_node_constraint", "VRMC_springBone",
-#ifdef W3D_GLTF_CODECS
-            "KHR_draco_mesh_compression", "KHR_texture_basisu",
-#endif
-        };
-        if (std::find(supported,supported+sizeof(supported)/sizeof(*supported),name) ==
-            supported+sizeof(supported)/sizeof(*supported)) {
-            Notify(std::string(T("Unsupported required glTF extension"))+" ("+name+")", true);
-            return false;
-        }
-    }
-    ProgressStart(T("Importing glTF...")); // barra de progreso (no-op sin GUI; clave en el N95). Faltaba en glTF.
-    ProgressUpdate(0.1f);
-
-    // ---- buffers ----
-    const JVal* bufs = doc.arr("buffers");
-    if (bufs) for (size_t i = 0; i < bufs->size(); i++) {
-        const JVal& b = bufs->arr[i]; std::vector<unsigned char> data;
-        std::string uri = b.getS("uri", "");
-        if (uri.empty()) { if (i == 0 && !glbBin.empty()) data = glbBin; }                  // GLB: buffer 0 = chunk BIN
-        else if (uri.compare(0, 5, "data:") == 0) { size_t c = uri.find(','); if (c != std::string::npos) b64decode(uri.c_str() + c + 1, uri.size() - c - 1, data); }
-        else { std::vector<unsigned char> fb; if (w3dFileSystem::ReadFileBytes(doc.dir + UrlDecode(uri), fb)) data.swap(fb); else w3dLogfW("ImportGLTF: no pude leer buffer %s", uri.c_str()); }
-        doc.buffers.push_back(data);
-    }
-
-    if (!DecodeMeshoptViews(doc)) { ProgressEnd(); Notify(T("Invalid meshopt buffer"), true); return false; }
-#ifdef W3D_GLTF_CODECS
-    if (!DecodeDraco(doc)) { ProgressEnd(); Notify(T("Invalid Draco geometry"), true); return false; }
-#endif
-    MergeSharedSkins(doc);   // (VRM: cara/cuerpo/pelo comparten el esqueleto -> UN armature)
-
+static bool ImportScene(GltfDoc& doc, const std::string& filepath, bool forLibrary, const JVal* sceneDef,
+                        std::map<int,std::string>& imgCache) {
     // ---- nodos: matriz LOCAL + GLOBAL (FK) ----
     const JVal* nodes = doc.arr("nodes");
     int nNodes = nodes ? (int)nodes->size() : 0;
+    std::vector<bool> included(nNodes,sceneDef==NULL);
+    std::set<int> usedSkins;
+    if (sceneDef) {
+        std::vector<int> pending;
+        const JVal* roots=sceneDef->find("nodes");
+        if (roots) for (const JVal& n:roots->arr) pending.push_back(n.intOr(-1));
+        while (!pending.empty()) {
+            int id=pending.back(); pending.pop_back();
+            if (id<0 || id>=nNodes || included[id]) continue;
+            included[id]=true;
+            const JVal& node=nodes->arr[id];
+            usedSkins.insert(node.getI("skin",-1));
+            const JVal* children=node.find("children");
+            if (children) for (const JVal& child:children->arr) pending.push_back(child.intOr(-1));
+        }
+        if (std::find(included.begin(),included.end(),true)==included.end()) return true;
+    }
     std::vector<Matrix4> localM(nNodes), globalM(nNodes);
     std::vector<int> parentNode(nNodes, -1);
     for (int i = 0; i < nNodes; i++) {
@@ -1979,6 +1911,7 @@ bool ReadGLTF(const std::string& filepath, bool forLibrary) {
     // VRM: sus huesos tienen rotacion identidad (+Y mundial) -> la punta por +Y los deja TODOS verticales. Se orientan al hijo.
     bool vrmFile = false; { const JVal* rx = doc.root.find("extensions"); vrmFile = rx && (rx->find("VRM") || rx->find("VRMC_vrm")); }
     for (size_t si = 0; si < nSkins; si++) {
+        if (sceneDef && !usedSkins.count((int)si)) continue;
         Armature*& arm = arms[si];
         std::map<int, int>& jointOfNode = jointsOfSkin[si];
         const JVal& sk = skins->arr[si];
@@ -2258,7 +2191,7 @@ bool ReadGLTF(const std::string& filepath, bool forLibrary) {
     }
     std::vector<Material*> mats;
     const JVal* jmats = doc.arr("materials");
-    std::map<int, std::string> imgCache;   // imagen glTF -> entrada interna
+
     std::string mtoonShader;               // la ruta del shader MToon (se deja en disco la primera vez que un material lo pide)
     if (jmats) for (size_t i = 0; i < jmats->size(); i++) {
         const JVal& jm = jmats->arr[i];
@@ -2312,16 +2245,22 @@ bool ReadGLTF(const std::string& filepath, bool forLibrary) {
             }
         }
         if (!deWhisk) { tmp.rtMetallic = metal; tmp.rtRoughness = rough; }   // (el brillo de GL sale de estos dos)
-        // NORMAL MAP (la escala de glTF no tiene equivalente: va a fuerza 1)
-        { const JVal* nt = jm.find("normalTexture");
-          tmp.mapSampling[W3D_MAP_NORMAL]=ReadSampler(doc,nt);
-          const std::string np = RutaTextura(doc, nt, baseName, imgCache);
-          if (!np.empty()) {
-              Texture* t = TextureTake(np);
-              if (t) { tmp.normalTexture = t; tmp.normalMap = true; tmp.uvMap[W3D_MAP_NORMAL] = nt->getI("texCoord", 0); }
-              if (nt->getN("scale", 1.0) < 0.999 || nt->getN("scale", 1.0) > 1.001)
-                  w3dLogfW("ImportGLTF: '%s': normal map con escala %.2f, se usa a 1", nameMat.c_str(), nt->getN("scale", 1.0));
-          } }
+        for (int n=0; n<2; ++n) {
+            const int slot=n ? W3D_MAP_OCCLUSION : W3D_MAP_NORMAL;
+            const JVal* info=jm.find(n ? "occlusionTexture" : "normalTexture");
+            if (!info) continue;
+            tmp.mapSampling[slot]=ReadSampler(doc,info);
+            tmp.uvMap[slot]=info->getI("texCoord",0);
+            if (n) tmp.occlusionStrength=(float)info->getN("strength",1);
+            else tmp.normalScale=(float)info->getN("scale",1);
+            std::string path=RutaTextura(doc,info,baseName,imgCache);
+            if (path.empty()) continue;
+            Texture* texture=TextureTake(path);
+            *tmp.MapSlot(slot)=texture;
+            if (texture) tmp.perPixel=true;
+            if (n) tmp.mapWithTexture[slot]=texture!=NULL;
+            else tmp.normalMap=texture!=NULL;
+        }
         // EMISION: emissiveFactor * KHR_materials_emissive_strength; con textura, el mapa de emision (su RGB ya
         // multiplicado por el factor: el mapa reemplaza al numero) y el numero queda para el pipeline fijo, que no
         // lee mapas y MODULA la emision con la textura base
@@ -2525,6 +2464,7 @@ bool ReadGLTF(const std::string& filepath, bool forLibrary) {
 
     for (size_t oi = 0; oi < orden.size(); oi++) {
         const int nd = orden[oi];
+        if (!included[nd]) continue;
         const JVal& node = nodes->arr[nd];
         if (sinObjeto[(size_t)nd]) continue;
         int mi = node.getI("mesh", -1);
@@ -2902,7 +2842,7 @@ bool ReadGLTF(const std::string& filepath, bool forLibrary) {
             W3dClipHier* clip = NULL;
             if (clipOwner) {
                 clip=W3dHierNewClip(clipOwner,name);
-                if (!clip) { ProgressEnd(); return false; }
+                if (!clip) { return false; }
             } else {
                 NewScene();
                 RenameActiveScene(name);
@@ -3059,8 +2999,133 @@ bool ReadGLTF(const std::string& filepath, bool forLibrary) {
 
     bool anyArm = false; for (size_t si = 0; si < arms.size(); si++) if (arms[si]) anyArm = true;
     if (imported == 0 && !anyArm && nodeToObj.empty()) { w3dLogfE("ImportGLTF: sin mallas ni esqueleto"); ProgressEnd(); Notify(T("glTF: nothing to import"), true); return false; }
+    return true;
+}
+
+bool ReadGLTF(const std::string& filepath, bool forLibrary) {
+    std::vector<unsigned char> file;
+    if (!w3dFileSystem::ReadFileBytes(filepath, file) || file.size() < 12) {
+        w3dLogfE("ImportGLTF: no pude leer %s", filepath.c_str());
+        Notify(T("glTF: could not open the file"), true); return false;
+    }
+    GltfDoc doc; doc.dir = DirOf(filepath);
+
+    // ---- GLB (binario) vs .gltf (texto) ----
+    std::string jsonStr;
+    std::vector<unsigned char> glbBin; bool isGlb = (file.size() >= 4 && file[0] == 'g' && file[1] == 'l' && file[2] == 'T' && file[3] == 'F');
+    if (isGlb) {
+        // header: magic(4) version(4) length(4); luego chunks: length(4) type(4) data
+        size_t pos = 12;
+        while (pos + 8 <= file.size()) {
+            uint32_t clen, ctype; memcpy(&clen, &file[pos], 4); memcpy(&ctype, &file[pos + 4], 4); pos += 8;
+            if (clen > file.size() - pos) break;   // (restando: pos + clen da la vuelta en 32 bits)
+            if (ctype == 0x4E4F534A) jsonStr.assign((const char*)&file[pos], clen);           // "JSON"
+            else if (ctype == 0x004E4942) glbBin.assign(file.begin() + pos, file.begin() + pos + clen); // "BIN\0"
+            pos += clen;
+            // Relleno a 4 bytes: la norma lo exige, pero hay exportadores (UniGLTF/VRM) que no lo ponen. Solo se salta
+            // si despues del relleno hay realmente otro chunk.
+            if (clen % 4) {
+                const size_t q = pos + 4 - (clen % 4); uint32_t t2 = 0;
+                if (q + 8 <= file.size()) memcpy(&t2, &file[q + 4], 4);
+                if (t2 == 0x004E4942 || t2 == 0x4E4F534A) pos = q;
+            }
+        }
+    } else {
+        jsonStr.assign((const char*)&file[0], file.size());
+    }
+    JParser jp(jsonStr.c_str(), jsonStr.size());
+    if (!jp.parse(doc.root) || !jp.ok || doc.root.t != JVal::OBJ) {
+        w3dLogfE("ImportGLTF: JSON invalido en %s", filepath.c_str());
+        Notify(T("glTF: invalid JSON"), true); return false;
+    }
+
+    const JVal* extensions = doc.root.find("extensions");
+    std::string suffix = filepath.size() >= 4 ? filepath.substr(filepath.size()-4) : "";
+    for (size_t k = 0; k < suffix.size(); ++k)
+        if (suffix[k] >= 'A' && suffix[k] <= 'Z') suffix[k] += 'a' - 'A';
+    doc.embeddedOnly = suffix == ".vrm" || (extensions && (extensions->find("VRM") || extensions->find("VRMC_vrm")));
+    if (doc.embeddedOnly) {
+        const char* resources[] = {"buffers", "images"};
+        for (size_t k = 0; k < 2; ++k) {
+            const JVal* items = doc.arr(resources[k]);
+            if (!items) continue;
+            for (size_t i = 0; i < items->size(); ++i) {
+                const std::string uri = items->arr[i].getS("uri", "");
+                if (!uri.empty() && uri.compare(0, 5, "data:") != 0) {
+                    Notify(T("VRM resources must be embedded"), true);
+                    return false;
+                }
+            }
+        }
+    }
+    const JVal* required = doc.arr("extensionsRequired");
+    if (required) for (size_t i=0; i<required->size(); ++i) {
+        const std::string name=required->arr[i].sOr();
+        static const char* const supported[] = {
+            "EXT_meshopt_compression", "KHR_meshopt_compression", "KHR_mesh_quantization", "KHR_materials_unlit",
+            "KHR_lights_punctual", "KHR_materials_emissive_strength", "KHR_materials_ior",
+            "KHR_materials_transmission", "VRM", "VRMC_vrm", "VRMC_materials_mtoon",
+            "VRMC_node_constraint", "VRMC_springBone",
+#ifdef W3D_GLTF_CODECS
+            "KHR_draco_mesh_compression", "KHR_texture_basisu",
+#endif
+        };
+        if (std::find(supported,supported+sizeof(supported)/sizeof(*supported),name) ==
+            supported+sizeof(supported)/sizeof(*supported)) {
+            Notify(std::string(T("Unsupported required glTF extension"))+" ("+name+")", true);
+            return false;
+        }
+    }
+    ProgressStart(T("Importing glTF...")); // barra de progreso (no-op sin GUI; clave en el N95). Faltaba en glTF.
+    ProgressUpdate(0.1f);
+
+    // ---- buffers ----
+    const JVal* bufs = doc.arr("buffers");
+    if (bufs) for (size_t i = 0; i < bufs->size(); i++) {
+        const JVal& b = bufs->arr[i]; std::vector<unsigned char> data;
+        std::string uri = b.getS("uri", "");
+        if (uri.empty()) { if (i == 0 && !glbBin.empty()) data = glbBin; }                  // GLB: buffer 0 = chunk BIN
+        else if (uri.compare(0, 5, "data:") == 0) { size_t c = uri.find(','); if (c != std::string::npos) b64decode(uri.c_str() + c + 1, uri.size() - c - 1, data); }
+        else { std::vector<unsigned char> fb; if (w3dFileSystem::ReadFileBytes(doc.dir + UrlDecode(uri), fb)) data.swap(fb); else w3dLogfW("ImportGLTF: no pude leer buffer %s", uri.c_str()); }
+        doc.buffers.push_back(data);
+    }
+
+    if (!DecodeMeshoptViews(doc)) { ProgressEnd(); Notify(T("Invalid meshopt buffer"), true); return false; }
+#ifdef W3D_GLTF_CODECS
+    if (!DecodeDraco(doc)) { ProgressEnd(); Notify(T("Invalid Draco geometry"), true); return false; }
+#endif
+    MergeSharedSkins(doc);   // (VRM: cara/cuerpo/pelo comparten el esqueleto -> UN armature)
+
+    const JVal* scenes=doc.arr("scenes");
+    std::map<int,std::string> images;
+    const int count=scenes ? (int)scenes->size() : 0;
+    int primary=doc.root.getI("scene",0);
+    if (primary<0 || primary>=count) primary=0;
+    if (count<2 || forLibrary || doc.embeddedOnly || !W3dRootEs3D(W3dRootTypeOf(W3dActiveRoot()))) {
+        bool ok=ImportScene(doc,filepath,forLibrary,count ? &scenes->arr[primary] : NULL,images);
+        ProgressEnd(); return ok;
+    }
+    const int original=W3dActiveRoot();
+    std::vector<std::string> added;
+    bool ok=true;
+    // Each native scene owns its hierarchy and animation context. Nodes shared by glTF
+    // scenes therefore get an editable instance per scene, using the same asset cache.
+    for (int s=0;s<count && ok;++s) if (s!=primary) {
+        int idx=W3dNewRoot(W3D_ROOT_SCENE,scenes->arr[s].getS("name","Scene"));
+        added.push_back(W3dRoots()[idx].name);
+        ok=W3dRootUse(idx) && ImportScene(doc,filepath,false,&scenes->arr[s],images);
+    }
+    W3dRootUse(original);
+    if (ok) ok=ImportScene(doc,filepath,false,&scenes->arr[primary],images);
+    if (!ok) {
+        for (const std::string& name:added) W3dRootDelete(W3dRootFind(W3D_ROOT_SCENE,name),NULL);
+        ProgressEnd(); return false;
+    }
+    for (const std::string& name:added) W3dUndoCreatedGltfScene(name);
+    const std::string primaryName=scenes->arr[primary].getS("name","");
+    if (!primaryName.empty() && W3dRoots()[original].name=="Scene") W3dRenameGltfScene(original,primaryName);
     ProgressEnd();
-    w3dLogf("ImportGLTF: %d malla(s), %s", imported, filepath.c_str());
+    w3dLogf("ImportGLTF: %d escenas, %s",count,filepath.c_str());
     Notify(T("glTF imported successfully!"), false);
     return true;
 }
@@ -3070,8 +3135,10 @@ bool ReadGLTF(const std::string& filepath, bool forLibrary) {
 bool ImportGLTF(const std::string& filepath) { return ImportGLTF(filepath, false); }
 
 bool ImportGLTF(const std::string& filepath, bool forLibrary) {
+    UndoGroupStart();
     ModelImportUndo* before=UndoBeginModelImport();
     const bool success=ReadGLTF(filepath,forLibrary);
     UndoFinishModelImport(before,success);
+    UndoGroupSequentialEnd();
     return success;
 }

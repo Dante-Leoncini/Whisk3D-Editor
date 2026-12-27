@@ -14,6 +14,7 @@
 #include "WhiskUI/widgets/PopupMenu.h"
 #include "W3dLang.h"
 #include "variables.h"
+#include "undo/Undo.h"
 #include "io/PrefabsEditor.h"
 #include "objects/MeshResource.h"
 #include "objects/EditMesh.h"
@@ -25,6 +26,7 @@
 // definida en io/W3dMesh.cpp (la cabecera no la declara)
 void W3dMeshJoinByPosition(Mesh* m);
 extern void UpdateActiveEditMesh();
+extern bool PropsNumberGestureActive(const PropertieBase*);
 extern void PropsRenameShape(Mesh*, std::string (*)(const std::string&,std::string*), void (*)());
 
 namespace {
@@ -66,10 +68,12 @@ Rows* Current() {
 
 // deja la malla lista para tener formas: datos de edicion leidos e identidad de puntos
 // (las mallas nativas no traen vertCtrlPoint y sin el las formas no se aplican)
-bool Prepare(Mesh* m) {
+void CaptureShapes(Mesh*,bool bindings=false,bool topology=false);
+bool Prepare(Mesh* m,bool record=false,bool bindings=false) {
     if (!m || W3dMeshReadOnly(m,true) || m->vertexSize <= 0) return false;
     if (!m->pendingEdit.empty() && !W3dMeshBinMaterializeEdit(m)) return false;
     const size_t n = (size_t)m->vertexSize;
+    if (record) CaptureShapes(m,bindings,m->vertCtrlPoint.size()!=n);
     if (m->vertCtrlPoint.size() != n) {
         if (m->posRep.size() != n) {
             m->posRep.resize(n);
@@ -171,6 +175,111 @@ void RemapAnimation(Mesh* m, int from, int to) {
     }
 }
 
+// Store only morph data. Re-resolve animation owners when applying history: timeline
+// vectors can move after a project save, switching scenes, or editing another key.
+struct ShapeHistory {
+    Mesh* mesh;
+    int active;
+    std::vector<W3dShapeKey> keys;
+    std::vector<float> weights;
+    bool bindings, topology;
+    std::vector<int> points, representatives;
+    std::map<const void*,std::vector<AnimProperty> > tracks;
+    std::map<Armature*,W3dVrmData> rigs;
+    explicit ShapeHistory(Mesh* m,bool related) : mesh(m),active(m->activeShape),keys(m->shapeKeys),weights(m->shapeWeights),bindings(related) {}
+    void Track(const void* owner,std::vector<AnimProperty>& props,bool restoring) {
+        if (!restoring) tracks[owner]=props;
+        else if (tracks.count(owner)) props.swap(tracks[owner]);
+    }
+    void Bindings(bool restoring) {
+        if (!bindings) return;
+        for (size_t i=0;i<SceneAnimations.size();++i) if (SceneAnimations[i]) {
+            std::vector<AnimationObject>& objects=(int)i==ActiveSceneAnim ? AnimationObjects : SceneAnimations[i]->objects;
+            for (AnimationObject& obj:objects) if (obj.obj==mesh) {
+                Track(SceneAnimations[i],obj.Properties,restoring); obj.UpdateFirstLastFrame();
+            }
+        }
+        for (auto clip:mesh->animations) if (clip) Track(clip,clip->curves,restoring);
+        for (Object* obj=mesh;obj;obj=obj->Parent) {
+            W3dAnimSet* set=W3dHierAnimSet(obj);
+            if (!set) continue;
+            const std::string path=W3dHierPath(obj,mesh);
+            for (auto clip:set->data.hierarchies) if (clip)
+                for (auto& track:clip->tracks) if (track.path==path) {
+                    Track(clip,track.props,restoring); if (restoring) ++clip->version;
+                }
+        }
+    }
+    void Rigs(Object* obj,bool restoring) {
+        if (!bindings || !obj) return;
+        if (obj->getType()==ObjectType::armature) {
+            Armature* arm=(Armature*)obj;
+            if (!restoring && (W3dVrmOf(arm) || arm==mesh->skinArmature)) W3dVrmTake(arm,rigs[arm]);
+            if (restoring && rigs.count(arm)) {
+                W3dVrmData current; W3dVrmTake(arm,current);
+                W3dVrmPut(arm,rigs[arm]); rigs[arm]=current;
+            }
+        }
+        for (auto child:obj->Childrens) Rigs(child,restoring);
+    }
+};
+static void SwapShapeHistory(void* ptr) {
+    ShapeHistory& h=*static_cast<ShapeHistory*>(ptr);
+    Mesh* m=h.mesh;
+    if (!m) return;
+    if (h.topology) { h.points.swap(m->vertCtrlPoint); h.representatives.swap(m->posRep); }
+    h.keys.swap(m->shapeKeys); h.weights.swap(m->shapeWeights); std::swap(h.active,m->activeShape);
+    h.Bindings(true); h.Rigs(SceneCollection,true);
+    Changed(m); UpdateActiveEditMesh();
+}
+static void DropShapeHistory(void* ptr) { delete static_cast<ShapeHistory*>(ptr); }
+static void UnlinkShapeHistory(void* ptr,Object* obj) {
+    ShapeHistory& h=*static_cast<ShapeHistory*>(ptr);
+    if (obj==h.mesh) h.mesh=NULL;
+    if (obj->getType()==ObjectType::armature) h.rigs.erase((Armature*)obj);
+}
+void CaptureShapes(Mesh* m,bool bindings,bool topology) {
+    ShapeHistory* history=new ShapeHistory(m,bindings);
+    history->topology=topology;
+    if (topology) { history->points=m->vertCtrlPoint; history->representatives=m->posRep; }
+    history->Bindings(false); history->Rigs(SceneCollection,false);
+    UndoExternal cmd; cmd.apply=SwapShapeHistory; cmd.free=DropShapeHistory; cmd.unlink=UnlinkShapeHistory;
+    UndoPushExternal(cmd,history);
+}
+struct ShapeValues {
+    Mesh* mesh;
+    int index,relative;
+    float weight,lo,hi;
+    bool visible;
+    std::string group;
+};
+static void SwapShapeValues(void* ptr) {
+    ShapeValues& h=*static_cast<ShapeValues*>(ptr);
+    Mesh* m=h.mesh;
+    if (!m || h.index<0 || h.index>=(int)m->shapeKeys.size()) return;
+    W3dShapeKey& key=m->shapeKeys[h.index];
+    m->shapeWeights.resize(m->shapeKeys.size(),0.f);
+    std::swap(m->shapeWeights[h.index],h.weight); std::swap(key.visible,h.visible);
+    std::swap(key.minimum,h.lo); std::swap(key.maximum,h.hi); std::swap(key.relative,h.relative);
+    key.group.swap(h.group); SettingsChanged(m);
+}
+static void UnlinkShapeValues(void* ptr,Object* obj) {
+    ShapeValues& h=*static_cast<ShapeValues*>(ptr); if (h.mesh==obj) h.mesh=NULL;
+}
+static void FreeShapeValues(void* ptr) { delete static_cast<ShapeValues*>(ptr); }
+static PropertieBase* shapeGesture=NULL;
+void BeforeShapeValue(PropertieBase* row) {
+    Mesh* m=ActiveMesh();
+    if (!m || m->activeShape<0 || m->activeShape>=(int)m->shapeKeys.size()) return;
+    if (row && row==shapeGesture) return;
+    if (row && PropsNumberGestureActive(row)) shapeGesture=row;
+    int i=m->activeShape;
+    const W3dShapeKey& s=m->shapeKeys[i];
+    ShapeValues* h=new ShapeValues{m,i,s.relative,i<(int)m->shapeWeights.size()?m->shapeWeights[i]:0.f,s.minimum,s.maximum,s.visible,s.group};
+    UndoExternal cmd; cmd.apply=SwapShapeValues; cmd.unlink=UnlinkShapeValues; cmd.free=FreeShapeValues;
+    UndoPushExternal(cmd,h);
+}
+
 void Append(Mesh* m, const W3dShapeKey& sk) {
     m->shapeKeys.push_back(sk);
     Changed(m);
@@ -180,7 +289,7 @@ void Append(Mesh* m, const W3dShapeKey& sk) {
 
 void ActionAdd() {
     Mesh* m = ActiveMesh();
-    if (!Prepare(m)) return;
+    if (!Prepare(m,true)) return;
     W3dShapeKey sk;
     sk.name = FreeName(m, "Key");
     // un punto sin desplazamiento: una forma vacia tambien se tiene que guardar
@@ -191,7 +300,7 @@ void ActionAdd() {
 
 void ActionFromMix() {
     Mesh* m = ActiveMesh();
-    if (!Prepare(m)) return;
+    if (!Prepare(m,true)) return;
     int points=0;
     for (size_t i=0; i<m->vertCtrlPoint.size(); ++i) points=std::max(points,m->vertCtrlPoint[i]+1);
     std::vector<float> d((size_t)points*3,0);
@@ -209,7 +318,7 @@ void ActionFromMix() {
 // formas vacias para VTuber y sus expresiones VRM. Repetirlo solo completa lo que falta
 void ActionVTuberSet() {
     Mesh* m = ActiveMesh();
-    if (!Prepare(m)) return;
+    if (!Prepare(m,true,true)) return;
     static const char* const kSet[][2] = {   // {VRM 1.0 (y nombre de la forma), preset 0.x}
         { "aa", "a" }, { "ih", "i" }, { "ou", "u" }, { "ee", "e" }, { "oh", "o" },
         { "blink", "blink" }, { "blinkLeft", "blink_l" }, { "blinkRight", "blink_r" },
@@ -267,7 +376,7 @@ bool HasKey(Mesh* m) { return m && m->activeShape>=0 && m->activeShape<(int)m->s
 
 void ActionDuplicate() {
     Mesh* m=ActiveMesh();
-    if (ReadOnly() || !HasKey(m) || !Prepare(m)) return;
+    if (ReadOnly() || !HasKey(m) || !Prepare(m,true)) return;
     W3dShapeKey sk=m->shapeKeys[m->activeShape];
     sk.name=FreeName(m,sk.name);
     Append(m,sk);
@@ -276,6 +385,7 @@ void ActionDuplicate() {
 void ActionRemove() {
     Mesh* m=ActiveMesh();
     if (ReadOnly() || !HasKey(m) || !Prepare(m)) return;
+    CaptureShapes(m,true);
     const int k=m->activeShape;
     FixBinds(SceneCollection,m->name,k,m->shapeKeys[k].name,NULL);
     RemapAnimation(m,k,-1);
@@ -307,6 +417,7 @@ void Move(int direction) {
     if (ReadOnly() || !HasKey(m) || !Prepare(m)) return;
     int a=m->activeShape, b=a+direction;
     if (b<0 || b>=(int)m->shapeKeys.size()) return;
+    CaptureShapes(m,true);
     m->shapeWeights.resize(m->shapeKeys.size(),0);
     std::swap(m->shapeKeys[a],m->shapeKeys[b]); std::swap(m->shapeWeights[a],m->shapeWeights[b]);
     for (size_t i=0;i<m->shapeKeys.size();++i) SwapIndex(m->shapeKeys[i].relative,a,b);
@@ -350,7 +461,8 @@ void Paste() {
     if (!CanPaste()) return;
     Mesh* m=ActiveMesh();
     W3dShapeKey& s=m->shapeKeys[m->activeShape];
-    s.idx=clipboard.idx; s.d=clipboard.d;
+    CaptureShapes(m);
+    s.idx=clipboard.idx; s.d=clipboard.d; s.normalDelta=clipboard.normalDelta; s.tangentDelta=clipboard.tangentDelta;
     if (s.idx.empty()) { s.idx.push_back(m->vertCtrlPoint[0]); s.d.assign(3,0); }
     Changed(m);
     if (m->edit && m->editShape>=0) m->edit->SyncPos();
@@ -383,6 +495,7 @@ void Picked(int row) {
     Mesh* m=ActiveMesh();
     if (ReadOnly() || !HasKey(m)) return;
     W3dShapeKey& s=m->shapeKeys[m->activeShape];
+    BeforeShapeValue(NULL);
     if (pickingGroup) {
         if (id>=0 && id>=(int)m->vertexGroups.size()) return;
         s.group=id<0 ? "" : m->vertexGroups[id]->name;
@@ -439,6 +552,9 @@ void ActionGroupsFromBones() {
 
 } // namespace
 
+void PropsCaptureShapeRename(Mesh* m) { CaptureShapes(m,true); }
+void PropsShapeGestureEnd(PropertieBase* row) { if (shapeGesture==row) shapeGesture=NULL; }
+
 void PropsShapeKeysBuild(Properties* p) {
     Rows& r=gRows[p];
     r.card=new GroupPropertie(T("Shape Keys")); r.card->icon=(int)IconType::mesh;
@@ -456,6 +572,7 @@ void PropsShapeKeysBuild(Properties* p) {
     r.minimum=new PropFloat(T("Range Min")); r.minimum->onChange=Minimum;
     r.maximum=new PropFloat(T("Range Max")); r.maximum->onChange=Maximum;
     r.visible=new PropBool(T("Visible")); r.visible->onChange=Visibility;
+    r.weight->onBeforeChange=r.minimum->onBeforeChange=r.maximum->onBeforeChange=r.visible->onBeforeChange=BeforeShapeValue;
     r.relative=new PropButton(T("Relative To")); r.group=new PropButton(T("Vertex Group"));
     r.relative->withLabel=r.group->withLabel=true; r.relative->inColumn=r.group->inColumn=true;
     r.relative->button->dropdown=r.group->button->dropdown=true;

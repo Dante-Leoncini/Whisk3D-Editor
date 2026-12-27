@@ -636,7 +636,7 @@ public:
         if (m->normalTexture) out.push_back(W3dResourceData(T("Normal map"), BaseFromPath(m->normalTexture->path)));
         if (m->textureB) out.push_back(W3dResourceData(T("Texture B"), BaseFromPath(m->textureB->path)));
         { static const char* const kN[W3D_MAPS] = { "", "", "Emission Map", "Roughness Map", "Metallic Map", "Alpha Map",
-                                                           "Transmission Map", "IOR Map" };
+                                                           "Transmission Map", "IOR Map", "Ambient Occlusion" };
           for (int k = W3D_MAP_EMISSION; k < W3D_MAPS; k++)
               if (m->mapTex[k]) out.push_back(W3dResourceData(T(kN[k]), BaseFromPath(m->mapTex[k]->path))); }
         if (!m->layers.empty()) out.push_back(W3dResourceData(T("Texture layers"), IntegerText((long)m->layers.size())));

@@ -916,6 +916,8 @@ static void WriteMaterialRecord(std::string& s, CtxSave* cx, Material* mt, bool 
         if (mt->transmission > 0.0f) { s += ",\n      \"transmission\": "; JNum(s, mt->transmission); }   // (0 = nada de vidrio)
     }
     // LA FUERZA DE LA EMISION (formato/material-animado.md): solo si no es el default
+    if (mt->normalScale != 1.f) { s += ",\n      \"normalScale\": "; JNum(s, mt->normalScale); }
+    if (mt->occlusionStrength != 1.f) { s += ",\n      \"occlusionStrength\": "; JNum(s, mt->occlusionStrength); }
     if (mt->emissionStrength != 1.0f) { s += ",\n      \"emissionStrength\": "; JNum(s, mt->emissionStrength); }
     if (mt->textureOffset[0] != 0.0f || mt->textureOffset[1] != 0.0f) {
         s += ",\n      \"textureOffset\": [";

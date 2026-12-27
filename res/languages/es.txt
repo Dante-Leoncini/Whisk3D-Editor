@@ -1181,6 +1181,7 @@ Material color	Color de material
 Material index	Índice del material
 Material of	Material de
 Materials	Materiales
+Select a scene or this mesh's animation in the timeline to key a shape	Para animar una clave de forma, elegí una escena o la animación de esta malla en la línea de tiempo
 Materials are animated in a scene animation: choose one in the timeline	Los materiales se animan en una animación de escena: elige una en la línea de tiempo
 Max (last triangle of the mesh)	Máximo (el último triángulo de la malla)
 Max (last triangle of the part)	Máximo (el último triángulo de la parte)
@@ -2727,6 +2728,9 @@ Could not pack video	No se pudo empaquetar el video
 Too many video modifiers	Demasiados modificadores de video
 Copy Modifier	Copiar modificador
 Copy All Modifiers	Copiar todos los modificadores
+Normal strength	Intensidad de normales
+Occlusion strength	Intensidad de oclusión
+Ambient Occlusion	Oclusión ambiental
 Paste Modifiers	Pegar modificadores
 External video	Video externo
 Pack video	Empaquetar

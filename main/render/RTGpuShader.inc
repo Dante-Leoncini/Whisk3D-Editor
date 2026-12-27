@@ -9,7 +9,7 @@ layout(local_size_x = 8, local_size_y = 8) in;
 struct Vert { vec4 p; vec4 n; vec4 t; };          // p.w = u, n.w = v
 struct Mat { vec4 m0; vec4 m1; vec4 m2; vec4 m3; vec4 m4; vec4 m5; vec4 m6; vec4 m7; };
 // m0 = difuso.rgb alfa | m1 = emision.rgb rugosidad | m2 = metalico f0 banderas ior | m3 = tex nmTex emTex rugTex | m4 = metTex alfaTex recorte transmision
-// m5 = transTex iorTex bakeTex+1 bakeForce | m6 = bakeScale shadowmask - emK
+// m5 = transTex iorTex bakeTex+1 bakeForce | m6 = bakeScale shadowmask normalScale emK | m7 = textureOffset.xy aoTex aoStrength
 struct Luz { vec4 p; vec4 d; vec4 c; vec4 amb; vec4 att; vec4 area; };
 // p = pos.xyz direccional | d = dir.xyz (la del sol, o hacia donde alumbra un foco o una de area) radio | c = color.rgb rayos |
 // amb = ambiente.rgb, coseno del cono del foco (-1 = sin cono) | att = constante lineal cuadratica, exponente del foco |
@@ -189,11 +189,11 @@ vec2 UVEn(Hit h, int map) {
         c=vec2(verts[T.z].p.w,verts[T.z].n.w);
     }
     vec2 uv=a*(1.0-h.b1-h.b2)+b*h.b1+c*h.b2;
-    return map>=8 ? uv : uv+mats[MaterialDe(h.tri)].m7.xy;
+    return map>=9 ? uv : uv+mats[MaterialDe(h.tri)].m7.xy;
 }
 vec2 UVEn(Hit h) { return UVEn(h,0); }
-vec4 LuzHorneadaEn(Hit h,int tex) { return Muestrear(tex-1,UVEn(h,8)); }
-struct M { vec3 dif; vec3 em; float alfa; float rug; float met; float f0; int tex; int nm; bool sinLuz; bool transp; bool aditivo; float recorte; float ior; float trans; int bakeTex; float bakeForce; float bakeScale; bool shadowmask; };
+vec4 LuzHorneadaEn(Hit h,int tex) { return Muestrear(tex-1,UVEn(h,9)); }
+struct M { vec3 dif; vec3 em; float alfa; float rug; float met; float f0; int tex; int nm; float normalScale; float accessibility; bool sinLuz; bool transp; bool aditivo; float recorte; float ior; float trans; int bakeTex; float bakeForce; float bakeScale; bool shadowmask; };
 // el borde del RECORTADO: una rampa corta alrededor del umbral (con el bilineal queda suave; ver RayTracer.cpp)
 float Recortar(float a, float umbral) { return clamp((a - umbral) * 8.0 + 0.5, 0.0, 1.0); }
 M MaterialEn(Hit h) {
@@ -201,6 +201,8 @@ M MaterialEn(Hit h) {
     M m;
     m.dif = r.m0.rgb; m.alfa = r.m0.a; m.em = r.m1.rgb; m.rug = r.m1.a; m.met = r.m2.x; m.f0 = r.m2.y;
     int b = int(r.m2.z); m.sinLuz = (b & 1) != 0; m.transp = (b & 2) != 0; m.aditivo = (b & 4) != 0;
+    m.normalScale=r.m6.z; int ao=int(r.m7.z);
+    m.accessibility=ao>=0 ? mix(1.0,Muestrear(ao,UVEn(h,8)).r,r.m7.w) : 1.0;
     m.tex = int(r.m3.x); m.nm = int(r.m3.y); m.recorte = r.m4.z; m.ior = r.m2.w; m.trans = m.aditivo ? 0.0 : r.m4.w;
     m.bakeTex = int(r.m5.z); m.bakeForce = r.m5.w;
     m.bakeScale = r.m6.x; m.shadowmask = r.m6.y != 0.0;
@@ -217,7 +219,7 @@ M MaterialEn(Hit h) {
         if (trT >= 0 || iorT >= 0) { float q = (m.ior - 1.0) / (m.ior + 1.0); m.f0 = (m.ior > 1.0001) ? q * q : (m.trans > 0.0 ? 0.0 : 0.04); }
     }
     if ((BanderasDe(h.tri)&64)!=0) {
-        int n=orden[0], set=orden[1+n+h.tri], offset=orden[1+2*n+set+9];
+        int n=orden[0], set=orden[1+n+h.tri], offset=orden[1+2*n+set+10];
         vec4 color=unpackUnorm4x8(uint(orden[offset]))*(1.0-h.b1-h.b2)
                   +unpackUnorm4x8(uint(orden[offset+1]))*h.b1+unpackUnorm4x8(uint(orden[offset+2]))*h.b2;
         m.dif*=color.rgb; m.alfa*=color.a;
@@ -439,7 +441,7 @@ vec3 LuzEn(vec3 p, vec3 n, vec3 haciaCam, vec3 alb, M m, float mascaraSolar, flo
     vec3 po = p + n * 1e-3;
     const int kPorImpacto = 4;
     int N = pc.info.x;
-    for (int i = 0; i < N; i++) luz += luces[i].amb.rgb * (1.0 - mascaraSolar);   // (el ambiente de todas: no tira rayos)
+    for (int i = 0; i < N; i++) luz += m.accessibility * luces[i].amb.rgb * (1.0 - mascaraSolar);   // (el ambiente de todas: no tira rayos)
     int K = N > kPorImpacto ? kPorImpacto : N;
     float pesoMuestra = float(N) / float(max(K, 1));
     for (int s = 0; s < K; s++) {
@@ -562,7 +564,7 @@ vec3 Radiancia(vec3 o0, vec3 d0) {
                     if (dot(Tg, Tg) > 1e-12) {
                         Tg = normalize(Tg);
                         vec3 B = cross(n, Tg) * mano;
-                        vec3 np = Tg * (tx.r * 2.0 - 1.0) + B * (tx.g * 2.0 - 1.0) + n * (tx.b * 2.0 - 1.0);
+                        vec3 np = m.normalScale * (Tg * (tx.r * 2.0 - 1.0) + B * (tx.g * 2.0 - 1.0)) + n * (tx.b * 2.0 - 1.0);
                         if (dot(np, np) > 1e-12) n = normalize(np);
                     }
                 }
@@ -573,7 +575,7 @@ vec3 Radiancia(vec3 o0, vec3 d0) {
                 float borde = pow(1.0 - cosV, 5.0);
                 float fBake = (m.bakeTex > 0 && (BanderasDe(h.tri) & RT_SIN_HORNEADO) == 0) ? m.bakeForce : 0.0;
                 float directa = m.shadowmask ? 1.0 : 1.0 - fBake;
-                float indirecta = 1.0 - fBake;
+                float indirecta = m.accessibility * (1.0 - fBake);
                 vec4 horneado = (fBake > 0.0) ? LuzHorneadaEn(h, m.bakeTex) : vec4(0.0);
                 float fDie = (m.sinLuz || m.aditivo || m.trans > 0.0) ? 0.0 : directa * (m.f0 + (1.0 - m.f0) * borde);
                 vec3 kRefl = m.met * (alb + (vec3(1.0) - alb) * borde) + vec3((1.0 - m.met) * fDie);

@@ -48,7 +48,8 @@ menupick Per vertex
 tick
 fail propclick Snap
 fail propclick Filtering
-fail propclick Material / Normal
+propclick Material / Normal
+key Escape
 propstab 0
 tick
 propclick PSX snap

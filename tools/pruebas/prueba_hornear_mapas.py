@@ -127,6 +127,27 @@ def test(binary, folder):
                                                pixels(moved, "finalcolor").getdata())]
         assert min(changes) < -60 and max(changes) > 60, (min(changes), max(changes))
 
+    # Sin luz directa, la geometría estática cercana debe oscurecer el mapa de oclusión.
+    with zipfile.ZipFile(fixture) as z:
+        entries = {name: z.read(name) for name in z.namelist()}
+    project = json.loads(entries["project.json"])
+    for obj in project["scene"]["objects"]:
+        if obj["name"] == "Tabla":
+            obj["pos"][1] = 0.6
+    entries["project.json"] = json.dumps(project)
+    with zipfile.ZipFile(folder / "occluder.w3d", "w") as z:
+        for name, data in entries.items():
+            z.writestr(name, data)
+    run_editor(binary, folder, setup + f"openw3d {folder}/occluder.w3d\nselname Piso\n"
+               + panel_setup() + maps([("Ambient Occlusion", "occluded")]) + "propclick Bake\n"
+               + wait + f"savew3d {folder}/ao.w3d\nopenw3d {folder}/ao.w3d\nsavew3d {folder}/ao-reopen.w3d\n")
+    with zipfile.ZipFile(folder / "ao-reopen.w3d") as z:
+        slots = [slot for m in json.loads(z.read("project.json"))["materials"]
+                 for slot in m.get("bakedShader", {}).get("maps", [])]
+        assert any(slot["map"]=="occlusion" and slot["texture"]=="textures/occluded.png" for slot in slots)
+        values = [r for r,g,b,a in pixels(z, "occluded").getdata() if a==255 and r==g==b]
+        assert min(values) < 210 and max(values) == 255
+
     # Elegir PSX en la tarjeta, desactivar la vista previa y repetir el horneado.
     # Los nombres, la asignación y la configuración manual deben sobrevivir.
     run_editor(binary, folder, setup + f"openw3d {folder}/off.w3d\nselobj Piso\npropstab 2\n"
@@ -154,7 +175,8 @@ def test(binary, folder):
     assert automatic.get("bakedEnabled", True)
 
     outputs = [("Color","albedo"),("Shadows","light"),("Metallic","metal"),
-               ("Roughness","rough"),("Normal","normal"),("Emission","emission")]
+               ("Roughness","rough"),("Normal","normal"),("Emission","emission"),
+               ("Ambient Occlusion","occlusion")]
     run_editor(binary, folder, setup + f"importgltf {folder}/panel.glb\nselobj Panel\n"
                + panel_setup() + maps(outputs)
                + "propuvclick Bake Lighting / Color\nmenupick UV2\ntick\npropclick Bake\n"
@@ -167,6 +189,9 @@ def test(binary, folder):
             assert m["flags"]["light"] and not m["flags"]["vertexColor"]
             assert any(slot["map"] == "base" and slot["uv"] == 1 for slot in m["maps"])
             assert any(layer.get("baked") and layer.get("shadowmask") and layer.get("uv",0) == 0 for layer in m["layers"])
+        for m in mats:
+            assert any(slot["map"]=="occlusion" and slot["texture"]=="textures/occlusion.png" for slot in m["maps"])
+        assert (255,255,255,255) in pixels(z,"occlusion").getdata()
         colors = set(pixels(z,"albedo").getdata())
         assert (128,0,0,255) in colors or (127,0,0,255) in colors, colors
         assert any(r==0 and 190<=g<=192 and b==0 for r,g,b,a in colors), colors
@@ -182,7 +207,7 @@ def test(binary, folder):
         script = setup + f"openw3d {folder}/split.w3d\nselobj Panel\npropstab 2\n"
         script += "propcard parts 0\npropcard material 0\npropcard bake 0\npropcard baked 1\ntick\n"
         script += f"propclick Baked material / Shader\nmenupick {model}\ntick\n"
-        for label in ("Roughness Map", "Metallic Map", "Normal", "Alpha", "Emission", "Transmission Map", "IOR Map", "Shadows"):
+        for label in ("Roughness Map", "Metallic Map", "Normal", "Alpha", "Emission", "Transmission Map", "IOR Map", "Shadows", "Ambient Occlusion"):
             script += f"propclick Baked material / {label}\nmenupick rough.png\ntick\n"
             script += f"propuvclick Baked material / {label}\nmenupick UV2\ntick\n"
         run_editor(binary, folder, script + f"savew3d {folder}/map-edit.w3d\n")
@@ -190,7 +215,7 @@ def test(binary, folder):
         original, = [m for m in definitions("split") if m["name"] == edited["name"]]
         assert {k:v for k,v in edited.items() if k!="bakedShader"} == {k:v for k,v in original.items() if k!="bakedShader"}
         shader = edited["bakedShader"]
-        for key in ("roughness","metallic","alpha","emission","transmission","ior"):
+        for key in ("roughness","metallic","alpha","emission","transmission","ior","occlusion"):
             assert any(slot["map"]==key and slot["texture"]=="textures/rough.png" and slot["uv"]==1
                        and slot["withTexture"] for slot in shader["maps"]), (model,key)
         assert any(layer.get("shadowmask") and layer["texture"]=="textures/rough.png" and layer["uv"]==1 for layer in shader["layers"])

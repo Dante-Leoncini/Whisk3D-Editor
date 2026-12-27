@@ -668,6 +668,8 @@ static bool DopeCovers(const std::string& parent, const std::string& child){
     return child.size() == parent.size() || child[parent.size()] == '/'; // el corte tiene que caer en un separador
 }
 static bool DopeRowCovers(const Timeline::DopeRow& parent, const Timeline::DopeRow& child){
+    const bool shapeRow = child.propId == AnimShape || (child.propId < 0 && child.compId == AnimShape);
+    if (shapeRow && parent.keyExpansion == parent.ownerKey + "/xf") return false;
     if (parent.propId < 0 && parent.compId >= 0)
         return parent.ownerKey == child.ownerKey && parent.compId == child.propId;
     return DopeCovers(parent.ownerKey, child.ownerKey);
@@ -905,6 +907,31 @@ static std::vector<int> DopeUnionProps(const std::vector<AnimProperty>& props){
     std::vector<int> uni;
     for (size_t g = 0; g < sizeof propId / sizeof propId[0]; ++g){ std::vector<int> ks; DopeKeysOfProp(props, propId[g], ks); DopeJoin(uni, ks); }
     return uni;
+}
+// Una forma animada por fila. Tanto Curvas como el dope sheet resuelven la
+// curva por (objeto, AnimShape, índice), aunque el usuario renombre la forma.
+static void DopeShapeGroup(const Mesh& mesh, const std::vector<AnimProperty>& props, const std::vector<int>& frames,
+                           const std::string& owner, std::vector<Timeline::DopeRow>& rows,
+                           std::vector<Timeline::DopeRow>& ghosts) {
+    if (frames.empty()) return;
+    Timeline::DopeRow group;
+    group.type = 2; group.level = 1; group.name = T("Shape Keys"); group.icon = IconType::mesh;
+    group.keyRow = group.keyExpansion = owner + "/shapes";
+    group.ownerKey = owner; group.compId = AnimShape; group.keys = frames;
+    rows.push_back(group);
+    const bool collapsed = DopeCollapsed(group.keyExpansion);
+    for (size_t p = 0; p < props.size(); ++p) {
+        const AnimProperty& curve = props[p];
+        const int k = curve.component;
+        if (curve.Property != AnimShape || curve.keyframes.empty() || k < 0 || k >= (int)mesh.shapeKeys.size()) continue;
+        Timeline::DopeRow row;
+        row.type = 3; row.level = 2; row.name = mesh.shapeKeys[k].name;
+        row.ownerKey = owner; row.propId = AnimShape; row.compId = k; row.ghost = collapsed;
+        char suffix[32]; snprintf(suffix, sizeof suffix, "|p%d|c%d", AnimShape, k);
+        row.keyRow = owner + suffix;
+        for (size_t i = 0; i < curve.keyframes.size(); ++i) row.keys.push_back(curve.keyframes.Frame(i));
+        (collapsed ? ghosts : rows).push_back(row);
+    }
 }
 // agrega las filas de CANAL (X/Y/Z de Location / Euler Rotation / Scale). Cada canal es una CURVA propia y muestra
 // SUS keyframes: X puede tener un rombo en el frame 4 y Y no. Solo se listan los canales que tienen keyframes.
@@ -1325,6 +1352,9 @@ void Timeline::BuildDopeRows(){
             std::sort(vnrm.begin(),vnrm.end()); vnrm.erase(std::unique(vnrm.begin(),vnrm.end()),vnrm.end());
 
             std::vector<int> u = DopeUnionProps(an->curves);
+            std::vector<int> shapeFrames;
+            DopeKeysOfProp(an->curves,AnimShape,shapeFrames);
+            DopeJoin(u,shapeFrames);
             DopeJoin(u, vtx);   // el objeto marca la union de curvas + vertices + uv + normales
             DopeJoin(u, vuv);
             DopeJoin(u, vnrm);
@@ -1361,6 +1391,7 @@ void Timeline::BuildDopeRows(){
                     }
                     if (mode == TL_MODE_CURVES) DopeGroupedChannels(an->curves, rows, ghosts, 1, r.ownerKey, o);
                     else DopeChannels(an->curves, rows, 1, r.ownerKey, o);
+                    DopeShapeGroup(*ActiveAnimMesh, an->curves, shapeFrames, r.ownerKey, rows, ghosts);
                 }
             }
         }
@@ -1373,21 +1404,30 @@ void Timeline::BuildDopeRows(){
         for (size_t i=0;i<AnimationObjects.size();i++){
             AnimationObject& ao = AnimationObjects[i];
             if (!ao.obj || !ao.obj->select || ao.Properties.empty()) continue;
-            std::vector<int> u = DopeUnionProps(ao.Properties);
+            const std::vector<int> objectFrames=DopeUnionProps(ao.Properties);
+            std::vector<int> shapeFrames, u=objectFrames;
+            Mesh* mesh=ao.obj->getType()==ObjectType::mesh ? static_cast<Mesh*>(ao.obj) : NULL;
+            if (mesh) {
+                DopeKeysOfProp(ao.Properties,AnimShape,shapeFrames);
+                DopeJoin(u,shapeFrames);
+            }
             if (u.empty()) continue;
             DopeRow r; r.type=1; r.level=0; r.name=ao.obj->name; r.icon=(int)DopeIconObj(ao.obj);
             r.keyExpansion = prefEsc + DopeIdOwner(ao.obj); r.keyRow = r.keyExpansion;
             r.ownerKey = r.keyExpansion; r.propId=-1; r.compId=-1; r.keys = u;
             rows.push_back(r);
             if (!DopeCollapsed(r.keyExpansion)){
-                DopeRow g; g.type=2; g.level=1; g.name=(ao.obj->getType()==ObjectType::sound) ? std::string(T("Sound")) : std::string(T("Object Transforms")); g.icon=-1; // SIN icono -> el texto va mas a la izquierda
-                g.keyExpansion = prefEsc + DopeIdOwner(ao.obj) + "/xf"; g.keyRow = g.keyExpansion;
-                g.ownerKey = r.ownerKey; g.propId=-1; g.compId=-1; g.keys = u;
-                rows.push_back(g);
-                if (!DopeCollapsed(g.keyExpansion)) {
-                    if (mode == TL_MODE_CURVES) DopeGroupedChannels(ao.Properties, rows, ghosts, 2, r.ownerKey, ao.obj);
-                    else DopeChannels(ao.Properties, rows, 2, r.ownerKey, ao.obj);
+                if (!objectFrames.empty()) {
+                    DopeRow g; g.type=2; g.level=1; g.name=(ao.obj->getType()==ObjectType::sound) ? std::string(T("Sound")) : std::string(T("Object Transforms")); g.icon=-1; // SIN icono -> el texto va mas a la izquierda
+                    g.keyExpansion = prefEsc + DopeIdOwner(ao.obj) + "/xf"; g.keyRow = g.keyExpansion;
+                    g.ownerKey = r.ownerKey; g.propId=-1; g.compId=-1; g.keys = objectFrames;
+                    rows.push_back(g);
+                    if (!DopeCollapsed(g.keyExpansion)) {
+                        if (mode == TL_MODE_CURVES) DopeGroupedChannels(ao.Properties, rows, ghosts, 2, r.ownerKey, ao.obj);
+                        else DopeChannels(ao.Properties, rows, 2, r.ownerKey, ao.obj);
+                    }
                 }
+                if (mesh) DopeShapeGroup(*mesh, ao.Properties, shapeFrames, r.ownerKey, rows, ghosts);
             }
         }
         // ---- LOS SONIDOS seleccionados: su fila lleva la TIRA (la del objeto si esta animado; si no, una propia) ----
@@ -3534,8 +3574,13 @@ void Timeline::DopeDeleteSelection(){
                    // que cubre por prefijo (ej: el armature borra las de todos sus huesos listados)
                 const int pid[3] = { AnimPosition, AnimRotation, AnimScale };
                 const int cid[3] = { AnimX, AnimY, AnimZ };
-                for (int p=0;p<3;p++) for (int c=0;c<3;c++){
-                    AnimProperty* ap = DopeResolveProp(d.ownerKey, pid[p], cid[c]); if (ap) ap->keyframes.clear(); }
+                for (int p=0;p<3;p++) {
+                    if (d.compId >= 0 && d.compId != pid[p]) continue;
+                    for (int c=0;c<3;c++) {
+                        AnimProperty* ap = DopeResolveProp(d.ownerKey, pid[p], cid[c]);
+                        if (ap) ap->keyframes.clear();
+                    }
+                }
                 for (size_t k=0;k<dopeRows.size();k++){ const DopeRow& c=dopeRows[k]; if (c.propId<0) continue;
                     if (!DopeRowCovers(d, c)) continue;
                     AnimProperty* ap = DopeResolveProp(c.ownerKey, c.propId, c.compId); if (ap) ap->keyframes.clear(); }

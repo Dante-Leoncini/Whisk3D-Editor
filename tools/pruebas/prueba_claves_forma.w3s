@@ -3,6 +3,10 @@ layoutdefault
 add cube
 shapeproperty base
 shapeproperty add
+keyreal props Ctrl+Z
+fail shapeproperty select 1
+redo
+shapeproperty select 1
 mode edit
 mouseview3d
 selmode vert
@@ -21,6 +25,18 @@ mode object
 shapeproperty delta 0 0 0
 shapeproperty weight 0.25
 shapeproperty delta 0.5 0 0
+keyreal props Ctrl+Z
+shapeproperty delta 0 0 0
+redo
+shapeproperty delta 0.5 0 0
+shapeproperty duplicate
+shapeproperty remove
+fail shapeproperty select 2
+undo
+shapeproperty select 2
+undo
+fail shapeproperty select 2
+shapeproperty select 1
 shapeproperty add
 mode edit
 mouseview3d
@@ -50,6 +66,14 @@ shapeproperty select 3
 shapeproperty min -2
 shapeproperty max 2
 shapeproperty weight 1.5
+shapeproperty delta -1.25 0 3
+undo
+undo
+undo
+shapeproperty limits 0 1
+redo
+redo
+redo
 shapeproperty delta -1.25 0 3
 shapeproperty base
 savew3d /tmp/w3d_shape_keys_test.w3d

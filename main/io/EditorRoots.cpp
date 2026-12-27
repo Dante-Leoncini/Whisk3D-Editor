@@ -755,6 +755,21 @@ static void UndoDeleteRootFree(void* d) {
     if (u->outside) W3dRemovedRootFree(u->s);
     delete u;
 }
+void W3dUndoCreatedGltfScene(const std::string& name) {
+    UndoDeleteRoot* step=new UndoDeleteRoot();
+    step->type=W3D_ROOT_SCENE; step->name=name; step->outside=false;
+    UndoExternal ops; ops.apply=UndoDeleteRootApply; ops.free=UndoDeleteRootFree;
+    UndoPushExternal(ops,step);
+}
+void W3dRenameGltfScene(int idx,const std::string& name) {
+    std::string previous=W3dRoots()[idx].name, actual;
+    if (!W3dRootRename(idx,name,&actual) || previous==actual) return;
+    UndoRowRoot* step=new UndoRowRoot();
+    step->type=W3D_ROOT_SCENE; step->current=actual; step->other=previous;
+    UndoExternal ops; ops.apply=UndoRowRootApply; ops.free=UndoRowRootFree;
+    UndoPushExternal(ops,step);
+}
+
 
 class RootProvider : public W3dResourceProvider {
 public:

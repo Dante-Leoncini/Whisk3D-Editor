@@ -15,6 +15,7 @@
 #include "objects/Textures.h"
 #include "objects/Camera.h"
 #include "objects/Light.h"
+#include "W3dRoots.h"
 #include "objects/Objects.h"             // SceneCollection / ObjectType
 #include "objects/ObjectMode.h"          // RotGlobalOf (normales a mundo en mallas estaticas)
 #include "animation/SkeletalAnimation.h" // SkelMatRotEuler + BoneTrack/SkeletalAnimation
@@ -256,9 +257,10 @@ void CollectExportTexture(Texture* texture, std::vector<Texture*>& textures, std
     textures.push_back(texture);
 }
 
-std::string TextureInfo(int index, int uv = 0) {
+std::string TextureInfo(int index, int uv = 0, const char* factor = NULL, float value = 1.f) {
     std::string json = "{\"index\":" + Itos(index);
     if (uv > 0) json += ",\"texCoord\":" + Itos(uv);
+    if (factor && value != 1.f) json += ",\"" + std::string(factor) + "\":" + Ftos(value);
     return json + "}";
 }
 
@@ -1092,6 +1094,28 @@ bool ExportGLTF(const std::string& filepath, bool selectedOnly, bool binary) {
     return ExportGLTF(filepath,selectedOnly,binary,false);
 }
 bool ExportGLTF(const std::string& filepath, bool selectedOnly, bool binary, bool compress) {
+    struct ExportScenes {
+        std::vector<int> roots, loaded;
+        std::vector<std::vector<std::string> > nodes;
+        int previous;
+        explicit ExportScenes(bool all) : previous(W3dActiveRoot()) {
+            if (all && W3dRootEs3D(W3dRootTypeOf(previous))) {
+                const auto& registry=W3dRoots();
+                for (size_t i=0;i<registry.size();++i) if (W3dRootEs3D(registry[i].type)) roots.push_back((int)i);
+            } else roots.push_back(previous);
+            nodes.resize(roots.size());
+        }
+        ~ExportScenes() { W3dRootUse(previous); W3dRootsUnload(loaded); }
+        size_t Owner(Object* o) const {
+            for (;o;o=o->Parent) for (size_t i=0;i<roots.size();++i)
+                if (W3dRoots()[roots[i]].root==o) return i;
+            return 0;
+        }
+    } scenes(!selectedOnly && !g_w3dExportVrm);
+    for (int id:scenes.roots) if (!W3dRoots()[id].root) {
+        if (!W3dRootLoad(id)) return false;
+        scenes.loaded.push_back(id);
+    }
     std::vector<Mesh*> meshes;
     Armature* arm = NULL;
     if (g_w3dExportVrm) {
@@ -1114,12 +1138,12 @@ bool ExportGLTF(const std::string& filepath, bool selectedOnly, bool binary, boo
             return false;
         }
     } else {
-        CollectMeshes(SceneCollection, selectedOnly, meshes);
+        for (int id:scenes.roots) CollectMeshes(W3dRoots()[id].root,selectedOnly,meshes);
         for (size_t i = 0; i < meshes.size() && !arm; ++i) arm = meshes[i]->skinArmature;
     }
     const int nBones = arm ? (int)arm->bones.size() : 0;
     std::vector<Object*> sceneObjects;
-    if (!g_w3dExportVrm) CollectSceneNodes(SceneCollection,selectedOnly,sceneObjects);
+    if (!g_w3dExportVrm) for (int id:scenes.roots) CollectSceneNodes(W3dRoots()[id].root,selectedOnly,sceneObjects);
     std::vector<Armature*> rigs;
     std::map<Armature*,int> rigId;
     if (arm) { rigs.push_back(arm); rigId[arm]=0; }
@@ -1131,7 +1155,7 @@ bool ExportGLTF(const std::string& filepath, bool selectedOnly, bool binary, boo
         Armature* rig=(Armature*)sceneObjects[i];
         if (!rig->bones.empty() && !rigId.count(rig)) { rigId[rig]=(int)rigs.size(); rigs.push_back(rig); }
     }
-    if (meshes.empty() && sceneObjects.empty()) { w3dLogfE("ExportGLTF: no hay meshes"); Notify(T("glTF: nothing to export"), true); return false; }
+    if (meshes.empty() && sceneObjects.empty() && (selectedOnly || scenes.roots.empty())) { w3dLogfE("ExportGLTF: no hay meshes"); Notify(T("glTF: nothing to export"), true); return false; }
     // las mallas de un RECURSO compartido tienen la edicion (las caras) PENDIENTE: el export
     // emite por caras, asi que se leen antes (objects/MeshResource.h) y, al terminar, las que se
     // leyeron solo para esto vuelven a quedar pendientes (no queda la memoria de todas cargada)
@@ -1248,7 +1272,9 @@ bool ExportGLTF(const std::string& filepath, bool selectedOnly, bool binary, boo
         }
         j += ",\"metallicFactor\":" + Ftos(metalFactor) + ",\"roughnessFactor\":" + Ftos(roughFactor) + "}";
         if (mat->normalMap && mat->normalTexture)
-            j += ",\"normalTexture\":" + TextureInfo(textureTable.Bind(texIdx[mat->normalTexture],mat,W3D_MAP_NORMAL), mat->uvMap[W3D_MAP_NORMAL]);
+            j += ",\"normalTexture\":" + TextureInfo(textureTable.Bind(texIdx[mat->normalTexture],mat,W3D_MAP_NORMAL), mat->uvMap[W3D_MAP_NORMAL], "scale", mat->normalScale);
+        if (mat->mapWithTexture[W3D_MAP_OCCLUSION] && mat->mapTex[W3D_MAP_OCCLUSION])
+            j += ",\"occlusionTexture\":" + TextureInfo(textureTable.Bind(texIdx[mat->mapTex[W3D_MAP_OCCLUSION]],mat,W3D_MAP_OCCLUSION),mat->uvMap[W3D_MAP_OCCLUSION],"strength",mat->occlusionStrength);
         Texture* emission = mat->mapWithTexture[W3D_MAP_EMISSION] ? mat->mapTex[W3D_MAP_EMISSION] : NULL;
         const float energy = std::max(0.0f, mat->emissionStrength);
         const float factor = std::min(1.0f, energy);
@@ -1642,14 +1668,14 @@ bool ExportGLTF(const std::string& filepath, bool selectedOnly, bool binary, boo
     }
     // Store local transforms when the parent was exported, and world transforms at selection roots.
     std::map<int,std::vector<std::string> > children;
-    std::vector<std::string> sceneNodes;
+    std::vector<std::string>& sceneNodes=scenes.nodes[0];
     for (std::map<Object*,int>::iterator it=objNode.begin();it!=objNode.end();++it) {
         Object* o=it->first; int id=it->second;
         bool skin=o->getType()==ObjectType::mesh && rigId.count(((Mesh*)o)->skinArmature);
         Object* parent=o->Parent;
         while (parent && !objNode.count(parent)) parent=parent->Parent;
         if (!skin && parent) children[objNode[parent]].push_back(Itos(id));
-        else sceneNodes.push_back(Itos(id));
+        else scenes.nodes[scenes.Owner(o)].push_back(Itos(id));
         if (skin) continue;
         Matrix4 local; o->GetWorldMatrixBase(local);
         if (parent) {
@@ -1666,7 +1692,7 @@ bool ExportGLTF(const std::string& filepath, bool selectedOnly, bool binary, boo
         node+=",\"translation\":["+Ftos(t.x)+","+Ftos(t.y)+","+Ftos(t.z)+"],\"rotation\":["+Ftos(x)+","+Ftos(y)+","+Ftos(z)+","+Ftos(w)+"],\"scale\":["+Ftos(scale.x)+","+Ftos(scale.y)+","+Ftos(scale.z)+"]}";
     }
     for (size_t ri=0;ri<rigs.size();++ri) {
-        std::vector<std::string>& roots=objNode.count(rigs[ri])?children[objNode[rigs[ri]]]:sceneNodes;
+        std::vector<std::string>& roots=objNode.count(rigs[ri])?children[objNode[rigs[ri]]]:scenes.nodes[scenes.Owner(rigs[ri])];
         for (size_t j=0;j<rigRoots[ri].size();++j) roots.push_back(Itos(rigRoots[ri][j]));
     }
     for (std::map<int,std::vector<std::string> >::iterator it=children.begin();it!=children.end();++it) {
@@ -1803,6 +1829,8 @@ bool ExportGLTF(const std::string& filepath, bool selectedOnly, bool binary, boo
     //      Mismo patron que el rig: por objeto y propiedad se UNEN los frames de las curvas X/Y/Z, se evalua cada
     //      componente (rot euler->quat via FromEulerXYZ, IGUAL que SetRotEuler -> round-trip exacto) y se escribe
     //      sampler+channel apuntando al NODO de la malla. El fps de la escena va en extras (glTF estandar).
+    for (int sceneId:scenes.roots) {
+    W3dRootUse(sceneId);
     InitSceneAnimations(); // garantiza que exista la escena "Scene" (idempotente) -> sus curvas viven en AnimationObjects
     for (size_t yes = 0; yes < SceneAnimations.size(); yes++) {
         SceneAnimation* esc = SceneAnimations[yes]; if (!esc || esc->clipHier) continue;
@@ -1821,6 +1849,8 @@ bool ExportGLTF(const std::string& filepath, bool selectedOnly, bool binary, boo
         animsJson.push_back("{\"name\":\""+Jesc(esc->name)+"\",\"extras\":{\"frameRate\":"+Itos((long)fps)+"},\"channels\":["+JoinArr(channels)+"],\"samplers\":["+JoinArr(samplers)+"]}");
     }
 
+    }
+    W3dRootUse(scenes.previous);
     for (size_t i=0; i<meshes.size(); ++i) {
         Mesh* m=meshes[i];
         if (!objNode.count(m)) continue;
@@ -1883,8 +1913,17 @@ bool ExportGLTF(const std::string& filepath, bool selectedOnly, bool binary, boo
     }
 
     // ---- ensamblar el JSON ----
-    std::string json = "{\"asset\":{\"version\":\"2.0\",\"generator\":\"Whisk3D\"},\"scene\":0,\"scenes\":[{\"nodes\":[" + JoinArr(sceneNodes) + "]}]";
-    json += ",\"nodes\":[" + JoinArr(nodesJson) + "]";
+    std::vector<std::string> sceneJson;
+    int initial=0;
+    for (size_t i=0;i<scenes.roots.size();++i) {
+        int idx=scenes.roots[i];
+        if (idx==W3dInitialRootIdx()) initial=(int)i;
+        std::string entry="{\"name\":\""+Jesc(W3dRoots()[idx].name)+"\"";
+        if (!scenes.nodes[i].empty()) entry+=",\"nodes\":["+JoinArr(scenes.nodes[i])+"]";
+        sceneJson.push_back(entry+"}");
+    }
+    std::string json="{\"asset\":{\"version\":\"2.0\",\"generator\":\"Whisk3D\"},\"scene\":"+Itos(initial)+",\"scenes\":["+JoinArr(sceneJson)+"]";
+    if (!nodesJson.empty()) json += ",\"nodes\":[" + JoinArr(nodesJson) + "]";
     if (!meshesJson.empty()) json += ",\"meshes\":[" + JoinArr(meshesJson) + "]";
     if (!skinsJson.empty()) json+=",\"skins\":["+JoinArr(skinsJson)+"]";
     if (!camerasJson.empty()) json+=",\"cameras\":["+JoinArr(camerasJson)+"]";

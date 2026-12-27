@@ -95,7 +95,7 @@ struct RTTri { int v0, v1, v2; int mat, uvSet; unsigned char fl; RTTri() : v0(0)
 // rugosidad 0..1 desparrama el reflejo (0 = espejo, 1 = mate) y ensancha el brillo de las lamparas.
 // nmTex: el NORMAL MAP (RGB = normal en tangent-space: R = tangente, G = bitangente, B = normal; la misma
 // convencion que el pase DOT3 del render GL), -1 = sin normal map.
-struct RTMaterial { float textureOffset[2]; float diffuse[3]; float emission[3]; int tex; int nmTex; bool noLight; bool transparent; bool additive; float alpha; float roughness; float metallic;
+struct RTMaterial { float textureOffset[2]; float diffuse[3]; float emission[3]; int tex; int nmTex, aoTex; float normalScale, aoStrength, accessibility; bool noLight; bool transparent; bool additive; float alpha; float roughness; float metallic;
                    int emTex, rugTex, metTex, alphaTex;   // los MAPAS del material (texturas; -1 = el numero)
                    int transTex, iorTex;                  // (transmision: su R; IOR = 1 + 2 x su R. Ver W3dMatMap)
                    float f0;                              // reflejo de frente del dielectrico (del IOR: ((n-1)/(n+1))^2)
@@ -450,14 +450,17 @@ static int MaterialIdx(RTScene& e, Material* mt, std::vector<Material*>& seen) {
     rm.emK = mt ? mt->emissionStrength : 1.0f;
     for (int c = 0; c < 3; c++) rm.emission[c] *= rm.emK;
     if (mt) for (int k = 0; k < 2; ++k) rm.textureOffset[k] = mt->textureOffset[k];
-    rm.tex = -1; rm.nmTex = -1;
+    rm.tex = rm.nmTex = rm.aoTex = -1;
+    rm.normalScale=mt ? mt->normalScale : 1.f;
+    rm.aoStrength=mt ? mt->occlusionStrength : 1.f;
+    rm.accessibility=1.f;
     rm.emTex = rm.rugTex = rm.metTex = rm.alphaTex = -1;
     rm.transTex = rm.iorTex = -1;
     // el reflejo de frente (f0) sale del IOR; con IOR 1 (sin refraccion) el de un dielectrico comun (0.04)
     { const float n = mt ? (mt->ior < 1.0f ? 1.0f : mt->ior) : 1.0f; const float q = (n - 1.0f) / (n + 1.0f); rm.f0 = (n > 1.0001f) ? q * q : ((mt && mt->transmission > 0.0f) ? 0.0f : 0.04f); rm.ior = n; }   // (con transmision, IOR 1 = sin reflejo: transparente perfecto)
     // los MAPAS en modo textura (emision, rugosidad, metalico, alfa): sus pixeles CPU, como la base
     if (mt) {
-        int* dst[W3D_MAPS] = { 0, 0, &rm.emTex, &rm.rugTex, &rm.metTex, &rm.alphaTex, &rm.transTex, &rm.iorTex };
+        int* dst[W3D_MAPS] = { 0, 0, &rm.emTex, &rm.rugTex, &rm.metTex, &rm.alphaTex, &rm.transTex, &rm.iorTex, &rm.aoTex };
         for (int k = W3D_MAP_EMISSION; k < W3D_MAPS; k++) {
             if (!mt->mapWithTexture[k] || !mt->mapTex[k] || !mt->mapTex[k]->iID) continue;
             *dst[k] = AddRenderTexture(e, mt->mapTex[k], mt->filtered);
@@ -632,7 +635,7 @@ static void AddMesh(RTScene& e, Mesh* m, std::vector<Material*>& seen) {
             if (!byMaterial.count(tri.mat)) {
                 MapCoords coords={};
                 if (seen[tri.mat] && seen[tri.mat]->vertexColor) coords.colors=m->MaterialColors(seen[tri.mat],gen);
-                const int textures[]={mat.tex,mat.nmTex,mat.emTex,mat.rugTex,mat.metTex,mat.alphaTex,mat.transTex,mat.iorTex};
+                const int textures[]={mat.tex,mat.nmTex,mat.emTex,mat.rugTex,mat.metTex,mat.alphaTex,mat.transTex,mat.iorTex,mat.aoTex};
                 for (int k=0;k<W3D_MAPS;++k)
                     if (!gen && textures[k]>=0) coords.uv[k]=m->UVOfMap(seen[tri.mat],k);
                 if (mat.bakeTex) coords.uv[W3D_MAPS]=m->UVOfLayer(mat.bakeUVLayer);
@@ -1165,7 +1168,8 @@ bool RTBakeBegin(Mesh* m, int uvLayer, int w, int h, int samples, std::string* r
     g_rtOnlyStatic = true;
     const bool lighting = channel==BakeLitColor || channel==BakeShadows;
     WakeBakeSources();
-    if (lighting) BuildRTScene(gBake.e, false, false);
+    const bool traceSurface=lighting || channel==BakeOcclusion;
+    if (traceSurface) BuildRTScene(gBake.e, false, false);
     gBake.channel=channel;
     g_rtOnlyStatic = false;
     gBake.w = w; gBake.h = h; gBake.samples = samples < 1 ? 1 : samples; gBake.next = 0;
@@ -1216,7 +1220,7 @@ bool RTBakeBegin(Mesh* m, int uvLayer, int w, int h, int samples, std::string* r
     struct PaddingSample { float distance; size_t index; };
     std::map<int,PaddingSample> padding;
     // A texel can touch two triangle edges, but cannot store lighting for two face interiors.
-    std::vector<bool> interior(lighting && !corners ? (size_t)w*h : 0, false);
+    std::vector<bool> interior(traceSurface && !corners ? (size_t)w*h : 0, false);
     gBake.surface.assign(channel!=BakeShadows ? (size_t)w*h*3 : 0,0.f);
     gBake.alpha.assign(channel!=BakeShadows ? (size_t)w*h : 0,1.f);
     gBake.glow.assign(channel==BakeLitColor ? (size_t)w*h*3 : 0,0.f);
@@ -1252,7 +1256,7 @@ bool RTBakeBegin(Mesh* m, int uvLayer, int w, int h, int samples, std::string* r
         }
         if (!ok) continue;
         BakeMaterial* source=NULL;
-        if (channel!=BakeShadows) {
+        if (channel!=BakeShadows && channel!=BakeOcclusion) {
             Material* mat=group<m->materialsGroup.size() ? m->materialsGroup[group].material : NULL;
             if (!mat) mat=MaterialDefault;
             if (!sources.count(mat)) sources[mat].Load(gBake.e,m,mat);
@@ -1274,7 +1278,7 @@ bool RTBakeBegin(Mesh* m, int uvLayer, int w, int h, int samples, std::string* r
                 }
             }
             if (!gBake.covered[id]) ++coveredCount;
-            if (lighting) {
+            if (traceSurface) {
                 if (index < gBake.tx.size()) gBake.tx[index] = tt;
                 else gBake.tx.push_back(tt);
             }
@@ -1301,7 +1305,7 @@ bool RTBakeBegin(Mesh* m, int uvLayer, int w, int h, int samples, std::string* r
                 const float margin = -0.5f / (float)(w > h ? w : h) * 4.0f;
                 if (b0 < margin || b1 < margin || b2 < margin) continue;
                 const int id = y * w + x;
-                if (lighting && b0 > 1e-5f && b1 > 1e-5f && b2 > 1e-5f) {
+                if (traceSurface && b0 > 1e-5f && b1 > 1e-5f && b2 > 1e-5f) {
                     if (interior[id]) {
                         if (reason) *reason = "Overlapping bake UVs. Use Lightmap Pack on a separate UV map.";
                         RTBakeCancel();
@@ -1338,17 +1342,35 @@ bool RTBakeBegin(Mesh* m, int uvLayer, int w, int h, int samples, std::string* r
     gBake.active = true;
     return true;
 }
+static float BakeAccessibility(const RTBakeTexel& texel, int samples) {
+    const RTV origin=texel.p + texel.geometric*1e-3f;
+    int blocked=0;
+    for (int i=0; i<samples; ++i) {
+        RTV dir=Norm(texel.n+DirRandomSphere(gBake.rng));
+        if (Dot(dir,texel.n)<=0) dir=texel.n;
+        RTHit hit;
+        if (Trace(gBake.e,origin,dir,1e-4f,1.f,true,hit,-1,RT_PROJECTS)) ++blocked;
+    }
+    return 1.f-(float)blocked/samples;
+}
+
 float RTBakeStep(int msBudget) {
     if (!gBake.active) return 1.0f;
     extern unsigned int w3dGetTicks();
     const unsigned int t0 = w3dGetTicks();
     RTMaterial white; memset(&white, 0, sizeof(white));   // (mate y blanco: solo la luz que llega)
     white.diffuse[0] = white.diffuse[1] = white.diffuse[2] = 1.0f; white.alpha = 1.0f; white.roughness = 0.0f;
-    white.tex = white.nmTex = white.emTex = white.rugTex = white.metTex = white.alphaTex = -1; white.ior = 1.0f;
+    white.tex = white.nmTex = white.emTex = white.rugTex = white.metTex = white.alphaTex = -1; white.ior = white.accessibility = 1.0f;
     static const float one[3] = { 1.0f, 1.0f, 1.0f };
     int done = 0;
     while (gBake.next < gBake.tx.size()) {
         const RTBakeTexel& T = gBake.tx[gBake.next++];
+        if (gBake.channel==BakeOcclusion) {
+            const float ao=BakeAccessibility(T,gBake.samples);
+            std::fill_n(&gBake.surface[(size_t)T.idx*3],3,ao);
+            if ((++done & 15)==0 && (int)(w3dGetTicks()-t0)>=msBudget) break;
+            continue;
+        }
         for (size_t i = 0; i < gBake.e.lights.size(); i++) gBake.e.lights[i].rays = gBake.directRays[i];
         float dir[3], localDirect = 0.f;
         g_rtNoShadows = gBake.noShadows;
@@ -1382,15 +1404,7 @@ float RTBakeStep(int msBudget) {
             gBake.sunL[(size_t)T.idx] = (lc > 1e-5f) ? sunLum / lc : 0.0f;   // (el captador: que parte de su directa es del sol)
             float r = (ls > 1e-5f) ? lc / ls : 1.0f;
             if (r < 0.0f) r = 0.0f; if (r > 1.0f) r = 1.0f;
-            const int nAO = gBake.samples < 16 ? 16 : gBake.samples;
-            int covered = 0;
-            for (int s = 0; s < nAO; s++) {
-                RTV d = Norm(T.n + DirRandomSphere(gBake.rng));   // (pesado por el coseno)
-                if (Dot(d, T.n) <= 0.0f) d = T.n;
-                RTHit hh;
-                if (Trace(gBake.e, o, d, 1e-4f, 1.0f, true, hh, -1, RT_PROJECTS)) covered++;
-            }
-            const float ao = 1.0f - (float)covered / (float)nAO;
+            const float ao=BakeAccessibility(T,std::max(16,gBake.samples));
             float* out = &gBake.light[(size_t)T.idx * 3];
             float* oi = &gBake.ind[(size_t)T.idx * 3];
             out[0] = out[1] = out[2] = r;
@@ -1576,6 +1590,7 @@ static inline RTMaterial MaterialIn(const RTScene& e, const RTHit& h, const RTMa
     RTMaterial m = m0;
     if (m.emTex < 0 && m.rugTex < 0 && m.metTex < 0 && m.alphaTex < 0 && m.transTex < 0 && m.iorTex < 0) return m;
     float u, v, tx[4];
+    if (m.aoTex >= 0) { UVIn(e,h,u,v,W3D_MAP_OCCLUSION); Sample(e.texs[(size_t)m.aoTex],u,v,tx); m.accessibility=1.f+m.aoStrength*(tx[0]-1.f); }
     if (m.emTex >= 0) { UVIn(e,h,u,v,W3D_MAP_EMISSION); Sample(e.texs[(size_t)m.emTex], u, v, tx); m.emission[0] = tx[0] * m.emK; m.emission[1] = tx[1] * m.emK; m.emission[2] = tx[2] * m.emK; }
     if (m.rugTex >= 0) { UVIn(e,h,u,v,W3D_MAP_ROUGHNESS); Sample(e.texs[(size_t)m.rugTex], u, v, tx); m.roughness = tx[0]; }
     if (m.metTex >= 0) { UVIn(e,h,u,v,W3D_MAP_METALLIC); Sample(e.texs[(size_t)m.metTex], u, v, tx); m.metallic = tx[0]; }
@@ -2007,7 +2022,7 @@ static void LightIn(const RTScene& e, const RTV& p, const RTV& n, const RTV& tow
     const RTV po = p + (geometric ? *geometric : n) * 1e-3f;   // origen de los rayos de sombra, apenas afuera de la superficie
     for (size_t i = 0; i < e.lights.size(); i++) {
         const RTLight& L = e.lights[i];
-        for (int c = 0; c < 3; ++c) light[c] += L.ambient[c] * (1.0f - shadowmask);
+        for (int c = 0; c < 3; ++c) light[c] += m.accessibility * L.ambient[c] * (1.0f - shadowmask);
         // (por canal: lo que llega a traves de un vidrio trae su color)
         float lambert[3] = { 0.0f, 0.0f, 0.0f }, spec[3] = { 0.0f, 0.0f, 0.0f }, att = 1.0f, covered = 0.0f;
         const bool sunBake = (int)i == g_rtLightSun && L.directional;
@@ -2149,7 +2164,7 @@ static void Radiance(const RTScene& e, const RTV& o0, const RTV& d0, RTRng& rng,
                 if (Dot(Tg, Tg) > 1e-12f) {
                     Tg = Norm(Tg);
                     const RTV B = Cross(n, Tg) * hand;
-                    const float nx = tx[0] * 2.0f - 1.0f, ny = tx[1] * 2.0f - 1.0f, nz = tx[2] * 2.0f - 1.0f;
+                    const float nx = (tx[0] * 2.0f - 1.0f)*m.normalScale, ny = (tx[1] * 2.0f - 1.0f)*m.normalScale, nz = tx[2] * 2.0f - 1.0f;
                     const RTV np = Tg * nx + B * ny + n * nz;
                     if (Dot(np, np) > 1e-12f) n = Norm(np);
                 }
@@ -2163,7 +2178,7 @@ static void Radiance(const RTScene& e, const RTV& o0, const RTV& d0, RTRng& rng,
             const float edge = powf(1.0f - cosV, 5.0f);
             const float bake = (m.bakeTex && !(T.fl & RT_NO_BAKE)) ? m.bakeForce : 0.0f;
             const float direct = m.shadowmask ? 1.0f : 1.0f - bake;
-            const float indirect = 1.0f - bake;
+            const float indirect = m.accessibility * (1.0f - bake);
             float lightmap[4];
             if (bake > 0.0f) BakedLightIn(e, h, m.bakeTex, lightmap);
             const float fDie = (m.noLight || m.additive || m.trans > 0.0f) ? 0.0f : direct * (m.f0 + (1.0f - m.f0) * edge);
@@ -2374,6 +2389,7 @@ static bool SceneToGpu(const RTScene& e) {
         d[20] = (float)m.transTex; d[21] = (float)m.iorTex;
         d[22] = (float)m.bakeTex; d[23] = m.bakeForce;
         d[24] = m.bakeScale; d[25] = m.shadowmask ? 1.0f : 0.0f;
+        d[26] = m.normalScale; d[30] = (float)m.aoTex; d[31] = m.aoStrength;
         d[27] = m.emK;
         d[28] = m.textureOffset[0]; d[29] = m.textureOffset[1];
     }
@@ -2873,6 +2889,7 @@ static double SignatureView(Viewport3D* vp) {
         // (los MAPAS: numero / textura, su textura y el IOR tambien cambian lo que se ve)
         for (int k = W3D_MAP_EMISSION; k < W3D_MAPS; k++)
             f += (mt->mapWithTexture[k] ? 3.1 * (k + 1) : 0.0) + (mt->mapTex[k] ? mt->mapTex[k]->iID * 0.019 * (k + 1) : 0.0);
+        f += mt->normalScale * 0.271 + mt->occlusionStrength * 0.313;
         f += mt->ior * 0.47 + mt->transmission * 0.53;
         // (la fuerza de la emision: un material animado vuelve a trazar)
         f += mt->emissionStrength * 0.59 + mt->textureOffset[0] * 0.183 + mt->textureOffset[1] * 0.231;

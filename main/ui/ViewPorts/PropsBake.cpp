@@ -23,8 +23,8 @@ extern void Notify(const std::string& text, bool error);
 // LA TEXTURA Y LA CAPA UV DE CADA MALLA (por su serial): cada objeto hornea en la SUYA. Antes eran una sola para todos y,
 // al pasar a otro objeto, seguia elegida la del anterior: el escenario se horneaba sin querer en la textura del cubo (y sus
 // materiales quedaban con las dos capas de luz). La primera vez arranca con la de su luz ya horneada, si tiene
-static const char* const channelNames[BakeChannelCount]={"Shadows","Color","Metallic","Roughness","Normal","Emission"};
-static const char* const channelKeys[BakeChannelCount]={"shadows","base","metallic","roughness","normal","emission"};
+static const char* const channelNames[BakeChannelCount]={"Shadows","Color","Metallic","Roughness","Normal","Emission","Ambient Occlusion"};
+static const char* const channelKeys[BakeChannelCount]={"shadows","base","metallic","roughness","normal","emission","occlusion"};
 struct BakeMap {
     Texture* tex = NULL;
     int uv = -1;
@@ -46,7 +46,7 @@ static PickedBake& PickedOf(Mesh* m) {
     PickedBake& e = gBakePerMesh[m->serial];
     if (!e.ready) {
         e.ready = true;
-        const int maps[] = {-1, W3D_MAP_BASE, W3D_MAP_METALLIC, W3D_MAP_ROUGHNESS, W3D_MAP_NORMAL, W3D_MAP_EMISSION};
+        const int maps[] = {-1, W3D_MAP_BASE, W3D_MAP_METALLIC, W3D_MAP_ROUGHNESS, W3D_MAP_NORMAL, W3D_MAP_EMISSION, W3D_MAP_OCCLUSION};
         for (size_t g = 0; g < m->materialsGroup.size(); ++g) {
             Material* owner = m->materialsGroup[g].material;
             if (!owner || owner == MaterialDefault) continue;
@@ -436,6 +436,7 @@ static void ApplyOutput(Mesh* mesh, Material* mat, const BakeOutput& out, bool i
             mat->lighting=true;
         }
         break;
+    case BakeOcclusion: map=W3D_MAP_OCCLUSION; if (initialize) mat->occlusionStrength=1.f; break;
     case BakeNormal:
         map=W3D_MAP_NORMAL; TextureSetIn(mat->normalTexture,target); mat->normalMap=true; break;
     case BakeMetallic: map=W3D_MAP_METALLIC; break;
@@ -510,6 +511,7 @@ static bool SameBakeBindings(const Mesh* mesh, const Material* shader, bool sour
             else if (out.channel==BakeRoughness) map=W3D_MAP_ROUGHNESS;
             else if (out.channel==BakeNormal) map=W3D_MAP_NORMAL;
             else if (out.channel==BakeEmission) map=W3D_MAP_EMISSION;
+            else if (out.channel==BakeOcclusion) map=W3D_MAP_OCCLUSION;
             if (shader->MapTexture(map)!=out.target->tex || shader->uvMap[map]!=out.uv) return false;
             const float* coords=mesh->UVOfMap(shader,map);
             if ((coords ? coords : mesh->uv)!=mesh->UVOfLayer(out.uv)) return false;
@@ -667,10 +669,11 @@ bool PropsBakeNow(Mesh* m, Texture* t, int uv, int samples, std::string* reason)
 void PropsBakeBuild(Properties* p) {
     if (!p) return;
     p->propBake = new GroupPropertie(T("Bake Lighting"));
-    static void (*const texActions[])()={ActionMenuTex<0>,ActionMenuTex<1>,ActionMenuTex<2>,ActionMenuTex<3>,ActionMenuTex<4>,ActionMenuTex<5>};
-    static void (*const uvActions[])()={ActionMenuUV<0>,ActionMenuUV<1>,ActionMenuUV<2>,ActionMenuUV<3>,ActionMenuUV<4>,ActionMenuUV<5>};
-    static void (*const layerActions[])()={ToggleBakeLayer<0>,ToggleBakeLayer<1>,ToggleBakeLayer<2>,ToggleBakeLayer<3>,ToggleBakeLayer<4>,ToggleBakeLayer<5>};
-    const int order[]={BakeColor,BakeShadows,BakeMetallic,BakeRoughness,BakeNormal,BakeEmission};
+    p->propBake->icon=(int)IconType::light;
+    static void (*const texActions[])()={ActionMenuTex<0>,ActionMenuTex<1>,ActionMenuTex<2>,ActionMenuTex<3>,ActionMenuTex<4>,ActionMenuTex<5>,ActionMenuTex<6>};
+    static void (*const uvActions[])()={ActionMenuUV<0>,ActionMenuUV<1>,ActionMenuUV<2>,ActionMenuUV<3>,ActionMenuUV<4>,ActionMenuUV<5>,ActionMenuUV<6>};
+    static void (*const layerActions[])()={ToggleBakeLayer<0>,ToggleBakeLayer<1>,ToggleBakeLayer<2>,ToggleBakeLayer<3>,ToggleBakeLayer<4>,ToggleBakeLayer<5>,ToggleBakeLayer<6>};
+    const int order[]={BakeColor,BakeShadows,BakeMetallic,BakeRoughness,BakeNormal,BakeEmission,BakeOcclusion};
     p->propBakeMaps.resize(BakeChannelCount);
     p->propBakeSeparate=new PropBool(T("Separate shadows"));
     p->propBakeSeparate->onChange=PropsLayoutDirty;

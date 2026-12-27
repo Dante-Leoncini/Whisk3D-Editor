@@ -3,6 +3,7 @@
 
 #include <map>
 #include <vector>
+#include "objects/Materials.h"
 #include "render/RenderOptions.h"   // RenderType / g_redraw: son del editor
 #ifndef W3D_SYMBIAN
 #include <SDL2/SDL.h>
@@ -988,7 +989,7 @@ struct PropertiesRows {
     PropButton* propBtnNormalTex; // selector de la textura del normal map (visible si Normal Mapping ON)
     // LOS MAPAS del trazado de rayos / PBR (W3dMatMap EMISION..ALFA; [0] y [1] = NULL: son propBtnTexture y
     // propBtnNormalTex). [nombre] [numero/textura] [UV] [la textura o el numero]. Solo con el trazado de rayos
-    PropButton* propMap[8];
+    PropButton* propMap[W3D_MAPS];
     // (propMap[W3D_MAP_TRANSMISSION] y propMap[W3D_MAP_IOR]: la transmision y el IOR, numero o textura como los demas mapas)
     PropBool*   propMatSSR;      // REFLEJOS EN PANTALLA (luz por pixel)
     // SHADER ESCRITO (objects/WrittenShader.h): el tilde, el archivo, Compile (+ el lapiz: editar en el IDE) y el resultado
@@ -1006,6 +1007,7 @@ struct PropertiesRows {
     PropButton* propBakedShader;
     std::vector<PropButton*> propBakedMaps;
     PropFloat* propBakedRoughness;
+    PropFloat *normalIntensity, *aoIntensity, *bakedNormalIntensity, *bakedAOIntensity;
     PropFloat* propBakedMetallic;
     PropBool* propBakedFilter;
     PropBool* propBakedLight;

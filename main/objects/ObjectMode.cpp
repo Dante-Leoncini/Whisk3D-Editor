@@ -409,9 +409,15 @@ static bool KeysInGame(){
 // hay key en este frame; 2 = HAY key en este frame. Lo usa el boton-rombo del panel.
 // En "Juego" siempre 0: no hay keyframes que mostrar (ver KeysInGame).
 static int CompsOfChannel(Object* o, int prop, int comp, int* out);
+static bool ShapeKeyTimeline(Object* o, int prop, bool notify) {
+    if (prop != AnimShape || ActiveAnimKind == 0 || AnimActiveObject(o)) return true;
+    if (notify) Notify(T("Select a scene or this mesh's animation in the timeline to key a shape"), true);
+    return false;
+}
 int AnimChannelState(Object* o, int prop, int comp, int frame){
 	if (!o) return 0;
 	{ extern int ActiveAnimKind; if (ActiveAnimKind == 2) return 0; }
+	if (!ShapeKeyTimeline(o, prop, false)) return 0;
 	const AnimProperty* c = CurveOf(o, prop, comp);
 	if (!c || c->keyframes.empty()) return 0;
 	if (prop == AnimParticle && o->getType() == ObjectType::particles) {
@@ -426,7 +432,7 @@ int AnimChannelState(Object* o, int prop, int comp, int frame){
 	}
     for (size_t i = 0; i < c->keyframes.size(); ++i) {
         if (c->keyframes[i].frame != frame) continue;
-        if (prop == AnimConstraint || prop == AnimScript || (UI2D_IsElement2D(o) && (prop == AnimElement2D || prop == AnimPosition || prop == AnimScale))) {
+        if (prop == AnimShape || prop == AnimConstraint || prop == AnimScript || (UI2D_IsElement2D(o) && (prop == AnimElement2D || prop == AnimPosition || prop == AnimScale))) {
             int components[4];
             const int n = CompsOfChannel(o, prop, comp, components);
             for (int j = 0; j < n; ++j) {
@@ -442,7 +448,7 @@ static void KeyStepIfVa(Object* o, AnimProperty& ap, int prop, int comp, int fra
 
 // pone (si no hay) o QUITA (si hay) un key del canal en 'frame', con el valor actual
 void AnimChannelToggle(Object* o, int prop, int comp, int frame){
-	if (!o || KeysInGame()) return;
+	if (!o || KeysInGame() || !ShapeKeyTimeline(o, prop, true)) return;
 	// en la vista de un CLIP DE JERARQUIA solo su raiz y sus descendientes (el clip nombra su jerarquia): el
 	// rombo lo dice, como la I (un click que no hace nada y no avisa parece roto)
 	if (!W3dAnimObjectAllowed(o)) {
@@ -524,7 +530,7 @@ static void KeyStepIfVa(Object* o, AnimProperty& ap, int prop, int comp, int fra
 		if (ap.keyframes[k].frame==frame){ ap.keyframes[k].Interpolation = KfConstant; break; }
 }
 bool AnimChannelInsertKey(Object* o, int prop, int comp, int frame){
-	if (!ChannelEditable(o)) return false;
+	if (!ChannelEditable(o) || !ShapeKeyTimeline(o, prop, true)) return false;
 	int cs[4]; const int n = CompsOfChannel(o, prop, comp, cs);
 	for (int i = 0; i < n; i++){
 		AnimProperty& ap = ListProperty(ActiveCurves(o), prop, cs[i]);
@@ -536,7 +542,7 @@ bool AnimChannelInsertKey(Object* o, int prop, int comp, int frame){
 	return true;
 }
 bool AnimChannelDeleteAll(Object* o, int prop, int comp){
-	if (!ChannelEditable(o)) return false;
+	if (!ChannelEditable(o) || !ShapeKeyTimeline(o, prop, true)) return false;
 	int cs[4]; const int n = CompsOfChannel(o, prop, comp, cs);
 	std::vector<AnimProperty>& P = ActiveCurves(o);
 	bool something = false;
@@ -550,7 +556,7 @@ bool AnimChannelDeleteAll(Object* o, int prop, int comp){
 }
 bool AnimChannelCopyKey(Object* o, int prop, int comp, int frame, std::vector<keyFrame>& out){
 	out.clear();
-	if (!o) return false;
+	if (!o || !ShapeKeyTimeline(o, prop, false)) return false;
 	int cs[4]; const int n = CompsOfChannel(o, prop, comp, cs);
 	for (int i = 0; i < n; i++){
 		const AnimProperty* c = CurveOf(o, prop, cs[i]);
@@ -563,7 +569,7 @@ bool AnimChannelCopyKey(Object* o, int prop, int comp, int frame, std::vector<ke
 }
 bool AnimChannelPasteKey(Object* o, int prop, int comp, int frame, const std::vector<keyFrame>& in){
 	int cs[4]; const int n = CompsOfChannel(o, prop, comp, cs);
-	if ((int)in.size() != n || !ChannelEditable(o)) return false;
+	if ((int)in.size() != n || !ChannelEditable(o) || !ShapeKeyTimeline(o, prop, true)) return false;
 	for (int i = 0; i < n; i++){
 		AnimProperty& ap = ListProperty(ActiveCurves(o), prop, cs[i]);
 		SetKeyCurve(ap, frame, in[(size_t)i].value, HPlane);

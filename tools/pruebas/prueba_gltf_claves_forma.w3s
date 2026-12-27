@@ -3,6 +3,17 @@ delete
 importgltf prueba_gltf_claves_forma.gltf
 selname Face
 # Hermite at t=.5 of the first segment, including asymmetric incoming/outgoing slopes.
+tl dope
+tlframes 1 13 25
+tl curves
+tlframes 1 13 25
+tl selframe 13
+tl duplicate
+tl value 2
+tl accept
+tlframes 1 13 16 25
+undo
+tlframes 1 13 25
 shapeproperty channel 0 Jaw 7 1
 shapeproperty channel 1 Smile 7 0.203125
 shapeproperty select 2

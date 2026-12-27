@@ -577,7 +577,10 @@ void RenameCommit(){ // ACEPTAR: escribe el texto (uniquificado) en el nombre de
             (g_renameDest.which == W3dRenameDest::MaterialG || g_renameDest.which == W3dRenameDest::MeshG))
             W3dRootsLoadAll();
         g_oldRename = *g_renameTarget;
-        UndoCaptureRename(g_renameDest);   // Ctrl+Z: guarda el nombre PREVIO antes de escribir
+        if (g_renameDest.type==W3dRenameDest::LayerMesh && g_renameDest.which==W3dRenameDest::ShapeKey) {
+            extern void PropsCaptureShapeRename(Mesh*);
+            PropsCaptureShapeRename(static_cast<Mesh*>(g_renameDest.owner));
+        } else UndoCaptureRename(g_renameDest);
         // el uniquificador YA normaliza (trim + fallback): un campo vacio o con solo
         // espacios no puede quedar como nombre (dos vacios chocarian igual que dos "Cubo").
         bool onlySpaces = true;   // (lo que la normalizacion cambiaria por el default)
@@ -1057,6 +1060,8 @@ static void ReleasePropertyNumber(Properties& panel, PropFloat* row) {
     FinishSpeedGesture(row);
     FinishRotationProperty(row);
     FinishLightNumber(row);
+    extern void PropsShapeGestureEnd(PropertieBase*);
+    PropsShapeGestureEnd(row);
     TextureParameterRelease(panel, row);
 }
 
@@ -1780,7 +1785,7 @@ static void OpenMenuTextureMap(int k) {
     if (!MenuTexturesMap) { MenuTexturesMap = new PopupMenu(); MenuTexturesMap->action = ActionTexturePickedMap; }
     MenuTexturesMap->Clear();
     PickerGrid(MenuTexturesMap);
-    MenuTexturesMap->Add(T(k == W3D_MAP_EMISSION ? "Color" : "Number"), SourceValue, IconType::number);
+    if (k!=W3D_MAP_OCCLUSION) MenuTexturesMap->Add(T(k == W3D_MAP_EMISSION ? "Color" : "Number"), SourceValue, IconType::number);
     MenuTexturesMap->Add(T("None"), 0, IconType::close);
     AddTextureSources(MenuTexturesMap, 1);
     for (size_t i = 5; i < Textures.size(); i++) MenuTexturesMap->Add(TextureName(Textures[i]), 2 + (int)(i - 5), IconType::texture);
@@ -1841,6 +1846,7 @@ static void MapDragRelease() {
 }
 // el BOTON GRANDE de un mapa: la textura (su desplegable) o el numero (la emision: el color; el resto: tipearlo)
 static void ActionMainMap(int k) {
+    if (k==W3D_MAP_OCCLUSION) { OpenMenuTextureMap(k); return; }
     Material* mat = ActiveMaterialUI();
     PropButton* b = MapButton(PropsActive, k);
     if (!b || !MaterialEditableUI(mat)) return;
@@ -1899,7 +1905,7 @@ static void ActionMapUV(int k) {
     Material* mat = ActiveMaterialUI();
     if (!MaterialEditableUI(mat) || k < 0 || k >= W3D_MAPS) return;
     static const char* const kName[W3D_MAPS] = { "Base Color", "Normal Map", "Emission Map", "Roughness Map", "Metallic Map", "Alpha",
-                                                 "Transmission Map", "IOR Map" };
+                                                 "Transmission Map", "IOR Map", "Ambient Occlusion" };
     OpenUVMapPopup(mat, ActiveMeshUI(), k, std::string(T("UV Map")) + ": " + T(kName[k]));
 }
 #define W3D_MAP_ACTIONS(k) \
@@ -1907,7 +1913,7 @@ static void ActionMapUV(int k) {
     static void ActionMapMode##k() { ActionMapMode(k); } \
     static void ActionMapUV##k() { ActionMapUV(k); }
 W3D_MAP_ACTIONS(0) W3D_MAP_ACTIONS(1) W3D_MAP_ACTIONS(2) W3D_MAP_ACTIONS(3) W3D_MAP_ACTIONS(4) W3D_MAP_ACTIONS(5)
-W3D_MAP_ACTIONS(6) W3D_MAP_ACTIONS(7)
+W3D_MAP_ACTIONS(6) W3D_MAP_ACTIONS(7) W3D_MAP_ACTIONS(8)
 #undef W3D_MAP_ACTIONS
 
 // === TEXTURA B (mezcla de texturas en una pasada, Material::textureB): mirror del selector del normal map ===
@@ -9900,7 +9906,7 @@ void Properties::BuildGroups(){
     const BakedRow bakedRows[] = {
         BAKED_ROW(W3D_MAP_BASE,"Color"), BAKED_ROW(kShadowMap,"Shadows"), BAKED_ROW(W3D_MAP_NORMAL,"Normal"),
         BAKED_ROW(W3D_MAP_ROUGHNESS,"Roughness Map"), BAKED_ROW(W3D_MAP_METALLIC,"Metallic Map"),
-        BAKED_ROW(W3D_MAP_EMISSION,"Emission"), BAKED_ROW(W3D_MAP_ALPHA,"Alpha"),
+        BAKED_ROW(W3D_MAP_OCCLUSION,"Ambient Occlusion"), BAKED_ROW(W3D_MAP_EMISSION,"Emission"), BAKED_ROW(W3D_MAP_ALPHA,"Alpha"),
         BAKED_ROW(W3D_MAP_TRANSMISSION,"Transmission Map"), BAKED_ROW(W3D_MAP_IOR,"IOR Map")
     };
 #undef BAKED_ROW
@@ -9917,6 +9923,9 @@ void Properties::BuildGroups(){
         propBakedCard->properties.push_back(row);
     }
     propBakedRoughness=new PropFloat(T("Roughness")); propBakedRoughness->SetRange(0,1);
+    bakedNormalIntensity=new PropFloat(T("Normal strength")); bakedAOIntensity=new PropFloat(T("Occlusion strength"));
+    bakedAOIntensity->SetRange(0,1);
+    propBakedCard->properties.push_back(bakedNormalIntensity); propBakedCard->properties.push_back(bakedAOIntensity);
     propBakedMetallic=new PropFloat(T("Metallic")); propBakedMetallic->SetRange(0,1);
     propBakedFilter=new PropBool(T("Filtering")); propBakedLight=new PropBool(T("Lighting"));
     propBakedCard->properties.push_back(propBakedRoughness);
@@ -10019,10 +10028,10 @@ void Properties::BuildGroups(){
     propBtnNormalTex->action = ActionMenuTexturesNormal;
     {
         // (TRANSMISION: cuanto de la superficie es vidrio, la luz pasa doblada por el IOR; los dos tambien con una textura)
-        static const char* const kName[W3D_MAPS] = { "", "", "Emission", "Roughness", "Metallic", "Alpha", "Transmission", "IOR" };
-        void (*kPri[W3D_MAPS])() = { 0, 0, ActionMainMap2, ActionMainMap3, ActionMainMap4, ActionMainMap5, ActionMainMap6, ActionMainMap7 };
-        void (*kMod[W3D_MAPS])() = { 0, 0, ActionMapMode2, ActionMapMode3, ActionMapMode4, ActionMapMode5, ActionMapMode6, ActionMapMode7 };
-        void (*kUV[W3D_MAPS])() = { 0, 0, ActionMapUV2, ActionMapUV3, ActionMapUV4, ActionMapUV5, ActionMapUV6, ActionMapUV7 };
+        static const char* const kName[W3D_MAPS] = { "", "", "Emission", "Roughness", "Metallic", "Alpha", "Transmission", "IOR", "Ambient Occlusion" };
+        void (*kPri[W3D_MAPS])() = { 0, 0, ActionMainMap2, ActionMainMap3, ActionMainMap4, ActionMainMap5, ActionMainMap6, ActionMainMap7, ActionMainMap8 };
+        void (*kMod[W3D_MAPS])() = { 0, 0, ActionMapMode2, ActionMapMode3, ActionMapMode4, ActionMapMode5, ActionMapMode6, ActionMapMode7, ActionMapMode8 };
+        void (*kUV[W3D_MAPS])() = { 0, 0, ActionMapUV2, ActionMapUV3, ActionMapUV4, ActionMapUV5, ActionMapUV6, ActionMapUV7, ActionMapUV8 };
         propMap[0] = propMap[1] = NULL;
         for (int k = W3D_MAP_EMISSION; k < W3D_MAPS; k++) {
             PropButton* b = new PropButton(T(kName[k]));
@@ -10034,19 +10043,21 @@ void Properties::BuildGroups(){
             b->hidden = true;
             propMap[k] = b;
         }
-        for (int k = W3D_MAPS; k < 8; k++) propMap[k] = NULL;
+
         // la columna del NOMBRE igual en todas (las filas quedan alineadas)
-        PropButton* rows[8] = { propBtnTexture, propMap[W3D_MAP_METALLIC], propMap[W3D_MAP_ROUGHNESS],
+        PropButton* rows[W3D_MAPS] = { propBtnTexture, propMap[W3D_MAP_METALLIC], propMap[W3D_MAP_ROUGHNESS],
                                 propMap[W3D_MAP_EMISSION], propBtnNormalTex, propMap[W3D_MAP_ALPHA],
-                                propMap[W3D_MAP_TRANSMISSION], propMap[W3D_MAP_IOR] };
+                                propMap[W3D_MAP_TRANSMISSION], propMap[W3D_MAP_IOR], propMap[W3D_MAP_OCCLUSION] };
         int length = 0;
-        for (int f = 0; f < 8; f++) {
+        for (int f = 0; f < W3D_MAPS; f++) {
             int c = 0; const std::string& n = rows[f]->name;
             for (size_t q = 0; q < n.size(); q++) if (((unsigned char)n[q] & 0xC0) != 0x80) c++;
             if (c > length) length = c;
         }
-        for (int f = 0; f < 8; f++) { rows[f]->labelChars = length; rows[f]->reserveKeyColumn = true; propMaterial->properties.push_back(rows[f]); }
+        for (int f = 0; f < W3D_MAPS; f++) { rows[f]->labelChars = length; rows[f]->reserveKeyColumn = true; propMaterial->properties.push_back(rows[f]); }
         // REFLEJOS EN PANTALLA: lo dibujado se refleja (segun la rugosidad, el metalico y el angulo). Con shaders
+        normalIntensity=new PropFloat(T("Normal strength")); aoIntensity=new PropFloat(T("Occlusion strength")); aoIntensity->SetRange(0,1);
+        propMaterial->properties.push_back(normalIntensity); propMaterial->properties.push_back(aoIntensity);
         propMatSSR = new PropBool(T("Screen Space Reflections"));
         propMatSSR->onChange = ActionRTValues;
         propMaterial->properties.push_back(propMatSSR);
@@ -12816,6 +12827,8 @@ void Properties::Rebind(){
     propBakedLight->value = baked ? &baked->lighting : NULL;
     const bool pbr = baked && ShaderModelOf(*baked)==ShaderQuality;
     propBakedRoughness->value = pbr ? &baked->rtRoughness : NULL;
+    bakedNormalIntensity->value=baked && baked->normalMap ? &baked->normalScale : NULL;
+    bakedAOIntensity->value=baked && baked->mapWithTexture[W3D_MAP_OCCLUSION] ? &baked->occlusionStrength : NULL;
     propBakedMetallic->value = pbr ? &baked->rtMetallic : NULL;
     for (size_t i=0;i<propBakedMaps.size();++i) {
         PropButton* row=propBakedMaps[i]; row->hidden=!baked;
@@ -12985,7 +12998,7 @@ void Properties::Rebind(){
             if (!b) continue;
             HiddenIfChanges(b, !hasMat || (k == W3D_MAP_IOR && !IORVisible(material)));
             if (!hasMat) continue;
-            const bool withTex = material->mapWithTexture[k];
+            const bool withTex = k==W3D_MAP_OCCLUSION || material->mapWithTexture[k];
             VisibleIfChanges(b->extras[0], !withTex);
             b->button->dropdown = withTex;
             b->button->caretMenu = withTex;
@@ -13022,10 +13035,12 @@ void Properties::Rebind(){
         // la rugosidad, el metalico y el alfa en modo NUMERO (con su textura el numero no se usa). El material por
         // defecto y el de una libreria no se animan: sin rombos
         static const int kAnimMap[W3D_MAPS] = { -1, -1, AnimMatEmission, AnimMatRoughness, AnimMatMetallic, AnimMatAlpha,
-                                                AnimMatTransmission, AnimMatIOR };
+                                                AnimMatTransmission, AnimMatIOR, -1 };
         if (propBtnTexture) { propBtnTexture->animProp = hasMat ? AnimMatColor : -1; propBtnTexture->animComp = AnimX; }
         for (int k = W3D_MAP_EMISSION; k < W3D_MAPS; k++)
             if (propMap[k]) { propMap[k]->animProp = (hasMat && !material->mapWithTexture[k]) ? kAnimMap[k] : -1; propMap[k]->animComp = AnimX; }
+        normalIntensity->value=hasMat && material->normalMap ? &material->normalScale : NULL;
+        aoIntensity->value=hasMat && material->mapWithTexture[W3D_MAP_OCCLUSION] ? &material->occlusionStrength : NULL;
         if (gPropMatEmitK) gPropMatEmitK->value = hasMat ? &material->emissionStrength : NULL;
     }
     const bool psx = !isDefault && material->UsesPSX();
@@ -13068,7 +13083,7 @@ void Properties::Rebind(){
         propMatThicknessLine->value = NULL;
     }
     if (!isDefault && (material->UsesFastShader() || psx)) {
-        HiddenIfChanges(propBtnNormalTex,psx);
+        HiddenIfChanges(propBtnNormalTex,false);
         HiddenIfChanges(propBtnReflectMode, !psx || !material->chrome);
         if (psx) propBtnReflectMode->button->text = T(material->reflectMode == 2 ? "Equirectangular" : "Spherical");
         propMatChk[8]->value=psx ? &material->chrome : NULL; propMatChk[10]->value=NULL;
@@ -16658,7 +16673,7 @@ void Properties::ClickIn(int mx, int my) {
                             // el NUMERO de un mapa (rugosidad, metalico, alfa): se arrastra (o un click lo deja escribir)
                             Material* mm = ActiveMaterialUI();
                             for (int k = W3D_MAP_ROUGHNESS; k < W3D_MAPS && mm; k++) {
-                                if (pb != propMap[k] || mm->mapWithTexture[k] || !MaterialEditableUI(mm)) continue;
+                                if (pb != propMap[k] || !MapValue(mm,k) || mm->mapWithTexture[k] || !MaterialEditableUI(mm)) continue;
                                 PropsActive = this;
                                 // el DEDO: el toque se ejecuta al soltar, asi que no hay arrastre que armar (el arrastre del
                                 // dedo es el deslizador tactil, TouchSliderBuild): un toque es escribirlo con el teclado
@@ -16873,7 +16888,7 @@ int Properties::MapNumberIn(int mx, int my){
     if (!p || !mm || !MaterialEditableUI(mm) || p->GetType() != PropertyType::Button) return -1;
     PropButton* pb = (PropButton*)p;
     for (int k = W3D_MAP_ROUGHNESS; k < W3D_MAPS; k++) {
-        if (pb != propMap[k] || mm->mapWithTexture[k]) continue;
+        if (pb != propMap[k] || !MapValue(mm,k) || mm->mapWithTexture[k]) continue;
         const int lx = mx - (x + PosX + borderGS + borderGS);
         return (lx >= pb->colPrefix && lx < pb->colExtras) ? k : -1;
     }
@@ -17362,7 +17377,7 @@ static bool OpenMenuRow(Properties* p, PropListMeshParts* l, int row, int yTop, 
     }
     if (l->opPaste) {
         sPaste = !ro && (!l->opCanPaste || l->opCanPaste());
-        it = gMenuRow->Add(T(l->mode == 19 ? "Paste" : "Paste Modifiers"), ROW_PASTE, IconType::paste);
+        it = gMenuRow->Add(T(l->mode == 19 || l->mode == 20 ? "Paste" : "Paste Modifiers"), ROW_PASTE, IconType::paste);
         it->gray = &sPaste;
     }
     if (l->mode == 19) {
