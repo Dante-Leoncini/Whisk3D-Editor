@@ -77,11 +77,7 @@ Un proyecto `.w3d` es un juego entero en un solo archivo, abierto y legible, con
 
 Más detalle en el artículo [W3D: un formato abierto para que los videojuegos no mueran](https://leoncini.com.ar/articulo.php?id=w3d-formato-abierto&lang=es).
 
-## ¿Por qué en un Nokia N95?
-
-Para demostrar que modelar, animar y renderizar en 3D no necesita una computadora cara. El N95 tiene un ARM11 de 332 MHz con FPU por hardware y una GPU PowerVR MBX con aceleración 3D que dibuja millones de triángulos por segundo, del mismo orden que la SGI RealityEngine² de 1993 que se usó para efectos como los de Jurassic Park. No es basura: es hardware desperdiciado. El proyecto quiere generar conciencia contra la obsolescencia programada y a favor de teléfonos más baratos, reparables y duraderos.
-
-La historia completa está en [Whisk3D: ¿por qué hacerlo en un Nokia N95?](https://leoncini.com.ar/articulo.php?id=whisk3d-en-nokia-porque&lang=es).
+[La historia de Whisk3D en el Nokia N95](https://leoncini.com.ar/articulo.php?id=whisk3d-en-nokia-porque&lang=es)
 
 ## Compilar e instalar
 
