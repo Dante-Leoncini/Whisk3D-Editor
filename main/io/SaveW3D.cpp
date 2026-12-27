@@ -41,6 +41,7 @@
 #include "io/W3dWeb.h"   // navegador: guardar = descargar
 #include "W3dLang.h"   // T(): los avisos salen en el idioma del editor
 #include "io/SaveW3D.h"
+#include "ViewPorts/TransformUI.h"
 #include "io/JsonW3d.h"                // JsonNumText: floats con round-trip EXACTO
 #include "WhiskUI/io/UI2DFormat.h"
 #include "io/VideoProxy.h"
@@ -1429,6 +1430,7 @@ static bool InScene(Object* root, Object* o) {
 
 static void WriteSession(std::string& s) {
     s += "  \"session\": {\n";
+    s += "    \"transformSensitivity\": "; JNum(s, TransformSensitivity()); s += ",\n";
     s += g_soundScrub ? "    \"audioScrubbing\": true,\n" : "    \"audioScrubbing\": false,\n";
     // JInt y no JNum((float)f): de 1e6 para arriba el float sale en notacion cientifica
     // ("1.23457e+06") y ese texto ya no es el entero que era (ver JInt)

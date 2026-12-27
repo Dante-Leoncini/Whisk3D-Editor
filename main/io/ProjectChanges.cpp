@@ -22,6 +22,8 @@
 #include "animation/SkeletalAnimation.h"
 #include "io/W3dResources.h"
 #include "ViewPorts/IDE.h"
+#include "ViewPorts/TransformUI.h"
+#include "io/JsonW3d.h"
 #include "ViewPorts/LayoutTree.h"
 #include "config/W3dLang.h"
 #include "WhiskUI/draw/icons.h"
@@ -157,6 +159,7 @@ static std::string SignatureProject() {
     Num(s, g_render.psxDithering);
     Num(s, g_render.psxAffineTextures);
     Num(s, g_render.psxTextureCorrection);
+    s += JsonNumText(TransformSensitivity()) + ';';
     s += g_soundScrub ? 'a' : '-';
     s += w3dEngine::MipmapsGlobal() ? 'm' : '-';
     s += w3dEngine::Textures16Always() ? 't' : '-';

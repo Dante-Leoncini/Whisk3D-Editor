@@ -27,6 +27,7 @@ class Button;
 // Pointer deltas are weighted when received, so changing sensitivity between
 // strokes never rescales the part of a transform that is already applied.
 bool TransformSensitivityVisible(const ViewportBase* vp);
+static const float kDefaultTransformSensitivity = 1.0f;
 float TransformSensitivity();
 void SetTransformSensitivity(float value);
 void DragTransformSensitivity(float from, float pixels);

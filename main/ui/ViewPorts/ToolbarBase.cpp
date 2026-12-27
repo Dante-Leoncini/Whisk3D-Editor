@@ -248,13 +248,11 @@ bool TransformSensitivityVisible(const ViewportBase* vp) {
         !SpatialAnimationMode(vp) && !InsetActive() && !BevelActive();
 }
 enum { BBProportional = 2, BBSensitivity = 3 };
-extern bool W3dConfigSave();
 static PropFloat* sensitivityField = NULL;
 static ViewportBase* sensitivityOwner = NULL;
 static float sensitivityInput;
 static void CommitSensitivity() {
     SetTransformSensitivity(sensitivityInput);
-    W3dConfigSave();
     g_redraw = true;
 }
 
@@ -516,7 +514,6 @@ void BrushBarDragMove(int mx, int my){
 void BrushBarDragRelease(){
     if (!gBBvp) return;
     if (gBBTimingGesture && gBBMoved) SpatialAnimationTimingEnd(gBBvp);
-    if (gBBMoved && gBBidx == BBSensitivity) W3dConfigSave();
     if (!gBBMoved && gBBidx != BBProportional){   // (la barra de influencia solo se arrastra: el transform ya usa el teclado)
         // TAP / click simple: edicion numerica EXACTA. En PC alcanza el campo inline (el teclado
         // fisico entra por g_activeTextField); en tactil hace falta ademas el teclado en pantalla.
@@ -587,7 +584,6 @@ bool BrushBarKey(ViewportBase* vp, int key){
             int dir = (key == LayoutKey::Right) ? +1 : -1;
             if (TransformSensitivityVisible(vp)) {
                 SetTransformSensitivity(TransformSensitivity() * (dir > 0 ? 1.1f : 1.0f / 1.1f));
-                W3dConfigSave();
                 g_redraw = true;
                 return true;
             }

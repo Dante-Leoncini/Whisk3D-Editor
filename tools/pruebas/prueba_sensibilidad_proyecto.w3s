@@ -1,0 +1,41 @@
+window 1100 800
+scale 1
+layoutdefault
+viewtouch 0
+trpanel off
+add cube
+objname PruebaSensibilidad
+savew3d sensibilidad_uno_v4.w3d
+openw3d sensibilidad_uno_v4.w3d
+sensitivityis 1
+changes n 0
+
+# Ajustar la sensibilidad sin trasladar el objeto deja un cambio en el proyecto.
+evmouse move 220 220 none
+keyreal 3d G
+key Left_Shift down
+evmouse move 320 220 none
+key Left_Shift up
+key Escape
+sensitivityis 2
+changes n 1
+savew3d sensibilidad_dos_v4.w3d
+changes n 0
+
+openw3d sensibilidad_uno_v4.w3d
+sensitivityis 1
+openw3d sensibilidad_dos_v4.w3d
+sensitivityis 2
+changes n 0
+propstab 0
+propclick New project
+menupick Default
+projectpending nofile
+sensitivityis 1
+openw3d sensibilidad_dos_v4.w3d
+sensitivityis 2
+
+# Un archivo anterior al campo no hereda la sensibilidad del proyecto activo.
+openw3d prueba_hornear_resorte.w3d
+sensitivityis 1
+changes n 0

@@ -1034,7 +1034,6 @@ static bool g_dismissingTransformPad = false;
 
 // Track physical Shift keys independently of selection and navigation modifiers.
 static unsigned sensitivityShifts = 0;
-static bool sensitivityChanged = false;
 static void TrackSensitivityShift(const SDL_Event& e) {
     if (e.type == SDL_KEYDOWN || e.type == SDL_KEYUP) {
         const SDL_Keycode key = e.key.keysym.sym;
@@ -1044,11 +1043,6 @@ static void TrackSensitivityShift(const SDL_Event& e) {
         else sensitivityShifts &= ~bit;
     } else if (e.type == SDL_WINDOWEVENT && e.window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
         sensitivityShifts = 0;
-    } else return;
-    if (!sensitivityShifts && sensitivityChanged) {
-        extern bool W3dConfigSave();
-        W3dConfigSave();
-        sensitivityChanged = false;
     }
 }
 
@@ -1056,7 +1050,6 @@ static void AdjustSensitivityWithMouse(Viewport3D* vp, int oldX, int oldY, int m
     const float travel = (float)(mx - oldX) - (float)(my - oldY);
     if (travel != 0) {
         DragTransformSensitivity(TransformSensitivity(), travel);
-        sensitivityChanged = true;
         g_redraw = true;
     }
     CheckWarpMouseInViewport(mx, my, vp);

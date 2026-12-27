@@ -19,7 +19,7 @@
 #include <algorithm>
 #include <cfloat>
 
-static float sensitivity = 1.0f;
+static float sensitivity = kDefaultTransformSensitivity;
 static float scaleTravel = 0.0f;
 
 float TransformSensitivity() { return sensitivity; }
