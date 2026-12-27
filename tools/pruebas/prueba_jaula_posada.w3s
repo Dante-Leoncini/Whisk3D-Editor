@@ -1,0 +1,8 @@
+selobj Cubo
+modadd subsurf
+modsubsurf 1
+mode edit
+editcagesubdivision
+mode object
+meshskintwo build
+editcagepose

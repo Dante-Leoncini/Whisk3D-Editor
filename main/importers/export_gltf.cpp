@@ -1,3 +1,5 @@
+#include "GltfTransform.h"
+#include "../../thirdparty/meshoptimizer/meshoptimizer.h"
 #include "W3dLang.h"   // T(): los avisos salen en el idioma del editor
 #include "io/W3dMeshBin.h"   // la edicion pendiente de una malla de un recurso (se materializa al exportar)
 #include "objects/MeshResource.h" // W3dMeshReleaseEdit: vuelve a quedar pendiente al terminar
@@ -11,6 +13,8 @@
 #include "objects/Armature.h"
 #include "objects/Materials.h"
 #include "objects/Textures.h"
+#include "objects/Camera.h"
+#include "objects/Light.h"
 #include "objects/Objects.h"             // SceneCollection / ObjectType
 #include "objects/ObjectMode.h"          // RotGlobalOf (normales a mundo en mallas estaticas)
 #include "animation/SkeletalAnimation.h" // SkelMatRotEuler + BoneTrack/SkeletalAnimation
@@ -58,6 +62,7 @@ void putU32(std::vector<unsigned char>& b, uint32_t v) { b.push_back((unsigned c
 void putU16(std::vector<unsigned char>& b, uint16_t v) { b.push_back((unsigned char)(v & 0xFF)); b.push_back((unsigned char)((v >> 8) & 0xFF)); }
 
 // ---- base64 (buffer embebido del .gltf) ----
+bool IsNonWhiteColor(float value) { return value != 1.0f; }
 void b64encode(const std::vector<unsigned char>& in, std::string& out) {
     static const char* T = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     size_t i = 0;
@@ -91,6 +96,17 @@ void CollectMeshes(Object* o, bool selectedOnly, std::vector<Mesh*>& out) {
     }
 }
 
+static void CollectSceneNodes(Object* parent,bool selected,std::vector<Object*>& nodes) {
+    if (!parent) return;
+    for (size_t i=0;i<parent->Childrens.size();++i) {
+        Object* o=parent->Childrens[i];
+        const ObjectType type=o->getType();
+        if ((!selected || o->select) && (type==ObjectType::camera || type==ObjectType::light ||
+              type==ObjectType::empty || type==ObjectType::armature)) nodes.push_back(o);
+        CollectSceneNodes(o,selected,nodes);
+    }
+}
+
 // euler (grados, orden del hueso) -> quaternion (x,y,z,w), para node.rotation y los samplers de rotacion
 void EulerAQuat(const Vector3& e, int order, float& x, float& y, float& z, float& w) {
     Matrix4 R = SkelMatRotEuler(e, order);
@@ -103,15 +119,7 @@ void EulerAQuat(const Vector3& e, int order, float& x, float& y, float& z, float
 // de la skinMatrix animada -> el FK estandar de glTF reproduce el bind/animacion de CUALQUIER rig (incluido biped).
 void DecomposeTRSQuat(const Matrix4& M, Vector3& T, float& qx, float& qy, float& qz, float& qw, Vector3& S) {
     T = Vector3(M.m[12], M.m[13], M.m[14]);
-    float sx = sqrtf(M.m[0]*M.m[0] + M.m[1]*M.m[1] + M.m[2]*M.m[2]);
-    float sy = sqrtf(M.m[4]*M.m[4] + M.m[5]*M.m[5] + M.m[6]*M.m[6]);
-    float sz = sqrtf(M.m[8]*M.m[8] + M.m[9]*M.m[9] + M.m[10]*M.m[10]);
-    S = Vector3(sx ? sx : 1.0f, sy ? sy : 1.0f, sz ? sz : 1.0f);
-    Matrix4 R; R.Identity();
-    if (sx > 1e-8f) { R.m[0] = M.m[0]/sx; R.m[1] = M.m[1]/sx; R.m[2] = M.m[2]/sx; }
-    if (sy > 1e-8f) { R.m[4] = M.m[4]/sy; R.m[5] = M.m[5]/sy; R.m[6] = M.m[6]/sy; }
-    if (sz > 1e-8f) { R.m[8] = M.m[8]/sz; R.m[9] = M.m[9]/sz; R.m[10] = M.m[10]/sz; }
-    Quaternion q = Quaternion::FromMatrix(R);
+    const Quaternion q=GltfRotationScale(M,S);
     qx = q.x; qy = q.y; qz = q.z; qw = q.w;
 }
 
@@ -124,6 +132,30 @@ Matrix4 WorldLocal(const std::vector<Matrix4>& world, const std::vector<int>& pa
 struct Bufb {
     std::vector<unsigned char> bin;
     std::vector<std::string> BVs, ACCs;
+    bool compress;
+    size_t fallbackBytes;
+    explicit Bufb(bool useCompression) : compress(useCompression),fallbackBytes(0) {}
+    void NumericView(size_t offset,size_t count,size_t stride,int target,const uint32_t* indices=NULL) {
+        const size_t raw=count*stride;
+        const std::string usage=target?",\"target\":"+Itos(target):"";
+        if (compress && raw) {
+            const size_t bound=indices?meshopt_encodeIndexSequenceBound(count,(size_t)*std::max_element(indices,indices+count)+1):
+                                       meshopt_encodeVertexBufferBound(count,stride);
+            std::vector<unsigned char> encoded(bound);
+            const size_t size=indices?meshopt_encodeIndexSequence(&encoded[0],bound,indices,count):
+                                      meshopt_encodeVertexBufferLevel(&encoded[0],bound,&bin[offset],count,stride,2,0);
+            if (size && size<raw) {
+                bin.resize(offset); bin.insert(bin.end(),encoded.begin(),encoded.begin()+size);
+                const std::string codec="{\"buffer\":0,\"byteOffset\":"+Itos(offset)+",\"byteLength\":"+Itos(size)+
+                    ",\"byteStride\":"+Itos(stride)+",\"count\":"+Itos(count)+",\"mode\":\""+(indices?"INDICES":"ATTRIBUTES")+"\"}";
+                BVs.push_back("{\"buffer\":1,\"byteOffset\":"+Itos(fallbackBytes)+",\"byteLength\":"+Itos(raw)+usage+
+                              ",\"extensions\":{\"EXT_meshopt_compression\":"+codec+"}}");
+                fallbackBytes+=raw;
+                return;
+            }
+        }
+        BVs.push_back("{\"buffer\":0,\"byteOffset\":"+Itos(offset)+",\"byteLength\":"+Itos(raw)+usage+"}");
+    }
     void align4() { while (bin.size() % 4) bin.push_back(0); }
     int addImage(const unsigned char* data, size_t length) {
         align4();
@@ -138,9 +170,7 @@ struct Bufb {
         align4(); size_t off = bin.size();
         for (size_t i = 0; i < data.size(); i++) putF(bin, data[i]);
         int count = ncomp ? (int)(data.size() / ncomp) : 0;
-        std::string bv = "{\"buffer\":0,\"byteOffset\":" + Itos((long)off) + ",\"byteLength\":" + Itos((long)(bin.size() - off));
-        if (target) bv += ",\"target\":" + Itos(target);
-        bv += "}"; BVs.push_back(bv);
+        NumericView(off,count,ncomp*4,target);
         std::string a = "{\"bufferView\":" + Itos((long)BVs.size() - 1) + ",\"componentType\":5126,\"count\":" + Itos(count) + ",\"type\":\"" + type + "\"";
         if (minmax && count > 0) {
             std::string mn, mx; // solo las listas de valores; los "min"/"max":[ los pone el concat de abajo
@@ -156,7 +186,7 @@ struct Bufb {
     int addU16Vec4(const std::vector<uint16_t>& data) {
         align4(); size_t off = bin.size();
         for (size_t i = 0; i < data.size(); i++) putU16(bin, data[i]);
-        std::string bv = "{\"buffer\":0,\"byteOffset\":" + Itos((long)off) + ",\"byteLength\":" + Itos((long)(bin.size() - off)) + ",\"target\":34962}"; BVs.push_back(bv);
+        NumericView(off,data.size()/4,8,34962);
         std::string a = "{\"bufferView\":" + Itos((long)BVs.size() - 1) + ",\"componentType\":5123,\"count\":" + Itos((long)(data.size() / 4)) + ",\"type\":\"VEC4\"}"; ACCs.push_back(a);
         return (int)ACCs.size() - 1;
     }
@@ -164,9 +194,34 @@ struct Bufb {
     int addIndices(const std::vector<uint32_t>& data) {
         align4(); size_t off = bin.size();
         for (size_t i = 0; i < data.size(); i++) putU32(bin, data[i]);
-        std::string bv = "{\"buffer\":0,\"byteOffset\":" + Itos((long)off) + ",\"byteLength\":" + Itos((long)(bin.size() - off)) + ",\"target\":34963}"; BVs.push_back(bv);
+        NumericView(off,data.size(),4,34963,data.empty()?NULL:&data[0]);
         std::string a = "{\"bufferView\":" + Itos((long)BVs.size() - 1) + ",\"componentType\":5125,\"count\":" + Itos((long)data.size()) + ",\"type\":\"SCALAR\"}"; ACCs.push_back(a);
         return (int)ACCs.size() - 1;
+    }
+};
+
+struct GltfTextureTable {
+    std::vector<std::string> samplers, textures;
+    std::map<int,int> samplerId;
+    std::map<std::pair<int,int>,int> textureId;
+    int Bind(int image,const Material* mat,int slot) {
+        int code=mat?mat->Sampling(slot):0;
+        if (!code) {
+            bool linear=!mat || mat->filtered,repeat=!mat || mat->repeat;
+            code=W3dSampling::Pack(linear?9729:9728,linear?9729:9728,repeat?10497:33071,repeat?10497:33071);
+        }
+        const std::pair<int,int> key(image,code);
+        std::map<std::pair<int,int>,int>::const_iterator found=textureId.find(key);
+        if (found!=textureId.end()) return found->second;
+        if (!samplerId.count(code)) {
+            samplerId[code]=(int)samplers.size();
+            samplers.push_back("{\"magFilter\":"+Itos(W3dSampling::Mag(code))+",\"minFilter\":"+Itos(W3dSampling::Min(code))+
+                               ",\"wrapS\":"+Itos(W3dSampling::S(code))+",\"wrapT\":"+Itos(W3dSampling::T(code))+"}");
+        }
+        int id=(int)textures.size();
+        textures.push_back("{\"sampler\":"+Itos(samplerId[code])+",\"source\":"+Itos(image)+"}");
+        textureId[key]=id;
+        return id;
     }
 };
 
@@ -949,9 +1004,57 @@ static void ExportShapeChannel(Bufb& buf,const Mesh& mesh,const std::vector<Anim
     samplers.push_back("{\"input\":"+Itos(in)+",\"output\":"+Itos(out)+",\"interpolation\":\""+interpolation+"\"}");
     channels.push_back("{\"sampler\":"+Itos(sampler)+",\"target\":{\"node\":"+Itos(node)+",\"path\":\"weights\"}}");
 }
-static void ExportMeshChannels(Bufb& buf,const Mesh& mesh,const std::vector<AnimProperty>& props,int node,float fps,
+// A glTF TRS sampler has one timing/interpolation for its three axes.
+static const char* TransformInterpolation(const std::vector<AnimProperty>& curves,int property,std::vector<int>& frames) {
+    bool linear=true,step=true,cubic=property!=AnimRotation;
+    for (size_t i=0; i<curves.size(); ++i) {
+        const AnimProperty& curve=curves[i];
+        if (curve.Property!=property || curve.keyframes.empty()) continue;
+        if (!curve.mods.empty()) linear=step=cubic=false;
+        if (curve.keyframes.size()!=frames.size()) cubic=false;
+        for (size_t k=1; k<curve.keyframes.size(); ++k) {
+            const int mode=curve.keyframes.Key(k-1).Interpolation;
+            linear=linear && mode==KfLinear;
+            step=step && mode==KfConstant;
+            if (cubic && mode==KfBezier) {
+                const float third=(frames[k]-frames[k-1])/3.f;
+                float x,y;
+                curve.EffectiveHandle(k-1,true,x,y);
+                if (fabsf(x-third)>.001f) cubic=false;
+                curve.EffectiveHandle(k,false,x,y);
+                if (fabsf(x+third)>.001f) cubic=false;
+            } else cubic=false;
+        }
+    }
+    if (linear) return "LINEAR";
+    if (step) return "STEP";
+    if (cubic) return "CUBICSPLINE";
+    // Mixed modes and horizontal Bezier handles need a sample on each playback frame.
+    const int first=frames.front(),last=frames.back();
+    frames.clear();
+    for (int f=first; f<last; ++f) frames.push_back(f);
+    frames.push_back(last);
+    return "LINEAR";
+}
+
+static void AddCubicTangents(const std::vector<AnimProperty>& curves,int property,float fps,std::vector<float>& values) {
+    std::vector<float> output(values.size()*3,0);
+    for (size_t k=0;k<values.size()/3;++k)
+        std::copy(values.begin()+k*3,values.begin()+k*3+3,output.begin()+k*9+3);
+    for (size_t i=0;i<curves.size();++i) {
+        const AnimProperty& curve=curves[i];
+        if (curve.Property!=property || curve.component<0 || curve.component>2) continue;
+        for (size_t k=0;k<curve.keyframes.size();++k)
+            for (int side=0;side<2;++side) {
+                float x,y; curve.EffectiveHandle(k,side==1,x,y);
+                if (x!=0) output[9*k+6*side+curve.component]=fps*y/x;
+            }
+    }
+    values.swap(output);
+}
+static void ExportObjectChannels(Bufb& buf,Object& mesh,const std::vector<AnimProperty>& props,int node,float fps,
                                std::vector<std::string>& channels,std::vector<std::string>& samplers) {
-    ExportShapeChannel(buf,mesh,props,node,fps,channels,samplers);
+    if (mesh.getType()==ObjectType::mesh) ExportShapeChannel(buf,(Mesh&)mesh,props,node,fps,channels,samplers);
     const int propsExp[3] = { AnimPosition, AnimRotation, AnimScale };
     for (int pe = 0; pe < 3; pe++) {
         int prop = propsExp[pe];
@@ -965,6 +1068,7 @@ static void ExportMeshChannels(Bufb& buf,const Mesh& mesh,const std::vector<Anim
         std::sort(frames.begin(), frames.end());
         frames.erase(std::unique(frames.begin(), frames.end()), frames.end());
         Vector3 def = (prop==AnimPosition)?mesh.pos : (prop==AnimRotation)?mesh.rotEuler : mesh.scale;
+        const std::string interpolation=TransformInterpolation(props,prop,frames);
         std::vector<float> times(frames.size()), vals;
         for (size_t k = 0; k < frames.size(); k++) {
             times[k] = (float)(frames[k]-1)/fps;
@@ -975,15 +1079,19 @@ static void ExportMeshChannels(Bufb& buf,const Mesh& mesh,const std::vector<Anim
         }
         if (prop==AnimRotation) for (size_t k=1;k<frames.size();k++){ float* c=&vals[k*4]; float* p=&vals[(k-1)*4];
             if (c[0]*p[0]+c[1]*p[1]+c[2]*p[2]+c[3]*p[3]<0){ c[0]=-c[0];c[1]=-c[1];c[2]=-c[2];c[3]=-c[3]; } } // hemisferio
+        if (interpolation=="CUBICSPLINE") AddCubicTangents(props,prop,fps,vals);
         int inAcc = buf.addFloats(times, 1, "SCALAR", 0, true);
         int outAcc = buf.addFloats(vals, prop==AnimRotation?4:3, prop==AnimRotation?"VEC4":"VEC3", 0, false);
         int sIdx = (int)samplers.size();
-        samplers.push_back("{\"input\":"+Itos(inAcc)+",\"output\":"+Itos(outAcc)+",\"interpolation\":\"LINEAR\"}");
+        samplers.push_back("{\"input\":"+Itos(inAcc)+",\"output\":"+Itos(outAcc)+",\"interpolation\":\""+interpolation+"\"}");
         channels.push_back("{\"sampler\":"+Itos(sIdx)+",\"target\":{\"node\":"+Itos(node)+",\"path\":\""+std::string(path)+"\"}}");
     }
 }
 
 bool ExportGLTF(const std::string& filepath, bool selectedOnly, bool binary) {
+    return ExportGLTF(filepath,selectedOnly,binary,false);
+}
+bool ExportGLTF(const std::string& filepath, bool selectedOnly, bool binary, bool compress) {
     std::vector<Mesh*> meshes;
     Armature* arm = NULL;
     if (g_w3dExportVrm) {
@@ -1010,7 +1118,20 @@ bool ExportGLTF(const std::string& filepath, bool selectedOnly, bool binary) {
         for (size_t i = 0; i < meshes.size() && !arm; ++i) arm = meshes[i]->skinArmature;
     }
     const int nBones = arm ? (int)arm->bones.size() : 0;
-    if (meshes.empty()) { w3dLogfE("ExportGLTF: no hay meshes"); Notify(T("glTF: nothing to export"), true); return false; }
+    std::vector<Object*> sceneObjects;
+    if (!g_w3dExportVrm) CollectSceneNodes(SceneCollection,selectedOnly,sceneObjects);
+    std::vector<Armature*> rigs;
+    std::map<Armature*,int> rigId;
+    if (arm) { rigs.push_back(arm); rigId[arm]=0; }
+    for (size_t i=0;i<meshes.size();++i) {
+        Armature* rig=meshes[i]->skinArmature;
+        if (rig && !rig->bones.empty() && !rigId.count(rig)) { rigId[rig]=(int)rigs.size(); rigs.push_back(rig); }
+    }
+    for (size_t i=0;i<sceneObjects.size();++i) if (sceneObjects[i]->getType()==ObjectType::armature) {
+        Armature* rig=(Armature*)sceneObjects[i];
+        if (!rig->bones.empty() && !rigId.count(rig)) { rigId[rig]=(int)rigs.size(); rigs.push_back(rig); }
+    }
+    if (meshes.empty() && sceneObjects.empty()) { w3dLogfE("ExportGLTF: no hay meshes"); Notify(T("glTF: nothing to export"), true); return false; }
     // las mallas de un RECURSO compartido tienen la edicion (las caras) PENDIENTE: el export
     // emite por caras, asi que se leen antes (objects/MeshResource.h) y, al terminar, las que se
     // leyeron solo para esto vuelven a quedar pendientes (no queda la memoria de todas cargada)
@@ -1031,8 +1152,9 @@ bool ExportGLTF(const std::string& filepath, bool selectedOnly, bool binary) {
 
     ProgressStart(T("Exporting glTF..."));
 
-    Bufb buf;
-    std::vector<std::string> nodesJson, meshesJson, animsJson, matsJson, texsJson, imgsJson;
+    Bufb buf(compress);
+    std::vector<std::string> nodesJson, meshesJson, animsJson, matsJson, imgsJson;
+    GltfTextureTable textureTable;
     std::vector<int> vrmMeshNodes;   // nodo glTF de cada malla de vrmMeshIds (VRM 1.0 enlaza expresiones por nodo)
     std::vector< std::pair<int, Mesh*> > vrmMeshIds;   // (indice glTF de la malla, malla): para las expresiones VRM
     const bool mtOut = g_w3dExportVrm && binary;   // MToon solo en un VRM: en un glTF comun los materiales salen como siempre
@@ -1081,10 +1203,10 @@ bool ExportGLTF(const std::string& filepath, bool selectedOnly, bool binary) {
         name += "_" + Itos((long)i);
         imgsJson.push_back("{\"name\":\"" + Jesc(name) + "\",\"bufferView\":" +
                            Itos(view) + ",\"mimeType\":\"" + mime + "\"}");
-        texsJson.push_back("{\"sampler\":0,\"source\":" + Itos((long)i) + "}");
     }
-    std::map<std::pair<Texture*, Texture*>, int> packedMaps;
-    bool usesEmissiveStrength = false;
+    std::map<std::pair<Texture*,Texture*>,int> packedMaps;
+    bool usesUnlit=false;
+    bool usesEmissiveStrength = false, usesTransmission=false, usesIor=false;
     std::vector<std::string> mtoonProps0;   // VRM 0.x: materialProperties de los materiales MToon ("" = uno comun)
     for (size_t i = 0; i < mats.size(); i++) {
         Material* mat = mats[i];
@@ -1093,11 +1215,11 @@ bool ExportGLTF(const std::string& filepath, bool selectedOnly, bool binary) {
         W3dMToon mtp; Texture* mtex[4] = { NULL, NULL, NULL, NULL };
         const bool isMT = mtOut && W3dMToonRead(mat, mtp, mtex);
         float dc[4];
-        for (int k = 0; k < 4; k++) dc[k] = (isMT && k < 3) ? W3dMToonSrgbToLin(mat->diffuse[k]) : mat->diffuse[k];
+        for (int k = 0; k < 4; k++) dc[k] = (k < 3) ? W3dMToonSrgbToLin(mat->diffuse[k]) : mat->diffuse[k];
         std::string j = "{\"name\":\"" + Jesc(mat->name) + "\",\"pbrMetallicRoughness\":{\"baseColorFactor\":["
             + Ftos(dc[0]) + "," + Ftos(dc[1]) + "," + Ftos(dc[2]) + "," + Ftos(dc[3]) + "]";
         if (mat->textureOn && mat->texture && texIdx.count(mat->texture))
-            j += ",\"baseColorTexture\":" + TextureInfo(texIdx[mat->texture], mat->uvMap[W3D_MAP_BASE]);
+            j += ",\"baseColorTexture\":" + TextureInfo(textureTable.Bind(texIdx[mat->texture],mat,W3D_MAP_BASE), mat->uvMap[W3D_MAP_BASE]);
 
         float roughFactor = UnitFactor(mat->rtRoughness), metalFactor = UnitFactor(mat->rtMetallic);
         Texture* rough = mat->mapWithTexture[W3D_MAP_ROUGHNESS] ? mat->mapTex[W3D_MAP_ROUGHNESS] : NULL;
@@ -1106,7 +1228,7 @@ bool ExportGLTF(const std::string& filepath, bool selectedOnly, bool binary) {
         // metallicRoughnessTexture. Los dos mapas originales viajan en extras.
         if (rough && metal && mat->uvMap[W3D_MAP_ROUGHNESS] != mat->uvMap[W3D_MAP_METALLIC]) metal = NULL;
         if (rough || metal) {
-            const std::pair<Texture*, Texture*> key(rough, metal);
+            const std::pair<Texture*,Texture*> key(rough,metal);
             if (!packedMaps.count(key)) {
                 const int view = EmbedMetallicRoughness(buf, rough, metal);
                 if (view < 0) {
@@ -1115,36 +1237,43 @@ bool ExportGLTF(const std::string& filepath, bool selectedOnly, bool binary) {
                     return false;
                 }
                 const int imageIndex = (int)imgsJson.size();
-                const int textureIndex = (int)texsJson.size();
                 imgsJson.push_back("{\"name\":\"MetallicRoughness_" + Itos(imageIndex) +
                                    "\",\"bufferView\":" + Itos(view) + ",\"mimeType\":\"image/png\"}");
-                texsJson.push_back("{\"sampler\":0,\"source\":" + Itos(imageIndex) + "}");
-                packedMaps[key] = textureIndex;
+                packedMaps[key] = imageIndex;
             }
-            j += ",\"metallicRoughnessTexture\":" + TextureInfo(packedMaps[key],
+            j += ",\"metallicRoughnessTexture\":" + TextureInfo(textureTable.Bind(packedMaps[key],mat,rough?W3D_MAP_ROUGHNESS:W3D_MAP_METALLIC),
                     mat->uvMap[rough ? W3D_MAP_ROUGHNESS : W3D_MAP_METALLIC]);
             if (rough) roughFactor = 1.0f;
             if (metal) metalFactor = 1.0f;
         }
         j += ",\"metallicFactor\":" + Ftos(metalFactor) + ",\"roughnessFactor\":" + Ftos(roughFactor) + "}";
         if (mat->normalMap && mat->normalTexture)
-            j += ",\"normalTexture\":" + TextureInfo(texIdx[mat->normalTexture], mat->uvMap[W3D_MAP_NORMAL]);
+            j += ",\"normalTexture\":" + TextureInfo(textureTable.Bind(texIdx[mat->normalTexture],mat,W3D_MAP_NORMAL), mat->uvMap[W3D_MAP_NORMAL]);
         Texture* emission = mat->mapWithTexture[W3D_MAP_EMISSION] ? mat->mapTex[W3D_MAP_EMISSION] : NULL;
         const float energy = std::max(0.0f, mat->emissionStrength);
         const float factor = std::min(1.0f, energy);
         if (isMT) {   // la emision del MToon: factor lineal + su textura (la del shader)
             j += ",\"emissiveFactor\":[" + Ftos(W3dMToonSrgbToLin(mat->emission[0])) + "," +
                  Ftos(W3dMToonSrgbToLin(mat->emission[1])) + "," + Ftos(W3dMToonSrgbToLin(mat->emission[2])) + "]";
-            if (mtex[3] && texIdx.count(mtex[3])) j += ",\"emissiveTexture\":" + TextureInfo(texIdx[mtex[3]], 0);
+            if (mtex[3] && texIdx.count(mtex[3])) j += ",\"emissiveTexture\":" + TextureInfo(textureTable.Bind(texIdx[mtex[3]],mat,W3D_MAP_EMISSION), 0);
         } else if (emission || mat->emission[0] > 0 || mat->emission[1] > 0 || mat->emission[2] > 0) {
-            j += ",\"emissiveFactor\":[" + Ftos(factor * (emission ? 1.0f : UnitFactor(mat->emission[0]))) +
-                 "," + Ftos(factor * (emission ? 1.0f : UnitFactor(mat->emission[1]))) +
-                 "," + Ftos(factor * (emission ? 1.0f : UnitFactor(mat->emission[2]))) + "]";
-            if (emission) j += ",\"emissiveTexture\":" + TextureInfo(texIdx[emission], mat->uvMap[W3D_MAP_EMISSION]);
+            j += ",\"emissiveFactor\":[" + Ftos(factor * (emission ? 1.0f : W3dMToonSrgbToLin(mat->emission[0]))) +
+                 "," + Ftos(factor * (emission ? 1.0f : W3dMToonSrgbToLin(mat->emission[1]))) +
+                 "," + Ftos(factor * (emission ? 1.0f : W3dMToonSrgbToLin(mat->emission[2]))) + "]";
+            if (emission) j += ",\"emissiveTexture\":" + TextureInfo(textureTable.Bind(texIdx[emission],mat,W3D_MAP_EMISSION), mat->uvMap[W3D_MAP_EMISSION]);
             if (energy > 1.0f) {
                 usesEmissiveStrength = true;
                 matExt.push_back("\"KHR_materials_emissive_strength\":{\"emissiveStrength\":" + Ftos(energy) + "}");
             }
+        }
+        Texture* transmission=mat->mapWithTexture[W3D_MAP_TRANSMISSION] ? mat->mapTex[W3D_MAP_TRANSMISSION] : NULL;
+        if (mat->lighting && !isMT && (transmission || mat->transmission>0)) {
+            std::string tr="\"KHR_materials_transmission\":{\"transmissionFactor\":"+Ftos(transmission ? 1.f : UnitFactor(mat->transmission));
+            if (transmission) tr+=",\"transmissionTexture\":"+TextureInfo(textureTable.Bind(texIdx[transmission],mat,W3D_MAP_TRANSMISSION),mat->uvMap[W3D_MAP_TRANSMISSION]);
+            matExt.push_back(tr+"}"); usesTransmission=true;
+        }
+        if (mat->lighting && !isMT && mat->ior>=1 && mat->ior!=1.5f && (mat->ior!=1 || transmission || mat->transmission>0)) {
+            matExt.push_back("\"KHR_materials_ior\":{\"ior\":"+Ftos(mat->ior)+"}"); usesIor=true;
         }
         // doubleSided: propiedad ESTANDAR de glTF -> culling off = doubleSided true (lo entienden otros viewers).
         j += std::string(",\"doubleSided\":") + (mat->culling ? "false" : "true");
@@ -1152,7 +1281,7 @@ bool ExportGLTF(const std::string& filepath, bool selectedOnly, bool binary) {
         else if (mat->alphaTest > 0.0f)  j += ",\"alphaMode\":\"MASK\",\"alphaCutoff\":" + Ftos(mat->alphaTest);
         // el RESTO de los flags de Whisk3D (lighting/reflejo/etc) van en "extras": el mecanismo ESTANDAR de glTF
         // para datos de aplicacion (otros viewers los ignoran; nuestro importer los lee de vuelta -> round-trip exacto).
-        j += std::string(",\"extras\":{\"w3d_lighting\":") + (mat->lighting?"true":"false")
+        j += std::string(",\"extras\":{\"w3d_linearFactors\":true,\"w3d_lighting\":") + (mat->lighting?"true":"false")
            + ",\"w3d_culling\":"     + (mat->culling?"true":"false")
            + ",\"w3d_textureOn\":"   + (mat->textureOn?"true":"false")
            + ",\"w3d_filtered\":"    + (mat->filtered?"true":"false")
@@ -1170,20 +1299,20 @@ bool ExportGLTF(const std::string& filepath, bool selectedOnly, bool binary) {
            + ",\"w3d_emission\":["   + Ftos(mat->emission[0]) + "," + Ftos(mat->emission[1]) + "," + Ftos(mat->emission[2]) + "]"
            + ",\"w3d_emissionStrength\":" + Ftos(mat->emissionStrength);
         if (mat->texture && !mat->textureOn)
-            j += ",\"w3d_baseTexture\":" + TextureInfo(texIdx[mat->texture], mat->uvMap[W3D_MAP_BASE]);
+            j += ",\"w3d_baseTexture\":" + TextureInfo(textureTable.Bind(texIdx[mat->texture],mat,W3D_MAP_BASE), mat->uvMap[W3D_MAP_BASE]);
         if (mat->normalTexture && !mat->normalMap)
-            j += ",\"w3d_normalTexture\":" + TextureInfo(texIdx[mat->normalTexture], mat->uvMap[W3D_MAP_NORMAL]);
+            j += ",\"w3d_normalTexture\":" + TextureInfo(textureTable.Bind(texIdx[mat->normalTexture],mat,W3D_MAP_NORMAL), mat->uvMap[W3D_MAP_NORMAL]);
         if (mat->textureB && texIdx.count(mat->textureB))
-            j += ",\"w3d_textureB\":" + TextureInfo(texIdx[mat->textureB]) + ",\"w3d_mixB\":" + Ftos(mat->mixB);
+            j += ",\"w3d_textureB\":" + TextureInfo(textureTable.Bind(texIdx[mat->textureB],mat,W3D_MAP_BASE)) + ",\"w3d_mixB\":" + Ftos(mat->mixB);
         if (mat->toon && mat->textureB && texIdx.count(mat->textureB))   // sombreado toon: la rampa y como se aplica
-            j += ",\"w3d_toon\":" + TextureInfo(texIdx[mat->textureB]) + ",\"w3d_toonMix\":\""
+            j += ",\"w3d_toon\":" + TextureInfo(textureTable.Bind(texIdx[mat->textureB],mat,W3D_MAP_BASE)) + ",\"w3d_toonMix\":\""
                + (mat->toon == 2 ? "multiply" : "subtract") + "\"";
         if (mat->outline > 0.0f) j += ",\"w3d_outline\":" + Ftos(mat->outline);
         if (!mat->layers.empty()) {   // capas de textura extra, con índices de texturas embebidas
             std::vector<std::string> cj;
             for (size_t c = 0; c < mat->layers.size(); c++) {
                 Texture* t = mat->layers[c].tex; if (!t || !texIdx.count(t)) continue;
-                cj.push_back("{\"texture\":" + TextureInfo(texIdx[t]) + ",\"mix\":" + Itos((long)mat->layers[c].blend)
+                cj.push_back("{\"texture\":" + TextureInfo(textureTable.Bind(texIdx[t],mat,W3D_MAP_BASE)) + ",\"mix\":" + Itos((long)mat->layers[c].blend)
                              + ",\"uv\":" + Itos((long)mat->layers[c].uvMap) + ",\"on\":" + (mat->layers[c].on ? "true" : "false") + "}");
             }
             j += ",\"w3d_layers\":[" + JoinArr(cj) + "]";
@@ -1193,32 +1322,38 @@ bool ExportGLTF(const std::string& filepath, bool selectedOnly, bool binary) {
             Texture* t = mat->mapTex[k];
             if (!t) continue;
             mapJson.push_back("{\"map\":\"" + std::string(W3dMatMapKey(k)) +
-                              "\",\"texture\":" + TextureInfo(texIdx[t], mat->uvMap[k]) +
+                              "\",\"texture\":" + TextureInfo(textureTable.Bind(texIdx[t],mat,k), mat->uvMap[k]) +
                               ",\"on\":" + (mat->mapWithTexture[k] ? "true" : "false") + "}");
         }
         if (!mapJson.empty()) j += ",\"w3d_mapTextures\":[" + JoinArr(mapJson) + "]";
         j += "}";
         if (isMT) {   // MToon: VRM 1.0 = extension del material; VRM 0.x = su elemento de materialProperties
-            int ti[4]; for (int q = 0; q < 4; q++) ti[q] = (mtex[q] && texIdx.count(mtex[q])) ? texIdx[mtex[q]] : -1;
+            int ti[4]; for (int q = 0; q < 4; q++) ti[q] = (mtex[q] && texIdx.count(mtex[q])) ? textureTable.Bind(texIdx[mtex[q]],mat,W3D_MAP_BASE) : -1;
             if (g_w3dVrm1) {
                 matExt.push_back("\"KHR_materials_unlit\":{}");
                 matExt.push_back("\"VRMC_materials_mtoon\":" + W3dMToonJson1(mat, mtp, ti));
                 mtAny = true;
             } else {
-                const int mainIdx = (mat->textureOn && mat->texture && texIdx.count(mat->texture)) ? texIdx[mat->texture] : -1;
+                const int mainIdx = (mat->textureOn && mat->texture && texIdx.count(mat->texture)) ? textureTable.Bind(texIdx[mat->texture],mat,W3D_MAP_BASE) : -1;
                 if (mtoonProps0.size() < mats.size()) mtoonProps0.resize(mats.size());
                 mtoonProps0[i] = W3dMToonJson0(mat, mtp, ti, mainIdx, mat->culling);
             }
         }
+        if (!mat->lighting && !isMT) { matExt.push_back("\"KHR_materials_unlit\":{}"); usesUnlit=true; }
         if (!matExt.empty()) j += ",\"extensions\":{" + JoinArr(matExt) + "}";
         j += "}";
         matsJson.push_back(j);
     }
 
     // ---- huesos -> nodos (node i = bone i) + inverseBindMatrices ----
-    std::map<std::string, int> jointByName;
-    int ibmAcc = -1, skinRootNode = -1;
-    if (arm && nBones > 0) {
+    std::vector<std::string> skinsJson, camerasJson, lightsJson;
+    std::vector<std::vector<int> > rigRoots(rigs.size());
+    std::vector<int> rigOffset(rigs.size());
+    std::vector<std::map<std::string,int> > jointIndices(rigs.size());
+    for (size_t ri=0;ri<rigs.size();++ri) {
+        Armature* arm=rigs[ri]; const int nBones=(int)arm->bones.size();
+        int offset=rigOffset[ri]=(int)nodesJson.size();
+        std::map<std::string,int>& jointByName=jointIndices[ri];
         for (int j = 0; j < nBones; j++) jointByName[arm->bones[j].name] = j;
         // inverseBindMatrix = la MISMA matriz que el motor multiplica en skinMatrix = world * X. Con g_skinFormula==1
         // (default) X = skinA (para el biped incluye clusterTransform + la correccion D; en rig limpio skinA==skinInvBind).
@@ -1226,7 +1361,7 @@ bool ExportGLTF(const std::string& filepath, bool selectedOnly, bool binary) {
         std::vector<float> ibm((size_t)nBones * 16);
         for (int j = 0; j < nBones; j++) { const Matrix4& X = (g_skinFormula == 1) ? arm->bones[j].skinA : arm->bones[j].skinInvBind;
             for (int k = 0; k < 16; k++) ibm[(size_t)j * 16 + k] = X.m[k]; }
-        ibmAcc = buf.addFloats(ibm, 16, "MAT4", 0, false);
+        int ibmAcc = buf.addFloats(ibm, 16, "MAT4", 0, false);
         // REST: el LOCAL de cada nodo se saca del BIND (parentBind^-1 * bind), NO del Lcl-rest. En un biped el FK del
         // Lcl-rest esta DEGENERADO (no reproduce el bind) -> exportar restT/R/S rompia la pose. El bind (TransformLink)
         // es siempre valido; asi el FK estandar de glTF reproduce el bind exacto. En rigs limpios bind == FK-world -> igual.
@@ -1245,7 +1380,7 @@ bool ExportGLTF(const std::string& filepath, bool selectedOnly, bool binary) {
             std::string n = "{\"name\":\"" + Jesc(b.name) + "\",\"translation\":[" + Ftos(T.x) + "," + Ftos(T.y) + "," + Ftos(T.z)
                 + "],\"rotation\":[" + Ftos(qx) + "," + Ftos(qy) + "," + Ftos(qz) + "," + Ftos(qw)
                 + "],\"scale\":[" + Ftos(S.x) + "," + Ftos(S.y) + "," + Ftos(S.z) + "]";
-            std::string kids; for (int c = 0; c < nBones; c++) if (arm->bones[c].parent == j) { if (!kids.empty()) kids += ","; kids += Itos(c); }
+            std::string kids; for (int c = 0; c < nBones; c++) if (arm->bones[c].parent == j) { if (!kids.empty()) kids += ","; kids += Itos(offset+c); }
             if (!kids.empty()) n += ",\"children\":[" + kids + "]";
             // VRMC_node_constraint (solo VRM 1.0): los que trajo el archivo, con el nodo fuente por NOMBRE de hueso
             if (g_w3dExportVrm && g_w3dVrm1 && binary) {
@@ -1259,19 +1394,22 @@ bool ExportGLTF(const std::string& filepath, bool selectedOnly, bool binary) {
                 }
             }
             n += "}"; nodesJson.push_back(n);
-            if (b.parent < 0 && skinRootNode < 0) skinRootNode = j; // primer hueso raiz = skeleton del skin
+            if (b.parent<0) rigRoots[ri].push_back(offset+j);
         }
+        std::vector<std::string> joints;
+        for (int b=0;b<nBones;++b) joints.push_back(Itos(offset+b));
+        std::string skin="{\"joints\":["+JoinArr(joints)+"],\"inverseBindMatrices\":"+Itos(ibmAcc);
+        if (rigRoots[ri].size()==1) skin+=",\"skeleton\":"+Itos(rigRoots[ri][0]);
+        skinsJson.push_back(skin+"}");
     }
-
     // ---- mallas -> nodos + meshes (una primitiva por mesh-part/material) ----
-    std::vector<int> sceneMeshNodes;
     std::map<Object*, int> objNode; // Object* de cada malla exportada -> su indice de nodo (para animaciones de objeto)
     for (size_t mi = 0; mi < meshes.size(); mi++) {
         ProgressUpdate((float)mi / (float)meshes.size());
         Mesh* m = meshes[mi];
         if (!m->vertex || m->vertexSize <= 0) continue;
         int nV = m->vertexSize;
-        bool skinned = (m->skinArmature == arm) && arm && nBones > 0;
+        bool skinned = m->skinArmature && rigId.count(m->skinArmature);
 
         // POSITION (bind pose). Skinned: espacio escena crudo (matchea skinInvBind). Estatica: a mundo.
         std::vector<float> POS((size_t)nV * 3);
@@ -1297,46 +1435,63 @@ bool ExportGLTF(const std::string& filepath, bool selectedOnly, bool binary) {
             uvAcc = buf.addFloats(UV, 2, "VEC2", 34962, false); }
         // capas UV extra (Mesh::uvExtra) -> TEXCOORD_1..: el unwrap propio de las capas de textura del material
         std::string uvExtraAttrs;
-        for (size_t k = 1; k < m->uvExtra.size() && k < 8; k++) {
+        for (size_t k = 1; k < m->uvExtra.size(); k++) {
             if ((int)m->uvExtra[k].size() != nV * 2) continue;
             uvExtraAttrs += ",\"TEXCOORD_" + Itos((long)k) + "\":" + Itos(buf.addFloats(m->uvExtra[k], 2, "VEC2", 34962, false));
         }
 
-        // JOINTS_0 / WEIGHTS_0 desde los vertex groups (por control-point): top-4 pesos por vertice, normalizados.
-        int jntAcc = -1, wgtAcc = -1;
-        if (skinned && !m->vertexGroups.empty() && !m->vertCtrlPoint.empty()) {
-            std::map<int, std::vector<std::pair<int, float> > > wOf; // control-point -> [(joint, peso)]
-            for (size_t g = 0; g < m->vertexGroups.size(); g++) {
-                VertexGroup* vg = m->vertexGroups[g]; if (!vg) continue;
-                std::map<std::string, int>::iterator it = jointByName.find(vg->name); if (it == jointByName.end()) continue;
-                int j = it->second;
-                for (size_t v = 0; v < vg->verts.size() && v < vg->weights.size(); v++) wOf[vg->verts[v]].push_back(std::make_pair(j, vg->weights[v]));
+        std::string skinAttrs;
+        if (skinned && !m->vertCtrlPoint.empty()) {
+            std::map<std::string,int>& jointByName=jointIndices[rigId[m->skinArmature]];
+            typedef std::vector<std::pair<int,float> > Influences;
+            std::map<int,Influences> points;
+            size_t sets = 1;
+            for (size_t g=0; g<m->vertexGroups.size(); ++g) {
+                const VertexGroup* group=m->vertexGroups[g];
+                if (!group || !jointByName.count(group->name)) continue;
+                for (size_t v=0; v<group->verts.size() && v<group->weights.size(); ++v) {
+                    if (!(group->weights[v]>0)) continue;
+                    Influences& list=points[group->verts[v]];
+                    list.push_back(std::make_pair(jointByName[group->name],group->weights[v]));
+                    sets=std::max(sets,(list.size()+3)/4);
+                }
             }
-            { size_t maxInf = 0, over4 = 0; for (std::map<int, std::vector<std::pair<int, float> > >::iterator it = wOf.begin(); it != wOf.end(); ++it) { if (it->second.size() > maxInf) maxInf = it->second.size(); if (it->second.size() > 4) over4++; }
-              if (over4) w3dLogfW("ExportGLTF: '%s' %d control-points con >4 influencias (max %d) -> glTF JOINTS_0 topea en 4, deform aproximada", m->name.c_str(), (int)over4, (int)maxInf); }
-            std::vector<uint16_t> JNT((size_t)nV * 4, 0);
-            std::vector<float> WGT((size_t)nV * 4, 0.0f);
-            for (int i = 0; i < nV; i++) {
-                int cp = (i < (int)m->vertCtrlPoint.size()) ? m->vertCtrlPoint[i] : -1;
-                std::map<int, std::vector<std::pair<int, float> > >::iterator it = wOf.find(cp);
-                if (it == wOf.end()) { WGT[(size_t)i*4] = 1.0f; continue; } // sin peso: 100% al hueso 0 (evita vertices sueltos)
-                std::vector<std::pair<int, float> >& lst = it->second;
-                int best[4] = {0,0,0,0}; float bw[4] = {0,0,0,0};
-                for (size_t e = 0; e < lst.size(); e++) { float w = lst[e].second;
-                    for (int s = 0; s < 4; s++) if (w > bw[s]) { for (int t = 3; t > s; t--) { bw[t] = bw[t-1]; best[t] = best[t-1]; } bw[s] = w; best[s] = lst[e].first; break; } }
-                float sum = bw[0] + bw[1] + bw[2] + bw[3]; if (sum <= 1e-8f) { WGT[(size_t)i*4] = 1.0f; continue; }
-                for (int s = 0; s < 4; s++) { JNT[(size_t)i*4+s] = (uint16_t)best[s]; WGT[(size_t)i*4+s] = bw[s] / sum; }
+            for (std::map<int,Influences>::iterator it=points.begin(); it!=points.end(); ++it) {
+                float sum=0;
+                for (size_t j=0; j<it->second.size(); ++j) sum+=it->second[j].second;
+                for (size_t j=0; j<it->second.size(); ++j) it->second[j].second/=sum;
             }
-            jntAcc = buf.addU16Vec4(JNT);
-            wgtAcc = buf.addFloats(WGT, 4, "VEC4", 34962, false);
+            for (size_t set=0; set<sets; ++set) {
+                std::vector<uint16_t> joints((size_t)nV*4,0);
+                std::vector<float> weights((size_t)nV*4,0);
+                for (int i=0; i<nV; ++i) {
+                    const int cp=i<(int)m->vertCtrlPoint.size()?m->vertCtrlPoint[i]:-1;
+                    std::map<int,Influences>::const_iterator it=points.find(cp);
+                    if (it==points.end()) { if (!set) weights[i*4]=1; continue; }
+                    for (size_t k=0; k<4 && 4*set+k<it->second.size(); ++k) {
+                        joints[4*i+k]=(uint16_t)it->second[4*set+k].first;
+                        weights[4*i+k]=it->second[4*set+k].second;
+                    }
+                }
+                skinAttrs+=",\"JOINTS_"+Itos(set)+"\":"+Itos(buf.addU16Vec4(joints));
+                skinAttrs+=",\"WEIGHTS_"+Itos(set)+"\":"+Itos(buf.addFloats(weights,4,"VEC4",34962,false));
+            }
         }
-
         // primitivas: una por mesh-part. Comparten los accessors de vertice; cambia indices + material.
         std::string attrs = "\"POSITION\":" + Itos(posAcc);
         if (nrmAcc >= 0) attrs += ",\"NORMAL\":" + Itos(nrmAcc);
         if (uvAcc >= 0)  attrs += ",\"TEXCOORD_0\":" + Itos(uvAcc);
         attrs += uvExtraAttrs;
-        if (jntAcc >= 0) attrs += ",\"JOINTS_0\":" + Itos(jntAcc) + ",\"WEIGHTS_0\":" + Itos(wgtAcc);
+        attrs += skinAttrs;
+        if (m->vertexColor) {
+            std::vector<float> colors((size_t)nV*4);
+            for (size_t i=0; i<colors.size(); ++i) colors[i]=m->vertexColor[i]/255.0f;
+            if (std::find_if(colors.begin(), colors.end(), IsNonWhiteColor) != colors.end())
+                attrs+=",\"COLOR_0\":"+Itos(buf.addFloats(colors,4,"VEC4",34962,false));
+        }
+
+        if (m->authoredTangents.size()==(size_t)nV*4)
+            attrs+=",\"TANGENT\":"+Itos(buf.addFloats(m->authoredTangents,4,"VEC4",34962,false));
 
         // SHAPE KEYS -> morph targets (densos, por vertice de render); los nombres van en mesh.extras.targetNames
         std::string targets, targetNames;
@@ -1352,7 +1507,14 @@ bool ExportGLTF(const std::string& filepath, bool selectedOnly, bool binary) {
                 if (cp>=0 && cp<points) std::copy(delta.begin()+3*cp,delta.begin()+3*cp+3,D.begin()+3*i);
             }
             if (k) { targets += ","; targetNames += ","; }
-            targets += "{\"POSITION\":" + Itos(buf.addFloats(D, 3, "VEC3", 34962, true)) + "}";
+            targets += "{\"POSITION\":" + Itos(buf.addFloats(D, 3, "VEC3", 34962, true));
+            for (int d=0;d<2;++d) {
+                if (d && m->authoredTangents.size()!=(size_t)nV*4) continue;
+                std::vector<float> values;
+                m->AddShapeDirections(values,(int)k,1,d!=0);
+                if (!values.empty()) targets+=std::string(d?",\"TANGENT\":" : ",\"NORMAL\":")+Itos(buf.addFloats(values,3,"VEC3",34962,false));
+            }
+            targets+="}";
             targetNames += "\"" + Jesc(sk.name) + "\"";
         }
 
@@ -1403,6 +1565,24 @@ bool ExportGLTF(const std::string& filepath, bool selectedOnly, bool binary) {
             if (!targets.empty()) pr += ",\"targets\":[" + targets + "]";
             pr += "}"; prims.push_back(pr);
         }
+        std::vector<uint32_t> lines, points;
+        std::vector<bool> used(nV,false);
+        for (size_t f=0; f<m->faces3d.size(); ++f) for (size_t k=0;k<m->faces3d[f].idx.size();++k) {
+            int v=m->faces3d[f].idx[k]; if (v>=0 && v<nV) used[v]=true;
+        }
+        for (size_t k=1;k<m->looseEdges.size();k+=2) {
+            int a=m->looseEdges[k-1], b=m->looseEdges[k];
+            if (a<0 || b<0 || a>=nV || b>=nV) continue;
+            used[a]=used[b]=true; lines.push_back(a); lines.push_back(b);
+        }
+        for (int v=0;v<nV;++v) if (!used[v]) points.push_back(v);
+        for (int mode=0;mode<=1;++mode) {
+            const std::vector<uint32_t>& indices=mode?lines:points;
+            if (indices.empty()) continue;
+            std::string pr="{\"mode\":"+Itos(mode)+",\"attributes\":{"+attrs+"},\"indices\":"+Itos(buf.addIndices(indices));
+            if (!targets.empty()) pr+=",\"targets\":["+targets+"]";
+            prims.push_back(pr+"}");
+        }
         if (prims.empty()) continue;
 
         int meshId = (int)meshesJson.size();
@@ -1417,27 +1597,87 @@ bool ExportGLTF(const std::string& filepath, bool selectedOnly, bool binary) {
         // nodo de la malla. Skinned: identidad + skin 0 (el armature deforma). Estatica: lleva el transform del
         // objeto (translation/rotation/scale del MUNDO) para respetar su origen/posicion; la POSITION va en LOCAL.
         std::string node = "{\"name\":\"" + Jesc(m->name.empty() ? std::string("Mesh") : m->name) + "\",\"mesh\":" + Itos(meshId);
-        if (skinned && jntAcc >= 0) { node += ",\"skin\":0"; }
-        else {
-            // BASE, no efectiva: lo que se escribe al archivo es la transform del objeto, no la
-            // de la ultima vista que se dibujo. Con la efectiva, un billboard exportaba la
-            // orientacion de la CAMARA horneada en el nodo del .gltf (ver Objects.h).
-            Matrix4 W; m->GetWorldMatrixBase(W);
-            Vector3 T, S; float qx, qy, qz, qw; DecomposeTRSQuat(W, T, qx, qy, qz, qw, S);
-            node += ",\"translation\":[" + Ftos(T.x) + "," + Ftos(T.y) + "," + Ftos(T.z) + "]";
-            node += ",\"rotation\":["    + Ftos(qx)  + "," + Ftos(qy)  + "," + Ftos(qz) + "," + Ftos(qw) + "]";
-            node += ",\"scale\":["       + Ftos(S.x) + "," + Ftos(S.y) + "," + Ftos(S.z) + "]";
-        }
+        if (skinned && !skinAttrs.empty()) { node += ",\"skin\":"+Itos(rigId[m->skinArmature]); }
         node += "}";
         int nodeIdx = (int)nodesJson.size();
         objNode[(Object*)m] = nodeIdx; // para exportar las animaciones de OBJETO (curvas TRS -> este nodo)
-        sceneMeshNodes.push_back(nodeIdx); vrmMeshNodes.push_back(nodeIdx);
+        vrmMeshNodes.push_back(nodeIdx);
         nodesJson.push_back(node);
     }
 
+    for (size_t i=0;i<sceneObjects.size();++i) {
+        Object* o=sceneObjects[i];
+        std::string node="{\"name\":\""+Jesc(o->name)+"\"";
+        if (o->getType()==ObjectType::camera) {
+            Camera* c=(Camera*)o;
+            const float near=std::max(.00001f,c->nearClip), far=std::max(near+.001f,c->farClip);
+            std::string lens;
+            if (c->orthographic) {
+                float aspect=c->aspect>0?c->aspect:1;
+                float y=std::max(.001f,c->OrthoExtent(tanf(c->fov*0.00872664626f)*10));
+                lens="{\"type\":\"orthographic\",\"orthographic\":{\"xmag\":"+Ftos(y*aspect)+",\"ymag\":"+Ftos(y);
+            } else {
+                lens="{\"type\":\"perspective\",\"perspective\":{\"yfov\":"+Ftos(std::max(.001f,c->fov)*.01745329252f);
+                if (c->aspect>0) lens+=",\"aspectRatio\":"+Ftos(c->aspect);
+            }
+            node+=",\"camera\":"+Itos(camerasJson.size());
+            camerasJson.push_back(lens+",\"znear\":"+Ftos(near)+",\"zfar\":"+Ftos(far)+"}}");
+        } else if (o->getType()==ObjectType::light) {
+            Light* l=(Light*)o;
+            const bool spot=!l->directional && l->spotCutoff<90.01f;
+            std::string light="{\"name\":\""+Jesc(o->name)+"\",\"type\":\""+(l->directional?"directional":spot?"spot":"point")+"\",\"color\":[";
+            for (int k=0;k<3;++k) light+=(k?",":"")+Ftos(W3dMToonSrgbToLin(l->diffuse[k]));
+            light+="],\"intensity\":"+Ftos(l->intensity*683*(l->directional?1:3.14159265f));
+            if (!l->directional && l->distance>0) light+=",\"range\":"+Ftos(l->distance);
+            if (spot) {
+                float outer=std::max(.0001f,std::min(1.5707963f,l->spotCutoff*.01745329252f));
+                float inner=outer*std::max(0.f,std::min(.99999f,1-l->spotExponent/8));
+                light+=",\"spot\":{\"innerConeAngle\":"+Ftos(inner)+",\"outerConeAngle\":"+Ftos(outer)+"}";
+            }
+            node+=",\"extensions\":{\"KHR_lights_punctual\":{\"light\":"+Itos(lightsJson.size())+"}}";
+            lightsJson.push_back(light+"}");
+        }
+        objNode[o]=(int)nodesJson.size();
+        nodesJson.push_back(node+"}");
+    }
+    // Store local transforms when the parent was exported, and world transforms at selection roots.
+    std::map<int,std::vector<std::string> > children;
+    std::vector<std::string> sceneNodes;
+    for (std::map<Object*,int>::iterator it=objNode.begin();it!=objNode.end();++it) {
+        Object* o=it->first; int id=it->second;
+        bool skin=o->getType()==ObjectType::mesh && rigId.count(((Mesh*)o)->skinArmature);
+        Object* parent=o->Parent;
+        while (parent && !objNode.count(parent)) parent=parent->Parent;
+        if (!skin && parent) children[objNode[parent]].push_back(Itos(id));
+        else sceneNodes.push_back(Itos(id));
+        if (skin) continue;
+        Matrix4 local; o->GetWorldMatrixBase(local);
+        if (parent) {
+            Matrix4 pw; parent->GetWorldMatrixBase(pw);
+            if (parent->getType()==ObjectType::light && ((Light*)parent)->directional)
+                pw=pw*Quaternion(.70710678f,-.70710678f,0,0).ToMatrix();
+            if (parent==o->Parent && !(parent->getType()==ObjectType::light && ((Light*)parent)->directional)) o->GetMatrixBase(local);
+            else local=pw.Inverse()*local;
+        }
+        if (o->getType()==ObjectType::light && ((Light*)o)->directional)
+            local=local*Quaternion(.70710678f,-.70710678f,0,0).ToMatrix();
+        Vector3 t,scale; float x,y,z,w; DecomposeTRSQuat(local,t,x,y,z,w,scale);
+        std::string& node=nodesJson[id]; node.resize(node.size()-1);
+        node+=",\"translation\":["+Ftos(t.x)+","+Ftos(t.y)+","+Ftos(t.z)+"],\"rotation\":["+Ftos(x)+","+Ftos(y)+","+Ftos(z)+","+Ftos(w)+"],\"scale\":["+Ftos(scale.x)+","+Ftos(scale.y)+","+Ftos(scale.z)+"]}";
+    }
+    for (size_t ri=0;ri<rigs.size();++ri) {
+        std::vector<std::string>& roots=objNode.count(rigs[ri])?children[objNode[rigs[ri]]]:sceneNodes;
+        for (size_t j=0;j<rigRoots[ri].size();++j) roots.push_back(Itos(rigRoots[ri][j]));
+    }
+    for (std::map<int,std::vector<std::string> >::iterator it=children.begin();it!=children.end();++it) {
+        std::string& node=nodesJson[it->first]; node.resize(node.size()-1);
+        node+=",\"children\":["+JoinArr(it->second)+"]}";
+    }
     // ---- animaciones (glTF rig): export DIRECTO de las curvas guardadas (euler -> quaternion), sin hornear. El rig
     //      glTF tiene un FK estandar valido, asi que las keyframes euler mapean 1:1. Preserva rest + animacion EXACTOS
     //      (hornear del skinMatrix cambiaba la orientacion de brazos/clavicula cuando el bind != node-rest). Sparse.
+    for (size_t ri=0;ri<rigs.size();++ri) {
+    Armature* arm=rigs[ri]; const int nBones=(int)arm->bones.size(),offset=rigOffset[ri];
     if (arm && nBones > 0 && !arm->animations.empty() && arm->skinGltf) {
         for (size_t ci = 0; ci < arm->animations.size(); ci++) {
             SkeletalAnimation* clip = arm->animations[ci]; if (!clip) continue;
@@ -1464,6 +1704,7 @@ bool ExportGLTF(const std::string& filepath, bool selectedOnly, bool binary) {
                     frames.erase(std::unique(frames.begin(), frames.end()), frames.end());
                     // valor de reposo del hueso para los componentes que no tengan curva propia
                     Vector3 def = (prop == AnimPosition) ? arm->bones[bone].restT : (prop == AnimRotation) ? arm->bones[bone].restR : arm->bones[bone].restS;
+                    const std::string interpolation=TransformInterpolation(tr.Properties,prop,frames);
                     std::vector<float> times(frames.size()), vals;
                     for (size_t k = 0; k < frames.size(); k++) {
                         times[k] = (float)(frames[k] - 1) / fps;
@@ -1473,11 +1714,12 @@ bool ExportGLTF(const std::string& filepath, bool selectedOnly, bool binary) {
                     }
                     if (prop == AnimRotation) for (size_t k = 1; k < frames.size(); k++) { float* c = &vals[k*4]; float* p = &vals[(k-1)*4];
                         if (c[0]*p[0]+c[1]*p[1]+c[2]*p[2]+c[3]*p[3] < 0) { c[0]=-c[0]; c[1]=-c[1]; c[2]=-c[2]; c[3]=-c[3]; } } // hemisferio para LINEAR
+                    if (interpolation=="CUBICSPLINE") AddCubicTangents(tr.Properties,prop,fps,vals);
                     int inAcc = buf.addFloats(times, 1, "SCALAR", 0, true);
                     int outAcc = buf.addFloats(vals, prop == AnimRotation ? 4 : 3, prop == AnimRotation ? "VEC4" : "VEC3", 0, false);
                     int sIdx = (int)samplers.size();
-                    samplers.push_back("{\"input\":" + Itos(inAcc) + ",\"output\":" + Itos(outAcc) + ",\"interpolation\":\"LINEAR\"}");
-                    channels.push_back("{\"sampler\":" + Itos(sIdx) + ",\"target\":{\"node\":" + Itos(bone) + ",\"path\":\"" + path + "\"}}");
+                    samplers.push_back("{\"input\":" + Itos(inAcc) + ",\"output\":" + Itos(outAcc) + ",\"interpolation\":\""+interpolation+"\"}");
+                    channels.push_back("{\"sampler\":" + Itos(sIdx) + ",\"target\":{\"node\":" + Itos(offset+bone) + ",\"path\":\"" + path + "\"}}");
                 }
             }
             if (channels.empty()) continue;
@@ -1543,9 +1785,9 @@ bool ExportGLTF(const std::string& filepath, bool selectedOnly, bool binary) {
                 samplers.push_back("{\"input\":"+Itos(inAcc)+",\"output\":"+Itos(tAcc)+",\"interpolation\":\"LINEAR\"}");
                 samplers.push_back("{\"input\":"+Itos(inAcc)+",\"output\":"+Itos(rAcc)+",\"interpolation\":\"LINEAR\"}");
                 samplers.push_back("{\"input\":"+Itos(inAcc)+",\"output\":"+Itos(sAcc)+",\"interpolation\":\"LINEAR\"}");
-                channels.push_back("{\"sampler\":"+Itos(base+0)+",\"target\":{\"node\":"+Itos(j)+",\"path\":\"translation\"}}");
-                channels.push_back("{\"sampler\":"+Itos(base+1)+",\"target\":{\"node\":"+Itos(j)+",\"path\":\"rotation\"}}");
-                channels.push_back("{\"sampler\":"+Itos(base+2)+",\"target\":{\"node\":"+Itos(j)+",\"path\":\"scale\"}}");
+                channels.push_back("{\"sampler\":"+Itos(base+0)+",\"target\":{\"node\":"+Itos(offset+j)+",\"path\":\"translation\"}}");
+                channels.push_back("{\"sampler\":"+Itos(base+1)+",\"target\":{\"node\":"+Itos(offset+j)+",\"path\":\"rotation\"}}");
+                channels.push_back("{\"sampler\":"+Itos(base+2)+",\"target\":{\"node\":"+Itos(offset+j)+",\"path\":\"scale\"}}");
             }
             if (channels.empty()) continue;
             // extras.frameRate: mismo motivo que el path clean (preservar el fps para el round-trip exacto)
@@ -1556,6 +1798,7 @@ bool ExportGLTF(const std::string& filepath, bool selectedOnly, bool binary) {
         arm->poseDirty = false; arm->lastPoseFrame = -999999; EvaluatePoseSkeleton(arm, savFrame);
     }
 
+    }
     // ---- animaciones de OBJETO (transform pos/rot/escala de mallas): cada SceneAnimation = una animacion glTF.
     //      Mismo patron que el rig: por objeto y propiedad se UNEN los frames de las curvas X/Y/Z, se evalua cada
     //      componente (rot euler->quat via FromEulerXYZ, IGUAL que SetRotEuler -> round-trip exacto) y se escribe
@@ -1572,7 +1815,7 @@ bool ExportGLTF(const std::string& filepath, bool selectedOnly, bool binary) {
             std::map<Object*, int>::iterator it = objNode.find(ao.obj);
             if (it == objNode.end()) continue; // el objeto no se exporto (no seleccionado / no es malla) -> no hay nodo
             int node = it->second;
-            ExportMeshChannels(buf,*static_cast<Mesh*>(ao.obj),ao.Properties,node,fps,channels,samplers);
+            ExportObjectChannels(buf,*ao.obj,ao.Properties,node,fps,channels,samplers);
         }
         if (channels.empty()) continue;
         animsJson.push_back("{\"name\":\""+Jesc(esc->name)+"\",\"extras\":{\"frameRate\":"+Itos((long)fps)+"},\"channels\":["+JoinArr(channels)+"],\"samplers\":["+JoinArr(samplers)+"]}");
@@ -1603,18 +1846,12 @@ bool ExportGLTF(const std::string& filepath, bool selectedOnly, bool binary) {
             for (size_t t=0;t<clip->tracks.size();++t) {
                 const W3dHierTrack& track=clip->tracks[t];
                 Object* target=W3dHierNode(*it,track.path);
-                if (!target || !objNode.count(target) || target->getType()!=ObjectType::mesh) continue;
-                ExportMeshChannels(buf,*static_cast<Mesh*>(target),track.props,objNode[target],(float)std::max(1,clip->fps),channels,samplers);
+                if (!target || !objNode.count(target)) continue;
+                ExportObjectChannels(buf,*target,track.props,objNode[target],(float)std::max(1,clip->fps),channels,samplers);
             }
             if (!channels.empty()) animsJson.push_back("{\"name\":\""+Jesc(clip->name)+"\",\"extras\":{\"frameRate\":"+Itos(clip->fps)+"},\"channels\":["+JoinArr(channels)+"],\"samplers\":["+JoinArr(samplers)+"]}");
         }
     }
-
-    // ---- nodos raiz de la escena: el hueso raiz del skin + los nodos de malla ----
-    std::vector<std::string> sceneNodes;
-    if (skinRootNode >= 0) sceneNodes.push_back(Itos(skinRootNode));
-    for (size_t i = 0; i < sceneMeshNodes.size(); i++) sceneNodes.push_back(Itos(sceneMeshNodes[i]));
-    if (sceneNodes.empty()) for (size_t i = 0; i < nodesJson.size(); i++) sceneNodes.push_back(Itos((long)i));
 
     // VRM 1.0 mira a +Z: todo cuelga de un nodo raiz girado 180 grados en Y (cuaternion 0,1,0,0)
     if (g_w3dExportVrm && g_w3dVrm1 && binary && arm && nBones > 0) {
@@ -1639,8 +1876,7 @@ bool ExportGLTF(const std::string& filepath, bool selectedOnly, bool binary) {
                 vrmThumbImg = (int)imgsJson.size();
                 imgsJson.push_back("{\"name\":\"VRM_Thumbnail\",\"bufferView\":" + Itos(view) + ",\"mimeType\":\"" + Jesc(mime) + "\"}");
                 if (!g_w3dVrm1) {   // VRM 0.x: meta.texture es indice del array textures
-                    vrmThumbTex = (int)texsJson.size();
-                    texsJson.push_back("{\"sampler\":0,\"source\":" + Itos((long)vrmThumbImg) + "}");
+                    vrmThumbTex=textureTable.Bind(vrmThumbImg,NULL,W3D_MAP_BASE);
                 }
             }
         }
@@ -1650,28 +1886,31 @@ bool ExportGLTF(const std::string& filepath, bool selectedOnly, bool binary) {
     std::string json = "{\"asset\":{\"version\":\"2.0\",\"generator\":\"Whisk3D\"},\"scene\":0,\"scenes\":[{\"nodes\":[" + JoinArr(sceneNodes) + "]}]";
     json += ",\"nodes\":[" + JoinArr(nodesJson) + "]";
     if (!meshesJson.empty()) json += ",\"meshes\":[" + JoinArr(meshesJson) + "]";
-    if (arm && nBones > 0 && ibmAcc >= 0) {
-        std::string joints; for (int j = 0; j < nBones; j++) { if (j) joints += ","; joints += Itos(j); }
-        json += ",\"skins\":[{\"joints\":[" + joints + "],\"inverseBindMatrices\":" + Itos(ibmAcc);
-        if (skinRootNode >= 0) json += ",\"skeleton\":" + Itos(skinRootNode);
-        json += "}]";
-    }
+    if (!skinsJson.empty()) json+=",\"skins\":["+JoinArr(skinsJson)+"]";
+    if (!camerasJson.empty()) json+=",\"cameras\":["+JoinArr(camerasJson)+"]";
     if (!animsJson.empty()) json += ",\"animations\":[" + JoinArr(animsJson) + "]";
     if (!matsJson.empty()) json += ",\"materials\":[" + JoinArr(matsJson) + "]";
-    if (!texsJson.empty()) { json += ",\"textures\":[" + JoinArr(texsJson) + "]";
+    if (!textureTable.textures.empty()) { json += ",\"textures\":[" + JoinArr(textureTable.textures) + "]";
         json += ",\"images\":[" + JoinArr(imgsJson) + "]";
-        json += ",\"samplers\":[{\"magFilter\":9729,\"minFilter\":9987,\"wrapS\":10497,\"wrapT\":10497}]"; }
+        json += ",\"samplers\":["+JoinArr(textureTable.samplers)+"]"; }
     else if (!imgsJson.empty()) json += ",\"images\":[" + JoinArr(imgsJson) + "]";
-    json += ",\"accessors\":[" + JoinArr(buf.ACCs) + "]";
-    json += ",\"bufferViews\":[" + JoinArr(buf.BVs) + "]";
+    if (!buf.ACCs.empty()) json += ",\"accessors\":[" + JoinArr(buf.ACCs) + "]";
+    if (!buf.BVs.empty()) json += ",\"bufferViews\":[" + JoinArr(buf.BVs) + "]";
     std::vector<std::string> usedExt, rootExt;
+    if (!lightsJson.empty()) {
+        usedExt.push_back("\"KHR_lights_punctual\"");
+        rootExt.push_back("\"KHR_lights_punctual\":{\"lights\":["+JoinArr(lightsJson)+"]}");
+    }
+    if (usesUnlit || mtAny) usedExt.push_back("\"KHR_materials_unlit\"");
+    if (usesTransmission) usedExt.push_back("\"KHR_materials_transmission\"");
+    if (usesIor) usedExt.push_back("\"KHR_materials_ior\"");
     if (usesEmissiveStrength) usedExt.push_back("\"KHR_materials_emissive_strength\"");
     std::vector<std::string> vrmMissing;
     if (g_w3dExportVrm && binary && arm && nBones > 0) {
         std::string title = BaseName(filepath); size_t dot = title.find_last_of('.'); if (dot != std::string::npos) title = title.substr(0, dot);
         if (g_w3dVrm1) { std::string used; std::string ex = BuildVrm1Json(arm, nBones, vrmMeshIds, vrmMeshNodes, mats, title, vrmMissing, used, vrmThumbImg);
             usedExt.push_back(used); rootExt.push_back(ex);
-            if (mtAny) { usedExt.push_back("\"VRMC_materials_mtoon\""); usedExt.push_back("\"KHR_materials_unlit\""); }
+            if (mtAny) { usedExt.push_back("\"VRMC_materials_mtoon\""); }
             if (ncAny) usedExt.push_back("\"VRMC_node_constraint\"");
         } else {
             usedExt.push_back("\"VRM\"");
@@ -1685,16 +1924,23 @@ bool ExportGLTF(const std::string& filepath, bool selectedOnly, bool binary) {
             return false;
         }
     }
+    std::string fallback;
+    if (buf.fallbackBytes) {
+        usedExt.push_back("\"EXT_meshopt_compression\"");
+        json+=",\"extensionsRequired\":[\"EXT_meshopt_compression\"]";
+        fallback=",{\"byteLength\":"+Itos(buf.fallbackBytes)+",\"extensions\":{\"EXT_meshopt_compression\":{\"fallback\":true}}}";
+    }
     if (!usedExt.empty()) json += ",\"extensionsUsed\":[" + JoinArr(usedExt) + "]";
     if (!rootExt.empty()) json += ",\"extensions\":{" + JoinArr(rootExt) + "}";
 
     // ---- buffer + escritura (.gltf base64 embebido / .glb chunkeado) ----
     bool ok = false;
     if (binary) {
-        json += ",\"buffers\":[{\"byteLength\":" + Itos((long)buf.bin.size()) + "}]}";
+        if (buf.bin.empty()) json+="}";
+        else json += ",\"buffers\":[{\"byteLength\":" + Itos((long)buf.bin.size()) + "}"+fallback+"]}";
         while (json.size() % 4) json += ' ';
         buf.align4();
-        const uint64_t total = 28 + (uint64_t)json.size() + (uint64_t)buf.bin.size();
+        const uint64_t total = (buf.bin.empty()?20:28) + (uint64_t)json.size() + (uint64_t)buf.bin.size();
         if (total <= 0xffffffffULL) {
             // Escribir los chunks directamente, sin duplicar en RAM todo el
             // modelo y las imágenes embebidas para armar un segundo buffer.
@@ -1708,7 +1954,7 @@ bool ExportGLTF(const std::string& filepath, bool selectedOnly, bool binary) {
                 f.write(json.data(), (std::streamsize)json.size());
                 header.clear();
                 putU32(header, (uint32_t)buf.bin.size()); putU32(header, 0x004E4942);
-                f.write((const char*)&header[0], (std::streamsize)header.size());
+                if (!buf.bin.empty()) f.write((const char*)&header[0], (std::streamsize)header.size());
                 if (!buf.bin.empty()) f.write((const char*)&buf.bin[0], (std::streamsize)buf.bin.size());
                 f.close();
                 ok = !f.fail();
@@ -1717,12 +1963,13 @@ bool ExportGLTF(const std::string& filepath, bool selectedOnly, bool binary) {
     } else {
         std::string b64;
         b64encode(buf.bin, b64);
-        json += ",\"buffers\":[{\"byteLength\":" + Itos((long)buf.bin.size()) + ",\"uri\":\"data:application/octet-stream;base64,";
+        if (buf.bin.empty()) json+="}";
+        else json += ",\"buffers\":[{\"byteLength\":" + Itos((long)buf.bin.size()) + ",\"uri\":\"data:application/octet-stream;base64,";
         std::ofstream f(filepath.c_str(), std::ios::binary);
         if (f.is_open()) {
             f.write(json.data(), (std::streamsize)json.size());
             f.write(b64.data(), (std::streamsize)b64.size());
-            f << "\"}]}";
+            if (!buf.bin.empty()) f << "\"}" << fallback << "]}";
             f.close();
             ok = !f.fail();
         }

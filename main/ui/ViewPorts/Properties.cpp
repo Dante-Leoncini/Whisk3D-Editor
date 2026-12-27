@@ -14014,6 +14014,7 @@ Properties::Properties() : ViewportBase(), displayedObject(0), displayedTab(-1),
     rtBounces = (float)g_rt.bounces;
     activeTab = 1;   // arranca en "Objeto" (transforms); 0 = Render
     exportFormat = 2;   // por defecto glTF (el formato con rig + animaciones)
+    exportCompress=false; propExportCompress=NULL;
     exportSelectedOnly = true;   // por defecto ON: exporta solo lo seleccionado
     OnSelectAnimClip = SyncAnimClipFromList;   // la lista de anims (tab Armature) sincroniza el timeline
     OnSelectAnimVertex = SyncAnimVertexFromList;   // lista de anims del OBJETO -> timeline (kind 3)

@@ -2909,3 +2909,7 @@ New Shape from Mix	Nueva forma desde la mezcla
 Create VRM Expressions	Crear expresiones VRM
 Rigging	Vinculación al esqueleto
 Groups from bones	Crear grupos desde huesos
+Meshopt compression	Compresión Meshopt
+Invalid Draco geometry	Geometría Draco inválida
+Invalid meshopt buffer	Datos Meshopt inválidos
+Unsupported required glTF extension	Extensión glTF obligatoria sin soporte

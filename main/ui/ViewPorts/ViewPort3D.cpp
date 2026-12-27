@@ -1216,7 +1216,7 @@ Viewport3D::Lens Viewport3D::CurrentLens() const {
     // media-extension visible: en orto el volumen (size = orbitDistance*tan(fov/2), sigue el zoom); en
     // perspectiva tan(fov/2) (se divide por la profundidad)
     float h = tanf(fov * 0.5f * 3.14159265f / 180.0f);
-    if (L.ortho) { h *= orbitDistance; if (h < 0.001f) h = 0.001f; }
+    if (L.ortho) { h *= orbitDistance; if (camFrame) h=CameraActive->OrthoExtent(h); if (h < 0.001f) h = 0.001f; }
     L.sx = h * ra / nx; L.sy = h / ny;
     return L;
 }
@@ -3030,6 +3030,7 @@ void Viewport3D::LoadProjectionView() {
     vst.farC           = projOrtho ? (orbitDistance + projFar) : projFar;
     vst.ortho          = projOrtho;
     vst.orthoSize      = orbitDistance * tanf(projFov * 0.5f * 3.14159265f / 180.0f);
+    if (camFrame && projOrtho) vst.orthoSize=CameraActive->OrthoExtent(vst.orthoSize);
     if (vst.orthoSize < 0.001f) vst.orthoSize = 0.001f;
     vst.viewAspect  = (aspect > 1e-4f) ? aspect : 1.0f;
     // en COVER (juego puro 2) la imagen es la del VIEWPORT: sin encuadre declarado
@@ -3060,6 +3061,8 @@ static void UpdateCameraFrame(Viewport3D& v, bool arView) {
 
 void Viewport3D::Render() {
     W3dSpringPreviewScope springPreview(!onlyScene || gSessionView);
+    if (!onlyScene && InteractionMode==EditMode && g_editMesh)
+        ((Mesh*)g_editMesh)->EnsureEdit();
     if (!onlyScene) W3dArUpdate(this);
     const bool arView = !onlyScene && W3dArActive(this);
     const RenderType drawMode = arView ? RenderType(RenderType::MaterialPreview) : view;
@@ -4152,6 +4155,7 @@ static void ExtensionImage(bool ortho, float fov, float orbitDist, float nearC, 
     if (ortho){
         // igual que el viewport: el tamano del volumen orto sigue el zoom (orbitDistance), no un valor fijo
         float size = orbitDist * tanf(fov * 0.5f * 3.14159265f / 180.0f);
+        if (CameraActive) size=CameraActive->OrthoExtent(size);
         if (size < 0.001f) size = 0.001f;
         top = size; bottom = -size; right = size * aspectR; left = -right;
     } else {

@@ -202,12 +202,13 @@ bool ScriptProjectsCmd(const std::string& cmd, std::istringstream& ss, std::stri
         }
         return version == "1" ? ExportVRM1(path, scope == "selected") : ExportVRM(path, scope == "selected");
     }
-    if (cmd == "exportgltf" || cmd == "exportglb") {
+    if (cmd == "exportgltf" || cmd == "exportglb" || cmd=="exportmeshopt") {
         std::string path; std::getline(ss, path);
         size_t p = path.find_first_not_of(" \t"); if (p!=std::string::npos) path = path.substr(p);
         if (path.empty()) { err = cmd + ": falta la ruta"; return false; }
         extern bool ExportGLTF(const std::string&, bool, bool);
-        bool ok = ExportGLTF(path, false, cmd == "exportglb");
+        extern bool ExportGLTF(const std::string&,bool,bool,bool);
+        bool ok = ExportGLTF(path,false,cmd!="exportgltf",cmd=="exportmeshopt");
         printf("      [%s] %s -> %s\n", cmd.c_str(), path.c_str(), ok?"OK":"FALLO");
         return ok;
     }

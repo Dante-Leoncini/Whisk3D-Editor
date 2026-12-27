@@ -83,6 +83,8 @@ ifneq ($(W3D_BUILD_TESTS),1)
 SRC_FILES := $(filter-out $(PROJECT_ROOT)/main/test/%,$(SRC_FILES))
 endif
 
+SRC_FILES += $(shell find $(PROJECT_ROOT)/thirdparty/draco -name '*.cc')
+SRC_FILES += $(PROJECT_ROOT)/thirdparty/basisu/transcoder/basisu_transcoder.cpp $(PROJECT_ROOT)/thirdparty/basisu/zstd/zstddeclib.c
 LOCAL_SRC_FILES := $(patsubst $(MY_PATH)/%,%,$(SRC_FILES)) AndroidVideoPreview.cpp
 
 # shim:
@@ -117,7 +119,7 @@ $(PROJECT_ROOT)/libs/WhiskUI/theme \
 $(PROJECT_ROOT)/libs/WhiskUI/core \
 $(PROJECT_ROOT)/thirdparty \
 $(PROJECT_ROOT)/libs/Whisk3DCore/thirdparty/lua/src \
-$(PROJECT_ROOT)/thirdparty/SDL2/include
+$(PROJECT_ROOT)/thirdparty/SDL2/include $(PROJECT_ROOT)/thirdparty/draco
 
 LOCAL_CPP_FEATURES := exceptions rtti
 # lua (C): Android es linux -> posix, sin readline
@@ -127,7 +129,7 @@ LOCAL_CPP_FEATURES := exceptions rtti
 # afecta a los .c de Lua (l_fseek/l_ftell/l_seeknum solo se usan en liolib.c).
 LOCAL_CFLAGS := -DLUA_USE_POSIX -DW3D_ENABLE_AUDIO '-Dl_fseek(f,o,w)=fseek(f,o,w)' '-Dl_ftell(f)=ftell(f)' -Dl_seeknum=long
 # El APK toma la version de Gradle. La fecha nativa sirve de respaldo.
-LOCAL_CPPFLAGS := -std=c++17 -DW3D_VERSION=\"$(shell date +%y.%m.%d)\"
+LOCAL_CPPFLAGS := -DW3D_GLTF_CODECS=1 -std=c++17 -DW3D_VERSION=\"$(shell date +%y.%m.%d)\"
 
 ifneq ($(W3D_BUILD_TESTS),1)
 LOCAL_CPPFLAGS += -DW3D_NO_TESTS

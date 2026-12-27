@@ -864,6 +864,8 @@ static void WriteMaterialRecord(std::string& s, CtxSave* cx, Material* mt, bool 
     }
     s += ",\n      \"flags\": {";
     s += " \"texture\": ";     s += mt->textureOn   ? "true" : "false";
+    const std::string sampling=mt->SaveSampling();
+    if (!sampling.empty()) { s+=", \"samplers\": "; JEsc(s,sampling); }
     s += ", \"filtered\": ";   s += mt->filtered    ? "true" : "false";
     s += ", \"repeat\": ";    s += mt->repeat      ? "true" : "false";
     s += ", \"transparent\": "; s += mt->transparent ? "true" : "false";
@@ -2636,6 +2638,7 @@ static void WriteObject(std::string& s, Object* o, int ind, CtxSave* cx, bool* f
         CommonFields(s, ind + 1, o);
         // LENTE de la camara (fov + ortografica): propios de la camara, editables y animables
         s += ",\n"; JSang(s, ind + 1); s += "\"fov\": "; JNum(s, c->fov);
+        if (c->orthoHalfHeight>0) { s+=", "; s+="\"orthoHalfHeight\": "; JNum(s,c->orthoHalfHeight); }
         s += ",\n"; JSang(s, ind + 1); s += "\"ortho\": "; s += (c->orthographic ? "true" : "false");
         s += ",\n"; JSang(s, ind + 1); s += "\"near\": "; JNum(s, c->nearClip);
         s += ",\n"; JSang(s, ind + 1); s += "\"far\": "; JNum(s, c->farClip);

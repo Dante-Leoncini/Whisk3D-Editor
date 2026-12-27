@@ -1,0 +1,14 @@
+# Imported codec primitives and sparse triangle indices share the same scene.
+selectall
+delete
+importgltf prueba_gltf_geometria_comprimida.gltf
+selname DracoQuad
+expect faces 2
+selname MeshoptQuad
+expect faces 2
+selname Mode4
+expect faces 1
+selname Mode5
+expect faces 2
+selname Mode6
+expect faces 2

@@ -377,14 +377,14 @@ static void DrawFacePick(const Mesh* m, const EditMesh* e) {
         std::vector<MeshIndex> triangles;
         for (int f = 0; f < e->NumFaces(); ++f) {
             if (e->Hidden(SelFace, f)) continue;
-            const std::vector<int>& ring = m->faces3d[e->faceSrc[f]].idx;
-            bool valid = ring.size() >= 3;
-            for (size_t i = 0; valid && i < ring.size(); ++i) valid = ring[i] >= 0 && ring[i] < m->vertexSize;
-            if (!valid) continue;
+            const IntRows::Row row=e->faces[f];
+            if (row.size()<3) continue;
+            std::vector<int> ring(row.begin(),row.end());
+            const float* visible=&e->DisplayPos()[0];
             triangles.clear();
-            W3dTriangulateFace(m->vertex, ring, triangles);
-            for (size_t t = 0; t + 2 < triangles.size(); t += 3)
-                QueueFacePickTriangle(m->vertex, &triangles[t], f < 65535 ? f + 1 : 0, positions, colors);
+            W3dTriangulateFace(visible, ring, triangles);
+            for (size_t t=0; t+2<triangles.size(); t+=3)
+                QueueFacePickTriangle(visible,&triangles[t],f<65535?f+1:0,positions,colors);
         }
     }
     DrawFacePickBatch(positions, colors);
@@ -411,7 +411,7 @@ static void EditVertexHits(Viewport3D* vp, Mesh* m, const EditMesh& edit, int mx
     const float r2 = (float)(radius * radius);
     for (int k = 0; k < edit.NumVerts(); ++k) {
         if (edit.Hidden(SelVertex, k)) continue;
-        const GLfloat* p = &edit.pos[(size_t)k * 3];
+        const GLfloat* p = &edit.DisplayPos()[(size_t)k * 3];
         const Vector3 rel = world * Vector3(p[0], p[1], p[2]) - lens.pos;
         const float z = rel.Dot(lens.fwd);
         if (z < 0.0001f) continue;
@@ -530,10 +530,17 @@ static int EditPickIndex(int mode, int mx, int my, int vx, int vy, int vw, int v
         w3dEngine::DisableArray(w3dEngine::ColorArray);
         w3dEngine::Enable(w3dEngine::PolygonOffsetFill);
         w3dEngine::PolygonOffset(1.0f, 1.0f);
-        w3dEngine::VertexPointer3f(0, m->vertex);
-        // (con caras OCULTAS -H- tapan solo las que se ven)
-        if (e->numHidden > 0) { if (!e->visTris.empty()) w3dEngine::DrawTriangles((int)e->visTris.size(), &e->visTris[0]); }
-        else w3dEngine::DrawTriangles(m->facesSize, m->faces);
+        if (m->genValid && m->genFaces && m->genVertex) {
+            w3dEngine::VertexPointer3f(0,m->genVertex);
+            w3dEngine::DrawTriangles(m->genFacesSize,m->genFaces);
+        } else if (!e->cagePos.empty()) {
+            w3dEngine::EnableArray(w3dEngine::ColorArray);
+            DrawFacePick(m,e);
+        } else {
+            w3dEngine::VertexPointer3f(0,m->vertex);
+            if (!e->numHidden) w3dEngine::DrawTriangles(m->facesSize,m->faces);
+            else if (!e->visTris.empty()) w3dEngine::DrawTriangles((int)e->visTris.size(),&e->visTris[0]);
+        }
         w3dEngine::Disable(w3dEngine::PolygonOffsetFill);
         w3dEngine::ColorMask(true, true, true, true);
         w3dEngine::EnableArray(w3dEngine::ColorArray);
@@ -576,7 +583,7 @@ static int EditPickIndex(int mode, int mx, int my, int vx, int vy, int vw, int v
         std::vector<GLubyte> idcol(count * 4);
         for (size_t k = 0; k < count; ++k) {
             const unsigned id = (unsigned)k + 1;
-            const GLfloat* p = &e->pos[(size_t)hits[k].vertex * 3];
+            const GLfloat* p = &e->DisplayPos()[(size_t)hits[k].vertex * 3];
             std::copy(p, p + 3, &positions[k * 3]);
             idcol[k*4]   = (GLubyte)((id & 31) * 255 / 31);
             idcol[k*4+1] = (GLubyte)(((id >> 5) & 63) * 255 / 63);
@@ -1138,7 +1145,7 @@ static void EditVisibleBuild(Viewport3D* vp, Mesh* m, EditMesh* e, EditVisible& 
     px.assign((size_t)nV, 0.0f); py.assign((size_t)nV, 0.0f); vis.assign((size_t)nV, 0);
     for (int k = 0; k < nV; k++) {
         float sx, sy;
-        Vector3 w = W * Vector3(e->pos[k*3], e->pos[k*3+1], e->pos[k*3+2]);
+        Vector3 w = W * Vector3(e->DisplayPos()[k*3], e->DisplayPos()[k*3+1], e->DisplayPos()[k*3+2]);
         if (!vp->ProjectPoint(w, sx, sy)) continue;
         px[(size_t)k] = sx - vp->x; py[(size_t)k] = sy - vp->y; vis[(size_t)k] = 1;
     }
@@ -1562,11 +1569,11 @@ static Vector3 gLoopCutCandPos[4][2];
 static int LCFindEdge(EditMesh* e, const Vector3& a, const Vector3& b){
     if (!e) return -1;
     for (int eg=0; eg<e->NumEdges(); eg++){ const int u=e->lineIdx[(size_t)eg*2], v=e->lineIdx[(size_t)eg*2+1];
-        const Vector3 pu(e->pos[(size_t)u*3], e->pos[(size_t)u*3+1], e->pos[(size_t)u*3+2]), pv(e->pos[(size_t)v*3], e->pos[(size_t)v*3+1], e->pos[(size_t)v*3+2]);
+        const Vector3 pu(e->DisplayPos()[(size_t)u*3], e->DisplayPos()[(size_t)u*3+1], e->DisplayPos()[(size_t)u*3+2]), pv(e->DisplayPos()[(size_t)v*3], e->DisplayPos()[(size_t)v*3+1], e->DisplayPos()[(size_t)v*3+2]);
         if (((pu-a).LengthSq() < 1e-8f && (pv-b).LengthSq() < 1e-8f) || ((pu-b).LengthSq() < 1e-8f && (pv-a).LengthSq() < 1e-8f)) return eg; }
     return -1;
 }
-static Vector3 LCPosVert(EditMesh* e, int k){ return Vector3(e->pos[(size_t)k*3], e->pos[(size_t)k*3+1], e->pos[(size_t)k*3+2]); }
+static Vector3 LCPosVert(EditMesh* e, int k){ return Vector3(e->DisplayPos()[(size_t)k*3], e->DisplayPos()[(size_t)k*3+1], e->DisplayPos()[(size_t)k*3+2]); }
 static void LCReanchor(Mesh* m){   // tras LCRestore: indices frescos para la arista de entrada y las candidatas
     m->EnsureEdit(); EditMesh* e = m->edit; if (!e) return;
     const int eg = LCFindEdge(e, gLoopCutEdgePos[0], gLoopCutEdgePos[1]); if (eg >= 0) gLoopCutEdge = eg;
@@ -1699,9 +1706,9 @@ static void LoopCutStartQuad(Mesh* m, EditMesh* e, int faceIdx){
         if (eg<0 || eg*2+1 >= (int)e->lineIdx.size()) continue;
         int a = e->lineIdx[eg*2], b = e->lineIdx[eg*2+1];
         int n = gLoopCutOrientNPts;
-        gLoopCutOrientPt[n][0] = (e->pos[a*3+0]+e->pos[b*3+0])*0.5f;
-        gLoopCutOrientPt[n][1] = (e->pos[a*3+1]+e->pos[b*3+1])*0.5f;
-        gLoopCutOrientPt[n][2] = (e->pos[a*3+2]+e->pos[b*3+2])*0.5f;
+        gLoopCutOrientPt[n][0] = (e->DisplayPos()[a*3+0]+e->DisplayPos()[b*3+0])*0.5f;
+        gLoopCutOrientPt[n][1] = (e->DisplayPos()[a*3+1]+e->DisplayPos()[b*3+1])*0.5f;
+        gLoopCutOrientPt[n][2] = (e->DisplayPos()[a*3+2]+e->DisplayPos()[b*3+2])*0.5f;
         gLoopCutOrientPtDir[n] = (k % 2 == 0) ? 0 : 1; // bordes opuestos 0/2 y 1/3
         gLoopCutOrientNPts++;
     }

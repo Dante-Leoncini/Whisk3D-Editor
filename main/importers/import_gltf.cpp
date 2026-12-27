@@ -1,3 +1,9 @@
+#include "GltfTransform.h"
+#include "../../thirdparty/meshoptimizer/meshoptimizer.h"
+#ifdef W3D_GLTF_CODECS
+#include "draco/compression/decode.h"
+#include "../../thirdparty/basisu/transcoder/basisu_transcoder.h"
+#endif
 #include "animation/W3dSpring.h"
 #include "animation/W3dVrm.h"    // datos VRM del armature: humanoide/expresiones/meta
 #include "W3dLang.h"   // T(): los avisos salen en el idioma del editor
@@ -272,9 +278,9 @@ struct GltfDoc {
             case 5126: { float v; memcpy(&v, pc, 4); return v; }
             case 5125: { uint32_t v; memcpy(&v, pc, 4); return (float)v; }
             case 5123: { uint16_t v; memcpy(&v, pc, 2); return norm ? v / 65535.0f : (float)v; }
-            case 5122: { int16_t v; memcpy(&v, pc, 2); return norm ? (v < 0 ? v / 32768.0f : v / 32767.0f) : (float)v; }
+            case 5122: { int16_t v; memcpy(&v, pc, 2); return norm ? (std::max(-1.0f, v / 32767.0f)) : (float)v; }
             case 5121: { uint8_t v = *pc; return norm ? v / 255.0f : (float)v; }
-            case 5120: { int8_t v = (int8_t)*pc; return norm ? (v < 0 ? v / 128.0f : v / 127.0f) : (float)v; }
+            case 5120: { int8_t v = (int8_t)*pc; return norm ? (std::max(-1.0f, v / 127.0f)) : (float)v; }
         }
         return 0.0f;
     }
@@ -285,7 +291,7 @@ struct GltfDoc {
         const JVal* accs = arr("accessors"); if (!accs || accIdx < 0 || accIdx >= (int)accs->size()) return false;
         const JVal& a = accs->arr[accIdx];
         const JVal* sp = a.find("sparse");
-        int bv = a.getI("bufferView", -1); if (bv < 0 && !sp) return false;
+        int bv = a.getI("bufferView", -1); /* A missing base bufferView is initialized with zeros. */
         int ct = a.getI("componentType", 5126);
         count = a.getI("count", 0);
         std::string type = a.getS("type", "SCALAR");
@@ -311,7 +317,8 @@ struct GltfDoc {
             const JVal* si = sp->find("indices"); const JVal* sv = sp->find("values");
             if (!si || !sv || sc < 0 || sc > count) return false;
             const int ict = si->getI("componentType", 5125);
-            const size_t ics = compSize(ict); if (ics != 1 && ics != 2 && ics != 4) return false;
+            if (ict != 5121 && ict != 5123 && ict != 5125) return false;
+            const size_t ics = compSize(ict);
             size_t strI = 0, lenI = 0; const unsigned char* bI = viewPtr(si->getI("bufferView", -1), strI, lenI);
             size_t strV = 0, lenV = 0; const unsigned char* bV = viewPtr(sv->getI("bufferView", -1), strV, lenV);
             if (!bI || !bV) return false;
@@ -321,29 +328,54 @@ struct GltfDoc {
             for (int i = 0; i < sc; i++) {
                 const unsigned char* pi = bI + (size_t)offI + (size_t)i * ics; uint32_t idx = 0;
                 if (ics == 4) memcpy(&idx, pi, 4); else if (ics == 2) { uint16_t t; memcpy(&t, pi, 2); idx = t; } else idx = *pi;
-                if ((int)idx >= count) continue;
+                if (idx >= (uint32_t)count) return false;
                 const unsigned char* pv = bV + (size_t)offV + (size_t)i * cs * ncomp;
                 for (int c = 0; c < ncomp; c++) out[(size_t)idx * ncomp + c] = compF(pv + (size_t)c * cs, ct, norm);
             }
         }
         return true;
     }
-    // lee un accessor de indices (enteros)
-    bool readIndices(int accIdx, std::vector<uint32_t>& out) const {
-        const JVal* accs = arr("accessors"); if (!accs || accIdx < 0 || accIdx >= (int)accs->size()) return false;
-        const JVal& a = accs->arr[accIdx];
-        int bv = a.getI("bufferView", -1); if (bv < 0) return false;
-        int ct = a.getI("componentType", 5125);
-        int count = a.getI("count", 0);
-        const int accOffI = a.getI("byteOffset", 0);
-        size_t stride = 0, len = 0; const unsigned char* base = viewPtr(bv, stride, len); if (!base) return false;
-        size_t cs = compSize(ct); if (cs == 0) return false; if (stride == 0) stride = cs;
-        if (!Fits(accOffI, count, stride, cs, len)) return false;   // (misma cota que readFloats)
-        const size_t accOff = (size_t)accOffI;
-        out.resize(count);
-        for (int i = 0; i < count; i++) { const unsigned char* pc = base + accOff + (size_t)i * stride; uint32_t v = 0;
-            if (ct == 5125) memcpy(&v, pc, 4); else if (ct == 5123) { uint16_t s; memcpy(&s, pc, 2); v = s; } else v = *pc;
-            out[i] = v; }
+    bool unsignedValues(const JVal& source, int count, int type, std::vector<uint32_t>& result) const {
+        if (type != 5121 && type != 5123 && type != 5125) return false;
+        const size_t width = compSize(type);
+        size_t stride = 0, length = 0;
+        const unsigned char* data = viewPtr(source.getI("bufferView", -1), stride, length);
+        const int offset = source.getI("byteOffset", 0);
+        if (!stride) stride = width;
+        if (!data || !Fits(offset, count, stride, width, length)) return false;
+        result.resize(count);
+        for (int i = 0; i < count; ++i) {
+            const unsigned char* value = data + offset + i * stride;
+            if (type == 5125) memcpy(&result[i], value, 4);
+            else if (type == 5123) { uint16_t n; memcpy(&n, value, 2); result[i] = n; }
+            else result[i] = *value;
+        }
+        return true;
+    }
+
+    bool readIndices(int index, std::vector<uint32_t>& result) const {
+        const JVal* accessors = arr("accessors");
+        if (!accessors || index < 0 || index >= (int)accessors->size()) return false;
+        const JVal& accessor = accessors->arr[index];
+        const int count = accessor.getI("count", 0);
+        const int type = accessor.getI("componentType", -1);
+        if (count <= 0 || count > (1<<24) || accessor.getS("type","") != "SCALAR") return false;
+        if (accessor.has("bufferView")) {
+            if (!unsignedValues(accessor, count, type, result)) return false;
+        } else result.assign(count, 0);
+        const JVal* sparse = accessor.find("sparse");
+        if (!sparse) return true;
+        const int n = sparse->getI("count", 0);
+        const JVal* ids = sparse->find("indices");
+        const JVal* vals = sparse->find("values");
+        std::vector<uint32_t> positions, values;
+        if (!ids || !vals || n <= 0 || n > count ||
+            !unsignedValues(*ids,n,ids->getI("componentType",-1),positions) ||
+            !unsignedValues(*vals,n,type,values)) return false;
+        for (int i=0; i<n; ++i) {
+            if (positions[i] >= (uint32_t)count) return false;
+            result[positions[i]] = values[i];
+        }
         return true;
     }
     // lee un accessor MAT4 -> matrices
@@ -365,6 +397,165 @@ struct GltfDoc {
 struct SkinJointFix { unsigned char* base; size_t off, stride; int count, ct; const std::vector<int>* map; };
 static JVal JNumV(double v) { JVal j; j.t = JVal::NUM; j.num = v; return j; }
 static JVal JStrV(const char* v) { JVal j; j.t = JVal::STR; j.str = v; return j; }
+static std::string GltfSetIndex(int set) { char digits[16]; snprintf(digits, sizeof(digits), "%d", set); return digits; }
+static void SetInt(JVal& obj, const char* key, int value) {
+    for (size_t i = 0; i < obj.members.size(); ++i) {
+        if (obj.members[i].first == key) { obj.members[i].second = JNumV(value); return; }
+    }
+    obj.members.push_back(std::make_pair(std::string(key), JNumV(value)));
+}
+
+// Materialize once, before any accessor or skin remapping touches the view.
+static bool DecodeMeshoptViews(GltfDoc& doc) {
+    JVal* views = const_cast<JVal*>(doc.arr("bufferViews"));
+    if (!views) return true;
+    for (size_t i = 0; i < views->size(); ++i) {
+        JVal& view = views->arr[i];
+        const JVal* ext = view.find("extensions");
+        const JVal* codec = ext ? ext->find("EXT_meshopt_compression") : NULL;
+        const JVal* khr=ext ? ext->find("KHR_meshopt_compression") : NULL;
+        if (codec && khr) return false;
+        if (khr) codec=khr;
+        if (!codec) continue;
+        const int buffer = codec->getI("buffer", -1), offset = codec->getI("byteOffset", 0);
+        const int len = codec->getI("byteLength", 0), stride = codec->getI("byteStride", 0);
+        const int count = codec->getI("count", 0), size = view.getI("byteLength", 0);
+        if (buffer < 0 || (size_t)buffer >= doc.buffers.size() || offset < 0 || len <= 0 ||
+            (size_t)offset > doc.buffers[buffer].size() || (size_t)len > doc.buffers[buffer].size() - offset ||
+            count <= 0 || stride <= 0 || stride > 256 || size <= 0 || size > (1<<28) ||
+            size / stride != count || size % stride) return false;
+        const std::string mode = codec->getS("mode", ""), filter = codec->getS("filter", "NONE");
+        const unsigned char* source = &doc.buffers[buffer][offset];
+        std::vector<unsigned char> decoded(size);
+        int status = -1;
+        if (mode == "ATTRIBUTES" && stride % 4 == 0)
+            status = meshopt_decodeVertexBuffer(&decoded[0], count, stride, source, len);
+        else if (mode == "TRIANGLES" && (stride == 2 || stride == 4) && count % 3 == 0)
+            status = meshopt_decodeIndexBuffer(&decoded[0], count, stride, source, len);
+        else if (mode == "INDICES" && (stride == 2 || stride == 4))
+            status = meshopt_decodeIndexSequence(&decoded[0], count, stride, source, len);
+        if (status != 0) return false;
+        if (filter != "NONE") {
+            if (mode != "ATTRIBUTES") return false;
+            if (filter == "OCTAHEDRAL" && (stride == 4 || stride == 8)) meshopt_decodeFilterOct(&decoded[0], count, stride);
+            else if (filter == "QUATERNION" && stride == 8) meshopt_decodeFilterQuat(&decoded[0], count, stride);
+            else if (khr && filter=="COLOR" && (stride==4 || stride==8)) meshopt_decodeFilterColor(&decoded[0],count,stride);
+            else if (filter == "EXPONENTIAL") meshopt_decodeFilterExp(&decoded[0], count, stride);
+            else return false;
+        }
+        SetInt(view, "buffer", (int)doc.buffers.size());
+        SetInt(view, "byteOffset", 0);
+        doc.buffers.push_back(std::vector<unsigned char>());
+        doc.buffers.back().swap(decoded);
+    }
+    return true;
+}
+#ifdef W3D_GLTF_CODECS
+static int NewDecodedAccessor(GltfDoc& doc, JVal& accessors, JVal& views, JVal accessor,
+                              std::vector<unsigned char>& data) {
+    JVal view; view.t=JVal::OBJ;
+    SetInt(view,"buffer",(int)doc.buffers.size());
+    SetInt(view,"byteLength",(int)data.size());
+    SetInt(accessor,"bufferView",(int)views.size());
+    SetInt(accessor,"byteOffset",0);
+    views.arr.push_back(view);
+    doc.buffers.push_back(std::vector<unsigned char>());
+    doc.buffers.back().swap(data);
+    accessors.arr.push_back(accessor);
+    return (int)accessors.size()-1;
+}
+
+template<class T>
+static bool DracoValues(const draco::PointAttribute& attr, int count, std::vector<unsigned char>& bytes) {
+    const int components=attr.num_components();
+    if (components<1 || components>4) return false;
+    bytes.resize((size_t)count*components*sizeof(T));
+    for (int i=0;i<count;++i) {
+        T v[4];
+        if (!attr.ConvertValue(attr.mapped_index(draco::PointIndex(i)),(int8_t)components,v)) return false;
+        memcpy(&bytes[(size_t)i*components*sizeof(T)],v,components*sizeof(T));
+    }
+    return true;
+}
+
+static bool DecodeDraco(GltfDoc& doc) {
+    JVal* meshes=const_cast<JVal*>(doc.arr("meshes"));
+    if (!meshes) return true;
+    JVal* accs=const_cast<JVal*>(doc.arr("accessors"));
+    JVal* views=const_cast<JVal*>(doc.arr("bufferViews"));
+    for (size_t m=0;m<meshes->size();++m) {
+        JVal* primitives=const_cast<JVal*>(meshes->arr[m].find("primitives"));
+        if (!primitives) continue;
+        for (size_t k=0;k<primitives->size();++k) {
+            JVal& pr=primitives->arr[k];
+            const JVal* ext=pr.find("extensions");
+            const JVal* dr=ext?ext->find("KHR_draco_mesh_compression"):NULL;
+            if (!dr) continue;
+            JVal* attrs=const_cast<JVal*>(pr.find("attributes"));
+            const JVal* ids=dr->find("attributes");
+            size_t stride=0,len=0;
+            const unsigned char* raw=doc.viewPtr(dr->getI("bufferView",-1),stride,len);
+            if (!views || !accs || !ids || !attrs || !raw || !len) return false;
+            draco::DecoderBuffer buffer; buffer.Init((const char*)raw,len);
+            draco::Decoder decoder;
+            auto result=decoder.DecodeMeshFromBuffer(&buffer);
+            if (!result.ok()) return false;
+            const draco::Mesh& mesh=*result.value();
+            const int count=mesh.num_points();
+            if (count<=0 || count>(1<<24) || mesh.num_faces()>(1<<24)) return false;
+            for (size_t a=0;a<ids->members.size();++a) {
+                const std::string name=ids->members[a].first;
+                const int id=attrs->getI(name.c_str(),-1);
+                if (id<0 || id>=(int)accs->size()) return false;
+                const JVal accessor=accs->arr[id];
+                const draco::PointAttribute* attr=mesh.GetAttributeByUniqueId(ids->members[a].second.intOr(-1));
+                if (!attr || accessor.getI("count",0)!=count ||
+                    GltfDoc::numComp(accessor.getS("type",""))!=attr->num_components()) return false;
+                std::vector<unsigned char> bytes;
+                bool ok=false;
+                switch (accessor.getI("componentType",0)) {
+                    case 5120: ok=DracoValues<int8_t>(*attr,count,bytes); break;
+                    case 5121: ok=DracoValues<uint8_t>(*attr,count,bytes); break;
+                    case 5122: ok=DracoValues<int16_t>(*attr,count,bytes); break;
+                    case 5123: ok=DracoValues<uint16_t>(*attr,count,bytes); break;
+                    case 5125: ok=DracoValues<uint32_t>(*attr,count,bytes); break;
+                    case 5126: ok=DracoValues<float>(*attr,count,bytes); break;
+                }
+                if (!ok) return false;
+                SetInt(*attrs,name.c_str(),NewDecodedAccessor(doc,*accs,*views,accessor,bytes));
+            }
+            std::vector<unsigned char> indices((size_t)mesh.num_faces()*12);
+            for (uint32_t f=0;f<mesh.num_faces();++f) {
+                const auto& tri=mesh.face(draco::FaceIndex(f));
+                for (int j=0;j<3;++j) { uint32_t v=tri[j].value(); memcpy(&indices[12*f+4*j],&v,4); }
+            }
+            JVal accessor; accessor.t=JVal::OBJ;
+            SetInt(accessor,"componentType",5125); SetInt(accessor,"count",(int)indices.size()/4);
+            accessor.members.push_back(std::make_pair(std::string("type"),JStrV("SCALAR")));
+            SetInt(pr,"indices",NewDecodedAccessor(doc,*accs,*views,accessor,indices));
+            SetInt(pr,"mode",4);
+        }
+    }
+    return true;
+}
+
+static bool BasisToPng(std::vector<unsigned char>& bytes) {
+    if (bytes.empty() || bytes.size()>0xffffffffu) return false;
+    static const bool initialized=(basist::basisu_transcoder_init(),true);
+    (void)initialized;
+    basist::ktx2_transcoder decoder;
+    if (!decoder.init(&bytes[0],(uint32_t)bytes.size())) return false;
+    const unsigned w=decoder.get_width(),h=decoder.get_height();
+    if (!w || !h || w>(1u<<25)/h || decoder.get_layers()>1 || decoder.get_faces()!=1 || !decoder.start_transcoding()) return false;
+    std::vector<unsigned char> pixels((size_t)w*h*4);
+    if (!decoder.transcode_image_level(0,0,0,&pixels[0],w*h,basist::transcoder_texture_format::cTFRGBA32)) return false;
+    int len=0; unsigned char* png=w3dEngine::EncodePNGRGBA(&pixels[0],w,h,false,&len);
+    if (!png) return false;
+    bytes.assign(png,png+len); delete[] png;
+    return true;
+}
+#endif
+
 static void MergeSharedSkins(GltfDoc& doc) {
     JVal* skins = NULL; JVal* nodesV = NULL; JVal* meshesV = NULL;
     for (size_t i = 0; i < doc.root.members.size(); i++) {
@@ -416,7 +607,8 @@ static void MergeSharedSkins(GltfDoc& doc) {
             const JVal* prs = meshesV->arr[(size_t)me].find("primitives"); if (!prs) continue;
             for (size_t q = 0; q < prs->size() && fixOk; q++) {
                 const JVal* at0 = prs->arr[q].find("attributes"); if (!at0) continue;
-                const int ja = at0->getI("JOINTS_0", -1); if (ja < 0) continue;
+                for (int set = 0; ; ++set) {
+                const int ja = at0->getI(("JOINTS_" + GltfSetIndex(set)).c_str(), -1); if (ja < 0) break;
                 if (!accsV || ja >= (int)accsV->size()) { fixOk = false; break; }
                 const unsigned long long key = (unsigned long long)ja;
                 if (doneAcc.count(key)) continue;
@@ -429,6 +621,7 @@ static void MergeSharedSkins(GltfDoc& doc) {
                 if (!GltfDoc::Fits(off, cnt, stride, cs * 4, len)) { fixOk = false; break; }
                 SkinJointFix f; f.base = const_cast<unsigned char*>(b0); f.off = (size_t)off; f.stride = stride; f.count = cnt; f.ct = ct; f.map = &remap[m];
                 fixes.push_back(f); doneAcc.insert(key);
+                }
             }
         }
         if (!fixOk) { w3dLogf("ImportGLTF: JOINTS_0 no reindexable: las pieles no se fusionan"); continue; }
@@ -605,11 +798,12 @@ std::string RutaImagen(const GltfDoc& doc, int im, const std::string& baseName, 
     if (jimg && im >= 0 && im < (int)jimg->size()) {
         const JVal& ji = jimg->arr[im];
         const std::string uri = ji.getS("uri", "");
-        if (!uri.empty() && uri.compare(0, 5, "data:") != 0) out = ProjectImage(doc.dir + UrlDecode(uri));
-        else {
+        {
             std::vector<unsigned char> bytes;
             std::string mime = ji.getS("mimeType", "");
-            if (!uri.empty()) {   // data:image/png;base64,....
+            if (!uri.empty() && uri.compare(0,5,"data:")!=0) {
+                w3dFileSystem::ReadFileBytes(doc.dir+UrlDecode(uri),bytes);
+            } else if (!uri.empty()) {   // data:image/png;base64,....
                 const size_t coma = uri.find(',');
                 if (mime.empty()) { const size_t pc = uri.find(';'); if (pc != std::string::npos && pc > 5) mime = uri.substr(5, pc - 5); }
                 if (coma != std::string::npos) b64decode(uri.c_str() + coma + 1, uri.size() - coma - 1, bytes);
@@ -619,6 +813,19 @@ std::string RutaImagen(const GltfDoc& doc, int im, const std::string& baseName, 
                 if (p && len) bytes.assign(p, p + len);
             }
             if (!bytes.empty()) {
+                if (bytes.size()>=12 && !memcmp(&bytes[0],"\xABKTX 20\xBB\r\n\x1A\n",12)) {
+#ifdef W3D_GLTF_CODECS
+                    if (!BasisToPng(bytes)) return std::string();
+                    mime="image/png";
+#else
+                    return std::string();
+#endif
+                }
+                if (mime.empty() && !uri.empty() && uri.compare(0,5,"data:")!=0) {
+                    out=W3dImportTextureBytes(UrlDecode(uri),bytes);
+                    cache[im]=out;
+                    return out;
+                }
                 char num[16]; snprintf(num, sizeof num, "%d", im);
                 std::string nm = ji.getS("name", "");
                 nm = NombreSeguro(nm.empty() ? std::string("imagen") + num : nm);
@@ -638,7 +845,14 @@ std::string RutaTextura(const GltfDoc& doc, const JVal* info, const std::string&
     const JVal* jtex = doc.arr("textures");
     const int ti = info->getI("index", -1);
     if (!jtex || ti < 0 || ti >= (int)jtex->size()) return std::string();
-    return RutaImagen(doc, jtex->arr[ti].getI("source", -1), baseName, cache);
+    const JVal& texture=jtex->arr[ti];
+    const JVal* ext=texture.find("extensions");
+    const JVal* basis=ext?ext->find("KHR_texture_basisu"):NULL;
+    if (basis) {
+        std::string decoded=RutaImagen(doc,basis->getI("source",-1),baseName,cache);
+        if (!decoded.empty()) return decoded;
+    }
+    return RutaImagen(doc,texture.getI("source",-1),baseName,cache);
 }
 // Los extras antiguos de Whisk3D tenían una ruta. Los nuevos usan una
 // textureInfo para que sus imágenes puedan estar en el mismo GLB/glTF.
@@ -651,16 +865,16 @@ std::string RutaTexturaExtra(const GltfDoc& doc, const JVal* info, const std::st
     return std::string();
 }
 // el sampler de una textura: filtro (NEAREST = pixel perfect) y repeticion (CLAMP = sin repetir)
-void SamplerDe(const GltfDoc& doc, const JVal* info, bool& filtrada, bool& repite) {
+int ReadSampler(const GltfDoc& doc, const JVal* info) {
     const JVal* jtex = doc.arr("textures");
     const JVal* jsam = doc.arr("samplers");
     const int ti = info ? info->getI("index", -1) : -1;
-    if (!jtex || !jsam || ti < 0 || ti >= (int)jtex->size()) return;
+    if (!jtex || !jsam || ti < 0 || ti >= (int)jtex->size()) return 0;
     const int si = jtex->arr[ti].getI("sampler", -1);
-    if (si < 0 || si >= (int)jsam->size()) return;
+    if (si < 0 || si >= (int)jsam->size()) return 0;
     const JVal& s = jsam->arr[si];
-    if (s.getI("magFilter", 9729) == 9728) filtrada = false;                       // NEAREST
-    if (s.getI("wrapS", 10497) == 33071 && s.getI("wrapT", 10497) == 33071) repite = false;   // CLAMP_TO_EDGE
+    return W3dSampling::Pack(s.getI("magFilter",9729),s.getI("minFilter",9987),
+                             s.getI("wrapS",10497),s.getI("wrapT",10497));
 }
 // UNA COPIA DE LA IMAGEN CON UN CANAL (o el color multiplicado por un factor): los mapas de Whisk3D leen el R de su
 // textura (rugosidad, metalico) o su RGB tal cual (emision), y glTF empaqueta rugosidad en G y metalico en B, y
@@ -723,16 +937,11 @@ Object* PadreDeNodo(int nd, const std::vector<int>& parentNode, const std::vecto
 // por euler: FromMatrix es exacto (y la puerta SetRot deja los displays al dia)
 void UbicarObjeto(Object* o, const Matrix4& mundoPadre, const Matrix4& mundo, bool sinEscala) {
     const Matrix4 W = mundoPadre.Inverse() * mundo;
-    float sx = sqrtf(W.m[0]*W.m[0] + W.m[1]*W.m[1] + W.m[2]*W.m[2]);
-    float sy = sqrtf(W.m[4]*W.m[4] + W.m[5]*W.m[5] + W.m[6]*W.m[6]);
-    float sz = sqrtf(W.m[8]*W.m[8] + W.m[9]*W.m[9] + W.m[10]*W.m[10]);
-    Matrix4 Rot; Rot.Identity();
-    if (sx > 1e-8f) { Rot.m[0] = W.m[0]/sx; Rot.m[1] = W.m[1]/sx; Rot.m[2] = W.m[2]/sx; }
-    if (sy > 1e-8f) { Rot.m[4] = W.m[4]/sy; Rot.m[5] = W.m[5]/sy; Rot.m[6] = W.m[6]/sy; }
-    if (sz > 1e-8f) { Rot.m[8] = W.m[8]/sz; Rot.m[9] = W.m[9]/sz; Rot.m[10] = W.m[10]/sz; }
-    o->pos = Vector3(W.m[12], W.m[13], W.m[14]);
-    o->scale = sinEscala ? Vector3(1, 1, 1) : Vector3(sx ? sx : 1.0f, sy ? sy : 1.0f, sz ? sz : 1.0f);
-    o->SetRot(Quaternion::FromMatrix(Rot));
+    Vector3 scale;
+    const Quaternion rotation=GltfRotationScale(W,scale);
+    o->pos=Vector3(W.m[12],W.m[13],W.m[14]);
+    o->scale=sinEscala ? Vector3(1,1,1) : scale;
+    o->SetRot(rotation);
 }
 // el nombre del objeto de un nodo: el del NODO (el del objeto en Blender), si no el de su malla, si no "<archivo>.NNN"
 std::string NombreNodo(const JVal& node, const JVal* gm, const std::string& baseName, int k) {
@@ -751,7 +960,10 @@ Object* CrearCamara(const GltfDoc& doc, const JVal& node, Object* padre) {
     if (jc.getS("type", "perspective") == "orthographic") {
         c->orthographic = true;
         const JVal* o = jc.find("orthographic");
-        if (o) { c->nearClip = (float)o->getN("znear", c->nearClip); c->farClip = (float)o->getN("zfar", c->farClip); }
+        if (o) {
+            c->orthoHalfHeight=(float)o->getN("ymag",0);
+            if (c->orthoHalfHeight>0) c->aspect=(float)o->getN("xmag",c->orthoHalfHeight)/c->orthoHalfHeight;
+            c->nearClip = (float)o->getN("znear", c->nearClip); c->farClip = (float)o->getN("zfar", c->farClip); }
     } else {
         const JVal* pe = jc.find("perspective");
         if (pe) {
@@ -821,8 +1033,55 @@ int ClipTiming(const GltfDoc& doc, const JVal& anim, const JVal& samplers, bool 
     if (fps<=0) {
         fps=shortest<1e8f ? (int)(1.f/shortest+0.5f) : 30;
         if (blockbench) fps=(std::max)(60,fps);
+        for (size_t s=0;s<samplers.size();++s)
+            if (samplers.arr[s].getS("interpolation","LINEAR")=="CUBICSPLINE") fps=std::max(fps,30);
     }
     return fps<1 ? 30 : (std::min)(240,fps);
+}
+
+// glTF stores a cubic quaternion as four Hermite curves, followed by normalization.
+// Euler channels in the editor can reproduce that motion on the clip's frame grid.
+static bool SampleCubicRotation(int fps,std::vector<float>& times,std::vector<float>& values) {
+    if (times.empty() || values.size()!=times.size()*12 || fps<=0) return false;
+    const double begin=(double)times.front()*fps, end=(double)times.back()*fps;
+    if (!(begin>=0 && end>=begin && end<2147483645. && end-begin<=1000000.)) return false;
+    std::vector<float> keys, quats;
+    size_t left=0;
+    for (int f=(int)(begin+.5); f<=(int)(end+.5); ++f) {
+        float t=std::max(times.front(),std::min(times.back(),(float)f/fps));
+        while (left+1<times.size() && times[left+1]<=t) ++left;
+        const size_t right=std::min(left+1,times.size()-1);
+        const float dt=times[right]-times[left], u=dt>0 ? (t-times[left])/dt : 0;
+        float q[4], norm=0;
+        for (int k=0;k<4;++k) {
+            q[k]=(2*u*u*u-3*u*u+1)*values[12*left+4+k]+(u*u*u-2*u*u+u)*dt*values[12*left+8+k]+
+                 (-2*u*u*u+3*u*u)*values[12*right+4+k]+(u*u*u-u*u)*dt*values[12*right+k];
+            norm+=q[k]*q[k];
+        }
+        if (!(norm>0)) return false;
+        const float inv=1/sqrtf(norm);
+        for (int k=0;k<4;++k) quats.push_back(q[k]*inv);
+        keys.push_back((float)f/fps);
+    }
+    times.swap(keys); values.swap(quats);
+    return true;
+}
+
+static void ImportHermiteHandles(AnimProperty& curve,int axis,int fps,const std::vector<float>& times,
+                                 const std::vector<float>& values,const Matrix4& linear) {
+    if (times.size()!=curve.keyframes.size() || values.size()!=times.size()*9) return;
+    for (size_t i=0;i<times.size();++i) {
+        keyFrame key=curve.keyframes.Key(i);
+        key.handleType=HFree;
+        key.inDF=i ? (curve.keyframes.Frame(i-1)-key.frame)/3.f : 0;
+        key.outDF=i+1<times.size() ? (curve.keyframes.Frame(i+1)-key.frame)/3.f : 0;
+        const float* src=&values[9*i];
+        const Vector3 in=linear*Vector3(src[0],src[1],src[2]);
+        const Vector3 out=linear*Vector3(src[6],src[7],src[8]);
+        key.inDV=in[axis]*key.inDF/fps;
+        key.outDV=out[axis]*key.outDF/fps;
+        curve.keyframes[i]=key;
+    }
 }
 
 void ImportCurve(AnimProperty& curve, const std::vector<int>& frames, const std::vector<Vector3>& values,
@@ -855,6 +1114,7 @@ static std::string MatTexturePath(const Material* m) {
 static bool SameMaterialImported(const Material* old, const Material& newValue, const std::string& texPath) {
     for (int k = 0; k < 4; k++) if (!MatAlmostEqual(old->diffuse[k], newValue.diffuse[k])) return false;
     if (!MatAlmostEqual(old->shininess, newValue.shininess)) return false;
+    if (!std::equal(old->mapSampling,old->mapSampling+W3D_MAPS,newValue.mapSampling)) return false;
     if (old->lighting    != newValue.lighting)    return false;
     if (old->culling     != newValue.culling)     return false;
     if (old->textureOn   != newValue.textureOn)   return false;
@@ -926,6 +1186,7 @@ static void CopyFieldsMaterial(const Material& src, Material* dst) {
     dst->emissionStrength = src.emissionStrength;
     dst->transmission  = src.transmission;
     dst->ior           = src.ior;
+    std::copy(src.mapSampling,src.mapSampling+W3D_MAPS,dst->mapSampling);
     dst->normalTexture = src.normalTexture;
     dst->uvMap[W3D_MAP_BASE] = src.uvMap[W3D_MAP_BASE];
     dst->uvMap[W3D_MAP_NORMAL] = src.uvMap[W3D_MAP_NORMAL];
@@ -1523,6 +1784,16 @@ static void ImportVrmData(const GltfDoc& doc, const std::vector<Armature*>& arms
             (int)d.meta.fields0.size(), (int)d.meta.fields1.size(), (int)d.thumbnail.size());
 }
 
+static void CopyToRenderVertices(const Mesh& mesh,const std::vector<float>& source,int width,std::vector<float>& output) {
+    if (source.empty()) return;
+    output.resize((size_t)mesh.vertexSize*width,0);
+    for (size_t v=0;v<mesh.vertCtrlPoint.size();++v) {
+        int cp=mesh.vertCtrlPoint[v];
+        if (cp<0 || ((size_t)cp+1)*width>source.size()) continue;
+        std::copy(source.begin()+(size_t)cp*width,source.begin()+((size_t)cp+1)*width,output.begin()+v*width);
+    }
+}
+
 bool ReadGLTF(const std::string& filepath, bool forLibrary) {
     std::vector<unsigned char> file;
     if (!w3dFileSystem::ReadFileBytes(filepath, file) || file.size() < 12) {
@@ -1579,6 +1850,24 @@ bool ReadGLTF(const std::string& filepath, bool forLibrary) {
             }
         }
     }
+    const JVal* required = doc.arr("extensionsRequired");
+    if (required) for (size_t i=0; i<required->size(); ++i) {
+        const std::string name=required->arr[i].sOr();
+        static const char* const supported[] = {
+            "EXT_meshopt_compression", "KHR_meshopt_compression", "KHR_mesh_quantization", "KHR_materials_unlit",
+            "KHR_lights_punctual", "KHR_materials_emissive_strength", "KHR_materials_ior",
+            "KHR_materials_transmission", "VRM", "VRMC_vrm", "VRMC_materials_mtoon",
+            "VRMC_node_constraint", "VRMC_springBone",
+#ifdef W3D_GLTF_CODECS
+            "KHR_draco_mesh_compression", "KHR_texture_basisu",
+#endif
+        };
+        if (std::find(supported,supported+sizeof(supported)/sizeof(*supported),name) ==
+            supported+sizeof(supported)/sizeof(*supported)) {
+            Notify(std::string(T("Unsupported required glTF extension"))+" ("+name+")", true);
+            return false;
+        }
+    }
     ProgressStart(T("Importing glTF...")); // barra de progreso (no-op sin GUI; clave en el N95). Faltaba en glTF.
     ProgressUpdate(0.1f);
 
@@ -1593,6 +1882,10 @@ bool ReadGLTF(const std::string& filepath, bool forLibrary) {
         doc.buffers.push_back(data);
     }
 
+    if (!DecodeMeshoptViews(doc)) { ProgressEnd(); Notify(T("Invalid meshopt buffer"), true); return false; }
+#ifdef W3D_GLTF_CODECS
+    if (!DecodeDraco(doc)) { ProgressEnd(); Notify(T("Invalid Draco geometry"), true); return false; }
+#endif
     MergeSharedSkins(doc);   // (VRM: cara/cuerpo/pelo comparten el esqueleto -> UN armature)
 
     // ---- nodos: matriz LOCAL + GLOBAL (FK) ----
@@ -1855,6 +2148,10 @@ bool ReadGLTF(const std::string& filepath, bool forLibrary) {
                 std::vector<float> times; int tc = 0, tnc = 0; if (!doc.readFloats(sm.getI("input", -1), times, tc, tnc)) continue;
                 std::vector<float> vals; int vc = 0, vnc = 0; if (!doc.readFloats(sm.getI("output", -1), vals, vc, vnc)) continue;
                 std::string interp = sm.getS("interpolation", "LINEAR");
+                if (interp=="CUBICSPLINE" && prop==AnimRotation) {
+                    if (!SampleCubicRotation(fps,times,vals)) continue;
+                    tc=(int)times.size(); interp="LINEAR";
+                }
                 int stepV = (interp == "CUBICSPLINE") ? 3 : 1; // CUBICSPLINE: [inTangent, value, outTangent] -> tomamos value
                 int voff  = (interp == "CUBICSPLINE") ? 1 : 0;
                 // la salida puede venir MAS CORTA que la entrada (archivo roto):
@@ -1927,8 +2224,15 @@ bool ReadGLTF(const std::string& filepath, bool forLibrary) {
                 }
                 // repartir en las 3 curvas. OJO: PropertyOf puede CREAR la propiedad (realloc del vector) -> se
                 // resuelve una por bloque y se usa dentro del bloque (nunca dos referencias vivas a la vez).
-                for (int axis=0;axis<3;++axis)
-                    ImportCurve(tr.PropertyOf(prop,axis),kfr,kv,axis,interp);
+                for (int axis=0;axis<3;++axis) {
+                    AnimProperty& curve=tr.PropertyOf(prop,axis);
+                    ImportCurve(curve,kfr,kv,axis,interp);
+                    if (interp=="CUBICSPLINE") {
+                        Matrix4 basis=prefix; basis.m[12]=basis.m[13]=basis.m[14]=0;
+                        if (prop==AnimScale) { basis.Identity(); basis.m[0]=basis.m[5]=basis.m[10]=psp; }
+                        ImportHermiteHandles(curve,axis,fps,times,vals,basis);
+                    }
+                }
             }
             arm->animations.push_back(clip);
         }
@@ -1941,6 +2245,17 @@ bool ReadGLTF(const std::string& filepath, bool forLibrary) {
     }
 
     // ---- materiales ----
+    const JVal* meshes=doc.arr("meshes");
+    std::set<int> coloredMaterials;
+    if (meshes) for (size_t i=0;i<meshes->size();++i) {
+        const JVal* primitives=meshes->arr[i].find("primitives");
+        if (!primitives) continue;
+        for (size_t j=0;j<primitives->size();++j) {
+            const JVal& p=primitives->arr[j];
+            const JVal* attrs=p.find("attributes");
+            if (attrs && attrs->has("COLOR_0")) coloredMaterials.insert(p.getI("material",-1));
+        }
+    }
     std::vector<Material*> mats;
     const JVal* jmats = doc.arr("materials");
     std::map<int, std::string> imgCache;   // imagen glTF -> entrada interna
@@ -1951,7 +2266,8 @@ bool ReadGLTF(const std::string& filepath, bool forLibrary) {
         // El material del glTF se lee PRIMERO a un temporal que NO se registra (el flag de
         // "material por defecto" del ctor saltea el alta en Materials y el uniquificado), para
         // poder DECIDIR si hay que crear uno o alcanza con reusar el homonimo que ya existe.
-        Material tmp(nameMat, true);
+        Material tmp(nameMat, true, coloredMaterials.count((int)i)!=0);
+        if (jm.find("extensions") && jm.find("extensions")->has("KHR_materials_unlit")) tmp.lighting=false;
         std::string texPath;
         bool inactiveBase = false;
         const JVal* ex = jm.find("extras");
@@ -1969,12 +2285,14 @@ bool ReadGLTF(const std::string& filepath, bool forLibrary) {
         if (pbr) { const JVal* bc = pbr->find("baseColorFactor");
             if (bc && bc->size() == 4) for (int k = 0; k < 4; k++) {
                 const float v = (float)bc->arr[k].numOr(1);
-                tmp.diffuse[k] = (k < 3 && !deWhisk) ? LinASrgb(v) : v;
+                tmp.diffuse[k] = (k < 3 && (!deWhisk || ex->getB("w3d_linearFactors", false))) ? LinASrgb(v) : v;
             }
             const JVal* bct = pbr->find("baseColorTexture");
             texPath = RutaTextura(doc, bct, baseName, imgCache);   // (tambien las EMBEBIDAS de un .glb)
             if (bct) {
-                SamplerDe(doc, bct, tmp.filtered, tmp.repeat);
+                int code=ReadSampler(doc,bct); tmp.mapSampling[W3D_MAP_BASE]=code;
+                if (code) { tmp.filtered=W3dSampling::Mag(code)==9729;
+                    tmp.repeat=W3dSampling::S(code)!=33071 || W3dSampling::T(code)!=33071; }
                 tmp.uvMap[W3D_MAP_BASE] = bct->getI("texCoord", 0);
             }
             metal = (float)pbr->getN("metallicFactor", 1.0);
@@ -1982,6 +2300,7 @@ bool ReadGLTF(const std::string& filepath, bool forLibrary) {
             // METALICO / RUGOSIDAD CON TEXTURA: glTF los empaqueta en UNA imagen (G = rugosidad, B = metalico) y los
             // multiplica por su factor; los mapas de Whisk3D leen el R de SU textura -> una copia por canal
             const JVal* mrt = pbr->find("metallicRoughnessTexture");
+            tmp.mapSampling[W3D_MAP_ROUGHNESS]=tmp.mapSampling[W3D_MAP_METALLIC]=ReadSampler(doc,mrt);
             const std::string mr = originalMR ? std::string() : RutaTextura(doc, mrt, baseName, imgCache);
             if (!mr.empty()) {
                 const int uvk = mrt->getI("texCoord", 0);
@@ -1995,6 +2314,7 @@ bool ReadGLTF(const std::string& filepath, bool forLibrary) {
         if (!deWhisk) { tmp.rtMetallic = metal; tmp.rtRoughness = rough; }   // (el brillo de GL sale de estos dos)
         // NORMAL MAP (la escala de glTF no tiene equivalente: va a fuerza 1)
         { const JVal* nt = jm.find("normalTexture");
+          tmp.mapSampling[W3D_MAP_NORMAL]=ReadSampler(doc,nt);
           const std::string np = RutaTextura(doc, nt, baseName, imgCache);
           if (!np.empty()) {
               Texture* t = TextureTake(np);
@@ -2015,6 +2335,7 @@ bool ReadGLTF(const std::string& filepath, bool forLibrary) {
           for (int k = 0; k < 3; k++) ef[k] *= fuerza;
           for (int k = 0; k < 3; k++) { const float v = ef[k] > 1.0f ? 1.0f : ef[k]; tmp.emission[k] = deWhisk ? v : LinASrgb(v); }
           const JVal* et = jm.find("emissiveTexture");
+          tmp.mapSampling[W3D_MAP_EMISSION]=ReadSampler(doc,et);
           const std::string ep = originalEmission ? std::string() : RutaTextura(doc, et, baseName, imgCache);
           if (!ep.empty() && (ef[0] > 0.0f || ef[1] > 0.0f || ef[2] > 0.0f)) {
               const bool uno = ef[0] > 0.999f && ef[0] < 1.001f && ef[1] > 0.999f && ef[1] < 1.001f && ef[2] > 0.999f && ef[2] < 1.001f;
@@ -2024,7 +2345,21 @@ bool ReadGLTF(const std::string& filepath, bool forLibrary) {
           }
           // TRANSMISION / IOR (vidrio en el trazado de rayos)
           const JVal* jtr = jext ? jext->find("KHR_materials_transmission") : NULL;
-          if (jtr) tmp.transmission = (float)jtr->getN("transmissionFactor", 0.0);
+          if (jtr) {
+              tmp.transmission=(float)jtr->getN("transmissionFactor",0);
+              const JVal* info=jtr->find("transmissionTexture");
+              const std::string path=RutaTextura(doc,info,baseName,imgCache);
+              if (info && !path.empty()) {
+                  float factor[3]={tmp.transmission,tmp.transmission,tmp.transmission};
+                  Texture* texture=TextureTake(tmp.transmission==1 ? path : CopiaCanal(path,0,factor,"transmision"));
+                  if (texture) {
+                      tmp.mapTex[W3D_MAP_TRANSMISSION]=texture;
+                      tmp.mapWithTexture[W3D_MAP_TRANSMISSION]=true;
+                      tmp.mapSampling[W3D_MAP_TRANSMISSION]=ReadSampler(doc,info);
+                      tmp.uvMap[W3D_MAP_TRANSMISSION]=info->getI("texCoord",0);
+                  }
+              }
+          }
           const JVal* jior = jext ? jext->find("KHR_materials_ior") : NULL;
           if (jior) tmp.ior = (float)jior->getN("ior", 1.5);
           else if (jtr) tmp.ior = 1.5f;   // (el default de glTF)
@@ -2155,7 +2490,7 @@ bool ReadGLTF(const std::string& filepath, bool forLibrary) {
     }
 
     // ---- mallas: una por NODO con "mesh" (mezcla las primitivas del mesh en mesh-parts) ----
-    const JVal* meshes = doc.arr("meshes");
+    Material* implicitColored=NULL;
     std::vector<Mesh*> meshOfGltf((meshes && meshes->t == JVal::ARR) ? meshes->size() : 0, (Mesh*)NULL); // indice glTF -> malla (binds VRM 0.x)
     int imported = 0;
     std::map<int, Object*> nodeToObj; // nodo glTF -> objeto creado (para importar las animaciones de OBJETO)
@@ -2178,30 +2513,11 @@ bool ReadGLTF(const std::string& filepath, bool forLibrary) {
             p = parentNode[p];
         }
     }
-    // los nodos que mueve alguna animacion (un vacio animado es un objeto aunque no tenga hijos)
-    std::set<int> animadosObj;
-    { const JVal* an0 = doc.arr("animations");
-      if (an0) for (size_t a = 0; a < an0->size(); a++) { const JVal* ch = an0->arr[a].find("channels");
-          if (ch) for (size_t c = 0; c < ch->size(); c++) { const JVal* t = ch->arr[c].find("target");
-              if (t) { const std::string pa = t->getS("path", "");
-                       if (pa == "translation" || pa == "rotation" || pa == "scale") animadosObj.insert(t->getI("node", -1)); } } } }
     // ORDEN: los padres antes que los hijos (para colgar cada objeto del de su padre, que ya existe)
     std::vector<int> prof((size_t)nNodes, 0), orden;
     for (int k = 0; k < nNodes; k++) { int p = parentNode[k], d = 0; while (p >= 0 && d < nNodes) { d++; p = parentNode[p]; } prof[(size_t)k] = d; }
     for (int d = 0; d <= nNodes && (int)orden.size() < nNodes; d++)
         for (int k = 0; k < nNodes; k++) if (prof[(size_t)k] == d) orden.push_back(k);
-    // un nodo es objeto si tiene malla, camara o luz, si lo anima algo, o si algun hijo es objeto (de los hijos para
-    // arriba: el orden al reves)
-    std::vector<char> esObjeto((size_t)nNodes, 0);
-    for (size_t oi = orden.size(); oi-- > 0;) {
-        const int k = orden[oi];
-        const JVal& nk = nodes->arr[k];
-        const JVal* ek = nk.find("extensions");
-        if (!sinObjeto[(size_t)k] && (nk.has("mesh") || nk.has("camera") || (ek && ek->has("KHR_lights_punctual")) ||
-                                       animadosObj.count(k)))
-            esObjeto[(size_t)k] = 1;
-        if (esObjeto[(size_t)k] && parentNode[k] >= 0 && !sinObjeto[(size_t)parentNode[k]]) esObjeto[(size_t)parentNode[k]] = 1;
-    }
     std::vector<Object*> nodeObj((size_t)nNodes, (Object*)NULL);   // el objeto de cada nodo (NULL = ninguno)
     std::vector<Matrix4> mundoPadreDe((size_t)nNodes);              // el mundo del padre en Whisk3D (las curvas de objeto)
     for (size_t k = 0; k < mundoPadreDe.size(); k++) mundoPadreDe[k].Identity();   // (Matrix4 es POD: nace en ceros)
@@ -2210,7 +2526,7 @@ bool ReadGLTF(const std::string& filepath, bool forLibrary) {
     for (size_t oi = 0; oi < orden.size(); oi++) {
         const int nd = orden[oi];
         const JVal& node = nodes->arr[nd];
-        if (sinObjeto[(size_t)nd] || !esObjeto[(size_t)nd]) continue;
+        if (sinObjeto[(size_t)nd]) continue;
         int mi = node.getI("mesh", -1);
         if (!meshes || mi < 0 || mi >= (int)meshes->size()) {
             // ---- CAMARA, LUZ o VACIO ----
@@ -2242,6 +2558,9 @@ bool ReadGLTF(const std::string& filepath, bool forLibrary) {
         std::vector<WeightCP> weights; // (control-point, hueso, peso) -> vertexGroups (WeightCP definido a nivel de archivo)
         int cpBase = 0;
         // MORPH TARGETS -> shape keys: delta POSITION por control-point (denso mientras se lee; esparso al guardar)
+        std::vector<float> sourceTangents;
+        std::vector<std::vector<float> > morphNormals,morphTangents;
+        std::map<int,std::vector<float> > extraTexcoords;
         std::vector< std::vector<float> > shapesCp;
         for (size_t p = 0; p < prims->size(); p++) {
             const JVal& pr = prims->arr[p];
@@ -2251,22 +2570,66 @@ bool ReadGLTF(const std::string& filepath, bool forLibrary) {
             std::vector<float> NRM; int nc = 0, nnc = 0; { int a = at->getI("NORMAL", -1); if (a >= 0) doc.readFloats(a, NRM, nc, nnc); }
             // (piel con matriz del nodo horneada en las IBM: ver skinBakeM) POSICION y NORMAL al mundo; los deltas de morph, solo la parte lineal
             const bool bakeM = skinned && skinIdx >= 0 && skinIdx < (int)nSkins && skinBake[(size_t)skinIdx];
+            Matrix4 normalBasis; normalBasis.Identity();
+            std::vector<float> normalScale,tangentScale;
             Matrix4 bakeLin; if (bakeM) { bakeLin = skinBakeM[(size_t)skinIdx]; bakeLin.m[12] = bakeLin.m[13] = bakeLin.m[14] = 0.0f; }
             if (bakeM) {
                 const Matrix4& BM = skinBakeM[(size_t)skinIdx];
                 for (int i = 0; i < pc; i++) { float* q = &POS[(size_t)i * pnc]; const Vector3 v = BM * Vector3(q[0], q[1], q[2]); q[0] = v.x; q[1] = v.y; q[2] = v.z; }
-                if (nnc >= 3) for (int i = 0; i < nc; i++) { float* q = &NRM[(size_t)i * nnc]; Vector3 v = bakeLin * Vector3(q[0], q[1], q[2]); v = v.Normalized(); q[0] = v.x; q[1] = v.y; q[2] = v.z; }
+                Matrix4 inverse; normalBasis=bakeLin; normalScale.resize(nc,1);
+                if (Matrix4::InvertAffine(bakeLin,inverse))
+                    for (int c=0;c<3;++c) for (int r=0;r<3;++r) normalBasis.m[4*c+r]=inverse.m[4*r+c];
+                if (nnc >= 3) for (int i = 0; i < nc; i++) { float* q = &NRM[(size_t)i * nnc]; Vector3 v = normalBasis * Vector3(q[0], q[1], q[2]); normalScale[i]=v.Length(); v = v.Normalized(); q[0] = v.x; q[1] = v.y; q[2] = v.z; }
+            }
+            if (at->has("TANGENT")) {
+                int count=0,width=0; std::vector<float> tangent;
+                if (doc.readFloats(at->getI("TANGENT",-1),tangent,count,width) && width==4 && count==pc) {
+                    sourceTangents.resize((size_t)cpBase*4,0);
+                    if (bakeM) {
+                        tangentScale.resize(pc,1);
+                        float sign=Vector3::Cross(Vector3(bakeLin.m[0],bakeLin.m[1],bakeLin.m[2]),Vector3(bakeLin.m[4],bakeLin.m[5],bakeLin.m[6])).Dot(Vector3(bakeLin.m[8],bakeLin.m[9],bakeLin.m[10]))<0?-1.f:1.f;
+                        for (int i=0;i<pc;++i) {
+                            float* v=&tangent[4*i];
+                            Vector3 t=bakeLin*Vector3(v[0],v[1],v[2]);
+                            tangentScale[i]=t.Length(); t=t.Normalized();
+                            v[0]=t.x; v[1]=t.y; v[2]=t.z; v[3]*=sign;
+                        }
+                    }
+                    sourceTangents.insert(sourceTangents.end(),tangent.begin(),tangent.end());
+                }
             }
             std::vector<float> UV;  int uc = 0, unc = 0; { int a = at->getI("TEXCOORD_0", -1); if (a >= 0) doc.readFloats(a, UV, uc, unc); }
             // TEXCOORD_1: la SEGUNDA capa UV (el unwrap de un lightmap) -> Wobj.uv2 / FaceCorner::uv2 -> Mesh::uvExtra[1]
             std::vector<float> UV2; int u2c = 0, u2nc = 0; { int a = at->getI("TEXCOORD_1", -1); if (a >= 0) doc.readFloats(a, UV2, u2c, u2nc); }
             // COLOR_0 (vertex color, ej: la iluminacion HORNEADA de un escenario): por vertice -> por control-point
             std::vector<float> COL; int cc = 0, cnc = 0; { int a = at->getI("COLOR_0", -1); if (a >= 0) doc.readFloats(a, COL, cc, cnc); }
-            std::vector<float> JNT; int jc = 0, jnc = 0; { int a = at->getI("JOINTS_0", -1); if (a >= 0) doc.readFloats(a, JNT, jc, jnc); }
-            std::vector<float> WGT; int wc = 0, wnc = 0; { int a = at->getI("WEIGHTS_0", -1); if (a >= 0) doc.readFloats(a, WGT, wc, wnc); }
-            std::vector<uint32_t> IDX; { int a = pr.getI("indices", -1); if (a >= 0) doc.readIndices(a, IDX); }
-            if (IDX.empty()) { IDX.resize(pc); for (int i = 0; i < pc; i++) IDX[i] = i; } // sin indices: secuencial
-
+            std::vector<uint32_t> IDX;
+            const int indexAccessor = pr.getI("indices", -1);
+            if (indexAccessor >= 0) { if (!doc.readIndices(indexAccessor, IDX)) continue; }
+            else { IDX.resize(pc); for (int i = 0; i < pc; ++i) IDX[i] = i; }
+            const int mode = pr.getI("mode", 4);
+            if (mode == 5 || mode == 6) {
+                std::vector<uint32_t> triangles;
+                for (size_t i = 2; i < IDX.size(); ++i) {
+                    const bool swap = mode == 5 && (i % 2);
+                    triangles.push_back(IDX[mode == 6 ? 0 : swap ? i-1 : i-2]);
+                    triangles.push_back(IDX[swap ? i-2 : i-1]);
+                    triangles.push_back(IDX[i]);
+                }
+                IDX.swap(triangles);
+            }
+            // glTF numbers the UV sets consecutively. Keep the source control point for
+            // every set so split render vertices also receive their matching coordinates.
+            for (int layer=2; layer<(int)at->size(); ++layer) {
+                char key[32]; snprintf(key,sizeof key,"TEXCOORD_%d",layer);
+                int accessor=at->getI(key,-1);
+                if (accessor<0) break;
+                std::vector<float> data; int size=0, components=0;
+                if (!doc.readFloats(accessor,data,size,components) || size!=pc || components!=2) continue;
+                std::vector<float>& target=extraTexcoords[layer];
+                target.resize((size_t)cpBase*2,0);
+                target.insert(target.end(),data.begin(),data.end());
+            }
             // control-points de esta primitiva -> Wobj.vertex. Estatica: se dejan en LOCAL (el objeto lleva el
             // transform del nodo, ver abajo) para que cada objeto tenga su ORIGEN propio y se
             // pueda rotar desde su centro. Skinned: espacio escena crudo (lo ubica el armature).
@@ -2286,7 +2649,24 @@ bool ReadGLTF(const std::string& filepath, bool forLibrary) {
             { const JVal* tg = pr.find("targets");
               if (tg && tg->t == JVal::ARR) {
                   if (shapesCp.size() < tg->size()) shapesCp.resize(tg->size());
+                  morphNormals.resize(shapesCp.size()); morphTangents.resize(shapesCp.size());
                   for (size_t k = 0; k < tg->size(); k++) {
+                      for (int dir=0;dir<2;++dir) {
+                          const int accessor=tg->arr[k].getI(dir ? "TANGENT" : "NORMAL",-1);
+                          if (accessor<0) continue;
+                          std::vector<float> values; int count=0,width=0;
+                          if (!doc.readFloats(accessor,values,count,width) || count!=pc || width!=3) continue;
+                          if (bakeM) for (int i=0;i<pc;++i) {
+                              Vector3 v(values[3*i],values[3*i+1],values[3*i+2]);
+                              v=(dir ? bakeLin : normalBasis)*v;
+                              const std::vector<float>& scale=dir ? tangentScale : normalScale;
+                              if (i<(int)scale.size() && scale[i]>0) v=v*(1.f/scale[i]);
+                              for (int axis=0;axis<3;++axis) values[3*i+axis]=v[axis];
+                          }
+                          std::vector<float>& target=dir ? morphTangents[k] : morphNormals[k];
+                          target.resize((size_t)cpBase*3,0);
+                          target.insert(target.end(),values.begin(),values.end());
+                      }
                       std::vector<float>& fk = shapesCp[k];
                       fk.resize((size_t)(cpBase + pc) * 3, 0.0f);
                       int a = tg->arr[k].getI("POSITION", -1); if (a < 0) continue;
@@ -2300,15 +2680,36 @@ bool ReadGLTF(const std::string& filepath, bool forLibrary) {
             // pesos por control-point (skinned): joint LOCAL de la primitiva -> hueso global
             const JVal* jointsArr = skinned ? skins->arr[(size_t)skinIdx].find("joints") : NULL;
             // (jc / wc >= pc: un accessor de pesos o de joints mas corto que las posiciones se leia afuera)
-            if (skinned && jnc >= 4 && wnc >= 4 && jc >= pc && wc >= pc && jointsArr) {
-                for (int i = 0; i < pc; i++) for (int e = 0; e < 4; e++) {
-                    float w = WGT[(size_t)i*wnc+e]; if (w <= 0.0001f) continue;
-                    int localJ = (int)(JNT[(size_t)i*jnc+e] + 0.5f);
-                    if (localJ < 0 || localJ >= (int)jointsArr->size()) continue;
-                    WeightCP pw; pw.cp = cpBase + i; pw.joint = localJ; pw.w = w; weights.push_back(pw);
+            for (int set = 0; jointsArr; ++set) {
+                const std::string suffix = GltfSetIndex(set);
+                const int ja = at->getI(("JOINTS_" + suffix).c_str(), -1);
+                const int wa = at->getI(("WEIGHTS_" + suffix).c_str(), -1);
+                if (ja < 0 || wa < 0) break;
+                std::vector<float> joints, values;
+                int jc, jnc, wc, wnc;
+                if (!doc.readFloats(ja, joints, jc, jnc) || !doc.readFloats(wa, values, wc, wnc) ||
+                    jnc != 4 || wnc != 4 || jc != pc || wc != pc) continue;
+                for (int i = 0; i < pc; ++i) for (int e = 0; e < 4; ++e) {
+                    const float w = values[i*4+e];
+                    const int joint = (int)joints[i*4+e];
+                    if (!(w > 0) || joint < 0 || joint >= (int)jointsArr->size()) continue;
+                    WeightCP pw; pw.cp = cpBase + i; pw.joint = joint; pw.w = w; weights.push_back(pw);
                 }
             }
 
+            if (mode >= 0 && mode <= 3) {
+                for (size_t k = 0; k < IDX.size(); ++k) {
+                    if (IDX[k] >= (unsigned)pc) continue;
+                    size_t next = k;
+                    if (mode == 1) { if ((k % 2) || k+1 == IDX.size()) continue; next=k+1; }
+                    if (mode == 2) next=(k+1)%IDX.size();
+                    if (mode == 3) { if (k+1 == IDX.size()) break; next=k+1; }
+                    if (IDX[next] >= (unsigned)pc) continue;
+                    Wobj.looseEdges.push_back(cpBase+(int)IDX[k]);
+                    Wobj.looseEdges.push_back(cpBase+(int)IDX[next]);
+                }
+                IDX.clear();
+            }
             // caras (triangulos) -> Face con corners (cp + normal + uv por corner; en glTF son por-vertice)
             // Las esquinas de un MISMO vertice del glTF comparten su normal y sus UV (una entrada por vertice, no por
             // esquina): ConvertToES1 las junta en UN vertice de render, que es lo que dice el indice del glTF. Con una
@@ -2355,6 +2756,14 @@ bool ReadGLTF(const std::string& filepath, bool forLibrary) {
             // programa (o editado a mano) puede traer dos extras iguales.
             int matIdx = pr.getI("material", -1);
             Material* mat = (matIdx >= 0 && matIdx < (int)mats.size()) ? mats[matIdx] : NULL;
+            if (!mat && cc==pc && cnc>=3) {
+                if (!implicitColored) {
+                    implicitColored=new Material("glTF Vertex Color",false,true);
+                    implicitColored->rtMetallic=implicitColored->rtRoughness=1;
+                    for (int c=0;c<4;++c) implicitColored->diffuse[c]=1;
+                }
+                mat=implicitColored;
+            }
             int cnt = (int)Wobj.faces.size() - matGroupStart;
             if (cnt > 0) { MaterialGroup mg; mg.material = mat;
                 std::string namePart = mat ? mat->name : std::string("Mesh");
@@ -2365,7 +2774,7 @@ bool ReadGLTF(const std::string& filepath, bool forLibrary) {
                 mg.start = matGroupStart; mg.count = 0; mg.startDrawn = 0; mg.indicesDrawnCount = 0; Wobj.materialsGroup.push_back(mg); }
             cpBase += pc;
         }
-        if (Wobj.faces.empty()) continue;
+        if (Wobj.faces.empty() && Wobj.looseEdges.empty()) continue;
 
         // la piel va colgada del armature, en el origen (la ubica el esqueleto); lo demas, de su padre del glTF
         Matrix4 mp;
@@ -2383,6 +2792,26 @@ bool ReadGLTF(const std::string& filepath, bool forLibrary) {
         }
         int a0 = 0, a1 = 0, a2 = 0;
         Wobj.ConvertToES1(mesh, &a0, &a1, &a2, &mesh->vertCtrlPoint);
+        for (std::map<int,std::vector<float> >::const_iterator layer=extraTexcoords.begin(); layer!=extraTexcoords.end(); ++layer) {
+            if ((int)mesh->uvExtra.size()<=layer->first) mesh->uvExtra.resize(layer->first+1);
+            CopyToRenderVertices(*mesh,layer->second,2,mesh->uvExtra[layer->first]);
+        }
+        CopyToRenderVertices(*mesh,sourceTangents,4,mesh->authoredTangents);
+        if (!mesh->authoredTangents.empty()) {
+            // glTF permits other primitives in the same mesh to omit tangents.
+            // Fill those vertices with the basis derived from their own normals and UVs.
+            for (int v=0;v<mesh->vertexSize;++v) if (!mesh->authoredTangents[4*v+3]) {
+                std::vector<float> authored; authored.swap(mesh->authoredTangents);
+                mesh->ComputeTangents();
+                for (int i=v;i<mesh->vertexSize;++i) if (!authored[4*i+3]) {
+                    float fallback[4]={1,0,0,1};
+                    const float* source=mesh->tangents ? mesh->tangents+4*i : fallback;
+                    std::copy(source,source+4,authored.begin()+4*i);
+                }
+                mesh->authoredTangents.swap(authored); mesh->tangentsValid=false;
+                break;
+            }
+        }
         // SHAPE KEYS (morph targets): esparsas por control-point, con el nombre de mesh.extras.targetNames
         if (!shapesCp.empty()) {
             const JVal* mex = gm.find("extras");
@@ -2396,6 +2825,8 @@ bool ReadGLTF(const std::string& filepath, bool forLibrary) {
                     if (fk[c*3] != 0.0f || fk[c*3+1] != 0.0f || fk[c*3+2] != 0.0f) {
                         sk.idx.push_back((int)c); sk.d.push_back(fk[c*3]); sk.d.push_back(fk[c*3+1]); sk.d.push_back(fk[c*3+2]);
                     }
+                CopyToRenderVertices(*mesh,morphNormals[k],3,sk.normalDelta);
+                CopyToRenderVertices(*mesh,morphTangents[k],3,sk.tangentDelta);
                 mesh->shapeKeys.push_back(sk);
             }
             const JVal* weights=node.find("weights");
@@ -2500,7 +2931,11 @@ bool ReadGLTF(const std::string& filepath, bool forLibrary) {
                     const JVal& sm = samps->arr[(size_t)sampIdx];
                     std::vector<float> times; int tc=0,tnc=0; if (!doc.readFloats(sm.getI("input",-1), times, tc, tnc)) continue;
                     std::vector<float> vals; int vc=0,vnc=0; if (!doc.readFloats(sm.getI("output",-1), vals, vc, vnc)) continue;
-                    const std::string interp = sm.getS("interpolation","LINEAR");
+                    std::string interp = sm.getS("interpolation","LINEAR");
+                    if (interp=="CUBICSPLINE" && prop==AnimRotation) {
+                        if (!SampleCubicRotation(fps,times,vals)) continue;
+                        tc=(int)times.size(); interp="LINEAR";
+                    }
                     const int stepV = (interp=="CUBICSPLINE")?3:1, voff = (interp=="CUBICSPLINE")?1:0;
                     if (prop==AnimShape) {
                         const size_t width=static_cast<Mesh*>(obj)->shapeKeys.size();
@@ -2584,8 +3019,15 @@ bool ReadGLTF(const std::string& filepath, bool forLibrary) {
                         const float dB = fabsf(vb.x-pv.x)+fabsf(vb.y-pv.y)+fabsf(vb.z-pv.z);
                         kv[k] = (dB < dA) ? vb : va;
                     }
-                    for (int axis=0;axis<3;++axis)
-                        ImportCurve(ListProperty(ao->Properties,prop,axis),kfr,kv,axis,interp);
+                    for (int axis=0;axis<3;++axis) {
+                        AnimProperty& curve=ListProperty(ao->Properties,prop,axis);
+                        ImportCurve(curve,kfr,kv,axis,interp);
+                        if (interp=="CUBICSPLINE") {
+                            Matrix4 basis=P; basis.m[12]=basis.m[13]=basis.m[14]=0;
+                            if (prop==AnimScale) { basis.Identity(); basis.m[0]=basis.m[5]=basis.m[10]=sinEscala?0:pEsc; }
+                            ImportHermiteHandles(curve,axis,fps,times,vals,basis);
+                        }
+                    }
                     ao->UpdateFirstLastFrame();
                     for (int k=0;k<tc;k++) if (kfr[(size_t)k] > maxFrame) maxFrame = kfr[(size_t)k];
                 }
@@ -2616,7 +3058,7 @@ bool ReadGLTF(const std::string& filepath, bool forLibrary) {
     }
 
     bool anyArm = false; for (size_t si = 0; si < arms.size(); si++) if (arms[si]) anyArm = true;
-    if (imported == 0 && !anyArm) { w3dLogfE("ImportGLTF: sin mallas ni esqueleto"); ProgressEnd(); Notify(T("glTF: nothing to import"), true); return false; }
+    if (imported == 0 && !anyArm && nodeToObj.empty()) { w3dLogfE("ImportGLTF: sin mallas ni esqueleto"); ProgressEnd(); Notify(T("glTF: nothing to import"), true); return false; }
     ProgressEnd();
     w3dLogf("ImportGLTF: %d malla(s), %s", imported, filepath.c_str());
     Notify(T("glTF imported successfully!"), false);

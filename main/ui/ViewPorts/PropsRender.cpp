@@ -172,7 +172,7 @@ static void DoExportCurrent(){
     } else if (f == 5 || f == 6) {
         ok = (f == 6) ? ExportVRM1(path, PropsActive->exportSelectedOnly) : ExportVRM(path, PropsActive->exportSelectedOnly);   // avisan por su cuenta
     } else {
-        ok = ExportGLTF(path, PropsActive->exportSelectedOnly, f == 3); // f==2 glTF (texto), f==3 GLB (binario)
+        ok = ExportGLTF(path, PropsActive->exportSelectedOnly, f == 3, PropsActive->exportCompress); // f==2 glTF (texto), f==3 GLB (binario)
         // ExportGLTF ya tira su propia notificacion + autodescarga en web
     }
     (void)ok;
@@ -2592,6 +2592,9 @@ void Properties::BuildExportGroup() {
     PropBool* pbSel = new PropBool(T("Selected only"));
     pbSel->value = &exportSelectedOnly;
     propExport->properties.push_back(pbSel);
+    propExportCompress=new PropBool(T("Meshopt compression"));
+    propExportCompress->value = (exportFormat == 2 || exportFormat == 3) ? &exportCompress : NULL;
+    propExport->properties.push_back(propExportCompress);
     PropBool* pbMods = new PropBool(T("Apply Modifiers")); // OBJ: ON = exporta la malla generada por los modificadores
     pbMods->value = &exportApplyModifiers;
     propExport->properties.push_back(pbMods);
@@ -2637,6 +2640,10 @@ void Properties::SyncExportSelection() {
 }
 
 void Properties::SyncExportFormat() {
+        if (propExportCompress) {
+            propExportCompress->value = (exportFormat == 2 || exportFormat == 3) ? &exportCompress : NULL;
+            PropsLayoutDirty();
+        }
         // dropdown de formato del export: la etiqueta refleja el formato activo
         if (propExportFormat && propExportFormat->button)
             propExportFormat->button->text = FormatName(exportFormat);

@@ -1,0 +1,9 @@
+selectall
+delete
+importgltf prueba_gltf_direcciones.gltf
+selname DirectionalMorph
+morphdirections
+savew3d /tmp/whisk_morph_directions.w3d
+openw3d /tmp/whisk_morph_directions.w3d
+selname DirectionalMorph
+morphdirections

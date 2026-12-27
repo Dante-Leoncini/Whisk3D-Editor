@@ -1586,6 +1586,7 @@ Object* W3dDuplicateOne(Object* src, bool linked) {
         // el bloque VertexGroup/UVGroup en Mesh.h): vertexGroups = pesos por control-point (rig 3D) y uvGroups =
         // pesos por corner (rig 2D). Copiar solo los primeros dejaba el personaje 2D duplicado SIN pesos.
         for (size_t i = 0; i < m->uvMaps.size(); i++)       d->uvMaps.push_back(new UVMap(*m->uvMaps[i]));
+        d->authoredTangents=m->authoredTangents;
         d->uvExtra = m->uvExtra;   // el render de las capas UV extra (memoria propia por malla)
         for (size_t i = 0; i < m->colorLayers.size(); i++)  d->colorLayers.push_back(new ColorLayer(*m->colorLayers[i]));
         for (size_t i = 0; i < m->vertexGroups.size(); i++) d->vertexGroups.push_back(new VertexGroup(*m->vertexGroups[i]));
@@ -1641,7 +1642,7 @@ Object* W3dDuplicateOne(Object* src, bool linked) {
         Camera* sc = (Camera*)src;
         Camera* d = new Camera(src->Parent, src->pos, src->rotEuler);
         // el LENTE tambien se duplica (antes fov/orto/near/far volvian al default)
-        d->fov = sc->fov; d->orthographic = sc->orthographic;
+        d->fov = sc->fov; d->orthographic = sc->orthographic; d->orthoHalfHeight=sc->orthoHalfHeight;
         d->nearClip = sc->nearClip; d->farClip = sc->farClip;
         d->dof = sc->dof; d->fStop = sc->fStop; d->focusDist = sc->focusDist; d->focusObject = sc->focusObject;
         d->composition = sc->composition;

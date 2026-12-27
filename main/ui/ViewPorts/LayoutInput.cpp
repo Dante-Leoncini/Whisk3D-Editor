@@ -7030,7 +7030,15 @@ void LayoutMenuPivotUV(int mx, int my) {
 // transform y reescribe desde el snapshot (sin drift). Al CONFIRMAR recalcula
 // bordes + normales de lo que se movio (salvo Bloquear normales); al CANCELAR restaura el snapshot.
 
-struct EditVtxSnap {
+struct EditCageOrigin {
+    Vector3 authored;
+    Matrix4 inverse;
+    void Capture(const EditMesh& edit, size_t k, const std::vector<Matrix4>& frames) {
+        authored=Vector3(edit.pos[3*k],edit.pos[3*k+1],edit.pos[3*k+2]);
+        if (k<frames.size()) inverse=frames[k]; else inverse.Identity();
+    }
+};
+struct EditVtxSnap : EditCageOrigin {
     int editK;      // indice del vertice editable; su pos[] es autoritativa (un valor por
                     // posicion; los GPU duplicados los empuja PushPositions via posRep)
     Vector3 world0; // posicion de MUNDO al empezar
@@ -7040,7 +7048,7 @@ static std::vector<EditVtxSnap> gEVsnap;
 // PROPORTIONAL EDITING: los vertices NO seleccionados que vienen arrastrados, con su distancia a lo seleccionado
 // (medida UNA vez al arrancar el transform) y el peso que les toca con el radio actual (se re-evalua si el
 // radio cambia con la rueda o la barra). Escribirlos es reescribir desde world0, como con la seleccion.
-struct EditVtxProp { int editK, nearestSelected; Vector3 world0; Vector3 worldNormal; float dist; float weight; };
+struct EditVtxProp : EditCageOrigin { int editK, nearestSelected; Vector3 world0; Vector3 worldNormal; float dist; float weight; };
 static std::vector<EditVtxProp> gEVprop;
 static void EVWrite();
 static Mesh*      gEVmesh   = NULL;
@@ -7190,12 +7198,12 @@ static void EVProportionalWeights(){
 // mide la distancia de cada vertice NO seleccionado a lo seleccionado: euclidea al mas cercano, o por las ARISTAS
 // (Connected Only: caminos mas cortos desde todos los seleccionados a la vez, con largos de mundo; una isla
 // suelta queda fuera). Se hace una sola vez por transform: en el N95 no hay tiempo de medir por frame.
-static void EVProportionalCapture(Mesh* m, EditMesh* e, const std::vector<char>& selEdit){
+static void EVProportionalCapture(Mesh* m, EditMesh* e, const std::vector<char>& selEdit, const std::vector<Matrix4>& frames){
     gEVprop.clear();
     if (!g_prop.on) return;
     const size_t N = e->editVerts.size();
     std::vector<Vector3> W(N);
-    for (size_t k = 0; k < N; k++) W[k] = EVLocalToWorld(Vector3(e->pos[k*3], e->pos[k*3+1], e->pos[k*3+2]));
+    for (size_t k = 0; k < N; k++) W[k] = EVLocalToWorld(Vector3(e->DisplayPos()[k*3], e->DisplayPos()[k*3+1], e->DisplayPos()[k*3+2]));
     std::vector<float> dist(N, 1e30f);
     std::vector<int> nearest(N, -1);
     if (g_prop.connected){
@@ -7228,7 +7236,7 @@ static void EVProportionalCapture(Mesh* m, EditMesh* e, const std::vector<char>&
     const int nV = m->vertexSize;
     for (size_t k = 0; k < N; k++){
         if (selEdit[k] || dist[k] >= 1e29f) continue;
-        EditVtxProp p; p.editK = (int)k; p.nearestSelected = nearest[k]; p.world0 = W[k]; p.dist = dist[k]; p.weight = 0.0f;
+        EditVtxProp p; p.Capture(*e,k,frames); p.editK = (int)k; p.nearestSelected = nearest[k]; p.world0 = W[k]; p.dist = dist[k]; p.weight = 0.0f;
         const int rep = e->editVerts[k];
         Vector3 ln = (m->normals && rep >= 0 && rep < nV) ? Vector3(m->normals[rep*3]/127.0f, m->normals[rep*3+1]/127.0f, m->normals[rep*3+2]/127.0f) : Vector3(0,1,0);
         p.worldNormal = (gEVrg * ln).Normalized();
@@ -7266,6 +7274,7 @@ void EditXformSnapshot(){
     }
 
     gEVmesh = m;
+    std::vector<Matrix4> frames; e->CaptureInverse(frames,&selEdit);
     // ------------------------------------------------------------------
     // el trio rotacion/escala/origen es la ida y vuelta mundo<->local de EVLocalToWorld/EVWorldToLocal,
     // y va la transform **EFECTIVA**: el G/R/S de Edit Mode MIDE EN PANTALLA (gEVtrans sale de
@@ -7315,15 +7324,15 @@ void EditXformSnapshot(){
             const size_t n = F.size(); if (n < 3) continue;
             float nx = 0, ny = 0, nz = 0;   // Newell (sirve para poligonos de n lados)
             for (size_t j = 0; j < n; j++) {
-                const float* p0 = &e->pos[(size_t)F[j] * 3]; const float* p1 = &e->pos[(size_t)F[(j + 1) % n] * 3];
+                const float* p0 = &e->DisplayPos()[(size_t)F[j] * 3]; const float* p1 = &e->DisplayPos()[(size_t)F[(j + 1) % n] * 3];
                 nx += (p0[1] - p1[1]) * (p0[2] + p1[2]); ny += (p0[2] - p1[2]) * (p0[0] + p1[0]); nz += (p0[0] - p1[0]) * (p0[1] + p1[1]);
             }
             const float l = sqrtf(nx*nx + ny*ny + nz*nz); if (l < 1e-12f) continue;
             nx /= l; ny /= l; nz /= l;
             for (size_t j = 0; j < n; j++) {
                 const int v = F[j]; if (v < 0 || (size_t)v >= nE) continue;
-                const float* pc = &e->pos[(size_t)v * 3];
-                const float* pa = &e->pos[(size_t)F[(j + n - 1) % n] * 3]; const float* pb = &e->pos[(size_t)F[(j + 1) % n] * 3];
+                const float* pc = &e->DisplayPos()[(size_t)v * 3];
+                const float* pa = &e->DisplayPos()[(size_t)F[(j + n - 1) % n] * 3]; const float* pb = &e->DisplayPos()[(size_t)F[(j + 1) % n] * 3];
                 float ax = pa[0]-pc[0], ay = pa[1]-pc[1], az = pa[2]-pc[2], bx = pb[0]-pc[0], by = pb[1]-pc[1], bz = pb[2]-pc[2];
                 const float la = sqrtf(ax*ax + ay*ay + az*az), lb = sqrtf(bx*bx + by*by + bz*bz);
                 if (la < 1e-12f || lb < 1e-12f) continue;
@@ -7336,9 +7345,9 @@ void EditXformSnapshot(){
     for (size_t k=0;k<e->editVerts.size();k++){
         if (!selEdit[k]) continue;
         int rep = e->editVerts[k]; if (rep<0||rep>=nV) continue;
-        EditVtxSnap s; s.editK=(int)k;
+        EditVtxSnap s; s.Capture(*e,k,frames); s.editK=(int)k;
         // posicion EDITABLE (autoritativa) -> mundo. No lee el render (vertex[]).
-        Vector3 l0(e->pos[k*3], e->pos[k*3+1], e->pos[k*3+2]);
+        Vector3 l0(e->DisplayPos()[k*3], e->DisplayPos()[k*3+1], e->DisplayPos()[k*3+2]);
         s.world0 = EVLocalToWorld(l0);
         // normal del vertice en MUNDO (para Shrink/Fatten). rotacion global (la escala no cambia el sentido).
         Vector3 ln = m->normals ? Vector3(m->normals[rep*3]/127.0f, m->normals[rep*3+1]/127.0f, m->normals[rep*3+2]/127.0f) : Vector3(0,1,0);
@@ -7349,7 +7358,7 @@ void EditXformSnapshot(){
         if (m->normals) nNormAccum = nNormAccum + ln;
     }
     if (gEVsnap.empty()){ gEVmesh = NULL; return; } // nada seleccionado
-    if (!NormalEditRotating()) EVProportionalCapture(m, e, selEdit); // proportional editing: los no seleccionados que vienen arrastrados
+    if (!NormalEditRotating()) EVProportionalCapture(m, e, selEdit, frames); // proportional editing: los no seleccionados que vienen arrastrados
 
     EVSetPivot();
     gEVtrans = Vector3(0,0,0); gEVrotTotal = Quaternion(1,0,0,0); gEVscaleAmt = 0;
@@ -7532,7 +7541,7 @@ static void EVWrite(){
         } else { // EditScale: escala DIRECCIONAL segun el eje/plano (orientacion)
             wn = pivot + EVScaleOff(m, s.world0 - pivot, gEVscaleAmt);
         }
-        Vector3 ln = EVWorldToLocal(wn);
+        Vector3 ln = s.authored + s.inverse * (EVWorldToLocal(wn) - EVWorldToLocal(s.world0));
         // escribe la posicion EDITABLE (autoritativa); NO toca vertex[] a mano
         int k = s.editK;
         if (m->edit && k>=0 && k*3+2 < (int)m->edit->pos.size()){
@@ -7554,7 +7563,7 @@ static void EVWrite(){
                 else if (gEVshrink) wn = p.world0 + p.worldNormal * (gEVscaleAmt * w);
                 else wn = pivot + EVScaleOff(m, p.world0 - pivot, gEVscaleAmt * w);
             }
-            Vector3 ln = EVWorldToLocal(wn);
+            Vector3 ln = p.authored + p.inverse * (EVWorldToLocal(wn) - EVWorldToLocal(p.world0));
             const int k = p.editK;
             if (m->edit && k >= 0 && k*3+2 < (int)m->edit->pos.size()){
                 m->edit->pos[k*3]=ln.x; m->edit->pos[k*3+1]=ln.y; m->edit->pos[k*3+2]=ln.z;
@@ -7566,8 +7575,8 @@ static void EVWrite(){
     if (m->edit && !m->modifiers.empty()){
         std::vector<int> editKs; editKs.reserve(gEVsnap.size());
         std::vector<Vector3> startLocal; startLocal.reserve(gEVsnap.size());
-        for (size_t i=0;i<gEVsnap.size();i++){ editKs.push_back(gEVsnap[i].editK); startLocal.push_back(EVWorldToLocal(gEVsnap[i].world0)); }
-        for (size_t i=0;i<gEVprop.size();i++){ editKs.push_back(gEVprop[i].editK); startLocal.push_back(EVWorldToLocal(gEVprop[i].world0)); }
+        for (size_t i=0;i<gEVsnap.size();i++){ editKs.push_back(gEVsnap[i].editK); startLocal.push_back(gEVsnap[i].authored); }
+        for (size_t i=0;i<gEVprop.size();i++){ editKs.push_back(gEVprop[i].editK); startLocal.push_back(gEVprop[i].authored); }
         m->ClipMirrorVerts(editKs, startLocal);
     }
     // edicion IN-PLACE solo de POSICIONES (rapido, tiempo real): pos[] -> render + overlay,
@@ -8052,7 +8061,7 @@ static void EVSlideRails(){
             const int u = e->lineIdx[(size_t)eg*2], v = e->lineIdx[(size_t)eg*2+1];
             const int o = (u == k) ? v : (v == k) ? u : -1;
             if (o < 0 || o*3+2 >= (int)e->pos.size()) continue;
-            gEVslideCand[i].push_back(EVLocalToWorld(Vector3(e->pos[(size_t)o*3], e->pos[(size_t)o*3+1], e->pos[(size_t)o*3+2])));
+            gEVslideCand[i].push_back(EVLocalToWorld(Vector3(e->DisplayPos()[(size_t)o*3], e->DisplayPos()[(size_t)o*3+1], e->DisplayPos()[(size_t)o*3+2])));
             gEVslideCandK[i].push_back(o);
         }
     }
@@ -8232,7 +8241,7 @@ static void SlideRecCapture() {
     for (size_t i = 0; i < gEVsnap.size(); i++) {
         const Vector3 d = (i < gEVslideDest.size()) ? gEVslideDest[i] : gEVsnap[i].world0;
         r.editK.push_back(gEVsnap[i].editK);
-        r.p0L.push_back(EVWorldToLocal(gEVsnap[i].world0)); r.destL.push_back(EVWorldToLocal(d));
+        r.p0L.push_back(gEVsnap[i].authored); r.destL.push_back(gEVsnap[i].authored + gEVsnap[i].inverse * (EVWorldToLocal(d)-EVWorldToLocal(gEVsnap[i].world0)));
         r.len.push_back((d - gEVsnap[i].world0).Length());
         if (!any && i < gEVslideDestC.size() && gEVslideDestC[i] >= 0) { r.len0 = r.len.back(); any = true; }
     }
@@ -8409,14 +8418,14 @@ void EditXformCancel(){
         m->extrudeFreeFaces.clear();
         for (size_t i=0;i<gEVsnap.size();i++){
             EditVtxSnap& s = gEVsnap[i];
-            Vector3 ln = EVWorldToLocal(s.world0);
+            Vector3 ln = s.authored;
             int k = s.editK; // restaura la posicion EDITABLE (no toca vertex[] a mano)
             if (m->edit && k>=0 && k*3+2 < (int)m->edit->pos.size()){
                 m->edit->pos[k*3]=ln.x; m->edit->pos[k*3+1]=ln.y; m->edit->pos[k*3+2]=ln.z;
             }
         }
         for (size_t i=0;i<gEVprop.size();i++){ // proportional editing: los arrastrados vuelven a su lugar
-            Vector3 ln = EVWorldToLocal(gEVprop[i].world0);
+            Vector3 ln = gEVprop[i].authored;
             int k = gEVprop[i].editK;
             if (m->edit && k>=0 && k*3+2 < (int)m->edit->pos.size()){
                 m->edit->pos[k*3]=ln.x; m->edit->pos[k*3+1]=ln.y; m->edit->pos[k*3+2]=ln.z;

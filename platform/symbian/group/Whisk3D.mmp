@@ -576,6 +576,7 @@ SOURCE W3dMeshBin.cpp           // lector/escritor del .w3db (la misma geometria
 
 SOURCEPATH ..\..\..\main\importers
 SOURCE import_fbx.cpp            // importador FBX binario (parseo + descompresion + malla/esqueleto/materiales)
+SOURCE gltf_vertexcodec.cpp gltf_indexcodec.cpp gltf_vertexfilter.cpp
 SOURCE import_gltf.cpp           // importador glTF 2.0 / GLB (JSON propio + accessors + malla/esqueleto/animaciones)
 SOURCE export_gltf.cpp           // exportador glTF 2.0 / GLB (inverso: bind pose + skin + huesos + clips, sin hornear)
 SOURCE stl.cpp                   // importador STL (binario y ASCII) y exportador STL binario

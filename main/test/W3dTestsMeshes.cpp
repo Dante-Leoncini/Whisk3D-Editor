@@ -79,6 +79,7 @@
 #include "test/W3dTestsResources.h"
 #include "objects/Objects.h"
 #include "objects/Mesh.h"
+#include "objects/EditMesh.h"
 #include "objects/MeshResource.h"
 #include "objects/Armature.h"
 #include "objects/Materials.h"
@@ -437,6 +438,90 @@ void Pose(Armature* a, float degrees) {
 bool SamePose(Mesh* a, Mesh* b) {
     if (!a->skinVertex || !b->skinVertex || a->vertexSize != b->vertexSize) return false;
     return memcmp(a->skinVertex, b->skinVertex, (size_t)a->vertexSize * 3 * sizeof(GLfloat)) == 0;
+}
+
+bool CheckMorphDirections(std::string& err) {
+    if (!ActiveObj || ActiveObj->getType()!=ObjectType::mesh) { err="Select the morph mesh"; return false; }
+    Mesh* m=(Mesh*)ActiveObj;
+    if (m->shapeKeys.empty() || m->authoredTangents.size()!=(size_t)m->vertexSize*4) { err="Missing authored directions"; return false; }
+    m->SetShapeWeight(0,1); m->UpdateShapeDirections(); m->ComputeTangents();
+    if (m->shapedNormals.size()!=(size_t)m->vertexSize*3 || !m->tangents) { err="Missing mixed directions"; return false; }
+    for (int v=0;v<m->vertexSize;++v)
+        if (m->shapedNormals[3*v+1]<125 || fabsf(m->tangents[4*v+2]-1)>.0001f || m->tangents[4*v+3]!=-1) {
+            err="Incorrect morphed normal, tangent or handedness"; return false;
+        }
+    m->SetShapeWeight(0,0); m->UpdateShapeDirections(); m->ComputeTangents();
+    if (!m->shapedNormals.empty() || m->tangents[0]<.999f) { err="Rest basis was not restored"; return false; }
+    return true;
+}
+
+bool CheckSubdivisionEdit(std::string& err) {
+    Mesh* m = g_editMesh ? (Mesh*)g_editMesh : NULL;
+    if (!m || m->modifiers.empty()) { err="Expected a subdivided mesh in Edit Mode"; return false; }
+    m->modifiers[0]->showEdit=true;
+    m->EnsureEdit();
+    m->GenerateMeshModified();
+    EditMesh* e=m->edit;
+    const int k=0;
+    if (!m->genValid || e->cagePos.empty()) { err="Missing subdivision cage"; return false; }
+    const Vector3 start(e->cagePos[0],e->cagePos[1],e->cagePos[2]);
+    const Vector3 authored(e->pos[0],e->pos[1],e->pos[2]);
+    bool onSurface=false;
+    for (int i=0;i<m->genVertexSize;++i)
+        if ((start-Vector3(m->genVertex[3*i],m->genVertex[3*i+1],m->genVertex[3*i+2])).Length()<1e-5f) onSurface=true;
+    if (!onSurface || (authored-start).Length()<.01f) { err="Subdivision cage missed the corner"; return false; }
+    EditSelectMode=SelVertex; e->SelectAll(false); e->ToggleVert(k,true);
+    if (!EditXformStart(translation,ViewAxis)) { err="Could not begin subdivision edit"; return false; }
+    const Vector3 delta(.07f,.08f,.09f);
+    EditXformTranslationWorld(delta); m->EnsureEdit();
+    const Vector3 end(e->DisplayPos()[0],e->DisplayPos()[1],e->DisplayPos()[2]);
+    EditXformCancel();
+    if ((end-start-delta).Length()>.001f) { err="Subdivision drag missed its target"; return false; }
+    return true;
+}
+
+bool CheckPosedEdit(std::string& err) {
+    Mesh* m=SkinOf("PersonajeA"); Armature* a=RigOf("RigA");
+    if (!m || !a) { err="editcagepose requires meshskintwo build"; return false; }
+    OnlySelected(m); m->modifiers[0]->showEdit=true; Rig(m,a);
+    InteractionMode=EditMode; UpdateActiveEditMesh(); Pose(a,90);
+    m->EnsureEdit(); EditMesh* e=m->edit;
+    size_t k=0;
+    for (; k<e->editVerts.size(); ++k) if (e->pos[k*3+1]>0) break;
+    if (k==e->editVerts.size()) { err="Missing weighted vertex"; return false; }
+    const int ri=e->editVerts[k], cp=m->vertCtrlPoint[ri];
+    for (int shape=0;shape<2;++shape) {
+        if (shape) {
+            W3dShapeKey key; key.name="Corrective"; key.idx.push_back(cp);
+            key.d.push_back(.125f); key.d.push_back(0); key.d.push_back(0);
+            m->shapeKeys.push_back(key); m->activeShape=(int)m->shapeKeys.size()-1;
+            UpdateActiveEditMesh(); m->EnsureEdit(); e=m->edit;
+        }
+        EditSelectMode=SelVertex; e->SelectAll(false); e->ToggleVert((int)k,true);
+        const Vector3 base(m->vertex[3*ri],m->vertex[3*ri+1],m->vertex[3*ri+2]);
+        SkinMesh(m);
+        const Vector3 start(m->skinVertex[3*ri],m->skinVertex[3*ri+1],m->skinVertex[3*ri+2]);
+        const std::vector<float>& visible=e->DisplayPos();
+        if ((start-Vector3(visible[3*k],visible[3*k+1],visible[3*k+2])).Length()>1e-5f ||
+            (base-start).Length()<.01f) { err="Cage missed the posed vertex"; return false; }
+        const Vector3 move(.2f,.1f,.15f);
+        if (!EditXformStart(translation,ViewAxis)) { err="Failed to start transform"; return false; }
+        EditXformTranslationWorld(move); m->EnsureEdit(); SkinMesh(m);
+        const Vector3 moved(m->skinVertex[3*ri],m->skinVertex[3*ri+1],m->skinVertex[3*ri+2]);
+        if ((moved-start-move).Length()>.0002f) { err="Visible displacement differs from drag"; return false; }
+        if (shape && (base-Vector3(m->vertex[3*ri],m->vertex[3*ri+1],m->vertex[3*ri+2])).Length()>1e-6f) {
+            err="Shape editing changed the bind pose"; return false;
+        }
+        EditXformCancel(); SkinMesh(m);
+        const Vector3 restored(m->skinVertex[3*ri],m->skinVertex[3*ri+1],m->skinVertex[3*ri+2]);
+        if ((restored-start).Length()>.0002f) { err="Cancel failed to restore the pose"; return false; }
+    }
+    a->bones[1].poseS=Vector3(0,0,0); a->poseDirty=true; EvaluatePoseSkeleton(a,CurrentFrame);
+    m->EnsureEdit(); std::vector<Matrix4> inverse; e->CaptureInverse(inverse);
+    if (inverse.size()<=k || !((inverse[k]*Vector3(1,2,3)).Length()<.0002f)) {
+        err="Collapsed bone produced an editable displacement"; return false;
+    }
+    return true;
 }
 
 bool CmdMeshSkinTwo(std::istringstream& ss, std::string& err) {
@@ -919,6 +1004,9 @@ bool W3dTestsMeshesCmd(const std::string& cmd, std::istringstream& ss, std::stri
     if (cmd == "meshdup")       return CmdMeshDup(ss, err);
     if (cmd == "meshvert")      return CmdMeshVert(ss, err);
     if (cmd == "meshmaterial")  return CmdMeshMaterial(ss, err);
+    if (cmd == "morphdirections") return CheckMorphDirections(err);
+    if (cmd == "editcagesubdivision") return CheckSubdivisionEdit(err);
+    if (cmd == "editcagepose") return CheckPosedEdit(err);
     if (cmd == "meshskintwo")   return CmdMeshSkinTwo(ss, err);
     if (cmd == "meshacquire")  return CmdMeshAcquire(ss, err);
     if (cmd == "meshfolder")   return CmdMeshFolder(ss, err);
