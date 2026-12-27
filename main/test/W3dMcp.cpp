@@ -22,7 +22,16 @@
 #include "test/W3dScript.h"
 #include "io/JsonW3d.h"            // JVal (el arbol del JSON)
 #include "io/lectura-escritura.h"  // ImportModelByExtension
-#include "objects/Objects.h"
+#include "objects/Armature.h"
+#include "animation/Animation.h"
+#include "animation/SkeletalAnimation.h"
+#include "base/W3dHost.h"
+#include "base/W3dInteractionState.h"
+#include "io/ProjectChanges.h"
+#include "ViewPorts/PopUp/PopUpBase.h"
+#include <algorithm>
+#include <cmath>
+#include <sstream>
 #include "ViewPorts/ViewPorts.h"
 #include "ViewPorts/ViewPort3D.h"
 #include "ViewPorts/LayoutInput.h"
@@ -129,18 +138,32 @@ bool W3dMcpStart() {
 }
 
 // lo que imprimieron los comandos desde la ultima vez (y el archivo vuelve a cero)
-static std::string ReadCapture() {
+static std::string ReadCapture(size_t limit = 4096, bool* truncated = NULL) {
     fflush(stdout);
-    const long end = (long)W3D_LSEEK(gFdCapture, 0, SEEK_END);
+    const auto end = W3D_LSEEK(gFdCapture, 0, SEEK_END);
+    const size_t available = end > 0 ? (size_t)end : 0;
     std::string s;
-    if (end > 0) {
-        s.resize((size_t)end);
+    if (available && limit) {
+        // Un byte extra distingue un corte en medio de un caracter UTF-8.
+        const size_t count = limit < available ? limit + 1 : available;
+        s.resize(count);
         W3D_LSEEK(gFdCapture, 0, SEEK_SET);
-        const long n = (long)W3D_READ(gFdCapture, &s[0], (unsigned)end);
-        s.resize(n > 0 ? (size_t)n : 0);
+        size_t bytesRead = 0;
+        while (bytesRead < count) {
+            const unsigned chunk = (unsigned)std::min(count - bytesRead, (size_t)65536);
+            const auto n = W3D_READ(gFdCapture, &s[bytesRead], chunk);
+            if (n <= 0) break;
+            bytesRead += (size_t)n;
+        }
+        if (bytesRead > limit) {
+            bytesRead = limit;
+            while (bytesRead && ((unsigned char)s[bytesRead] & 0xc0) == 0x80) --bytesRead;
+        }
+        s.resize(bytesRead);
     }
-    W3D_TRUNC(gFdCapture, 0);
-    W3D_LSEEK(gFdCapture, 0, SEEK_SET);
+    if (truncated) *truncated = available > limit;
+    else if (limit && available > limit) s += "\n[salida recortada]\n";
+    if (W3D_TRUNC(gFdCapture, 0) == 0) W3D_LSEEK(gFdCapture, 0, SEEK_SET);
     return s;
 }
 
@@ -256,6 +279,16 @@ static const JVal* Field(const JVal* o, const char* k) {
     return it == o->obj.end() ? NULL : it->second;
 }
 static std::string Text(const JVal* v) { return (v && v->type == 2) ? v->str : std::string(); }
+// Los primeros clientes usaron los nombres ingleses que aceptaba el servidor.
+static const JVal* Argument(const JVal* args, const char* name, const char* legacy) {
+    const JVal* value = Field(args, name);
+    return value ? value : Field(args, legacy);
+}
+static bool Flag(const JVal* v) { return v && v->type == 3 && v->b; }
+static int Integer(const JVal* v, int fallback, int low, int high) {
+    if (!v || v->type != 1 || !std::isfinite(v->num)) return fallback;
+    return (int)std::max((double)low, std::min((double)high, v->num));
+}
 static bool Three(const JVal* v, float out[3]) {
     if (!v || v->type != 5 || v->list.size() != 3) return false;
     for (int i = 0; i < 3; i++) { if (v->list[i]->type != 1) return false; out[i] = (float)v->list[i]->num; }
@@ -449,30 +482,142 @@ static Object* Find(Object* o, const std::string& name) {
     for (size_t i = 0; i < o->Childrens.size(); i++) if (Object* r = Find(o->Childrens[i], name)) return r;
     return NULL;
 }
-// LAS COORDENADAS DE LA PERSONA: las del panel Propiedades, con Z para arriba. Adentro el editor tiene Y para arriba:
-// el campo "Y" de la posicion es pos.z y el "Z" es pos.y. La rotacion (euler en grados) y la escala van como el panel
-static void Tree(Object* o, int prof, std::string& out) {
-    char b[512];
-    const Vector3& p = o->pos; const Vector3& r = o->rotEuler; const Vector3& e = o->scale;
-    snprintf(b, sizeof(b), "%*s- %s (%s) pos %.3g %.3g %.3g | rot %.3g %.3g %.3g | escala %.3g %.3g %.3g%s%s%s\n",
-             prof * 2, "", o->name.c_str(), W3dTypeName(o->getType()), p.x, p.z, p.y, r.x, r.y, r.z, e.x, e.y, e.z,
-             o->select ? " [seleccionado]" : "", o == ActiveObj ? " [activo]" : "", o->visible ? "" : " [oculto]");
-    out += b;
-    for (size_t i = 0; i < o->Childrens.size(); i++) Tree(o->Childrens[i], prof + 1, out);
+static Result Failure(const std::string& message) {
+    Result r;
+    r.error = true;
+    r.text = message;
+    return r;
 }
 
-static Result ToolScene() {
+struct Page {
+    std::string search;
+    int start, limit, matches;
+    bool details;
+    explicit Page(const JVal* args)
+        : search(Text(Field(args, "buscar"))), start(Integer(Field(args, "desde"), 0, 0, 2147483647)),
+          limit(Integer(Field(args, "limite"), 24, 1, 100)), matches(0), details(Flag(Field(args, "detalle"))) {}
+    bool Include(const std::string& name) {
+        if (name.find(search) == std::string::npos) return false;
+        const int index = matches++;
+        return index >= start && index - start < limit;
+    }
+    void Finish(std::ostream& out) const {
+        out << "total=" << matches;
+        if (matches > start && matches - start > limit) out << " siguiente=" << start + limit;
+    }
+};
+
+static void ObjectRow(Object* o, bool details, std::ostream& out) {
+    out << o->name << " (" << W3dTypeName(o->getType()) << ")";
+    if (o == ActiveObj) out << " [activo]";
+    else if (o->select) out << " [seleccionado]";
+    if (!o->visible) out << " [oculto]";
+    if (details) {
+        const Vector3& p = o->pos; const Vector3& r = o->rotEuler; const Vector3& e = o->scale;
+        out << " pos " << p.x << ' ' << p.z << ' ' << p.y << " | rot " << r.x << ' ' << r.y << ' ' << r.z
+            << " | escala " << e.x << ' ' << e.y << ' ' << e.z;
+    }
+}
+static void Tree(Object* o, int depth, Page& page, std::ostream& out) {
+    if (page.Include(o->name)) {
+        out << std::string(depth * 2, ' ');
+        ObjectRow(o, page.details, out);
+        if ((page.start || !page.search.empty()) && o->Parent && o->Parent != SceneCollection)
+            out << " padre=" << o->Parent->name;
+        out << '\n';
+    }
+    for (size_t i = 0; i < o->Childrens.size(); i++) Tree(o->Childrens[i], depth + 1, page, out);
+}
+
+static Result ToolScene(const JVal* args) {
+    if (!SceneCollection) return Failure("no hay escena");
+    Page page(args);
+    std::ostringstream out;
+    for (size_t i = 0; i < SceneCollection->Childrens.size(); i++) Tree(SceneCollection->Childrens[i], 0, page, out);
+    page.Finish(out);
     Result r;
-    if (!SceneCollection) { r.error = true; r.text = "no hay escena"; return r; }
-    r.text = "Escena (como el panel Propiedades: Z para arriba, rotacion euler en grados):\n";
-    for (size_t i = 0; i < SceneCollection->Childrens.size(); i++) Tree(SceneCollection->Childrens[i], 0, r.text);
-    if (SceneCollection->Childrens.empty()) r.text += "(vacia)\n";
+    r.text = out.str();
+    return r;
+}
+
+static Result ToolState() {
+    static const char* modes[] = {"objeto", "edicion", "pintura_vertices", "pintura_pesos", "pintura_texturas", "pose", "escultura"};
+    std::ostringstream out;
+    out << "proyecto=" << (w3dPath.empty() ? "(sin ruta)" : w3dPath)
+        << " cambios=" << W3dChangesHasCache() << " modo="
+        << (InteractionMode >= 0 && InteractionMode < (int)(sizeof(modes)/sizeof(modes[0])) ? modes[InteractionMode] : "?")
+        << " frame=" << CurrentFrame << " reproduciendo=" << PlayAnimation
+        << " seleccionados=" << ObjSelects.size() << " activo=" << (ActiveObj ? ActiveObj->name : "(ninguno)");
+    if (ActiveObj && ActiveObj->getType() == ObjectType::armature) {
+        Armature* arm = static_cast<Armature*>(ActiveObj);
+        if (arm->activeBone >= 0 && arm->activeBone < (int)arm->bones.size()) out << " hueso=" << arm->bones[arm->activeBone].name;
+    }
+    if (PopUpActive) out << "\npopup=" << PopUpActive->name;
+    for (PopupMenu* m = OpenMenu; m && m->open; m = m->openSubmenu) {
+        out << "\nmenu=" << m->title;
+        const int end = std::min((int)m->items.size(), m->scroll + m->VisibleRows());
+        for (int i = m->scroll; i < end; ++i) out << " | " << m->items[i]->text;
+    }
+    Result r;
+    r.text = out.str();
+    return r;
+}
+
+static void BonePoint(std::ostream& out, const Vector3& point) {
+    out << point.x << ',' << point.z << ',' << point.y;
+}
+static Result ToolBones(const JVal* args) {
+    const std::string name = Text(Field(args, "armadura"));
+    Object* obj = name.empty() ? ActiveObj : Find(SceneCollection, name);
+    if (!obj || obj->getType() != ObjectType::armature) return Failure("Elegí una armadura con el parámetro armadura o activala en la escena.");
+    Armature* arm = static_cast<Armature*>(obj);
+    Page page(args);
+    std::ostringstream out;
+    const bool editing = InteractionMode == EditMode && obj == ActiveObj;
+    bool poseReady = editing;
+    for (size_t i = 0; i < arm->bones.size(); ++i) {
+        const W3dBone& bone = arm->bones[i];
+        if (!page.Include(bone.name)) continue;
+        out << bone.name;
+        if (bone.parent >= 0 && bone.parent < (int)arm->bones.size()) out << " padre=" << arm->bones[bone.parent].name;
+        if ((int)i == arm->activeBone) out << " [activo]";
+        if (bone.select) out << " [seleccionado]";
+        else if (editing && (bone.selHead || bone.selTail)) {
+            if (bone.selHead) out << " [cabeza seleccionada]";
+            if (bone.selTail) out << " [punta seleccionada]";
+        }
+        if (!bone.visible) out << " [oculto]";
+        if (page.details) {
+            if (!poseReady) {
+                EvaluatePoseSkeleton(arm, CurrentFrame);
+                poseReady = true;
+            }
+            out << " cabeza="; BonePoint(out, arm->LocalToWorld(editing ? bone.head : bone.poseHead));
+            out << " punta="; BonePoint(out, arm->LocalToWorld(editing ? bone.tail : bone.poseTail));
+            if (bone.displayShape) out << " forma=" << bone.displayShape->name << " escala=" << bone.displayScale;
+            for (size_t j = 0; j < bone.constraints.list.size(); ++j) {
+                const W3dConstraint* c = bone.constraints.list[j];
+                if (!c) continue;
+                out << " | " << W3dConstraintTypeName(c->type);
+                if (!c->active) out << " [desactivada]";
+                if (c->sourceObj || !c->sourceName.empty()) out << " destino=" << (c->sourceObj ? c->sourceObj->name : c->sourceName);
+                if (!c->bone.empty()) out << "/" << c->bone;
+                if (c->poleObj || !c->poleName.empty()) out << " polo=" << (c->poleObj ? c->poleObj->name : c->poleName);
+                if (!c->poleBone.empty()) out << "/" << c->poleBone;
+                if (c->type == W3dConstraintType::Spring) out << " animado=" << c->spring.animated;
+            }
+        }
+        out << '\n';
+    }
+    page.Finish(out);
+    Result r;
+    r.text = out.str();
     return r;
 }
 
 // la pantalla tal como se ve (o solo la vista 3D activa) a PNG: el mismo dibujo que la captura del harness (uishot),
-// achicada (de a bloques enteros, hasta 'widthMax') y comprimida
-static Result ToolCapture(bool onlyView3D, int widthMax) {
+// achicada hasta widthMax promediando los pixeles de cada bloque y comprimida
+static Result ToolCapture(std::string zone, int widthMax) {
     Result r;
     if (!rootViewport) { r.error = true; r.text = "no hay layout de viewports"; return r; }
     { extern void LoadPendingTextures(); LoadPendingTextures(); }
@@ -481,34 +626,62 @@ static Result ToolCapture(bool onlyView3D, int widthMax) {
     rootViewport->Render();
     LayoutRenderMenu(W, H);   // (los menus y popups van aparte, encima de todo)
     w3dEngine::Finish();
-    int x0 = 0, y0 = 0, w = W, h = H;
-    Viewport3D* vp = Viewport3DActive;
-    if (onlyView3D && vp && vp->width > 0 && vp->height > 0) { x0 = vp->x; w = vp->width; h = vp->height; y0 = H - vp->y - vp->height; }
-    std::vector<unsigned char> px((size_t)w * h * 4, 0);
-    w3dEngine::ReadPixelsRGBA(x0, y0, w, h, &px[0]);   // (de abajo hacia arriba)
-    if (widthMax < 64) widthMax = 64;
-    const int f = (w + widthMax - 1) / widthMax;      // de a cuantos pixeles se promedia
-    const int ow = w / f, oh = h / f;
+    if (zone.empty()) zone = "vista3d";
+    if (zone == "window") zone = "ventana";
+    int x = 0, y = 0, w = W, h = H;
+    if (zone == "vista3d") {
+        Viewport3D* vp = Viewport3DActive;
+        if (!vp) return Failure("no hay vista 3D activa");
+        x = vp->x; y = vp->y; w = vp->width; h = vp->height;
+    } else if (zone == "menu") {
+        PopupMenu* menu = OpenMenu;
+        if (!menu || !menu->open) return Failure("no hay menú abierto");
+        while (menu->openSubmenu && menu->openSubmenu->open) menu = menu->openSubmenu;
+        x = menu->x; y = menu->y; w = menu->width; h = menu->height;
+    } else if (zone == "dialogo") {
+        if (!PopUpActive || !PopUpActive->popUpWindow) return Failure("no hay diálogo abierto");
+        x = PopUpActive->x; y = PopUpActive->y;
+        w = PopUpActive->popUpWindow->width; h = PopUpActive->popUpWindow->height;
+    } else if (zone != "ventana") return Failure("zona desconocida");
+    const int rightEdge = std::min(W, x + w), bottomEdge = std::min(H, y + h);
+    x = std::max(x, 0); y = std::max(y, 0);
+    w = rightEdge - x; h = bottomEdge - y;
+    if (w <= 0 || h <= 0) return Failure("la zona no es visible");
+    std::vector<unsigned char> px((size_t)w * h * 4);
+    w3dEngine::ReadPixelsRGBA(x, H - bottomEdge, w, h, &px[0]);
+    const int ow = std::min(w, widthMax);
+    const int oh = std::max(1, (int)((long long)h * ow / w));
     std::vector<unsigned char> rgb((size_t)ow * oh * 3);
-    for (int y = 0; y < oh; y++)
-        for (int x = 0; x < ow; x++)
-            for (int c = 0; c < 3; c++) {
-                unsigned sum = 0;
-                for (int j = 0; j < f; j++)
-                    for (int i = 0; i < f; i++) sum += px[((size_t)(h - 1 - (y * f + j)) * w + (x * f + i)) * 4 + c];
-                rgb[((size_t)y * ow + x) * 3 + c] = (unsigned char)(sum / (unsigned)(f * f));
+    for (int y = 0; y < oh; ++y) {
+        const int top = (long long)y * h / oh, bottom = (long long)(y + 1) * h / oh;
+        for (int x = 0; x < ow; ++x) {
+            const int left = (long long)x * w / ow, right = (long long)(x + 1) * w / ow;
+            unsigned long long sum[3] = {};
+            for (int j = top; j < bottom; ++j) {
+                const unsigned char* src = &px[((size_t)(h - j - 1) * w + left) * 4];
+                for (int i = left; i < right; ++i, src += 4) {
+                    for (int c = 0; c < 3; ++c) sum[c] += src[c];
+                }
             }
+            for (int c = 0; c < 3; ++c)
+                rgb[((size_t)y * ow + x) * 3 + c] = (unsigned char)(sum[c] / ((right - left) * (bottom - top)));
+        }
+    }
     r.imagePng = CompressedPng(rgb, ow, oh);
     char b[128];
-    snprintf(b, sizeof(b), "%s: %dx%d (la ventana mide %dx%d)", onlyView3D ? "vista 3D" : "window", ow, oh, W, H);
+    snprintf(b, sizeof(b), "%s: %dx%d (la ventana mide %dx%d)", zone.c_str(), ow, oh, W, H);
     r.text = b;
     return r;
 }
 
 // comandos del harness, uno por linea: corta en el primero que falla. Devuelve lo que imprimieron
-static Result ToolCommands(const std::string& text) {
+static Result ToolCommands(const std::string& text, const std::string& output = "resultado") {
+    if (output != "resultado" && output != "resumen" && output != "completa") return Failure("salida desconocida");
+    const bool full = output == "completa";
+    const size_t budget = 4096;
+    bool truncated = false;
     Result r;
-    ReadCapture();   // (lo que haya quedado de antes no es de estos comandos)
+    ReadCapture(0);   // (lo que haya quedado de antes no es de estos comandos)
     size_t a = 0;
     int n = 0;
     while (a <= text.size()) {
@@ -523,12 +696,26 @@ static Result ToolCommands(const std::string& text) {
         if (line[0] == '#') continue;
         std::string err;
         const bool ok = W3dRunCommand(line, err);
-        const std::string printed = ReadCapture();
-        r.text += (ok ? "OK    " : "FALLO ") + line + "\n" + printed;
-        if (!ok) { r.text += "  -> " + err + "\n"; r.error = true; break; }
-        n++;
+        if (!ok) {
+            const std::string printed = ReadCapture(full ? (size_t)-1 : budget);
+            if (truncated) r.text += "\n[salida recortada]\n";
+            r.text += "Falló el comando " + std::to_string(n + 1) + " (" + line + "): " + err + "\n" + printed;
+            r.error = true;
+            break;
+        }
+        if (full) r.text += "OK    " + line + "\n" + ReadCapture((size_t)-1);
+        else if (output == "resumen") ReadCapture(0);
+        else {
+            // Un solo presupuesto para todo el lote. Se conserva la salida de consultas.
+            bool cut;
+            r.text += ReadCapture(budget - r.text.size(), &cut);
+            truncated = truncated || cut;
+        }
+        ++n;
     }
-    if (r.text.empty()) r.text = "(sin comandos)";
+    if (truncated && !r.error) r.text += "\n[salida recortada]\n";
+    if (!n && !r.error) return Failure("sin comandos");
+    if (!r.error && !full) r.text = "OK " + std::to_string(n) + (r.text.empty() ? "" : "\n" + r.text);
     g_redraw = true;
     return r;
 }
@@ -542,9 +729,9 @@ static Result ToolAdd(const std::string& type) {
     };
     for (size_t i = 0; i < sizeof(table) / sizeof(table[0]); i++) {
         if (type != table[i].name) continue;
-        ReadCapture();
+        ReadCapture(0);
         table[i].fn();
-        ReadCapture();
+        ReadCapture(0);
         g_redraw = true;
         r.text = std::string("added: ") + (ActiveObj ? ActiveObj->name : type);
         return r;
@@ -568,11 +755,11 @@ static Result ToolSelect(const std::string& name, bool add) {
 
 static Result ToolTransform(const JVal* args) {
     Result r;
-    const std::string name = Text(Field(args, "name"));
+    const std::string name = Text(Argument(args, "nombre", "name"));
     Object* o = name.empty() ? ActiveObj : Find(SceneCollection, name);
     if (!o) { r.error = true; r.text = name.empty() ? "no hay objeto activo" : "no hay ningun objeto llamado '" + name + "'"; return r; }
     float p[3], rot[3], e[3];
-    const bool hasP = Three(Field(args, "position"), p), hasR = Three(Field(args, "rotation"), rot), hasE = Three(Field(args, "scale"), e);
+    const bool hasP = Three(Argument(args, "posicion", "position"), p), hasR = Three(Argument(args, "rotacion", "rotation"), rot), hasE = Three(Argument(args, "escala", "scale"), e);
     if (!hasP && !hasR && !hasE) { r.error = true; r.text = "falta posicion, rotacion o escala (cada una, una lista de 3 numeros)"; return r; }
     UndoTransformStartObj(o);   // (queda en el Ctrl+Z como un transform hecho a mano)
     if (hasP) o->pos = Vector3(p[0], p[2], p[1]);   // (Z para arriba, como el panel: ver Arbol)
@@ -581,16 +768,16 @@ static Result ToolTransform(const JVal* args) {
     UndoTransformConfirm();
     { extern bool g_objectsMoved; g_objectsMoved = true; }
     g_redraw = true;
-    std::string t;
-    Tree(o, 0, t);
-    r.text = "ready:\n" + t;
+    std::ostringstream out;
+    ObjectRow(o, true, out);
+    r.text = out.str();
     return r;
 }
 
 static Result ToolImport(const std::string& path) {
     Result r;
     if (path.empty()) { r.error = true; r.text = "falta la ruta"; return r; }
-    ReadCapture();
+    ReadCapture(0);
     const bool ok = ImportModelByExtension(path);
     r.text = ReadCapture();
     r.text += ok ? "imported: " + path : "no se pudo importar: " + path;
@@ -601,44 +788,45 @@ static Result ToolImport(const std::string& path) {
 
 // ---- la lista de herramientas (tools/list) ----
 static const char* kTools = R"JSON([
-{"name":"escena","description":"El arbol de objetos de la escena de Whisk3D: nombre, tipo, posicion, rotacion (euler en grados), escala, y cual esta seleccionado y cual es el activo. Las coordenadas son las del panel Propiedades: Z para arriba.","inputSchema":{"type":"object","properties":{}}},
-{"name":"captura","description":"Una imagen PNG de lo que muestra el editor, para ver el resultado. Por defecto solo la vista 3D activa; con zona='ventana', el editor entero. Se achica hasta ancho_max pixeles (800 si no se dice).","inputSchema":{"type":"object","properties":{"zona":{"type":"string","enum":["vista3d","ventana"]},"ancho_max":{"type":"integer"}}}},
-{"name":"agregar_objeto","description":"Agrega un objeto en el cursor 3D, como el menu Add. Queda seleccionado y activo.","inputSchema":{"type":"object","properties":{"tipo":{"type":"string","enum":["cube","plane","circle","uvsphere","cone","cylinder","vertex","empty","camera","light"]}},"required":["tipo"]}},
-{"name":"seleccionar","description":"Selecciona un objeto por su nombre y lo deja activo (las herramientas que no reciben nombre actuan sobre el activo). Con agregar=true suma a la seleccion; sin nombre, deselecciona todo.","inputSchema":{"type":"object","properties":{"nombre":{"type":"string"},"agregar":{"type":"boolean"}}}},
-{"name":"transformar","description":"Cambia la posicion, la rotacion (euler en grados) o la escala de un objeto (por nombre, o el activo), con las coordenadas del panel Propiedades (Z para arriba). Solo cambia lo que se pasa. Se deshace con Ctrl+Z.","inputSchema":{"type":"object","properties":{"nombre":{"type":"string"},"posicion":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3},"rotacion":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3},"escala":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3}}}},
+{"name":"estado","description":"Proyecto, cambios, modo, selección, fotograma y menú o diálogo abierto.","inputSchema":{"type":"object","properties":{}}},
+{"name":"escena","description":"Árbol de objetos. buscar filtra nombres, siguiente indica el próximo desde. detalle añade transformaciones.","inputSchema":{"type":"object","properties":{"buscar":{"type":"string"},"desde":{"type":"integer","minimum":0},"limite":{"type":"integer","minimum":1,"maximum":100},"detalle":{"type":"boolean"}}}},
+{"name":"huesos","description":"Huesos de la armadura indicada o activa. detalle incluye coordenadas mundiales (Z arriba), forma, restricciones, destino y polo IK.","inputSchema":{"type":"object","properties":{"armadura":{"type":"string"},"buscar":{"type":"string"},"desde":{"type":"integer","minimum":0},"limite":{"type":"integer","minimum":1,"maximum":100},"detalle":{"type":"boolean"}}}},
+{"name":"captura","description":"PNG solo para comprobar apariencia. Vista 3D por defecto, ancho máximo 480 px.","inputSchema":{"type":"object","properties":{"zona":{"type":"string","enum":["vista3d","ventana","menu","dialogo"]},"ancho_max":{"type":"integer","minimum":64,"maximum":8192}}}},
+{"name":"agregar_objeto","description":"Agrega en el cursor 3D y activa el objeto.","inputSchema":{"type":"object","properties":{"tipo":{"type":"string","enum":["cube","plane","circle","uvsphere","cone","cylinder","vertex","empty","camera","light"]}},"required":["tipo"]}},
+{"name":"seleccionar","description":"Activa por nombre. agregar suma a la selección. Sin nombre, deselecciona.","inputSchema":{"type":"object","properties":{"nombre":{"type":"string"},"agregar":{"type":"boolean"}}}},
+{"name":"transformar","description":"Modifica el objeto indicado o el activo. Z arriba, rotación Euler en grados.","inputSchema":{"type":"object","properties":{"nombre":{"type":"string"},"posicion":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3},"rotacion":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3},"escala":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3}}}},
 {"name":"borrar_seleccion","description":"Borra los objetos seleccionados (se deshace con Ctrl+Z).","inputSchema":{"type":"object","properties":{}}},
 {"name":"deshacer","description":"Deshace la ultima accion (Ctrl+Z), o la rehace con rehacer=true.","inputSchema":{"type":"object","properties":{"rehacer":{"type":"boolean"}}}},
 {"name":"abrir_proyecto","description":"Abre un proyecto .w3d (cierra el actual).","inputSchema":{"type":"object","properties":{"ruta":{"type":"string"}},"required":["ruta"]}},
 {"name":"guardar_proyecto","description":"Guarda el proyecto en un .w3d.","inputSchema":{"type":"object","properties":{"ruta":{"type":"string"}},"required":["ruta"]}},
 {"name":"importar_modelo","description":"Importa un modelo .obj, .fbx, .gltf o .glb, como el menu Add > Import.","inputSchema":{"type":"object","properties":{"ruta":{"type":"string"}},"required":["ruta"]}},
-{"name":"comando","description":"Para todo lo demas: comandos del editor, uno por linea (los del harness de pruebas de Whisk3D, main/test/W3dScript.cpp; hay mas de 600). Corta en el primero que falla y devuelve lo que imprimieron. Algunos: mode <object|edit> | select <all|none> | selmode <vertex|edge|face> | extrude <dist> | loopcut <arista> <cortes> <factor> | merge <center|bydistance> | triangulate | separate | duplicate | join | shade <smooth|flat> | apply <location|rotation|scale|all> | objname <nombre> | parent <hijo> <padre> | modadd <screw|mirror|array|subsurf|boolean> | modapply | matnew | matcolor <r> <g> <b> (0 a 1) | newtex <nombre> <ancho> <alto> <blank|uvgrid|colorgrid> | unwrap <angle|conformal> | smartuv | addarmature | timeline <play|pause|goto N> | frame N | export <ruta.obj> | exportgltf <ruta> | exportglb <ruta> | rtrender <ancho> <alto> | xray <0|1> | undo | redo.","inputSchema":{"type":"object","properties":{"comandos":{"type":"string"}},"required":["comandos"]}}
+{"name":"comando","description":"Comandos del editor, uno por línea (frame N, capinfo, layoutdump, modemenu pose, etc.). salida: resultado (salida breve), resumen (solo cantidad) o completa (traza). Se detiene al fallar.","inputSchema":{"type":"object","properties":{"comandos":{"type":"string"},"salida":{"type":"string","enum":["resultado","resumen","completa"]}},"required":["comandos"]}}
 ])JSON";
 
 static Result Call(const std::string& name, const JVal* args) {
-    if (name == "escena") return ToolScene();
+    if (name == "estado") return ToolState();
+    if (name == "escena") return ToolScene(args);
+    if (name == "huesos") return ToolBones(args);
     if (name == "captura") {
-        const JVal* am = Field(args, "width_max");
-        return ToolCapture(Text(Field(args, "zone")) != "window", (am && am->type == 1) ? (int)am->num : 800);
+        const std::string zone = Text(Argument(args, "zona", "zone"));
+        return ToolCapture(zone, Integer(Argument(args, "ancho_max", "width_max"), 480, 64, 8192));
     }
-    if (name == "agregar_objeto") return ToolAdd(Text(Field(args, "type")));
-    if (name == "seleccionar") {
-        const JVal* ag = Field(args, "add");
-        return ToolSelect(Text(Field(args, "name")), ag && ag->type == 3 && ag->b);
-    }
+    if (name == "agregar_objeto") return ToolAdd(Text(Argument(args, "tipo", "type")));
+    if (name == "seleccionar") return ToolSelect(Text(Argument(args, "nombre", "name")), Flag(Argument(args, "agregar", "add")));
     if (name == "transformar") return ToolTransform(args);
     if (name == "borrar_seleccion") return ToolCommands("delete");
-    if (name == "deshacer") {
-        const JVal* re = Field(args, "redo");
-        return ToolCommands((re && re->type == 3 && re->b) ? "redo" : "undo");
+    if (name == "deshacer") return ToolCommands(Flag(Argument(args, "rehacer", "redo")) ? "redo" : "undo");
+    if (name == "abrir_proyecto" || name == "guardar_proyecto" || name == "importar_modelo") {
+        const std::string path = Text(Argument(args, "ruta", "path"));
+        if (path.empty() || path.find_first_of("\r\n") != std::string::npos) return Failure("se requiere una ruta en una sola línea");
+        if (name == "importar_modelo") return ToolImport(path);
+        return ToolCommands((name == "abrir_proyecto" ? "openw3d " : "savew3d ") + path);
     }
-    if (name == "abrir_proyecto") return ToolCommands("openw3d " + Text(Field(args, "path")));
-    if (name == "guardar_proyecto") return ToolCommands("savew3d " + Text(Field(args, "path")));
-    if (name == "importar_modelo") return ToolImport(Text(Field(args, "path")));
-    if (name == "comando") return ToolCommands(Text(Field(args, "commands")));
-    Result r;
-    r.error = true;
-    r.text  = "herramienta desconocida: '" + name + "'";
-    return r;
+    if (name == "comando") {
+        const JVal* output = Field(args, "salida");
+        return ToolCommands(Text(Argument(args, "comandos", "commands")), output ? Text(output) : "resultado");
+    }
+    return Failure("herramienta desconocida: " + name);
 }
 
 // ============================================================================
@@ -664,9 +852,7 @@ static void Handle(const std::string& line) {
         if (show != "2024-11-05" && show != "2025-03-26" && show != "2025-06-18") show = "2025-06-18";
         res = "{\"protocolVersion\":" + Esc(show) + ",\"capabilities\":{\"tools\":{\"listChanged\":false}},"
               "\"serverInfo\":{\"name\":\"whisk3d\",\"version\":" + Esc(W3dVersion()) + "},"
-              "\"instructions\":" + Esc("Whisk3D es un editor 3D (modelado, materiales, animacion, juegos). Lo que hagas se ve "
-                                        "en la ventana del editor y se deshace con Ctrl+Z como si lo hubiera hecho una persona. "
-                                        "Usa 'escena' para saber que hay y 'captura' para ver el resultado.") + "}";
+              "\"instructions\":" + Esc("Consultá estado, escena o huesos para leer datos. Agrupá acciones con comando. Pedí captura solo para verificar apariencia.") + "}";
     } else if (method == "ping") {
         res = "{}";
     } else if (method == "tools/list") {
