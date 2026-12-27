@@ -15,6 +15,22 @@ Whisk3D es un editor libre para crear modelos, animaciones y videojuegos. Podés
 
 El estilo visual lo elegís vos. Podés usar materiales PBR para trabajar el brillo de un metal o la rugosidad de una superficie, o elegir el shader PSX para recrear el aspecto de la primera PlayStation. El editor funciona en computadoras, teléfonos y navegadores, incluidos equipos con pocos recursos.
 
+## Funciones
+
+- **Modelado:** Modo Objeto y Modo Edición (vértices, aristas y caras). Mover, rotar y escalar con el gizmo o con atajos, selección por caja, loop cut, edición proporcional, snap y X-Ray.
+- **Modificadores:** Mirror, Array, Screw, Subdivision Surface, Boolean, Armature y Oclusión.
+- **Esqueletos y animación:** huesos, Pose Mode y deformación de mallas, línea de tiempo con keyframes y auto key, animación de vértices y motion trail.
+- **Pintura:** vertex paint, weight paint y texture paint.
+- **Materiales y texturas:** capas de texturas, normal maps, mezcla de dos texturas, matcap y contorno estilo dibujo animado. Editor UV.
+- **Render:** vistas sólida, material, render, alambre, Z-Buffer y normales, y trazado de rayos en el viewport.
+- **Trazado de rayos en la GPU (nuevo):** sombras suaves, transparencias, reflejos metálicos, normal maps y luces de foco, en la GPU con Vulkan (NVIDIA, AMD o Intel; con los núcleos RTX/RDNA2/Arc si el driver los ofrece) o en la CPU. Con **denoiser** (GPU A-Trous en tiempo real, Open Image Denoise u OptiX) y **reescalado** x2/x3/x4 para ir a 60 cuadros por segundo.
+- **Gráficos (nuevo):** OpenGL (el pipeline fijo), OpenGL ES 2.0 y **Vulkan** en el mismo ejecutable; se elige en Ajustes → Gráficos.
+- **Objeto Sonido (nuevo):** audio puesto en la escena, ubicado en **segundos** en la línea de tiempo (cambiar los FPS no lo corre). Se mueve y se recorta en el timeline, con forma de onda y línea de volumen; volumen, tono y reverb animables; bucle; **sonido 3D** según la cámara (más cerca, más fuerte; de qué lado suena) o como música, con la esfera del alcance en la vista 3D. Se maneja por lua y viaja en los prefabs.
+- **Videojuegos:** scripts en Lua con un editor integrado (IDE), física (cuerpos rígidos y hitboxes), partículas, LOD, oclusión, streaming de mundos abiertos, interfaz 2D con su propio editor y sonido. El juego se compila desde el editor para Linux (.deb y AppImage), Android y la web (WebGL).
+- **Archivos:** importa OBJ, FBX, glTF y GLB; exporta OBJ y glTF. Los proyectos se guardan en `.w3d`, un formato abierto (ver más abajo).
+
+El [manual del editor](https://leoncini.com.ar/manual.php?id=editor&lang=es) y el [manual de Lua](https://leoncini.com.ar/manual.php?id=lua&lang=es) explican cada una en detalle.
+
 ## ¡Software Libre!
 
 La licencia MIT permite que cualquiera pueda usarlo libremente para crear juegos, proyectos comerciales, educativos o artísticos, e incluso hacer forks y expandir la herramienta sin restricciones.
@@ -37,22 +53,6 @@ Queremos **devolverte el control de tu software**, democratizar la creación y p
 | [![Demo de Half-Life 2](https://img.youtube.com/vi/-Yw4d6b6wgc/hqdefault.jpg)](https://www.youtube.com/watch?v=-Yw4d6b6wgc)<br>Demo de Half-Life 2 | [![Demo de Resident Evil 4](https://img.youtube.com/vi/rTMFCPU6O-w/hqdefault.jpg)](https://www.youtube.com/watch?v=rTMFCPU6O-w)<br>Demo de Resident Evil 4 |
 
 El video original, en el Nokia N95: [Blender for Nokia N95](https://youtu.be/dMe-Vit5OT0). Más en el [canal de YouTube](https://www.youtube.com/DanteLeoncini).
-
-## Funciones
-
-- **Modelado:** Modo Objeto y Modo Edición (vértices, aristas y caras). Mover, rotar y escalar con el gizmo o con atajos, selección por caja, loop cut, edición proporcional, snap y X-Ray.
-- **Modificadores:** Mirror, Array, Screw, Subdivision Surface, Boolean, Armature y Oclusión.
-- **Esqueletos y animación:** huesos, Pose Mode y deformación de mallas, línea de tiempo con keyframes y auto key, animación de vértices y motion trail.
-- **Pintura:** vertex paint, weight paint y texture paint.
-- **Materiales y texturas:** capas de texturas, normal maps, mezcla de dos texturas, matcap y contorno estilo dibujo animado. Editor UV.
-- **Render:** vistas sólida, material, render, alambre, Z-Buffer y normales, y trazado de rayos en el viewport.
-- **Trazado de rayos en la GPU (nuevo):** sombras suaves, transparencias, reflejos metálicos, normal maps y luces de foco, en la GPU con Vulkan (NVIDIA, AMD o Intel; con los núcleos RTX/RDNA2/Arc si el driver los ofrece) o en la CPU. Con **denoiser** (GPU A-Trous en tiempo real, Open Image Denoise u OptiX) y **reescalado** x2/x3/x4 para ir a 60 cuadros por segundo.
-- **Gráficos (nuevo):** OpenGL (el pipeline fijo), OpenGL ES 2.0 y **Vulkan** en el mismo ejecutable; se elige en Ajustes → Gráficos.
-- **Objeto Sonido (nuevo):** audio puesto en la escena, ubicado en **segundos** en la línea de tiempo (cambiar los FPS no lo corre). Se mueve y se recorta en el timeline, con forma de onda y línea de volumen; volumen, tono y reverb animables; bucle; **sonido 3D** según la cámara (más cerca, más fuerte; de qué lado suena) o como música, con la esfera del alcance en la vista 3D. Se maneja por lua y viaja en los prefabs.
-- **Videojuegos:** scripts en Lua con un editor integrado (IDE), física (cuerpos rígidos y hitboxes), partículas, LOD, oclusión, streaming de mundos abiertos, interfaz 2D con su propio editor y sonido. El juego se compila desde el editor para Linux (.deb y AppImage), Android y la web (WebGL).
-- **Archivos:** importa OBJ, FBX, glTF y GLB; exporta OBJ y glTF. Los proyectos se guardan en `.w3d`, un formato abierto (ver más abajo).
-
-El [manual del editor](https://leoncini.com.ar/manual.php?id=editor&lang=es) y el [manual de Lua](https://leoncini.com.ar/manual.php?id=lua&lang=es) explican cada una en detalle.
 
 ## Requisitos mínimos
 
