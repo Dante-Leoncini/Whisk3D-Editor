@@ -1179,6 +1179,80 @@ static void EditVisibleBuild(Viewport3D* vp, Mesh* m, EditMesh* e, EditVisible& 
     }
 }
 
+// Project the same lines and filled triangles that are drawn for this bone.
+static bool BoxBoneShape(Viewport3D* vp, const Matrix4& world, const BoneDisplayGeometry& shape,
+                         int x0, int y0, int x1, int y1, bool crossing) {
+    for (int sides = 2; sides <= 3; ++sides) {
+        const std::vector<Vector3>& vertices = sides == 2 ? shape.lines : shape.triangles;
+        for (size_t i = 0; i + sides <= vertices.size(); i += sides) {
+            float x[3], y[3];
+            bool projected[3];
+            for (int j = 0; j < sides; ++j) {
+                projected[j] = vp->ProjectPoint(world * vertices[i+j], x[j], y[j]);
+                const bool inside = projected[j] && BoxPoint(x0,y0,x1,y1,x[j],y[j]);
+                if (crossing && inside) return true;
+                if (!crossing && !inside) return false;
+            }
+            if (!crossing) continue;
+            const int edges = sides == 2 ? 1 : 3;
+            for (int j = 0; j < edges; ++j) {
+                const int next = (j+1) % sides;
+                if (projected[j] && projected[next] &&
+                    BoxSegment(x0,y0,x1,y1,x[j],y[j],x[next],y[next])) return true;
+            }
+            if (sides == 3 && projected[0] && projected[1] && projected[2] &&
+                BoxPointInPolygon(x,y,3,(x0+x1)*0.5f,(y0+y1)*0.5f)) return true;
+        }
+    }
+    return !crossing && (!shape.lines.empty() || !shape.triangles.empty());
+}
+
+static void BoxSelectBones(Viewport3D* vp, Armature* arm, int x0, int y0, int x1, int y1,
+                           bool crossing, bool add) {
+    const bool posed = InteractionMode == PoseMode;
+    if (!arm->visible || vp->onlyScene || !vp->showOverlays || !vp->showArmature) return;
+    if (posed) EvaluatePoseSkeleton(arm, CurrentFrame);
+    Matrix4 world;
+    arm->GetWorldMatrix(world);
+    BoneDisplayGeometry shape;
+    std::vector<unsigned char> hits(arm->bones.size(), 0);
+    int firstHit = -1;
+    for (size_t i = 0; i < arm->bones.size(); ++i) {
+        const W3dBone& b = arm->bones[i];
+        if (!b.visible) continue;
+        if (!posed || !b.displayShape) {
+            const Vector3 ends[2] = {posed ? b.poseHead : b.head, posed ? b.poseTail : b.tail};
+            for (int j = 0; j < 2; ++j) {
+                float x, y;
+                if (vp->ProjectPoint(world * ends[j], x, y) && BoxPoint(x0,y0,x1,y1,x,y))
+                    hits[i] |= 1 << j;
+            }
+        }
+        // A crossing at a single endpoint selects that joint. A window can also
+        // enclose an entire custom control with its other endpoint outside.
+        if (!crossing || hits[i] == 0 || hits[i] == 3) {
+            BoneBuildDisplay(arm, (int)i, posed, shape);
+            if (BoxBoneShape(vp,world,shape,x0,y0,x1,y1,crossing)) hits[i] = 4;
+        }
+        if (hits[i] && firstHit < 0) firstHit = (int)i;
+    }
+    if (add && firstHit < 0) return;
+    UndoCaptureBoneSelection(arm);
+    if (!add) BoneSelClear(arm);
+    for (size_t i = 0; i < hits.size(); ++i) {
+        if (hits[i] == 4) BoneSelBone(arm, (int)i, true);
+        else if (!arm->bones[i].select) {
+            if (hits[i] & 1) BoneSelTip(arm, (int)i, 1, true);
+            if (hits[i] & 2) BoneSelTip(arm, (int)i, 2, true);
+        }
+    }
+    const int active = arm->activeBone;
+    if (active < 0 || active >= (int)hits.size() || (!add && !hits[active]))
+        arm->activeBone = firstHit;
+    if (arm->activeBone >= 0) PropsRevealRigSelection(arm);
+    g_redraw = true;
+}
+
 void BoxSelectApply3D(int x0, int y0, int x1, int y1, bool touch, bool add) {
     Viewport3D* vp = Viewport3DActive;
     if (!vp) return;
@@ -1187,6 +1261,11 @@ void BoxSelectApply3D(int x0, int y0, int x1, int y1, bool touch, bool add) {
     // predicados trabajan en LOCALES del viewport (como el resto de los overlays)
     const int lx0 = x0 - vp->x, ly0 = y0 - vp->y, lx1 = x1 - vp->x, ly1 = y1 - vp->y;
 
+    if (InteractionMode == PoseMode || BoneEditActive()) {
+        if (ActiveObj && ActiveObj->getType() == ObjectType::armature)
+            BoxSelectBones(vp, static_cast<Armature*>(ActiveObj), lx0, ly0, lx1, ly1, touch, add);
+        return;
+    }
     if (InteractionMode == EditMode && g_editMesh) {
         Mesh* m = (Mesh*)g_editMesh;
         m->EnsureEdit();
@@ -1278,7 +1357,8 @@ void BoxSelectApply3D(int x0, int y0, int x1, int y1, bool touch, bool add) {
         return;
     }
 
-    // ---- OBJECT MODE ----
+    // A rectangle can select scene objects only in Object Mode.
+    if (InteractionMode != ObjectMode) return;
     std::vector<Object*> objs;
     BoxCollect(SceneCollection, objs);
     if (!add) DeselectAll();

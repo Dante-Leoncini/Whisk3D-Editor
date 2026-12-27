@@ -1,0 +1,58 @@
+# The default cube overlaps the skeleton in this view. The rig owns every box.
+window 1100 800
+scale 1
+layoutdefault
+viewtouch 0
+addarmature
+modemenu pose
+view3d gizmo 0
+
+# Direct drag through the upper bone. The object underneath stays unselected.
+evmouse down 440 215 left
+evmouse move 355 240 left
+evmouse up 355 240 left
+rigproperty selection pose 1 -B
+
+# B extends with the root, even without Shift.
+keyreal 3d B
+evmouse down 440 311 left
+evmouse move 355 325 left
+evmouse up 355 325 left
+rigproperty selection pose 1 BB
+
+# An empty rectangle replaces the selection; undo/redo affects bones only.
+evmouse down 110 208 left
+evmouse move 175 251 left
+evmouse up 175 251 left
+rigproperty selection pose -1 --
+undo
+rigproperty selection pose 1 BB
+redo
+rigproperty selection pose -1 --
+
+# Edit mode uses the rest joints. A small window around a single tip selects it.
+modemenu object
+modemenu edit
+evmouse down 382 174 left
+evmouse move 410 199 left
+evmouse up 410 199 left
+rigproperty selection edit 1 -T
+
+# Window around both bones, then replace by just the shared joint.
+keyreal 3d B
+evmouse down 350 155 left
+evmouse move 447 375 left
+evmouse up 447 375 left
+rigproperty selection edit 1 BB
+evmouse down 382 263 left
+evmouse move 409 285 left
+evmouse up 409 285 left
+rigproperty selection edit 1 TH
+
+# Shift adds a disconnected area without losing the selected joint.
+key Left_Shift down
+evmouse down 440 210 left
+evmouse move 355 235 left
+evmouse up 355 235 left
+key Left_Shift up
+rigproperty selection edit 1 TB

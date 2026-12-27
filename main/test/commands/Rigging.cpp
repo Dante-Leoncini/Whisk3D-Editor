@@ -91,6 +91,23 @@ bool ScriptRiggingCmd(const std::string& cmd, std::istringstream& ss, std::strin
             int i; std::string mode;
             if (!(ss>>i>>mode) || i<0 || i>=(int)a->bones.size()) return false;
             panel->propListBones->SelectBoneRows(i,mode=="toggle",mode=="range");
+        } else if (op=="selection") {
+            std::string mode, flags;
+            int active;
+            if (!(ss>>mode>>active>>flags) || flags.size()!=a->bones.size()) {
+                err="selection: se espera un estado por hueso"; return false;
+            }
+            std::string actual;
+            for (size_t i=0;i<a->bones.size();++i) {
+                const W3dBone& b=a->bones[i];
+                actual += b.select ? 'B' : b.selHead && b.selTail ? '2' : b.selHead ? 'H' : b.selTail ? 'T' : '-';
+            }
+            if (InteractionMode!=(mode=="pose" ? PoseMode : EditMode) || !a->select ||
+                ObjSelects.size()!=1 || a->activeBone!=active || flags!=actual) {
+                std::ostringstream msg;
+                msg<<"selección del rig: modo="<<InteractionMode<<" activo="<<a->activeBone<<" huesos="<<actual;
+                err=msg.str(); return false;
+            }
         } else if (op=="springframes") {
             std::string action,kind; int take,bone; ss>>action>>kind>>take>>bone;
             if (bone<0 || bone>=(int)a->bones.size()) return false;

@@ -3218,6 +3218,37 @@ public:
     }
 };
 static BonesUndo* g_pendingBones = NULL;
+// Selection history for a rig captures only the flags used by the gizmo and the list.
+class BoneSelectionUndo : public UndoCmd {
+    struct Selection {
+        bool whole, head, tail;
+        int activeTip;
+        explicit Selection(const W3dBone& b) :
+            whole(b.select), head(b.selHead), tail(b.selTail), activeTip(b.activeTip) {}
+    };
+    Armature* arm;
+    int active;
+    std::vector<Selection> saved;
+public:
+    explicit BoneSelectionUndo(Armature* a) : arm(a), active(a->activeBone) {
+        for (size_t i=0; i<a->bones.size(); ++i) saved.push_back(Selection(a->bones[i]));
+    }
+    void UnlinkDetached(Object* o) { if (o == arm) arm = NULL; }
+    void Apply() {
+        if (!arm || saved.size() != arm->bones.size()) return;
+        std::swap(active,arm->activeBone);
+        for (size_t i=0; i<saved.size(); ++i) {
+            W3dBone& b = arm->bones[i];
+            Selection previous(b);
+            b.select=saved[i].whole; b.selHead=saved[i].head; b.selTail=saved[i].tail;
+            b.activeTip=saved[i].activeTip;
+            saved[i]=previous;
+        }
+    }
+    // Bone topology is restored first by BonesUndo in LIFO order (as for ArmatureBonesUndo).
+    W3D_UNDO_NO_INDICES
+};
+void UndoCaptureBoneSelection(Armature* arm) { if (arm) Push(new BoneSelectionUndo(arm)); }
 class BoneDisplayUndo : public UndoCmd {
     struct Shape { Object* object; float scale; bool visible, parentLine, useColor; float color[4]; };
     Armature* arm;
