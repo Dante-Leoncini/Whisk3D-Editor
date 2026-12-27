@@ -3832,7 +3832,17 @@ void W3dModeMemoryTick(unsigned activeModes) {
         if ((v[i].modes & left) && !(v[i].modes & activeModes)) v[i].release();   // (salvo que siga en otro de los suyos)
 }
 
+static bool HiddenActiveMesh() {
+    if (!ActiveObj || ActiveObj->getType()!=ObjectType::mesh) return false;
+    for (Object* o=ActiveObj;o;o=o->Parent) if (!o->visible) return true;
+    return false;
+}
 void UpdateActiveEditMesh() {
+    if (InteractionMode==EditMode && HiddenActiveMesh()) {
+        if (EditXformActive() || NormalEditRotating()) EditXformCancel();
+        InteractionMode=ObjectMode;
+        g_redraw=true;
+    }
     // EDICION DE CURVE: si la curva dejo de ser el objeto activo en Edit (Tab afuera,
     // click en otro objeto, cambio de modo), volcar los nodos y cerrar la sesion.
     if (gCurveInEdit && (InteractionMode != EditMode || ActiveObj != (Object*)gCurveInEdit))
@@ -3999,6 +4009,7 @@ static void LayoutActionMode(int aId) {
     if (NormalEditRotating()) EditXformCancel();
     const bool normals = aId == NormalEditModeItem;
     if (normals) aId = EditMode;
+    if (aId==EditMode && HiddenActiveMesh()) return;
     int previousMode = InteractionMode;
     // (lo de una libreria: solo Object, y Pose para posar un esqueleto de un proxy)
     if (aId != ObjectMode && aId != PoseMode && InteractionMode == ObjectMode && IsFromLibNotice(ActiveObj)) return;
@@ -8519,10 +8530,10 @@ PopupMenu* LayoutSubmenuMerge() {
         gMenuMerge = new PopupMenu();
         gMenuMerge->title  = T("Merge");
         gMenuMerge->action = LayoutActionObject;
-        gMenuMerge->Add(T("At Center"), 380);
-        gMenuMerge->Add(T("At Cursor"), 381);
-        gMenuMerge->Add(T("Collapse"), 382);
-        gMenuMerge->Add(T("By Distance"), 383);
+        gMenuMerge->Add(T("At Center"), 380, IconType::autoMerge);
+        gMenuMerge->Add(T("At Cursor"), 381, IconType::autoMerge);
+        gMenuMerge->Add(T("Collapse"), 382, IconType::autoMerge);
+        gMenuMerge->Add(T("By Distance"), 383, IconType::autoMerge);
     }
     return gMenuMerge;
 }
@@ -10017,7 +10028,7 @@ bool LayoutToggleEditMode() {
     }
     if (ActiveObj->getType() != ObjectType::mesh) return false;
     // una malla de una LIBRERIA (la genera un proxy o usa una malla de una libreria): de solo lectura
-    if (InteractionMode != EditMode && IsFromLibNotice(ActiveObj)) return false;
+    if (InteractionMode != EditMode && (HiddenActiveMesh() || IsFromLibNotice(ActiveObj))) return false;
     // malla NO EDITABLE (escenario): sin datos de edicion, el Tab no entra. El boton
     // "Convertir en mesh editable" de la card Mesh la reabre (recalcula bordes/edges).
     if (InteractionMode != EditMode && ((Mesh*)ActiveObj)->noEditable) {

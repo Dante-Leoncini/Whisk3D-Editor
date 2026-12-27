@@ -4304,7 +4304,12 @@ bool W3dCapturesCmd(const std::string& cmd, std::istringstream& ss, std::string&
         int count;
         while (ss >> count) expected.push_back(count);
         if (op == "faces") W3dMeshPartFaceCounts(m, actual);
-        else if (op == "visible" && m->edit) actual = m->edit->visCount;
+        else if (op == "occupied") {
+            std::vector<char> occupied;
+            W3dMeshPartFaceCounts(m, actual, &occupied);
+            actual.assign(occupied.begin(), occupied.end());
+        }
+        else if (op == "drawcounts" && m->edit) actual = m->edit->visCount;
         else if (op == "generated")
             for (size_t i = 0; i < m->genMaterialsGroup.size(); ++i) actual.push_back(m->genMaterialsGroup[i].indicesDrawnCount);
         else { err = "meshparts: operacion desconocida o sin datos de edicion"; return false; }

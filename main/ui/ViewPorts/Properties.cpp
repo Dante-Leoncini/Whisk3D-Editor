@@ -376,7 +376,7 @@ static void ActionPurgeMeshParts(){ ActionCompactMeshParts(false); }
 static void ActionMergeMeshParts(){ ActionCompactMeshParts(true); }
 static void ActionSelectMeshPart(){
     Mesh* m = MaterialMesh(); int idx = ActiveMeshPartIdx(m); if (idx < 0) return;
-    if (InteractionMode != EditMode) LayoutToggleEditMode(); // entrar a Edit para VER la seleccion
+    if (InteractionMode != EditMode && !LayoutToggleEditMode()) return;
     UndoCaptureSelectionEdit(m); // Ctrl+Z: seleccionar las caras del mesh part cambia la seleccion edit
     m->SelectMeshPart(idx, true);
     g_redraw = true;
@@ -7376,13 +7376,16 @@ static W3dBone* ActiveBoneUI(){
 // ===== NOMBRE del hueso activo (tarjeta Bones): fila "Name" con el cuadro editable a la derecha
 // (mismo patron inline que el Name del objeto). Al PERDER el foco commitea: BoneRename uniquifica,
 // renombra el VERTEX GROUP asociado en las mallas del rig (binding POR NOMBRE) y empuja su undo. =====
-static bool g_boneVisible = true;
-static void SetBoneVisible() {
+static bool g_boneVisible = true, g_boneParentLine = true;
+template<bool parentLine> static void SetBoneDisplayFlag() {
     Armature* arm=ActiveArm();
     const std::vector<int> ids=PropertyBones(arm);
     if (ids.empty()) return;
     UndoBoneDisplayCapture(arm);
-    for (size_t i=0;i<ids.size();++i) arm->bones[ids[i]].visible=g_boneVisible;
+    for (size_t i=0;i<ids.size();++i) {
+        W3dBone& bone=arm->bones[ids[i]];
+        if (parentLine) bone.showParentLine=g_boneParentLine; else bone.visible=g_boneVisible;
+    }
     g_redraw=true;
 }
 static float g_shapeScale = 1.f;
@@ -9750,7 +9753,7 @@ void Properties::BuildGroups(){
       lp->AddExtra("Select", ActionSelectMeshPart, (int)IconType::selection, true);
       lp->AddExtra("Deselect", ActionDeselectMeshPart, (int)IconType::selection, true);
       lp->AddExtra("Purge Empty Mesh Parts", ActionPurgeMeshParts, (int)IconType::trash, false);
-      lp->AddExtra("Merge Mesh Parts", ActionMergeMeshParts, (int)IconType::mesh, false);
+      lp->AddExtra("Merge Mesh Parts", ActionMergeMeshParts, (int)IconType::autoMerge, false);
       propMeshParts->properties.push_back(lp); } // [0] selector (lo lee Rebind)
     propMeshParts->icon = (int)IconType::mesh;
     PropButton* pbNewPart = new PropButton(T("New Mesh Part"), IconType::plus);
@@ -11332,7 +11335,7 @@ void Properties::BuildGroups(){
     propListBones = new PropListMeshParts(T("Bones")); propListBones->mode = 6; // lee arm->bones (mismo componente de lista)
     propArmBones->properties.push_back(propListBones);
     propBoneVisible=new PropBool(T("Visible"));
-    propBoneVisible->onChange=SetBoneVisible;
+    propBoneVisible->onChange=SetBoneDisplayFlag<false>;
     propArmBones->properties.push_back(propBoneVisible);
     propBoneShape=new PropButton(T("Custom Shape")); propBoneShape->withLabel=true;
     propBoneShape->button->dropdown=true; propBoneShape->action=MenuBoneShape;
@@ -11340,6 +11343,9 @@ void Properties::BuildGroups(){
     propBoneShapeScale=new PropFloat(T("Shape Scale")); propBoneShapeScale->value=&g_shapeScale;
     propBoneShapeScale->SetRange(.001f,1000000.f); propBoneShapeScale->onBeforeChange=BeforeShapeScale;
     propBoneShapeScale->onChange=SetBoneScale; propArmBones->properties.push_back(propBoneShapeScale);
+    propBoneParentLine=new PropBool(T("Relationship Lines"));
+    propBoneParentLine->onChange=SetBoneDisplayFlag<true>;
+    propArmBones->properties.push_back(propBoneParentLine);
     // fila "Name": cuadro editable inline (patron del Name del objeto). Al confirmar renombra el hueso
     // Y su vertex group asociado (SyncBoneName -> BoneRename; binding por nombre).
     propBoneName = new PropText(T("Name"), "");
@@ -14719,6 +14725,11 @@ void Properties::UpdateTabs(){
         if (propListBones) propListBones->arm = a;
         W3dBone* b = ActiveBoneUI();
         const std::vector<int> ids=PropertyBones(a);
+        propBoneParentLine->value=b ? &g_boneParentLine : NULL;
+        propBoneParentLine->mixed=false;
+        if (b) g_boneParentLine=b->showParentLine;
+        for (size_t k=0;k<ids.size();++k)
+            if (a->bones[ids[k]].showParentLine!=g_boneParentLine) propBoneParentLine->mixed=true;
         propBoneVisible->value=b ? &g_boneVisible : NULL;
         propBoneVisible->mixed=false;
         if (b) g_boneVisible=b->visible;

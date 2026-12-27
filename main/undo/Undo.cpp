@@ -3218,7 +3218,7 @@ public:
 };
 static BonesUndo* g_pendingBones = NULL;
 class BoneDisplayUndo : public UndoCmd {
-    struct Shape { Object* object; float scale; bool visible; };
+    struct Shape { Object* object; float scale; bool visible, parentLine; };
     Armature* arm;
     Armature::Display display;
     std::vector<Shape> shapes;
@@ -3227,6 +3227,7 @@ public:
     void RemapList(const W3dRenameDest&, int, int) {}
     explicit BoneDisplayUndo(Armature* a) : arm(a), display(a->display), shapes(a->bones.size()) {
         for (size_t i=0;i<shapes.size();++i) {
+            shapes[i].parentLine=a->bones[i].showParentLine;
             shapes[i].visible=a->bones[i].visible; shapes[i].object=a->bones[i].displayShape; shapes[i].scale=a->bones[i].displayScale;
         }
     }
@@ -3239,6 +3240,7 @@ public:
         std::swap(arm->display,display);
         for (size_t i=0;i<shapes.size();++i) {
             W3dBone& b=arm->bones[i];
+            std::swap(b.showParentLine,shapes[i].parentLine);
             std::swap(b.visible,shapes[i].visible); std::swap(b.displayShape,shapes[i].object); std::swap(b.displayScale,shapes[i].scale);
             b.displayShapeName=b.displayShape ? b.displayShape->name : "";
         }

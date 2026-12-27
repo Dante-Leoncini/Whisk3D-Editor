@@ -416,6 +416,12 @@ static bool CmdOutClick(std::istringstream& ss, std::string& err) {
     if (o->view == OUT_VIEW_SCENE) {
         // la ESCENA: la fila del objeto (su nombre)
         if (!PointByName(o, n, mx, my, err, "outclick")) return false;
+        if (mode == "eye") {
+            extern bool g_outShowRender;
+            const int reserve = o->scrollY ? GlobalScale * 9 + gapGS : 0;
+            mx = o->x + o->width - marginGS - borderGS - reserve - IconSizeGS / 2;
+            if (g_outShowRender) mx -= IconSizeGS + gapGS;
+        }
     } else {
         std::vector<OutRowRec> rows; o->RowsResources(rows);
         const int i = RowOf(rows, n);

@@ -8,6 +8,7 @@
 #include "edit/WeightPaint.h"
 #include "edit/BoneEdit.h"
 #include "edit/BoneDisplay.h"
+#include "edit/BoneShapeGeometry.h"
 #include "ViewPorts/Properties.h"
 #include "WhiskUI/Propieties/PropButtonRow.h"
 #include "ViewPorts/Gizmo.h"
@@ -123,6 +124,22 @@ bool ScriptRiggingCmd(const std::string& cmd, std::istringstream& ss, std::strin
                     for (int k=0;k<16;++k) if (fabsf(saved[i].m[k]-a->bones[i].skinMatrix.m[k])>.0001f) {
                         err="cambió la deformación en reposo de "+a->bones[i].name; return false;
                     }
+            }
+        } else if (op=="wireedges") {
+            int index, expected;
+            if (!(ss>>index>>expected) || index<0 || index>=(int)a->bones.size()) return false;
+            Object* shape=a->bones[index].displayShape;
+            if (!shape) {err="falta la forma";return false;}
+            Matrix4 identity; identity.Identity();
+            std::vector<Vector3> lines; BoneShapeLines(shape,identity,1.f,lines);
+            if ((int)lines.size()!=2*expected) {
+                std::ostringstream reason; reason<<shape->name<<" tiene "<<lines.size()/2<<" aristas, se esperaban "<<expected;
+                if (shape->getType()==ObjectType::mesh) {
+                    Mesh* m=static_cast<Mesh*>(shape);
+                    reason<<" (v="<<m->vertexSize<<", local="<<m->edges.size()<<", loose="<<m->looseEdges.size()
+                          <<", pendiente="<<m->pendingEdit<<", editable="<<!m->noEditable<<")";
+                }
+                err=reason.str(); return false;
             }
         } else if (op=="shown") {
             int bone,visible;

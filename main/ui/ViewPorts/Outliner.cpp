@@ -4,6 +4,7 @@
 #endif
 
 #include "Outliner.h"
+#include "LayoutInput.h"
 #include "ViewPorts/StripEditor.h"
 #include "app/W3dTouchEditor.h"   // W3D_ONLY_BY_CONTROLS (Symbian: el soltar de PC solo con el dedo o el mouse)
 #include "WhiskUI/draw/glesdraw.h"
@@ -1630,7 +1631,7 @@ void Outliner::ClickSelect(int mx, int my) {
     // la fila de una ESCENA (varias abiertas): su ojo la muestra u oculta entera; su nombre la ACTIVA (y se puede
     // arrastrar para cambiar el orden). No se selecciona: no es un objeto de la escena
     if (OutIsRoot(hit)) {
-        if (inEye) W3dRootSetOpenVisible(W3dObjectRoot(hit), !hit->visible);
+        if (inEye) { W3dRootSetOpenVisible(W3dObjectRoot(hit), !hit->visible); UpdateActiveEditMesh(); }
         else if (!inCamera && W3dActivateRootOf(hit)) { dragObject = hit; dragging = false; dragY0 = my; }
         g_redraw = true;
         return;
@@ -1650,6 +1651,7 @@ void Outliner::ClickSelect(int mx, int my) {
     } else if (inEye) {
         UndoCaptureVisibilityOf(hit);   // Ctrl+Z: el ojo tambien (antes solo la H)
         hit->visible = !hit->visible;
+        UpdateActiveEditMesh();
     } else if (LShiftPressed) {
         // shift+click: RANGO desde el activo hasta la fila
         // clickeada (1 y 4 -> 1,2,3,4), sumando a la seleccion

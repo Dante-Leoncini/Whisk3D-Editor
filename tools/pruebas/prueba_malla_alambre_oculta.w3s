@@ -1,0 +1,32 @@
+window 1600 900
+layoutdefault
+selobj Cubo
+outview scene
+modemenu edit
+outclick Cubo eye
+selection mode object
+keyreal 3d Tab
+selection mode object
+outclick Cubo eye
+keyreal 3d Tab
+selection mode edit
+modemenu object
+
+add vertex
+propstab 2
+meshparts faces 0
+meshparts occupied 1
+modemenu edit
+selmode vert
+select vert 0
+extrude 1
+modemenu object
+meshparts faces 0
+meshparts occupied 1
+partnew
+meshparts faces 0 0
+meshparts occupied 1 0
+meshparts purge 0 0
+meshparts occupied 1
+savew3d /tmp/whisk-alambre-prueba.w3d
+meshparts occupied 1

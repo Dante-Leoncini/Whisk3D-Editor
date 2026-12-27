@@ -18,17 +18,17 @@ edithide hide
 select face 1
 partassign 1
 meshparts faces 5 1 0
-meshparts visible 24 6 0
+meshparts drawcounts 24 6 0
 meshparts purge 1 1
 meshparts faces 5 1
-meshparts visible 24 6
+meshparts drawcounts 24 6
 undo
 meshparts faces 5 1 0
 redo
 meshparts faces 5 1
 meshparts merge 1 0
 meshparts faces 6
-meshparts visible 30
+meshparts drawcounts 30
 undo
 meshparts faces 5 1
 matnew

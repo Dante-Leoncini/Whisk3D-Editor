@@ -1802,6 +1802,7 @@ static void WriteArmature(std::string& s, Armature* a, int ind) {
         // el ROLL del marco del hueso (solo lo usan los constraints) y su STACK de constraints: solo si hay
         // (un armature sin constraints de hueso sale byte a byte igual que antes de que existieran)
         if (b.displayShape) { s += ", \"displayShape\": "; JEsc(s, b.displayShape->name); }
+        if (!b.showParentLine) s += ", \"showParentLine\": false";
         if (!b.visible) s += ", \"visible\": false";
         if (b.displayScale != 1.0f) { s += ", \"displayScale\": "; JNum(s, b.displayScale); }
         if (b.roll != 0.0f) { s += ", \"roll\": "; JNum(s, b.roll); }

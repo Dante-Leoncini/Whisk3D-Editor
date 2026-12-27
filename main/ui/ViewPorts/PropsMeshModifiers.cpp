@@ -1,3 +1,4 @@
+#include "WhiskUI/draw/MeshModifierIcon.h"
 #include "ViewPorts/TextureSourceMenu.h"
 #include "Properties.h"
 #include "PropertiesInternal.h"
@@ -48,6 +49,10 @@ static void SelInModifierList(){
 // ====================================================================
 static PopupMenu* MenuAddModifier = NULL;
 
+static void AddModifierChoice(const char* label, int type) {
+    MenuAddModifier->Add(label, type, MeshModifierIcon(type));
+}
+
 static bool ModifierStackReadOnly() {
     Mesh* mesh = MaterialMesh();
     return mesh && W3dMeshReadOnly(mesh, false);
@@ -66,18 +71,18 @@ static void ActionMenuAddModifier(){
     if (!MenuAddModifier){
         MenuAddModifier = new PopupMenu();
         MenuAddModifier->action = ActionAddPickedModifier;
-        MenuAddModifier->Add(T("Screw"),               ModifierType::Screw);
-        MenuAddModifier->Add(T("Mirror"),              ModifierType::Mirror);
-        MenuAddModifier->Add(T("Array"),               ModifierType::Array);
-        MenuAddModifier->Add(T("Curve"),               ModifierType::Curve);
-        MenuAddModifier->Add(T("Subdivision Surface"), ModifierType::SubdivisionSurface);
-        MenuAddModifier->Add(T("Decimate"),            ModifierType::Decimate);
-        MenuAddModifier->Add(T("Wireframe"),           ModifierType::Wireframe);
-        MenuAddModifier->Add(T("Displace"),            ModifierType::Displace);
-        MenuAddModifier->Add(T("Boolean"),             ModifierType::Boolean);
-        MenuAddModifier->Add(T("Culling"),             ModifierType::CullingTri); // PVS por triangulo (estilo PS1)
-        MenuAddModifier->Add(T("Scatter"),             ModifierType::Scatter);    // copias de otros objetos sobre la malla
-        MenuAddModifier->Add(T("Armature"),            ModifierType::Armature, (int)IconType::armature);
+        AddModifierChoice(T("Screw"), ModifierType::Screw);
+        AddModifierChoice(T("Mirror"), ModifierType::Mirror);
+        AddModifierChoice(T("Array"), ModifierType::Array);
+        AddModifierChoice(T("Curve"), ModifierType::Curve);
+        AddModifierChoice(T("Subdivision Surface"), ModifierType::SubdivisionSurface);
+        AddModifierChoice(T("Decimate"), ModifierType::Decimate);
+        AddModifierChoice(T("Wireframe"), ModifierType::Wireframe);
+        AddModifierChoice(T("Displace"), ModifierType::Displace);
+        AddModifierChoice(T("Boolean"), ModifierType::Boolean);
+        AddModifierChoice(T("Culling"), ModifierType::CullingTri); // PVS por triangulo (estilo PS1)
+        AddModifierChoice(T("Scatter"), ModifierType::Scatter);    // copias de otros objetos sobre la malla
+        AddModifierChoice(T("Armature"), ModifierType::Armature);
     }
     if (PropsActive->propListModifiers)
         PropsOpenMenuUnderButton(MenuAddModifier, PropsActive->propListModifiers->sideBtn[3]);

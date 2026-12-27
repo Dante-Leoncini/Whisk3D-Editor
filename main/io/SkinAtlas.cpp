@@ -23,7 +23,8 @@ bool SkinAtlasBuild(const std::string& skinDir, unsigned* outTex,
     W3dAtlasItem base; base.rgba = source; base.w = fw; base.h = fh;
     base.fixed = true; base.x = 0; base.y = 0;
     items.push_back(base); fromThatIcon.push_back(-1);
-    unsigned char particlePixels[10 * 10 * 4], prefabPixels[10 * 10 * 4];
+    unsigned char particlePixels[10 * 10 * 4], fallbackPixels[3][10 * 10 * 4];
+    std::vector<unsigned char*> decoded(1,source);
     for (size_t i = 0; i < ICON_TOTAL; i++) {
         rects[i].x = -1;   // -1 = sin png propio: usa el arte legacy dentro de font.png
         std::string path = skinDir + "atlas/icons/" + IconName((int)i) + ".png";
@@ -31,18 +32,24 @@ bool SkinAtlasBuild(const std::string& skinDir, unsigned* outTex,
         unsigned char* px = NULL;
         if (w3dFileSystem::FileExists(path) && gfx::DecodeImage(path.c_str(), &px, &it.w, &it.h) && px) {
             it.rgba = px;
-        } else if (i == (size_t)IconType::prefab) {
-            // Older skins have only the ordinary object cube in font.png.
-            static const char* const rows[] = {
+            decoded.push_back(px);
+        } else if (i == IconType::prefab || i == IconType::autoMerge || i == IconType::screw) {
+            // Preserve these symbols on skins that only ship the legacy atlas.
+            static const char* const masks[3][10] = {{
                 "..........", ".########.", ".########.", "..........", ".########.",
                 ".########.", "..........", ".########.", ".########.", ".........."
-            };
+            }, {
+                "....##....", ".#..##..#.", "..#....#..", "..........", "##..##..##", "##..##..##", "..........", "..#....#..", ".#..##..#.", "....##...."
+            }, {
+                "..######..", ".##....##.", ".########.", "...####...", "...##.##..", "..##.##...", "...##.##..", "..##.##...", "...###....", "....#....."
+            }};
+            const int mask = i == IconType::prefab ? 0 : i == IconType::autoMerge ? 1 : 2;
             for (int y = 0; y < 10; ++y)
                 for (int x = 0; x < 10; ++x) {
-                    unsigned char* pixel = prefabPixels + 4 * (10 * y + x);
-                    pixel[0] = pixel[1] = pixel[2] = pixel[3] = rows[y][x] == '#' ? 255 : 0;
+                    unsigned char* pixel = fallbackPixels[mask] + 4 * (10 * y + x);
+                    pixel[0] = pixel[1] = pixel[2] = pixel[3] = masks[mask][y][x] == '#' ? 255 : 0;
                 }
-            it.rgba = prefabPixels;
+            it.rgba = fallbackPixels[mask];
             it.w = it.h = 10;
         } else if (i == (size_t)IconType::particles) {
             ParticleIconPixels(particlePixels);
@@ -70,7 +77,6 @@ bool SkinAtlasBuild(const std::string& skinDir, unsigned* outTex,
         w3dLogE("SkinAtlas: los iconos no entraron ni en el canvas mas grande");
     }
 
-    for (size_t k = 0; k < items.size(); k++)
-        if (items[k].rgba && items[k].rgba != particlePixels && items[k].rgba != prefabPixels) gfx::FreeImage((unsigned char*)items[k].rgba);
+    for (size_t k = 0; k < decoded.size(); ++k) gfx::FreeImage(decoded[k]);
     return ok && *outTex != 0;
 }

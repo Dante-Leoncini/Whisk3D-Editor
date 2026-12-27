@@ -878,6 +878,7 @@ struct PropertiesRows {
     PropText* propBoneName;            // fila "Name": cuadro editable inline; al confirmar renombra hueso + vertex group
     PropButton* propBoneParent;        // fila "Parent": desplegable (Ninguno + huesos validos); elegir re-parenta
     PropBool* propBoneVisible;
+    PropBool* propBoneParentLine;
     PropBool* propBoneConnected;       // fila "Connected": el head esta SOLDADO al tail del padre (flag 'conectado').
                                        // Tildarlo MUEVE el hueso para pegarlo; destildarlo = Alt+P > Disconnect Bone.
                                        // Se oculta si el hueso no tiene padre (no tendria sentido).

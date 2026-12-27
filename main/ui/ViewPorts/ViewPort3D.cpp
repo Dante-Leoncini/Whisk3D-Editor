@@ -470,7 +470,7 @@ Viewport3D::Viewport3D(Vector3 pos){
         MenuMesh->Add(T("Knife"), 347)->shortcut = "@3d.knife";   // el cuchillo (corta la malla entera, no solo caras)
         MenuMesh->Add(T("Merge"), 0, IconType::autoMerge, LayoutSubmenuMerge())->shortcut = "@3d.merge"; // suelda verts (limpia duplicados)
         // LayoutSyncMeshAutoMerge agrega el umbral junto al check cuando está activo.
-        MenuMesh->AddCheck(T("Auto Merge"), 390, &g_autoMerge);
+        MenuMesh->AddCheck(T("Auto Merge"), 390, &g_autoMerge, IconType::autoMerge);
         MenuMesh->Add(T("Normals"), 0, IconType::normalFace, LayoutSubmenuNormals());
         // OCULTAR / MOSTRAR, a la vista en Malla (en el submenu Show/Hide no se
         // encontraban). Van aca y no en Vertice / Borde / Cara: actuan sobre lo elegido, sea lo que sea
@@ -3743,7 +3743,7 @@ void Viewport3D::RenderArmaturesOnTop(Object* node){
                     std::vector<GLfloat>& PT = (b.selTail && !tailCov) ? ptsSel : pts;
                     PT.push_back(T.x); PT.push_back(T.y); PT.push_back(T.z);
                 }
-                if (b.parent >= 0 && b.parent < (int)arm->bones.size() && arm->bones[b.parent].visible){
+                if (b.showParentLine && b.parent >= 0 && b.parent < (int)arm->bones.size() && arm->bones[b.parent].visible){
                     Vector3 A = editArm ? arm->bones[b.parent].tail : arm->bones[b.parent].poseTail;
                     Vector3 B = H;
                     if ((B - A).LengthSq() > 1e-6f){ // no coinciden -> gap: linea de parentesco A->B
