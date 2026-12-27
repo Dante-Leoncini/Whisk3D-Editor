@@ -47,7 +47,7 @@ public:
 };
 
 struct Rows {
-    GroupPropertie *card,*rig;
+    GroupPropertie* card;
     ShapeList* list;
     PropFloat *weight,*minimum,*maximum;
     PropBool* visible;
@@ -516,40 +516,6 @@ void Picker(bool groups) {
 void PickGroup() { Picker(true); }
 void PickRelative() { Picker(false); }
 
-// ---- rigging: un grupo de vertices por hueso (el skinning liga grupo y hueso por NOMBRE) ----
-Armature* FindArmature(Object* o) {
-    if (!o) return NULL;
-    for (size_t i = 0; i < o->Childrens.size(); i++) {
-        if (o->Childrens[i]->getType() == ObjectType::armature) return (Armature*)o->Childrens[i];
-        Armature* a = FindArmature(o->Childrens[i]);
-        if (a) return a;
-    }
-    return NULL;
-}
-void ActionGroupsFromBones() {
-    Mesh* m = ActiveMesh();
-    if (!m) return;
-    // el del modificador Armature; sin el, el primero de la escena
-    Armature* a = m->skinArmature ? (Armature*)m->skinArmature : FindArmature(SceneCollection);
-    if (!a) { Notify(std::string(T("There is no armature")), true); return; }
-    if (!Prepare(m)) return;
-    int added = 0;
-    for (size_t b = 0; b < a->bones.size(); b++) {
-        bool exists = false;
-        for (size_t g = 0; g < m->vertexGroups.size(); g++)
-            if (m->vertexGroups[g]->name == a->bones[b].name) exists = true;
-        if (exists) continue;
-        m->vertexGroups.push_back(new VertexGroup(a->bones[b].name));
-        added++;
-    }
-    m->skinIncOk = false;
-    g_redraw = true;
-    PropsLayoutDirty();
-    char num[16];
-    snprintf(num, sizeof(num), "%d ", added);
-    Notify(std::string(num) + T("vertex groups created"), false);
-}
-
 } // namespace
 
 void PropsCaptureShapeRename(Mesh* m) { CaptureShapes(m,true); }
@@ -581,9 +547,7 @@ void PropsShapeKeysBuild(Properties* p) {
     r.card->properties.push_back(r.maximum); r.card->properties.push_back(r.relative);
     r.card->properties.push_back(r.group); r.card->properties.push_back(r.visible);
     p->GroupProperties.push_back(r.card);
-    r.rig=new GroupPropertie(T("Rigging")); r.rig->icon=(int)IconType::armature; r.rig->visible=false;
-    PropButton* groups=new PropButton(T("Groups from bones")); groups->action=ActionGroupsFromBones;
-    r.rig->properties.push_back(groups); p->GroupProperties.push_back(r.rig);
+
 }
 
 void PropsShapeKeysUpdate(Properties* p,bool visible) {
@@ -591,7 +555,7 @@ void PropsShapeKeysUpdate(Properties* p,bool visible) {
     if (it==gRows.end()) return;
     Rows& r=it->second;
     Mesh* m=visible ? ActiveMesh() : NULL;
-    r.card->visible=r.rig->visible=(m!=NULL);
+    r.card->visible=(m!=NULL);
     bool follow=r.list->mesh!=m || (m && r.list->selectIndex!=m->activeShape+1);
     r.list->mesh=m;
     if (!m) return;

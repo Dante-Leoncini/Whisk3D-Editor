@@ -356,7 +356,7 @@ static void PanelScrollRelease(ViewportBase* vp) {
 static void PanelBounceTick() {
     if (!g_panelBounce) return;
     const Uint32 now = SDL_GetTicks();
-    const float dt = (float)(std::min)(50u, now - g_panelBounceLast);
+    const float dt = (float)(std::min)(Uint32(50), Uint32(now - g_panelBounceLast));
     g_panelBounceLast = now;
     Scrollable* sc = g_panelBounce->AsScrollable();
     if (!sc || !sc->TickTouchBounce(dt)) g_panelBounce = NULL;

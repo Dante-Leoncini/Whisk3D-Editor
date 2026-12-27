@@ -1,0 +1,32 @@
+window 1200 1400
+layoutdefault
+scale 1
+addarmature
+add cube
+addui modifier 5
+propstab 4
+tick
+propclick Target
+menupick Armature
+tick
+propclick Groups from bones
+expect vgname 0 root
+expect vgname 1 child
+propclick Groups from bones
+undo
+propstab 3
+tick
+listcheck 0 -1 Vertex Groups
+propclick Vertex Groups | Options
+menupick Groups from bones
+expect vgname 0 root
+expect vgname 1 child
+tick
+listcheck 2 -1 Vertex Groups
+proprightclick Vertex Groups
+menupick Groups from bones
+tick
+listcheck 2 -1 Vertex Groups
+undo
+tick
+listcheck 0 -1 Vertex Groups

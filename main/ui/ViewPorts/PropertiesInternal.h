@@ -15,6 +15,7 @@ class Texture;
 struct TextField;
 
 void PropsLayoutDirty();
+void PropsGroupsFromBones();
 std::string W3dShaderName(const std::string& path);
 void PropsProjectShaderPaths(std::vector<std::string>& paths);
 void PropsOpenMenuUnderButton(PopupMenu* menu, Button* button);

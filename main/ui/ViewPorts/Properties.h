@@ -780,6 +780,7 @@ struct PropertiesRows {
     PropButtonRow* propBoolOp;
     PropButton*    propBoolTarget;
     PropButton* propArmTarget; // "Target" del modificador Armature (dropdown: solo esqueletos)
+    PropButton* propGroupsFromBones;
     PropButton* propBtnOptVG;  // "Optimize Vertex Groups" (1 hueso/vertice) del modificador Armature (destructivo, con confirm)
     PropBool*  propMirMerge; PropFloat* propMirDist; PropBool* propMirClip; // merge + distancia + clipping
     // Subdivision Surface: modo (Catmull-Clark/Simple) + niveles viewport/render

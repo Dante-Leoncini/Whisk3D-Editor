@@ -31,6 +31,9 @@
 #include "w3dFilesystem.h"
 #include "Undo.h"
 
+#include "io/W3dMeshBin.h"
+#include "objects/MeshResource.h"
+#include <set>
 #include <cstdio>
 
 // el selector del stack de modificadores SIGUE al modificador activo (tras add/remove/move -> no se pierde la
@@ -478,6 +481,64 @@ static void CollectArmaturesMenu(Object* node){
     for (size_t i = 0; i < node->Childrens.size(); i++){ Object* c = node->Childrens[i];
         if (c->getType() == ObjectType::armature) gArmTargets.push_back(c);
         CollectArmaturesMenu(c); }
+}
+static void CreateGroupsFromRig(Mesh* mesh, Object* target) {
+    if (!mesh || W3dReadOnlyMeshNotice(mesh, true)) return;
+    if (!target || target->getType() != ObjectType::armature) {
+        Notify(T("There is no armature"), true);
+        return;
+    }
+    if (!mesh->pendingEdit.empty() && !W3dMeshBinMaterializeEdit(mesh)) return;
+    const Armature* rig = static_cast<Armature*>(target);
+    std::set<std::string> names;
+    for (size_t i = 0; i < mesh->vertexGroups.size(); ++i)
+        if (mesh->vertexGroups[i]) names.insert(mesh->vertexGroups[i]->name);
+    int added = 0;
+    for (size_t b = 0; b < rig->bones.size(); ++b) {
+        if (!names.insert(rig->bones[b].name).second) continue;
+        if (added == 0) UndoCaptureMeshGeo(mesh);
+        mesh->vertexGroups.push_back(new VertexGroup(rig->bones[b].name));
+        ++added;
+    }
+    if (added) {
+        mesh->skinIncOk = false;
+        W3dMeshMarkEdited(mesh);
+        PropsLayoutDirty();
+        g_redraw = true;
+    }
+    char count[24];
+    snprintf(count, sizeof count, "%d ", added);
+    Notify(std::string(count) + T("vertex groups created"), false);
+}
+
+static void GroupsFromActiveArmatureModifier() {
+    Modifier* mod = ActiveModUI();
+    if (mod && mod->type == ModifierType::Armature)
+        CreateGroupsFromRig(static_cast<Mesh*>(ActiveObj), mod->target);
+}
+
+void PropsGroupsFromBones() {
+    if (!ActiveObj || ActiveObj->getType() != ObjectType::mesh) return;
+    Mesh* mesh = static_cast<Mesh*>(ActiveObj);
+    Modifier* mod = ActiveModUI();
+    if (mod && mod->type == ModifierType::Armature) {
+        GroupsFromActiveArmatureModifier();
+        return;
+    }
+    for (size_t i = 0; i < mesh->modifiers.size(); ++i) {
+        mod = mesh->modifiers[i];
+        if (mod && mod->type == ModifierType::Armature && mod->target) {
+            CreateGroupsFromRig(mesh, mod->target);
+            return;
+        }
+    }
+    Object* rig = mesh->skinArmature;
+    if (!rig) {
+        gArmTargets.clear();
+        CollectArmaturesMenu(SceneCollection);
+        if (!gArmTargets.empty()) rig = gArmTargets.front();
+    }
+    CreateGroupsFromRig(mesh, rig);
 }
 // sincroniza mesh->skinArmature con el target del modificador Armature del stack (o NULL si no hay)
 static void UpdateSkinArmature(Mesh* m){
@@ -938,6 +999,9 @@ void Properties::BuildMeshModifierGroups() {
     propArmTarget = new PropButton(T("Target"), IconType::armature);
     propArmTarget->button->dropdown = true; propArmTarget->action = ActionMenuArmTarget;
     propModifierProps->properties.push_back(propArmTarget);
+    propGroupsFromBones = new PropButton(T("Groups from bones"), IconType::armature);
+    propGroupsFromBones->action = GroupsFromActiveArmatureModifier;
+    propModifierProps->properties.push_back(propGroupsFromBones);
     // Merge (soldar los verts del plano) + distancia
     propMirMerge = new PropBool(T("Merge")); propMirMerge->onChange = ActionModParamChanged; propModifierProps->properties.push_back(propMirMerge);
     propMirDist = new PropFloat(T("Merge Distance"), "m"); propMirDist->onChange = ActionModParamChanged;
@@ -1319,6 +1383,7 @@ void Properties::UpdateMeshModifierGroups(bool modsTab) {
         bool isArmMod = (mod && mod->type == ModifierType::Armature);
         if (propArmTarget) { propArmTarget->hidden = !isArmMod;
             if (isArmMod) propArmTarget->button->text = mod->target ? mod->target->name : std::string(T("None")); }
+        propGroupsFromBones->hidden = !isArmMod;
         if (propBtnOptVG) propBtnOptVG->hidden = !isArmMod; // "Optimize Vertex Groups": solo en el modificador Armature
         if (isArmMod) UpdateSkinArmature(mm); // mantener skinArmature en sync con el modificador
         // Culling (PVS por triangulo): metodo + Recalcular + la info del sidecar cargado

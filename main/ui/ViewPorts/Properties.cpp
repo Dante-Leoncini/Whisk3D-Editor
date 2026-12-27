@@ -17290,7 +17290,7 @@ static PropListMeshParts* gMenuRowList = NULL;
 static Properties* gMenuRowPanel = NULL;
 static int gMenuRowRow = -1, gMenuRowY = 0;
 static GroupPropertie* gMenuRowGroup = NULL;
-enum { ROW_RENAME = 1, ROW_UPLOAD, ROW_LOWER, ROW_DELETE, ROW_CHANGE, ROW_APPLY_MODIFIER, ROW_PASTE, ROW_ADD, ROW_DUPLICATE, ROW_EXTRA0 = 10, ROW_COLOR_CORNER = 30, ROW_COLOR_VERTEX, ROW_CLONE_BONE_CONSTRAINTS };
+enum { ROW_RENAME = 1, ROW_UPLOAD, ROW_LOWER, ROW_DELETE, ROW_CHANGE, ROW_APPLY_MODIFIER, ROW_PASTE, ROW_ADD, ROW_DUPLICATE, ROW_EXTRA0 = 10, ROW_COLOR_CORNER = 30, ROW_COLOR_VERTEX, ROW_CLONE_BONE_CONSTRAINTS, ROW_GROUPS_FROM_BONES };
 static void ActionMenuRow(int id) {
     PropListMeshParts* l = gMenuRowList;
     if (!l || !gMenuRowPanel) return;
@@ -17300,6 +17300,7 @@ static void ActionMenuRow(int id) {
     if (l->opReadOnly && l->opReadOnly()) return;
     if (id == ROW_ADD && l->opAdd && l->SideEnabled(3)) l->opAdd();
     else if (id == ROW_DUPLICATE && l->opDuplicate) l->opDuplicate();
+    else if (id == ROW_GROUPS_FROM_BONES && l == gMenuRowPanel->propListVertGroups) PropsGroupsFromBones();
     else if (id == ROW_CLONE_BONE_CONSTRAINTS && l->mode == 19) CloneConstraintsToSelectedBones();
     else if (id == ROW_COLOR_CORNER) ActionVertColorCorner();
     else if (id == ROW_COLOR_VERTEX) ActionVertColorVertex();
@@ -17319,7 +17320,7 @@ static bool OpenMenuRow(Properties* p, PropListMeshParts* l, int row, int yTop, 
 static bool ListMenuRow(Properties* p, int mx, int my, int menuX, int menuY) {
     PropListMeshParts* l = NULL; int yTop = 0; GroupPropertie* g = NULL;
     const int row = RowListIn(p, mx, my, &l, &yTop, &g);
-    if (!l || (row < 0 && !l->opPaste)) return false;
+    if (!l || (row < 0 && !l->opPaste && l != p->propListVertGroups)) return false;
     return OpenMenuRow(p, l, row, yTop, g, mx, my, menuX, menuY);
 }
 static void ListRowMenu(Properties* p, PropListMeshParts* l, int row, int yTop, GroupPropertie* g, int menuX, int menuY) {
@@ -17379,6 +17380,10 @@ static bool OpenMenuRow(Properties* p, PropListMeshParts* l, int row, int yTop, 
         sPaste = !ro && (!l->opCanPaste || l->opCanPaste());
         it = gMenuRow->Add(T(l->mode == 19 || l->mode == 20 ? "Paste" : "Paste Modifiers"), ROW_PASTE, IconType::paste);
         it->gray = &sPaste;
+    }
+    if (l == p->propListVertGroups) {
+        it = gMenuRow->Add(T("Groups from bones"), ROW_GROUPS_FROM_BONES, (int)IconType::armature);
+        it->gray = &sAdd;
     }
     if (l->mode == 19) {
         static bool canClone;

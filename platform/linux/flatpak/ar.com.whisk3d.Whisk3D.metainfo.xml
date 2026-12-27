@@ -28,6 +28,10 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="26.12.27" date="2026-12-27">
+      <description><p>Animate shape keys, edit posed meshes, and build rigs with IK and spring constraints.</p>
+        <p xml:lang="es">Animá claves de forma, editá mallas en pose y armá esqueletos con restricciones de IK y resorte.</p></description>
+    </release>
     <release version="26.12.08" date="2026-12-08">
       <description>
         <ul>
