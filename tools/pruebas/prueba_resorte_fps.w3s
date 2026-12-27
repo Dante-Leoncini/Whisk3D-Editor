@@ -1,0 +1,41 @@
+# Una punta de 0.16 se desplaza a 2 unidades/s. Con rigidez 1 y drag 0.5,
+# su inclinación estable es de 45 grados. Los frames pares e impares deben coincidir.
+openw3d prueba_resorte_fps.w3d
+selobj Rig
+modemenu pose
+
+posedump Rig Lineal24 0 0
+frame 24
+boneworld 1 tail 1.8868629 0.6131371 0
+frame 25
+boneworld 1 tail 1.9701962 0.6131371 0
+frame 26
+boneworld 1 tail 2.0535296 0.6131371 0
+frame 72
+boneworld 1 tail 4.0000000 0.6600000 0
+frame 25
+boneworld 1 tail 1.9701962 0.6131371 0
+
+posedump Rig Lineal60 0 0
+frame 60
+boneworld 1 tail 1.8868629 0.6131371 0
+frame 61
+boneworld 1 tail 1.9201962 0.6131371 0
+frame 62
+boneworld 1 tail 1.9535296 0.6131371 0
+frame 180
+boneworld 1 tail 4.0000000 0.6600000 0
+frame 61
+boneworld 1 tail 1.9201962 0.6131371 0
+
+posedump Rig Lineal120 0 0
+frame 120
+boneworld 1 tail 1.8868629 0.6131371 0
+frame 121
+boneworld 1 tail 1.9035296 0.6131371 0
+frame 122
+boneworld 1 tail 1.9201962 0.6131371 0
+frame 360
+boneworld 1 tail 4.0000000 0.6600000 0
+frame 121
+boneworld 1 tail 1.9035296 0.6131371 0

@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "scene": {"objects": [{
+    "name": "Rig", "type": "armature", "gltf": true, "activeAnim": 0,
+    "bones": [
+      {"name": "Root", "parent": -1, "head": [0, 0, 0], "tail": [0, 0.5, 0], "rest": true, "restT": [0, 0, 0], "restR": [0, 0, 0], "restS": [1, 1, 1], "bind": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], "invBind": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]},
+      {"name": "Tip", "parent": 0, "head": [0, 0.5, 0], "tail": [0, 0.66, 0], "rest": true, "restT": [0, 0.5, 0], "restR": [0, 0, 0], "restS": [1, 1, 1], "bind": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0.5, 0, 1], "invBind": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, -0.5, 0, 1], "constraints": [{"type": "spring", "name": "Spring", "simulate": true, "stiffness": 1, "drag": 0.5, "gravityPower": 0, "springAxis": [0, 0.16, 0]}]}
+    ],
+    "anims": [
+      {"name": "Lineal24", "start": 0, "end": 72, "fps": 24, "tracks": [{"bone": 0, "curves": [{"p": 0, "c": 0, "k": [[0, 0, 1, 0, 0, 0, 0, 0], [48, 4, 1, 0, 0, 0, 0, 0]]}]}]},
+      {"name": "Lineal60", "start": 0, "end": 180, "fps": 60, "tracks": [{"bone": 0, "curves": [{"p": 0, "c": 0, "k": [[0, 0, 1, 0, 0, 0, 0, 0], [120, 4, 1, 0, 0, 0, 0, 0]]}]}]},
+      {"name": "Lineal120", "start": 0, "end": 360, "fps": 120, "tracks": [{"bone": 0, "curves": [{"p": 0, "c": 0, "k": [[0, 0, 1, 0, 0, 0, 0, 0], [240, 4, 1, 0, 0, 0, 0, 0]]}]}]}
+    ]
+  }]},
+  "session": {"animType": "armature", "animObject": "Rig", "active": "Rig", "selection": ["Rig"], "frame": 0}
+}
