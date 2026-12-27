@@ -1,8 +1,4 @@
-// ============================================================================
-//  PropsShapeKeys.cpp — tarjeta "Edit Shape Keys": agregar, duplicar, renombrar
-//  y borrar formas. Al renombrar/borrar se actualizan los binds VRM y las curvas
-//  AnimShape, que apuntan a la forma por nombre o por indice.
-// ============================================================================
+// Mesh data properties for relative shape keys.
 #include "ViewPorts/Properties.h"
 #include "ViewPorts/PropertiesInternal.h"
 #include "ViewPorts/Notifications.h"
@@ -10,35 +6,52 @@
 #include "objects/Armature.h"
 #include "animation/Animation.h"
 #include "animation/W3dVrm.h"
+#include "animation/VertexAnimation.h"
+#include "animation/W3dAnimSet.h"
+#include <set>
 #include "io/W3dMesh.h"
 #include "io/W3dMeshBin.h"
 #include "WhiskUI/widgets/PopupMenu.h"
 #include "W3dLang.h"
 #include "variables.h"
+#include "io/PrefabsEditor.h"
+#include "objects/MeshResource.h"
+#include "objects/EditMesh.h"
+#include <algorithm>
 #include <cmath>
 #include <map>
 #include <cstdio>
 
 // definida en io/W3dMesh.cpp (la cabecera no la declara)
 void W3dMeshJoinByPosition(Mesh* m);
-extern bool LayoutToggleEditMode();   // LayoutInput.cpp
+extern void UpdateActiveEditMesh();
+extern void PropsRenameShape(Mesh*, std::string (*)(const std::string&,std::string*), void (*)());
 
 namespace {
+class ShapeList : public PropListMeshParts {
+public:
+    ShapeList() : PropListMeshParts(T("Shape Keys")) { mode=20; minItems=1; }
+    int FixedRows() const W3D_OVERRIDE { return 1; }
+    int ListCount() const W3D_OVERRIDE { return mesh ? (int)mesh->shapeKeys.size()+1 : 0; }
+    std::string ListName(int i) const W3D_OVERRIDE {
+        if (!mesh || i<0 || i>=ListCount()) return "";
+        return i ? mesh->shapeKeys[i-1].name : T("Original Shape");
+    }
+    void ListSelect(int i) W3D_OVERRIDE {
+        if (i<0 || i>=ListCount()) return;
+        selectIndex=i; mesh->activeShape=i-1;
+        UpdateActiveEditMesh(); PropsLayoutDirty(); g_redraw=true;
+    }
+};
 
-// las filas van aca y no en Properties.h: agregar la tarjeta no recompila medio editor
 struct Rows {
-    GroupPropertie* card;
-    GroupPropertie* rig;    // "Groups from bones"
-    PropButton* pick;
-    PropText* name;
-    PropButtonRow* make;
-    PropButtonRow* more;
-    PropButtonRow* edit;    // "Edit shape"
-    PropButtonRow* done;    // "Apply" / "Cancel"
-    const Mesh* mesh;    // malla mostrada
-    int sel, shown;      // forma elegida / la que esta en el campo nombre
-    int layout;
-    std::string last;    // ultimo texto visto en el campo
+    GroupPropertie *card,*rig;
+    ShapeList* list;
+    PropFloat *weight,*minimum,*maximum;
+    PropBool* visible;
+    PropButton *relative,*group;
+    float w,lo,hi;
+    bool show,details;
 };
 std::map<Properties*, Rows> gRows;
 PopupMenu* gMenu = NULL;
@@ -54,7 +67,7 @@ Rows* Current() {
 // deja la malla lista para tener formas: datos de edicion leidos e identidad de puntos
 // (las mallas nativas no traen vertCtrlPoint y sin el las formas no se aplican)
 bool Prepare(Mesh* m) {
-    if (!m || m->vertexSize <= 0) return false;
+    if (!m || W3dMeshReadOnly(m,true) || m->vertexSize <= 0) return false;
     if (!m->pendingEdit.empty() && !W3dMeshBinMaterializeEdit(m)) return false;
     const size_t n = (size_t)m->vertexSize;
     if (m->vertCtrlPoint.size() != n) {
@@ -70,13 +83,17 @@ bool Prepare(Mesh* m) {
 
 // el guardado solo publica mallas que "cambiaron" y de las formas mira nada mas que la
 // cantidad: se despega la capa de posiciones para que compare el contenido entero
+void SettingsChanged(Mesh* m) {
+    ++m->shapeSerial;
+    m->skinIncOk=false;
+    g_redraw=true;
+    PropsLayoutDirty();
+}
 void Changed(Mesh* m) {
     m->UninstantiateData(W3DMD_POS);
+    W3dMeshMarkEdited(m);
     m->shapeWeights.resize(m->shapeKeys.size(), 0.0f);
-    m->shapeSerial++;
-    m->skinIncOk = false;
-    g_redraw = true;
-    PropsLayoutDirty();
+    SettingsChanged(m);
 }
 
 std::string FreeName(const Mesh* m, const std::string& base) {
@@ -113,15 +130,43 @@ void FixBinds(Object* o, const std::string& mesh, int k, const std::string& oldN
     if (changed) W3dVrmPut((Armature*)o, d);
 }
 
-// borra la curva de la forma k y corre los indices de las siguientes
-void FixCurves(std::vector<AnimationObject>& list, const Mesh* m, int k) {
-    for (size_t i = 0; i < list.size(); i++) {
-        if (list[i].obj != (const Object*)m) continue;
-        std::vector<AnimProperty>& p = list[i].Properties;
-        for (size_t c = p.size(); c-- > 0; ) {
-            if (p[c].Property != AnimShape) continue;
-            if (p[c].component == k) p.erase(p.begin() + c);
-            else if (p[c].component > k) p[c].component--;
+// Each animation channel addresses the shape by index. Move its address with the
+// shape in every animation owner, including reusable hierarchy clips.
+void RemapProperties(std::vector<AnimProperty>& props, int from, int to) {
+    for (size_t j = props.size(); j-- > 0;) {
+        AnimProperty& p = props[j];
+        if (p.Property != AnimShape) continue;
+        if (to < 0) {
+            if (p.component == from) props.erase(props.begin() + j);
+            else if (p.component > from) --p.component;
+        } else if (p.component == from) p.component = to;
+        else if (p.component == to) p.component = from;
+    }
+}
+void RemapScene(std::vector<AnimationObject>& objects, Mesh* m, int from, int to) {
+    for (size_t i = 0; i < objects.size(); ++i)
+        if (objects[i].obj == m) RemapProperties(objects[i].Properties, from, to);
+}
+void RemapAnimation(Mesh* m, int from, int to) {
+    RemapScene(AnimationObjects, m, from, to);
+    for (size_t i = 0; i < SceneAnimations.size(); ++i)
+        if (SceneAnimations[i]) RemapScene(SceneAnimations[i]->objects, m, from, to);
+    for (size_t i=0; i<m->animations.size(); ++i)
+        if (m->animations[i]) RemapProperties(m->animations[i]->curves, from, to);
+    std::set<W3dHierTrack*> changed;
+    for (Object* root=m; root; root=root->Parent) {
+        W3dAnimSet* set=W3dHierAnimSet(root);
+        if (!set) continue;
+        const std::string path=W3dHierPath(root,m);
+        for (size_t i=0; i<set->data.hierarchies.size(); ++i) {
+            W3dClipHier* clip=set->data.hierarchies[i];
+            if (!clip) continue;
+            for (size_t j=0; j<clip->tracks.size(); ++j) {
+                W3dHierTrack& track=clip->tracks[j];
+                if (track.path != path || !changed.insert(&track).second) continue;
+                RemapProperties(track.props,from,to);
+                ++clip->version;
+            }
         }
     }
 }
@@ -129,8 +174,8 @@ void FixCurves(std::vector<AnimationObject>& list, const Mesh* m, int k) {
 void Append(Mesh* m, const W3dShapeKey& sk) {
     m->shapeKeys.push_back(sk);
     Changed(m);
-    Rows* r = Current();
-    if (r) { r->sel = (int)m->shapeKeys.size() - 1; r->shown = -1; }
+    m->activeShape=(int)m->shapeKeys.size()-1;
+    UpdateActiveEditMesh();
 }
 
 void ActionAdd() {
@@ -147,26 +192,17 @@ void ActionAdd() {
 void ActionFromMix() {
     Mesh* m = ActiveMesh();
     if (!Prepare(m)) return;
-    std::map<int, Vector3> sum;
-    for (size_t k = 0; k < m->shapeKeys.size() && k < m->shapeWeights.size(); k++) {
-        const W3dShapeKey& s = m->shapeKeys[k];
-        const float w = m->shapeWeights[k];
-        if (w == 0.0f) continue;
-        for (size_t j = 0; j < s.idx.size() && j * 3 + 2 < s.d.size(); j++) {
-            std::map<int, Vector3>::iterator it = sum.find(s.idx[j]);
-            if (it == sum.end()) it = sum.insert(std::make_pair(s.idx[j], Vector3(0, 0, 0))).first;
-            it->second.x += w * s.d[j * 3];
-            it->second.y += w * s.d[j * 3 + 1];
-            it->second.z += w * s.d[j * 3 + 2];
-        }
-    }
-    if (sum.empty()) { Notify(std::string(T("Move a shape slider first")), true); return; }
+    int points=0;
+    for (size_t i=0; i<m->vertCtrlPoint.size(); ++i) points=std::max(points,m->vertCtrlPoint[i]+1);
+    std::vector<float> d((size_t)points*3,0);
+    for (size_t k=0; k<m->shapeKeys.size() && k<m->shapeWeights.size(); ++k)
+        if (m->shapeKeys[k].visible) m->AddShapeDelta(d,(int)k,m->shapeWeights[k]);
     W3dShapeKey sk;
-    sk.name = FreeName(m, "Mix");
-    for (std::map<int, Vector3>::const_iterator it = sum.begin(); it != sum.end(); ++it) {
-        sk.idx.push_back(it->first);
-        sk.d.push_back(it->second.x); sk.d.push_back(it->second.y); sk.d.push_back(it->second.z);
+    sk.name=FreeName(m,"Mix");
+    for (int i=0; i<points; ++i) if (d[3*i] || d[3*i+1] || d[3*i+2]) {
+        sk.idx.push_back(i); sk.d.insert(sk.d.end(),d.begin()+3*i,d.begin()+3*i+3);
     }
+    if (sk.idx.empty()) { sk.idx.push_back(m->vertCtrlPoint[0]); sk.d.resize(3,0); }
     Append(m, sk);
 }
 
@@ -226,146 +262,146 @@ void ActionVTuberSet() {
     Changed(m);
 }
 
+bool ReadOnly() { return !ActiveMesh() || W3dMeshReadOnly(ActiveMesh(),true); }
+bool HasKey(Mesh* m) { return m && m->activeShape>=0 && m->activeShape<(int)m->shapeKeys.size(); }
+
 void ActionDuplicate() {
-    Mesh* m = ActiveMesh();
-    Rows* r = Current();
-    if (!r || !Prepare(m) || r->sel < 0 || r->sel >= (int)m->shapeKeys.size()) return;
-    W3dShapeKey sk = m->shapeKeys[(size_t)r->sel];
-    sk.name = FreeName(m, sk.name);
-    Append(m, sk);
+    Mesh* m=ActiveMesh();
+    if (ReadOnly() || !HasKey(m) || !Prepare(m)) return;
+    W3dShapeKey sk=m->shapeKeys[m->activeShape];
+    sk.name=FreeName(m,sk.name);
+    Append(m,sk);
 }
 
 void ActionRemove() {
-    Mesh* m = ActiveMesh();
-    Rows* r = Current();
-    if (!r || !Prepare(m) || r->sel < 0 || r->sel >= (int)m->shapeKeys.size()) return;
-    const int k = r->sel;
-    const std::string old = m->shapeKeys[(size_t)k].name;
-    FixBinds(SceneCollection, m->name, k, old, NULL);
-    FixCurves(AnimationObjects, m, k);
-    for (size_t i = 0; i < SceneAnimations.size(); i++)
-        if (SceneAnimations[i]) FixCurves(SceneAnimations[i]->objects, m, k);
-    m->shapeKeys.erase(m->shapeKeys.begin() + k);
-    if (k < (int)m->shapeWeights.size()) m->shapeWeights.erase(m->shapeWeights.begin() + k);
-    r->shown = -1;
+    Mesh* m=ActiveMesh();
+    if (ReadOnly() || !HasKey(m) || !Prepare(m)) return;
+    const int k=m->activeShape;
+    FixBinds(SceneCollection,m->name,k,m->shapeKeys[k].name,NULL);
+    RemapAnimation(m,k,-1);
+    m->shapeKeys.erase(m->shapeKeys.begin()+k);
+    if (k<(int)m->shapeWeights.size()) m->shapeWeights.erase(m->shapeWeights.begin()+k);
+    for (size_t i=0;i<m->shapeKeys.size();++i) {
+        int& ref=m->shapeKeys[i].relative;
+        if (ref==k) ref=-1; else if (ref>k) --ref;
+    }
+    m->activeShape=k-1;
+    Changed(m); UpdateActiveEditMesh();
+}
+
+void SwapIndex(int& i,int a,int b) { if (i==a) i=b; else if (i==b) i=a; }
+void SwapBinds(Object* obj,Mesh* m,int a,int b) {
+    if (!obj) return;
+    if (obj->getType()==ObjectType::armature && W3dVrmOf((Armature*)obj)) {
+        W3dVrmData data; W3dVrmTake((Armature*)obj,data);
+        for (size_t e=0;e<data.exprs.size();++e) for (size_t j=0;j<data.exprs[e].binds.size();++j) {
+            W3dVrmBind& bind=data.exprs[e].binds[j];
+            if (bind.mesh==m->name) SwapIndex(bind.shapeIndex,a,b);
+        }
+        W3dVrmPut((Armature*)obj,data);
+    }
+    for (size_t i=0;i<obj->Childrens.size();++i) SwapBinds(obj->Childrens[i],m,a,b);
+}
+void Move(int direction) {
+    Mesh* m=ActiveMesh();
+    if (ReadOnly() || !HasKey(m) || !Prepare(m)) return;
+    int a=m->activeShape, b=a+direction;
+    if (b<0 || b>=(int)m->shapeKeys.size()) return;
+    m->shapeWeights.resize(m->shapeKeys.size(),0);
+    std::swap(m->shapeKeys[a],m->shapeKeys[b]); std::swap(m->shapeWeights[a],m->shapeWeights[b]);
+    for (size_t i=0;i<m->shapeKeys.size();++i) SwapIndex(m->shapeKeys[i].relative,a,b);
+    RemapAnimation(m,a,b);
+    SwapBinds(SceneCollection,m,a,b);
+    m->activeShape=b; Changed(m); UpdateActiveEditMesh();
+}
+void Up() { Move(-1); }
+void Down() { Move(1); }
+
+std::string oldName;
+std::string Unique(const std::string& name,std::string* self) {
+    if (name==*self) return name;
+    return FreeName(ActiveMesh(),name);
+}
+void Renamed() {
+    Mesh* m=ActiveMesh();
+    if (!HasKey(m)) return;
+    FixBinds(SceneCollection,m->name,m->activeShape,oldName,&m->shapeKeys[m->activeShape].name);
     Changed(m);
 }
-
-void Picked(int id) {
-    Rows* r = Current();
-    if (r) { r->sel = id; r->shown = -1; g_redraw = true; }
+void Rename() {
+    Mesh* m=ActiveMesh();
+    if (ReadOnly() || !HasKey(m)) return;
+    oldName=m->shapeKeys[m->activeShape].name;
+    PropsRenameShape(m,Unique,Renamed);
 }
-
-void OpenPick() {
-    Mesh* m = ActiveMesh();
-    Rows* r = Current();
-    if (!m || !r) return;
-    if (!gMenu) { gMenu = new PopupMenu(); gMenu->action = Picked; }
-    gMenu->Clear();
-    for (int k = 0; k < (int)m->shapeKeys.size(); k++)
-        gMenu->Add(m->shapeKeys[(size_t)k].name, k, (int)IconType::list)->green = (k == r->sel);
-    PropsOpenMenuUnderButton(gMenu, r->pick->button);
-}
-
-// ---- edicion de la geometria de una forma ----
-// La forma se SUMA a vertex[] y se edita con las herramientas de siempre; al aplicar,
-// la diferencia contra la base pasa a la forma y la base vuelve. Una sesion a la vez.
-struct Session {
-    Mesh* mesh;
-    int key;
-    std::vector<float> base, weights;
-    std::vector<GLbyte> normals;
-    std::vector<int> ctrl;     // si cambia la topologia, no se puede aplicar
-    Session() : mesh(NULL), key(-1) {}
-} gEdit;
-
-bool InScene(const Object* o, const Object* target) {
-    if (!o) return false;
-    for (size_t i = 0; i < o->Childrens.size(); i++)
-        if (o->Childrens[i] == target || InScene(o->Childrens[i], target)) return true;
-    return false;
-}
-bool SameTopology() {
-    return (size_t)gEdit.mesh->vertexSize * 3 == gEdit.base.size() && gEdit.mesh->vertCtrlPoint == gEdit.ctrl;
-}
-void Regenerate(Mesh* m) {
-    m->ComputeBorders(true, m->posRep.size() != (size_t)m->vertexSize);
-    m->skinIncOk = false;
-    g_redraw = true;
-    PropsLayoutDirty();
-}
-// devuelve la base y los pesos, y cierra la sesion (con la misma topologia)
-void Restore() {
-    Mesh* m = gEdit.mesh;
-    m->UninstantiateData(W3DMD_POS | W3DMD_NOR);
-    for (size_t i = 0; i < gEdit.base.size(); i++) m->vertex[i] = gEdit.base[i];
-    if (m->normals) for (size_t i = 0; i < gEdit.normals.size(); i++) m->normals[i] = gEdit.normals[i];
-    for (size_t k = 0; k < gEdit.weights.size() && k < m->shapeKeys.size(); k++) m->SetShapeWeight((int)k, gEdit.weights[k]);
-    gEdit.mesh = NULL;
-    Regenerate(m);
-}
-
-void ActionEdit() {
-    Mesh* m = ActiveMesh();
-    Rows* r = Current();
-    if (gEdit.mesh || !r || !m || r->sel < 0 || r->sel >= (int)m->shapeKeys.size()) return;
-    if (InteractionMode == EditMode) LayoutToggleEditMode();
+W3dShapeKey clipboard;
+std::vector<int> clipboardPoints;
+void Copy() {
+    Mesh* m=ActiveMesh();
     if (!Prepare(m)) return;
-    m->UninstantiateData(W3DMD_POS | W3DMD_NOR);
-    const size_t n = (size_t)m->vertexSize;
-    gEdit.mesh = m;
-    gEdit.key = r->sel;
-    gEdit.base.assign(m->vertex, m->vertex + n * 3);
-    if (m->normals) gEdit.normals.assign(m->normals, m->normals + n * 3);
-    else gEdit.normals.clear();
-    gEdit.ctrl = m->vertCtrlPoint;
-    gEdit.weights = m->shapeWeights;
-    for (size_t k = 0; k < m->shapeKeys.size(); k++) m->SetShapeWeight((int)k, 0.0f);
-    const W3dShapeKey& s = m->shapeKeys[(size_t)r->sel];
-    std::map<int, size_t> at;   // control point -> posicion en la forma
-    for (size_t j = 0; j < s.idx.size() && j * 3 + 2 < s.d.size(); j++) at[s.idx[j]] = j;
-    for (size_t i = 0; i < n; i++) {
-        std::map<int, size_t>::const_iterator it = at.find(m->vertCtrlPoint[i]);
-        if (it != at.end()) for (int c = 0; c < 3; c++) m->vertex[i * 3 + c] += s.d[it->second * 3 + c];
-    }
-    Regenerate(m);
-    Notify(std::string(T("Edit the mesh, then press Apply. Do not save yet")), false);
+    clipboard=HasKey(m) ? m->shapeKeys[m->activeShape] : W3dShapeKey();
+    clipboardPoints=m->vertCtrlPoint;
 }
-
-void ActionApply() {
-    if (!gEdit.mesh) return;
-    if (InteractionMode == EditMode) LayoutToggleEditMode();   // confirma la edicion
-    Mesh* m = gEdit.mesh;
-    if (!SameTopology()) { Notify(std::string(T("Vertices changed: undo that first")), true); return; }
-    std::map<int, std::pair<float, size_t> > moved;   // control point -> (movimiento, render-vert)
-    for (size_t i = 0; i < (size_t)m->vertexSize; i++) {
-        float len = 0.0f;
-        for (int c = 0; c < 3; c++) len += std::fabs(m->vertex[i * 3 + c] - gEdit.base[i * 3 + c]);
-        if (len < 1e-6f) continue;
-        std::pair<float, size_t>& best = moved[gEdit.ctrl[i]];
-        if (len > best.first) best = std::make_pair(len, i);
-    }
-    W3dShapeKey& s = m->shapeKeys[(size_t)gEdit.key];
-    s.idx.clear();
-    s.d.clear();
-    for (std::map<int, std::pair<float, size_t> >::const_iterator it = moved.begin(); it != moved.end(); ++it) {
-        const size_t i = it->second.second;
-        s.idx.push_back(it->first);
-        for (int c = 0; c < 3; c++) s.d.push_back(m->vertex[i * 3 + c] - gEdit.base[i * 3 + c]);
-    }
-    if (s.idx.empty()) { s.idx.push_back(gEdit.ctrl[0]); s.d.resize(3, 0.0f); }
-    Restore();
+bool CanPaste() {
+    Mesh* m=ActiveMesh();
+    return !ReadOnly() && HasKey(m) && !clipboardPoints.empty() && clipboardPoints==m->vertCtrlPoint;
+}
+void Paste() {
+    if (!CanPaste()) return;
+    Mesh* m=ActiveMesh();
+    W3dShapeKey& s=m->shapeKeys[m->activeShape];
+    s.idx=clipboard.idx; s.d=clipboard.d;
+    if (s.idx.empty()) { s.idx.push_back(m->vertCtrlPoint[0]); s.d.assign(3,0); }
     Changed(m);
+    if (m->edit && m->editShape>=0) m->edit->SyncPos();
 }
 
-void ActionCancel() {
-    if (!gEdit.mesh) return;
-    if (InteractionMode == EditMode) LayoutToggleEditMode();
-    if (SameTopology()) { Restore(); return; }
-    gEdit.mesh = NULL;
-    Notify(std::string(T("Vertices changed: the mesh was left as it is")), true);
-    g_redraw = true;
+void WeightChanged() {
+    Mesh* m=ActiveMesh(); Rows* r=Current();
+    if (!r || ReadOnly() || !HasKey(m)) return;
+    m->SetShapeWeight(m->activeShape,r->w); g_redraw=true;
 }
+void LimitsChanged(bool low) {
+    Mesh* m=ActiveMesh(); Rows* r=Current();
+    if (!r || ReadOnly() || !HasKey(m)) return;
+    W3dShapeKey& s=m->shapeKeys[m->activeShape];
+    if (low) s.minimum=std::min(r->lo,s.maximum);
+    else s.maximum=std::max(r->hi,s.minimum);
+    m->SetShapeWeight(m->activeShape,std::max(s.minimum,std::min(s.maximum,r->w)));
+    SettingsChanged(m);
+}
+void Minimum() { LimitsChanged(true); }
+void Maximum() { LimitsChanged(false); }
+void Visibility() {
+    Mesh* m=ActiveMesh(); Rows* r=Current();
+    if (!r || ReadOnly() || !HasKey(m)) return;
+    m->shapeKeys[m->activeShape].visible=r->show; SettingsChanged(m);
+}
+bool pickingGroup=false;
+void Picked(int row) {
+    const int id = row - 1;
+    Mesh* m=ActiveMesh();
+    if (ReadOnly() || !HasKey(m)) return;
+    W3dShapeKey& s=m->shapeKeys[m->activeShape];
+    if (pickingGroup) {
+        if (id>=0 && id>=(int)m->vertexGroups.size()) return;
+        s.group=id<0 ? "" : m->vertexGroups[id]->name;
+    } else s.relative=id;
+    SettingsChanged(m);
+}
+void Picker(bool groups) {
+    Mesh* m=ActiveMesh(); Rows* r=Current();
+    if (!r || ReadOnly() || !HasKey(m)) return;
+    pickingGroup=groups;
+    if (!gMenu) { gMenu=new PopupMenu(); gMenu->action=Picked; }
+    gMenu->Clear(); gMenu->Add(T(groups ? "None" : "Original Shape"),0);
+    if (groups) {
+        for (size_t i=0;i<m->vertexGroups.size();++i) if (m->vertexGroups[i]) gMenu->Add(m->vertexGroups[i]->name,(int)i+1);
+    } else for (size_t i=0;i<m->shapeKeys.size();++i) if ((int)i!=m->activeShape) gMenu->Add(m->shapeKeys[i].name,(int)i+1);
+    PropsOpenMenuUnderButton(gMenu,groups ? r->group->button : r->relative->button);
+}
+void PickGroup() { Picker(true); }
+void PickRelative() { Picker(false); }
 
 // ---- rigging: un grupo de vertices por hueso (el skinning liga grupo y hueso por NOMBRE) ----
 Armature* FindArmature(Object* o) {
@@ -404,93 +440,58 @@ void ActionGroupsFromBones() {
 } // namespace
 
 void PropsShapeKeysBuild(Properties* p) {
-    Rows r;
-    r.card = new GroupPropertie(T("Edit Shape Keys"));
-    r.card->icon = (int)IconType::mesh;
-    r.card->visible = false;
-    r.pick = new PropButton(T("Shape"));
-    r.pick->withLabel = true;
-    r.pick->inColumn = true;
-    r.pick->button->dropdown = true;
-    r.pick->action = OpenPick;
-    r.name = new PropText(T("Name"), "");
-    r.make = new PropButtonRow();
-    r.make->Add(T("Add"), ActionAdd);
-    r.make->Add(T("From mix"), ActionFromMix);
-    r.make->Add(T("VTuber"), ActionVTuberSet);
-    r.more = new PropButtonRow();
-    r.more->Add(T("Duplicate"), ActionDuplicate);
-    r.more->Add(T("Remove"), ActionRemove);
-    r.edit = new PropButtonRow();
-    r.edit->Add(T("Edit shape"), ActionEdit);
-    r.done = new PropButtonRow();
-    r.done->Add(T("Apply"), ActionApply);
-    r.done->Add(T("Cancel"), ActionCancel);
-    r.card->properties.push_back(r.pick);
-    r.card->properties.push_back(r.name);
-    r.card->properties.push_back(r.edit);
-    r.card->properties.push_back(r.done);
-    r.card->properties.push_back(r.make);
-    r.card->properties.push_back(r.more);
-    r.mesh = NULL;
-    r.sel = 0;
-    r.shown = -1;
-    r.layout = -1;
+    Rows& r=gRows[p];
+    r.card=new GroupPropertie(T("Shape Keys")); r.card->icon=(int)IconType::mesh;
+    r.card->labelsLeft=true; r.card->reserveKeyBtn=true; r.card->visible=false; r.details=false;
+    r.list=new ShapeList();
+    r.list->SetCollectionActions(Up,Down,ActionRemove,ActionAdd,ActionDuplicate);
+    r.list->opRename=Rename; r.list->opReadOnly=ReadOnly;
+    r.list->AddExtra("Copy",Copy,(int)IconType::copy,false);
+    r.list->SetPasteAction(Paste,CanPaste);
+    r.list->AddExtra("New Shape from Mix",ActionFromMix,(int)IconType::plus,false);
+    r.list->AddExtra("Create VRM Expressions",ActionVTuberSet,(int)IconType::plus,false);
+    r.card->properties.push_back(r.list);
+    r.weight=new PropFloat(T("Value")); r.weight->onChange=WeightChanged;
+    r.weight->slider=true; r.weight->dragStep=0.01f; r.weight->animProp=AnimShape;
+    r.minimum=new PropFloat(T("Range Min")); r.minimum->onChange=Minimum;
+    r.maximum=new PropFloat(T("Range Max")); r.maximum->onChange=Maximum;
+    r.visible=new PropBool(T("Visible")); r.visible->onChange=Visibility;
+    r.relative=new PropButton(T("Relative To")); r.group=new PropButton(T("Vertex Group"));
+    r.relative->withLabel=r.group->withLabel=true; r.relative->inColumn=r.group->inColumn=true;
+    r.relative->button->dropdown=r.group->button->dropdown=true;
+    r.relative->action=PickRelative; r.group->action=PickGroup;
+    r.card->properties.push_back(r.weight); r.card->properties.push_back(r.minimum);
+    r.card->properties.push_back(r.maximum); r.card->properties.push_back(r.relative);
+    r.card->properties.push_back(r.group); r.card->properties.push_back(r.visible);
     p->GroupProperties.push_back(r.card);
-    r.rig = new GroupPropertie(T("Rigging"));
-    r.rig->icon = (int)IconType::armature;
-    r.rig->visible = false;
-    PropButton* groups = new PropButton(T("Groups from bones"));
-    groups->action = ActionGroupsFromBones;
-    r.rig->properties.push_back(groups);
-    p->GroupProperties.push_back(r.rig);
-    gRows[p] = r;
+    r.rig=new GroupPropertie(T("Rigging")); r.rig->icon=(int)IconType::armature; r.rig->visible=false;
+    PropButton* groups=new PropButton(T("Groups from bones")); groups->action=ActionGroupsFromBones;
+    r.rig->properties.push_back(groups); p->GroupProperties.push_back(r.rig);
 }
 
-void PropsShapeKeysUpdate(Properties* p, bool visible) {
-    std::map<Properties*, Rows>::iterator it = gRows.find(p);
-    if (it == gRows.end()) return;
-    Rows& r = it->second;
-    // sesion de edicion: la malla puede haberse borrado; y los deslizadores no deben sumar encima
-    if (gEdit.mesh && !InScene(SceneCollection, gEdit.mesh)) gEdit.mesh = NULL;
-    if (gEdit.mesh)
-        for (size_t k = 0; k < gEdit.mesh->shapeWeights.size(); k++)
-            if (gEdit.mesh->shapeWeights[k] != 0.0f) gEdit.mesh->SetShapeWeight((int)k, 0.0f);
-    const bool editing = gEdit.mesh != NULL;
-    Mesh* m = visible ? ActiveMesh() : NULL;
-    r.card->visible = (m != NULL);
-    r.rig->visible = (m != NULL);
-    if (m != r.mesh) { r.mesh = m; r.sel = 0; r.shown = -1; r.layout = -1; }
+void PropsShapeKeysUpdate(Properties* p,bool visible) {
+    std::map<Properties*,Rows>::iterator it=gRows.find(p);
+    if (it==gRows.end()) return;
+    Rows& r=it->second;
+    Mesh* m=visible ? ActiveMesh() : NULL;
+    r.card->visible=r.rig->visible=(m!=NULL);
+    bool follow=r.list->mesh!=m || (m && r.list->selectIndex!=m->activeShape+1);
+    r.list->mesh=m;
     if (!m) return;
-    const int n = (int)m->shapeKeys.size();
-    if (r.sel >= n) r.sel = n - 1;
-    if (r.sel < 0) r.sel = 0;
-    r.pick->hidden = r.name->hidden = (n == 0 || editing);
-    for (size_t i = 0; i < r.make->buttons.size(); i++) r.make->buttons[i]->visible = !editing;
-    for (size_t i = 0; i < r.edit->buttons.size(); i++) r.edit->buttons[i]->visible = (n > 0 && !editing);
-    for (size_t i = 0; i < r.done->buttons.size(); i++) r.done->buttons[i]->visible = editing;
-    // una PropButtonRow no tiene 'hidden': sin botones visibles no ocupa lugar
-    for (size_t i = 0; i < r.more->buttons.size(); i++) r.more->buttons[i]->visible = (n > 0 && !editing);
-    if (n) {
-        const std::string now = m->shapeKeys[(size_t)r.sel].name;
-        r.pick->button->text = now;
-        if (!editing && r.shown == r.sel && TextFieldLive(&r.name->field)) {
-            const std::string typed = r.name->field.text;
-            if (typed != r.last) {
-                r.last = typed;
-                // nombre vacio o repetido (a medio escribir): no se aplica
-                if (!typed.empty() && FreeName(m, typed) == typed && Prepare(m)) {
-                    FixBinds(SceneCollection, m->name, r.sel, now, &typed);
-                    m->shapeKeys[(size_t)r.sel].name = typed;
-                    Changed(m);
-                }
-            }
-        } else {
-            if (r.name->field.text != now) { r.name->field.SetText(now); g_redraw = true; }
-            r.last = now;
-            r.shown = r.sel;
-        }
-    }
-    const int layout = (n > 0 ? 1 : 0) + (editing ? 2 : 0);
-    if (layout != r.layout) { r.layout = layout; PropsLayoutDirty(); g_redraw = true; }
+    if (!HasKey(m)) m->activeShape=-1;
+    r.list->selectIndex=m->activeShape+1;
+    if (follow) r.list->FitWindow();
+    bool details=HasKey(m);
+    if (r.details!=details) { r.details=details; PropsLayoutDirty(); }
+    r.relative->hidden=r.group->hidden=!details;
+    r.weight->value=details ? &r.w : NULL;
+    r.minimum->value=details ? &r.lo : NULL; r.maximum->value=details ? &r.hi : NULL;
+    r.visible->value=details ? &r.show : NULL;
+    if (!details) return;
+    const W3dShapeKey& s=m->shapeKeys[m->activeShape];
+    r.lo=s.minimum; r.hi=s.maximum; r.show=s.visible;
+    r.w=m->activeShape<(int)m->shapeWeights.size() ? m->shapeWeights[m->activeShape] : 0;
+    r.weight->hasRange=true; r.weight->minVal=r.lo; r.weight->maxVal=r.hi; r.weight->animComp=m->activeShape;
+    r.relative->button->text=s.relative>=0 && s.relative<(int)m->shapeKeys.size() ? m->shapeKeys[s.relative].name : T("Original Shape");
+    r.group->button->text=s.group.empty() ? T("None") : s.group;
 }

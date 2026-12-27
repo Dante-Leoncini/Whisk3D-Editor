@@ -336,6 +336,10 @@ std::vector<AnimProperty>& ActiveCurves(Object* o){
 #include "script/W3dScript.h"
 #include "script/W3dEditorScript.h"
 static float ChannelCurrentValue(Object* o, int prop, int comp){
+    if (prop==AnimShape && o->getType()==ObjectType::mesh) {
+        const Mesh* m=static_cast<const Mesh*>(o);
+        return comp>=0 && comp<(int)m->shapeWeights.size()?m->shapeWeights[comp]:0;
+    }
     if (prop==AnimConstraint) return W3dConstraintValue(o,comp);
     if (prop == AnimScript) return W3dScriptChannelValue(o, comp, false);
     if (prop == AnimElement2D && UI2D_IsElement2D(o)) {
@@ -1590,6 +1594,7 @@ Object* W3dDuplicateOne(Object* src, bool linked) {
         d->bakedColorLayer = m->bakedColorLayer;
         d->uvActiveMap = m->uvActiveMap; d->activeColor = m->activeColor; d->activeGroup = m->activeGroup;
         d->uvActiveGroup = m->uvActiveGroup;
+        d->shapeKeys=m->shapeKeys; d->shapeWeights=m->shapeWeights; d->activeShape=m->activeShape;
         d->vertCtrlPoint = m->vertCtrlPoint; // vertice-render -> control-point (skinning / weight paint)
         // ARMATURES 2D (deep copy REAL): Armature2D es NO COPIABLE a proposito (es dueno de los punteros de
         // sus clips) -> Arm2DClone clona huesos + clips, como se clonan las anims del armature 3D. Sin esto,

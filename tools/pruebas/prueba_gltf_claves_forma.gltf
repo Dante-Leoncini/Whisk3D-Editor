@@ -1,0 +1,225 @@
+{
+  "asset": {
+    "generator": "Whisk3D morph interchange test",
+    "version": "2.0"
+  },
+  "scene": 0,
+  "scenes": [
+    {
+      "name": "Scene",
+      "nodes": [
+        0
+      ]
+    }
+  ],
+  "nodes": [
+    {
+      "mesh": 0,
+      "name": "Face",
+      "weights": [
+        0.625,
+        0.125
+      ]
+    }
+  ],
+  "animations": [
+    {
+      "channels": [
+        {
+          "sampler": 0,
+          "target": {
+            "node": 0,
+            "path": "weights"
+          }
+        }
+      ],
+      "name": "KeyAction",
+      "samplers": [
+        {
+          "input": 5,
+          "interpolation": "CUBICSPLINE",
+          "output": 6
+        }
+      ],
+      "extras": {
+        "frameRate": 24
+      }
+    }
+  ],
+  "meshes": [
+    {
+      "extras": {
+        "targetNames": [
+          "Jaw",
+          "Smile"
+        ]
+      },
+      "name": "Face",
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 0,
+            "NORMAL": 1
+          },
+          "indices": 2,
+          "targets": [
+            {
+              "POSITION": 3
+            },
+            {
+              "POSITION": 4
+            }
+          ]
+        }
+      ],
+      "weights": [
+        0,
+        1
+      ]
+    }
+  ],
+  "accessors": [
+    {
+      "bufferView": 0,
+      "componentType": 5126,
+      "count": 3,
+      "max": [
+        1,
+        0,
+        0
+      ],
+      "min": [
+        0,
+        0,
+        -1
+      ],
+      "type": "VEC3"
+    },
+    {
+      "bufferView": 1,
+      "componentType": 5126,
+      "count": 3,
+      "type": "VEC3"
+    },
+    {
+      "bufferView": 2,
+      "componentType": 5123,
+      "count": 3,
+      "type": "SCALAR"
+    },
+    {
+      "bufferView": 3,
+      "componentType": 5126,
+      "count": 3,
+      "max": [
+        0,
+        0.4000000059604645,
+        0
+      ],
+      "min": [
+        0,
+        0,
+        0
+      ],
+      "type": "VEC3"
+    },
+    {
+      "bufferView": 4,
+      "componentType": 5126,
+      "count": 3,
+      "max": [
+        0.20000004768371582,
+        0,
+        0
+      ],
+      "min": [
+        0,
+        0,
+        0
+      ],
+      "type": "VEC3"
+    },
+    {
+      "bufferView": 7,
+      "componentType": 5126,
+      "type": "SCALAR",
+      "count": 3,
+      "min": [
+        0
+      ],
+      "max": [
+        1.0
+      ]
+    },
+    {
+      "bufferView": 8,
+      "componentType": 5126,
+      "type": "SCALAR",
+      "count": 18,
+      "min": [
+        -2
+      ],
+      "max": [
+        2
+      ]
+    }
+  ],
+  "bufferViews": [
+    {
+      "buffer": 0,
+      "byteLength": 36,
+      "byteOffset": 0,
+      "target": 34962
+    },
+    {
+      "buffer": 0,
+      "byteLength": 36,
+      "byteOffset": 36,
+      "target": 34962
+    },
+    {
+      "buffer": 0,
+      "byteLength": 6,
+      "byteOffset": 72,
+      "target": 34963
+    },
+    {
+      "buffer": 0,
+      "byteLength": 36,
+      "byteOffset": 80,
+      "target": 34962
+    },
+    {
+      "buffer": 0,
+      "byteLength": 36,
+      "byteOffset": 116,
+      "target": 34962
+    },
+    {
+      "buffer": 0,
+      "byteLength": 100,
+      "byteOffset": 152
+    },
+    {
+      "buffer": 0,
+      "byteLength": 200,
+      "byteOffset": 252
+    },
+    {
+      "buffer": 0,
+      "byteOffset": 452,
+      "byteLength": 12
+    },
+    {
+      "buffer": 0,
+      "byteOffset": 464,
+      "byteLength": 72
+    }
+  ],
+  "buffers": [
+    {
+      "byteLength": 536,
+      "uri": "data:application/octet-stream;base64,AAAAAAAAAAAAAACAAACAPwAAAAAAAACAAAAAAAAAAAAAAIC/AAAAAAAAgD8AAACAAAAAAAAAgD8AAACAAAAAAAAAgD8AAACAAAABAAIAAAAAAAAAAAAAAAAAAIAAAAAAzczMPgAAAIAAAAAAAAAAAAAAAIAAAAAAAAAAAAAAAIDQzEw+AAAAAAAAAIAAAAAAAAAAAAAAAICrqio9q6qqPQAAAD6rqio+VVVVPgAAgD5VVZU+q6qqPgAAwD5VVdU+q6rqPgAAAD+rqgo/VVUVPwAAID+rqio/VVU1PwAAQD+rqko/VVVVPwAAYD+rqmo/VVV1PwAAgD9VVYU/AACAPgAAwD57CYU+AADAPoX2kj4AAMA+AACoPgAAwD7RXsI+AADAPtlL4D4AAMA+AAAAPwAAwD4S2g8/AADAPpjQHj8AAMA+AAAsPwAAwD6+hDY/AADAPkN7PT8AAMA+AABAPwAAwD6ivT4/AADAPl9COz8AAMA+AAA2PwAAwD5LaC8/AADAPgrtJz8AAMA+AAAgPwAAwD73Ehg/AADAPrSXED8AAMA+AAAKPwAAwD6hvQQ/AADAPl5CAT8AAMA+AAAAPwAAwD4AAAAAAAAAPwAAgD8AAAAAAAAAAAAAID8AAAA+AAAAQAAAgL4AAIC/AAAAPwAAgD8AAMA+AAAAwAAAgD8AAIA/AACAPwAAgD4AAAA/AAAAAAAAAAA="
+    }
+  ]
+}

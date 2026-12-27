@@ -14,6 +14,8 @@
 #include "objects/Objects.h"             // SceneCollection / ObjectType
 #include "objects/ObjectMode.h"          // RotGlobalOf (normales a mundo en mallas estaticas)
 #include "animation/SkeletalAnimation.h" // SkelMatRotEuler + BoneTrack/SkeletalAnimation
+#include "animation/W3dAnimSet.h"
+#include "animation/VertexAnimation.h"
 #include "animation/Animation.h"         // AnimProperty / keyFrame + AnimPosition/Rotation/Scale
 #include "ViewPorts/PopUp/ProgressPopup.h" // ProgressStart/Actualizar
 #include "ViewPorts/LayoutInput.h"       // Notificar
@@ -70,7 +72,7 @@ void b64encode(const std::vector<unsigned char>& in, std::string& out) {
 
 // ---- helpers de texto JSON ----
 std::string Itos(long v) { char b[32]; snprintf(b, sizeof(b), "%ld", v); return b; }
-std::string Ftos(double v) { char b[40]; snprintf(b, sizeof(b), "%.7g", v); return b; }
+std::string Ftos(double v) { char b[40]; snprintf(b, sizeof(b), "%.9g", v); return b; }
 std::string Jesc(const std::string& s) {
     std::string o; for (size_t i = 0; i < s.size(); i++) { char c = s[i];
         if (c == '"' || c == '\\') { o += '\\'; o += c; }
@@ -887,6 +889,100 @@ bool ExportVRM(const std::string& filepath, bool selectedOnly) {
     g_w3dExportVrm = true; bool ok = ExportGLTF(filepath, selectedOnly, true); g_w3dExportVrm = false; return ok;
 }
 
+static void ExportShapeChannel(Bufb& buf,const Mesh& mesh,const std::vector<AnimProperty>& props,int node,float fps,
+                               std::vector<std::string>& channels,std::vector<std::string>& samplers) {
+    const size_t width=mesh.shapeKeys.size();
+    std::vector<const AnimProperty*> tracks(width,NULL);
+    std::set<int> frames;
+    bool linear=true,step=true,cubic=true;
+    for (size_t i=0;i<props.size();++i) {
+        const AnimProperty& p=props[i];
+        if (p.Property!=AnimShape || p.component<0 || (size_t)p.component>=width || p.keyframes.empty()) continue;
+        tracks[p.component]=&p;
+        for (size_t j=0;j<p.keyframes.size();++j) {
+            const keyFrame key=p.keyframes.Key(j);
+            frames.insert(key.frame);
+            if (j+1<p.keyframes.size()) {
+                linear=linear && key.Interpolation==KfLinear;
+                step=step && key.Interpolation==KfConstant;
+                cubic=cubic && key.Interpolation==KfBezier;
+            }
+        }
+        if (!p.mods.empty()) linear=step=cubic=false;
+    }
+    if (frames.empty()) return;
+    // glTF has one sampler for all weights. Preserve cubic handles if their time
+    // coordinates match Hermite, otherwise sample the authored result on its frame grid.
+    if (cubic && !linear && !step) for (size_t k=0;k<width && cubic;++k) if (tracks[k]) {
+        const AnimProperty& p=*tracks[k];
+        if (p.keyframes.size()!=frames.size()) { cubic=false; break; }
+        for (size_t j=0;j+1<p.keyframes.size();++j) {
+            const float third=(p.keyframes.Frame(j+1)-p.keyframes.Frame(j))/3.f;
+            float x,y; p.EffectiveHandle(j,true,x,y); if (fabsf(x-third)>0.001f) cubic=false;
+            p.EffectiveHandle(j+1,false,x,y); if (fabsf(x+third)>0.001f) cubic=false;
+        }
+    }
+    if (!linear && !step && !cubic) {
+        int last=*frames.rbegin();
+        for (int f=*frames.begin();f<last;++f) frames.insert(f);
+        linear=true;
+    }
+    const bool spline=cubic && !linear && !step;
+    std::vector<float> times,values;
+    size_t j=0;
+    const int origin=std::min(1,*frames.begin());
+    for (std::set<int>::const_iterator it=frames.begin();it!=frames.end();++it,++j) {
+        times.push_back((*it-origin)/fps);
+        for (int part=spline?0:1;part<=(spline?2:1);++part) for (size_t k=0;k<width;++k) {
+            const AnimProperty* p=tracks[k];
+            float v=k<mesh.shapeWeights.size()?mesh.shapeWeights[k]:0;
+            if (part!=1) {
+                float x=0,y=0; if (p) p->EffectiveHandle(j,part==2,x,y);
+                v=x!=0 ? y*fps/x : 0;
+            } else if (p) v=p->Eval(*it,v);
+            values.push_back(mesh.shapeKeys[k].visible?v:0);
+        }
+    }
+    const int in=buf.addFloats(times,1,"SCALAR",0,true),out=buf.addFloats(values,1,"SCALAR",0,false);
+    const int sampler=(int)samplers.size();
+    const char* interpolation=spline?"CUBICSPLINE":step&&!linear?"STEP":"LINEAR";
+    samplers.push_back("{\"input\":"+Itos(in)+",\"output\":"+Itos(out)+",\"interpolation\":\""+interpolation+"\"}");
+    channels.push_back("{\"sampler\":"+Itos(sampler)+",\"target\":{\"node\":"+Itos(node)+",\"path\":\"weights\"}}");
+}
+static void ExportMeshChannels(Bufb& buf,const Mesh& mesh,const std::vector<AnimProperty>& props,int node,float fps,
+                               std::vector<std::string>& channels,std::vector<std::string>& samplers) {
+    ExportShapeChannel(buf,mesh,props,node,fps,channels,samplers);
+    const int propsExp[3] = { AnimPosition, AnimRotation, AnimScale };
+    for (int pe = 0; pe < 3; pe++) {
+        int prop = propsExp[pe];
+        const char* path = (prop==AnimPosition)?"translation":(prop==AnimRotation)?"rotation":"scale";
+        std::vector<int> frames;
+        for (size_t pi = 0; pi < props.size(); pi++){
+            if (props[pi].Property != prop) continue;
+            for (size_t k = 0; k < props[pi].keyframes.size(); k++) frames.push_back(props[pi].keyframes[k].frame);
+        }
+        if (frames.empty()) continue;
+        std::sort(frames.begin(), frames.end());
+        frames.erase(std::unique(frames.begin(), frames.end()), frames.end());
+        Vector3 def = (prop==AnimPosition)?mesh.pos : (prop==AnimRotation)?mesh.rotEuler : mesh.scale;
+        std::vector<float> times(frames.size()), vals;
+        for (size_t k = 0; k < frames.size(); k++) {
+            times[k] = (float)(frames[k]-1)/fps;
+            Vector3 v = EvalPropVec(props, prop, frames[k], def);
+            if (prop==AnimRotation){ Quaternion q = Quaternion::FromEulerXYZ(v.x, v.y, v.z);
+                vals.push_back(q.x); vals.push_back(q.y); vals.push_back(q.z); vals.push_back(q.w); }
+            else { vals.push_back(v.x); vals.push_back(v.y); vals.push_back(v.z); }
+        }
+        if (prop==AnimRotation) for (size_t k=1;k<frames.size();k++){ float* c=&vals[k*4]; float* p=&vals[(k-1)*4];
+            if (c[0]*p[0]+c[1]*p[1]+c[2]*p[2]+c[3]*p[3]<0){ c[0]=-c[0];c[1]=-c[1];c[2]=-c[2];c[3]=-c[3]; } } // hemisferio
+        int inAcc = buf.addFloats(times, 1, "SCALAR", 0, true);
+        int outAcc = buf.addFloats(vals, prop==AnimRotation?4:3, prop==AnimRotation?"VEC4":"VEC3", 0, false);
+        int sIdx = (int)samplers.size();
+        samplers.push_back("{\"input\":"+Itos(inAcc)+",\"output\":"+Itos(outAcc)+",\"interpolation\":\"LINEAR\"}");
+        channels.push_back("{\"sampler\":"+Itos(sIdx)+",\"target\":{\"node\":"+Itos(node)+",\"path\":\""+std::string(path)+"\"}}");
+    }
+}
+
 bool ExportGLTF(const std::string& filepath, bool selectedOnly, bool binary) {
     std::vector<Mesh*> meshes;
     Armature* arm = NULL;
@@ -1246,13 +1342,14 @@ bool ExportGLTF(const std::string& filepath, bool selectedOnly, bool binary) {
         std::string targets, targetNames;
         for (size_t k = 0; k < m->shapeKeys.size(); k++) {
             const W3dShapeKey& sk = m->shapeKeys[k];
-            std::map<int, size_t> at;
-            for (size_t q = 0; q < sk.idx.size() && q * 3 + 2 < sk.d.size(); q++) at[sk.idx[q]] = q;
-            std::vector<float> D((size_t)nV * 3, 0.0f);
-            for (int i = 0; i < nV; i++) {
-                const int cp = (i < (int)m->vertCtrlPoint.size()) ? m->vertCtrlPoint[i] : i;
-                std::map<int, size_t>::const_iterator it = at.find(cp);
-                if (it != at.end()) for (int e = 0; e < 3; e++) D[(size_t)i*3+e] = sk.d[it->second*3+e];
+            int points=nV;
+            for (size_t i=0;i<m->vertCtrlPoint.size();++i) points=std::max(points,m->vertCtrlPoint[i]+1);
+            std::vector<float> delta((size_t)points*3,0);
+            m->AddShapeDelta(delta,(int)k,1);
+            std::vector<float> D((size_t)nV*3,0);
+            for (int i=0;i<nV;++i) {
+                int cp=i<(int)m->vertCtrlPoint.size()?m->vertCtrlPoint[i]:i;
+                if (cp>=0 && cp<points) std::copy(delta.begin()+3*cp,delta.begin()+3*cp+3,D.begin()+3*i);
             }
             if (k) { targets += ","; targetNames += ","; }
             targets += "{\"POSITION\":" + Itos(buf.addFloats(D, 3, "VEC3", 34962, true)) + "}";
@@ -1310,7 +1407,12 @@ bool ExportGLTF(const std::string& filepath, bool selectedOnly, bool binary) {
 
         int meshId = (int)meshesJson.size();
         vrmMeshIds.push_back(std::make_pair(meshId, m));
-        meshesJson.push_back("{\"name\":\"" + Jesc(m->name.empty() ? std::string("Mesh") : m->name) + "\",\"primitives\":[" + JoinArr(prims) + "]" + (targetNames.empty() ? std::string() : ",\"extras\":{\"targetNames\":[" + targetNames + "]}") + "}");
+        std::string defaultWeights;
+        for (size_t k=0;k<m->shapeKeys.size();++k) {
+            if (k) defaultWeights+=",";
+            defaultWeights+=Ftos(m->shapeKeys[k].visible && k<m->shapeWeights.size()?m->shapeWeights[k]:0);
+        }
+        meshesJson.push_back("{\"name\":\"" + Jesc(m->name.empty() ? std::string("Mesh") : m->name) + "\",\"primitives\":[" + JoinArr(prims) + "]" + (targetNames.empty() ? std::string() : ",\"weights\":["+defaultWeights+"],\"extras\":{\"targetNames\":[" + targetNames + "]}") + "}");
 
         // nodo de la malla. Skinned: identidad + skin 0 (el armature deforma). Estatica: lleva el transform del
         // objeto (translation/rotation/scale del MUNDO) para respetar su origen/posicion; la POSITION va en LOCAL.
@@ -1460,7 +1562,7 @@ bool ExportGLTF(const std::string& filepath, bool selectedOnly, bool binary) {
     //      sampler+channel apuntando al NODO de la malla. El fps de la escena va en extras (glTF estandar).
     InitSceneAnimations(); // garantiza que exista la escena "Scene" (idempotente) -> sus curvas viven en AnimationObjects
     for (size_t yes = 0; yes < SceneAnimations.size(); yes++) {
-        SceneAnimation* esc = SceneAnimations[yes]; if (!esc) continue;
+        SceneAnimation* esc = SceneAnimations[yes]; if (!esc || esc->clipHier) continue;
         // las curvas de la escena ACTIVA viven en el global AnimationObjects; las de las demas en esc->objects
         std::vector<AnimationObject>& objs = ((int)yes == ActiveSceneAnim) ? AnimationObjects : esc->objects;
         float fps = (float)(esc->fps > 0 ? esc->fps : 30);
@@ -1470,38 +1572,42 @@ bool ExportGLTF(const std::string& filepath, bool selectedOnly, bool binary) {
             std::map<Object*, int>::iterator it = objNode.find(ao.obj);
             if (it == objNode.end()) continue; // el objeto no se exporto (no seleccionado / no es malla) -> no hay nodo
             int node = it->second;
-            const int propsExp[3] = { AnimPosition, AnimRotation, AnimScale };
-            for (int pe = 0; pe < 3; pe++) {
-                int prop = propsExp[pe];
-                const char* path = (prop==AnimPosition)?"translation":(prop==AnimRotation)?"rotation":"scale";
-                std::vector<int> frames;
-                for (size_t pi = 0; pi < ao.Properties.size(); pi++){
-                    if (ao.Properties[pi].Property != prop) continue;
-                    for (size_t k = 0; k < ao.Properties[pi].keyframes.size(); k++) frames.push_back(ao.Properties[pi].keyframes[k].frame);
-                }
-                if (frames.empty()) continue;
-                std::sort(frames.begin(), frames.end());
-                frames.erase(std::unique(frames.begin(), frames.end()), frames.end());
-                Vector3 def = (prop==AnimPosition)?ao.obj->pos : (prop==AnimRotation)?ao.obj->rotEuler : ao.obj->scale;
-                std::vector<float> times(frames.size()), vals;
-                for (size_t k = 0; k < frames.size(); k++) {
-                    times[k] = (float)(frames[k]-1)/fps;
-                    Vector3 v = EvalPropVec(ao.Properties, prop, frames[k], def);
-                    if (prop==AnimRotation){ Quaternion q = Quaternion::FromEulerXYZ(v.x, v.y, v.z);
-                        vals.push_back(q.x); vals.push_back(q.y); vals.push_back(q.z); vals.push_back(q.w); }
-                    else { vals.push_back(v.x); vals.push_back(v.y); vals.push_back(v.z); }
-                }
-                if (prop==AnimRotation) for (size_t k=1;k<frames.size();k++){ float* c=&vals[k*4]; float* p=&vals[(k-1)*4];
-                    if (c[0]*p[0]+c[1]*p[1]+c[2]*p[2]+c[3]*p[3]<0){ c[0]=-c[0];c[1]=-c[1];c[2]=-c[2];c[3]=-c[3]; } } // hemisferio
-                int inAcc = buf.addFloats(times, 1, "SCALAR", 0, true);
-                int outAcc = buf.addFloats(vals, prop==AnimRotation?4:3, prop==AnimRotation?"VEC4":"VEC3", 0, false);
-                int sIdx = (int)samplers.size();
-                samplers.push_back("{\"input\":"+Itos(inAcc)+",\"output\":"+Itos(outAcc)+",\"interpolation\":\"LINEAR\"}");
-                channels.push_back("{\"sampler\":"+Itos(sIdx)+",\"target\":{\"node\":"+Itos(node)+",\"path\":\""+std::string(path)+"\"}}");
-            }
+            ExportMeshChannels(buf,*static_cast<Mesh*>(ao.obj),ao.Properties,node,fps,channels,samplers);
         }
         if (channels.empty()) continue;
         animsJson.push_back("{\"name\":\""+Jesc(esc->name)+"\",\"extras\":{\"frameRate\":"+Itos((long)fps)+"},\"channels\":["+JoinArr(channels)+"],\"samplers\":["+JoinArr(samplers)+"]}");
+    }
+
+    for (size_t i=0; i<meshes.size(); ++i) {
+        Mesh* m=meshes[i];
+        if (!objNode.count(m)) continue;
+        for (size_t j=0; j<m->animations.size(); ++j) {
+            const VertexAnimation* clip=m->animations[j];
+            if (!clip) continue;
+            std::vector<std::string> channels,samplers;
+            ExportShapeChannel(buf,*m,clip->curves,objNode[m],(float)std::max(1,clip->fps),channels,samplers);
+            if (!channels.empty()) animsJson.push_back("{\"name\":\""+Jesc(clip->name)+"\",\"extras\":{\"frameRate\":"+Itos(clip->fps)+"},\"channels\":["+JoinArr(channels)+"],\"samplers\":["+JoinArr(samplers)+"]}");
+        }
+    }
+    // Morph channels may also belong to a reusable hierarchy clip (e.g. an
+    // imported node that has a transform track as well as animated weights).
+    std::set<Object*> roots;
+    for (size_t i=0;i<meshes.size();++i)
+        for (Object* o=meshes[i];o;o=o->Parent) if (W3dHierAnimSet(o)) roots.insert(o);
+    for (std::set<Object*>::iterator it=roots.begin();it!=roots.end();++it) {
+        const W3dAnimSet* set=W3dHierAnimSet(*it);
+        for (size_t i=0;i<set->data.hierarchies.size();++i) {
+            const W3dClipHier* clip=set->data.hierarchies[i];
+            if (!clip) continue;
+            std::vector<std::string> channels,samplers;
+            for (size_t t=0;t<clip->tracks.size();++t) {
+                const W3dHierTrack& track=clip->tracks[t];
+                Object* target=W3dHierNode(*it,track.path);
+                if (!target || !objNode.count(target) || target->getType()!=ObjectType::mesh) continue;
+                ExportMeshChannels(buf,*static_cast<Mesh*>(target),track.props,objNode[target],(float)std::max(1,clip->fps),channels,samplers);
+            }
+            if (!channels.empty()) animsJson.push_back("{\"name\":\""+Jesc(clip->name)+"\",\"extras\":{\"frameRate\":"+Itos(clip->fps)+"},\"channels\":["+JoinArr(channels)+"],\"samplers\":["+JoinArr(samplers)+"]}");
+        }
     }
 
     // ---- nodos raiz de la escena: el hueso raiz del skin + los nodos de malla ----

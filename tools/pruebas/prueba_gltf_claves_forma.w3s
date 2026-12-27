@@ -1,0 +1,25 @@
+selectall
+delete
+importgltf prueba_gltf_claves_forma.gltf
+selname Face
+# Hermite at t=.5 of the first segment, including asymmetric incoming/outgoing slopes.
+shapeproperty channel 0 Jaw 7 1
+shapeproperty channel 1 Smile 7 0.203125
+shapeproperty select 2
+shapeproperty up
+shapeproperty channel 0 Smile 7 0.203125
+shapeproperty channel 1 Jaw 7 1
+exportgltf /tmp/w3d_morph_interchange.gltf
+exportglb /tmp/w3d_morph_interchange.glb
+selectall
+delete
+importgltf /tmp/w3d_morph_interchange.gltf
+selname Face
+shapeproperty channel 0 Smile 7 0.203125
+shapeproperty channel 1 Jaw 7 1
+selectall
+delete
+importgltf /tmp/w3d_morph_interchange.glb
+selname Face
+shapeproperty channel 0 Smile 7 0.203125
+shapeproperty channel 1 Jaw 7 1

@@ -49,6 +49,76 @@ bool ScriptRiggingCmd(const std::string& cmd, std::istringstream& ss, std::strin
         return true;
     }
     // Exercise the same list, property rows and menus used by mouse and touch.
+    if (cmd=="shapeproperty") {
+        Properties* panel=ScriptProps(); Mesh* mesh=ScriptActiveMesh();
+        if (!panel || !mesh) { err="se necesita una malla y un panel"; return false; }
+        PropsActive=panel; panel->activeTab=3; panel->UpdateTabs();
+        GroupPropertie* card=NULL;
+        for (size_t i=0;i<panel->GroupProperties.size();++i)
+            if (panel->GroupProperties[i]->name==T("Shape Keys") && panel->GroupProperties[i]->visible) card=panel->GroupProperties[i];
+        if (!card) { err="faltan las formas en Malla";return false; }
+        PropListMeshParts* list=static_cast<PropListMeshParts*>(card->properties[0]);
+        std::string action; ss>>action;
+        if (action=="add") list->opAdd();
+        else if (action=="remove") list->opDelete();
+        else if (action=="duplicate") list->opDuplicate();
+        else if (action=="up") list->opUpload();
+        else if (action=="down") list->opLower();
+        else if (action=="copy") list->extras[0].action();
+        else if (action=="mix") list->extras[1].action();
+        else if (action=="paste") {
+            if (!list->opCanPaste()) { err="forma incompatible";return false; }
+            list->opPaste();
+        } else if (action=="select") {
+            int row=-1;ss>>row;if (row<0 || row>=list->ListCount()) return false;list->ListSelect(row);
+        } else if (action=="weight" || action=="min" || action=="max") {
+            float value;if (!(ss>>value) || mesh->activeShape<0) return false;
+            static_cast<PropFloat*>(card->properties[action=="weight"?1:action=="min"?2:3])->Set(value);
+        } else if (action=="relative") {
+            int row;if (!(ss>>row) || mesh->activeShape<0) return false;
+            static_cast<PropButton*>(card->properties[4])->action();
+            extern PopupMenu* OpenMenu;
+            if (!OpenMenu || !OpenMenu->action) return false;
+            PopupMenu* menu=OpenMenu; menu->Close(); menu->Run(row);
+        } else if (action=="visible") {
+            int on;if (!(ss>>on) || mesh->activeShape<0) return false;
+            static_cast<PropBool*>(card->properties[6])->Set(on!=0);
+        } else if (action=="delta") {
+            float x,y,z;if (!(ss>>x>>y>>z) || mesh->vertCtrlPoint.empty()) return false;
+            int n=*std::max_element(mesh->vertCtrlPoint.begin(),mesh->vertCtrlPoint.end())+1;
+            std::vector<float> delta; mesh->MixShapes(delta,n);
+            int cp=mesh->vertCtrlPoint[0]; float wanted[]={x,y,z};
+            for (int axis=0;axis<3;++axis) if (fabsf(delta[3*cp+axis]-wanted[axis])>0.0001f) {
+                std::ostringstream msg; msg<<"delta del primer punto "<<delta[3*cp]<<","<<delta[3*cp+1]<<","<<delta[3*cp+2];err=msg.str();return false;
+            }
+        } else if (action=="limits") {
+            float lo,hi; if (!(ss>>lo>>hi) || mesh->activeShape<0) return false;
+            const W3dShapeKey& s=mesh->shapeKeys[mesh->activeShape];
+            if (s.minimum!=lo || s.maximum!=hi) { err="rango inesperado"; return false; }
+        } else if (action=="channel") {
+            std::string name; int channel,frame; float expected;
+            if (!(ss>>channel>>name>>frame>>expected) || channel<0 || channel>=(int)mesh->shapeKeys.size()) return false;
+            if (mesh->shapeKeys[channel].name!=name) {err="la curva cambió de forma"; return false;}
+            for (size_t i=0;i<AnimationObjects.size();++i) if (AnimationObjects[i].obj==mesh)
+                for (size_t j=0;j<AnimationObjects[i].Properties.size();++j) {
+                    const AnimProperty& p=AnimationObjects[i].Properties[j];
+                    if (p.Property==AnimShape && p.component==channel) {
+                        float actual=p.Eval(frame,0);
+                        if (fabsf(actual-expected)>.0001f) {
+                            std::ostringstream msg; msg<<name<<" en "<<frame<<": "<<actual<<" en vez de "<<expected;
+                            err=msg.str();return false;
+                        }
+                        return true;
+                    }
+                }
+            err="falta la curva de la forma";return false;
+        } else if (action=="base") {
+            static std::vector<float> base;
+            if (base.empty()) base.assign(mesh->vertex,mesh->vertex+mesh->vertexSize*3);
+            else if (base.size()!=(size_t)mesh->vertexSize*3 || !std::equal(base.begin(),base.end(),mesh->vertex)) {err="se modificó la forma original";return false;}
+        } else return false;
+        return true;
+    }
     if (cmd == "weightgrouppick") {
         std::string name; ss >> name;
         Mesh* mesh = ScriptActiveMesh();

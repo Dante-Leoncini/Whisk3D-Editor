@@ -2900,3 +2900,12 @@ Collider At	Posición del colisionador
 Gravity Dir X	Dirección X de gravedad
 Gravity Dir Y	Dirección Y de gravedad
 Gravity Dir Z	Dirección Z de gravedad
+Shape Keys	Claves de forma
+Original Shape	Forma Original
+Range Min	Mínimo
+Range Max	Máximo
+Relative To	Relativa a
+New Shape from Mix	Nueva forma desde la mezcla
+Create VRM Expressions	Crear expresiones VRM
+Rigging	Vinculación al esqueleto
+Groups from bones	Crear grupos desde huesos

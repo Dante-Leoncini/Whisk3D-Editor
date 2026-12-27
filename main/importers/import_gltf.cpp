@@ -2398,7 +2398,12 @@ bool ReadGLTF(const std::string& filepath, bool forLibrary) {
                     }
                 mesh->shapeKeys.push_back(sk);
             }
-            mesh->shapeWeights.assign(mesh->shapeKeys.size(), 0.0f);
+            const JVal* weights=node.find("weights");
+            if (!weights) weights=gm.find("weights");
+            mesh->shapeWeights.assign(mesh->shapeKeys.size(),0);
+            if (weights && weights->t==JVal::ARR)
+                for (size_t k=0;k<weights->size() && k<mesh->shapeKeys.size();++k)
+                    mesh->SetShapeWeight((int)k,(float)weights->arr[k].numOr(0));
         }
         mesh->ComputeBorders();
         if (!mesh->normals && mesh->vertexSize > 0) { mesh->normals = new GLbyte[mesh->vertexSize * 3]; mesh->meshSmooth = true; mesh->RecalculateNormals(); }
@@ -2489,7 +2494,7 @@ bool ReadGLTF(const std::string& filepath, bool forLibrary) {
                     if (mit == nodeToObj.end()) continue;   // (un hueso: ya lo hizo el clip)
                     Object* obj = mit->second;
                     const std::string path = tgt->getS("path", "");
-                    const int prop = (path=="translation")?AnimPosition:(path=="rotation")?AnimRotation:(path=="scale")?AnimScale:-1;
+                    const int prop = (path=="translation")?AnimPosition:(path=="rotation")?AnimRotation:(path=="scale")?AnimScale:(path=="weights" && obj->getType()==ObjectType::mesh)?AnimShape:-1;
                     if (prop < 0) continue;
                     const int sampIdx = ch.getI("sampler", -1); if (sampIdx < 0 || sampIdx >= (int)samps->size()) continue;
                     const JVal& sm = samps->arr[(size_t)sampIdx];
@@ -2497,6 +2502,34 @@ bool ReadGLTF(const std::string& filepath, bool forLibrary) {
                     std::vector<float> vals; int vc=0,vnc=0; if (!doc.readFloats(sm.getI("output",-1), vals, vc, vnc)) continue;
                     const std::string interp = sm.getS("interpolation","LINEAR");
                     const int stepV = (interp=="CUBICSPLINE")?3:1, voff = (interp=="CUBICSPLINE")?1:0;
+                    if (prop==AnimShape) {
+                        const size_t width=static_cast<Mesh*>(obj)->shapeKeys.size();
+                        if (!width || tnc!=1 || vnc!=1 || tc<=0 || (size_t)tc>times.size() ||
+                            (size_t)tc!=vals.size()/width/stepV) continue;
+                        AnimationObject* target=NULL;
+                        for (size_t i=0;i<curves.size();++i) if (curves[i].obj==obj) { target=&curves[i]; break; }
+                        if (!target) { curves.push_back(AnimationObject()); target=&curves.back(); target->obj=obj; }
+                        for (size_t axis=0;axis<width;++axis) {
+                            AnimProperty& curve=ListProperty(target->Properties,AnimShape,(int)axis);
+                            for (int i=0;i<tc;++i) {
+                                keyFrame key;
+                                key.frame=(int)(times[i]*fps+0.5f)+1;
+                                key.value=vals[((size_t)i*stepV+voff)*width+axis];
+                                key.Interpolation=interp=="STEP"?KfConstant:interp=="CUBICSPLINE"?KfBezier:KfLinear;
+                                if (stepV==3) {
+                                    key.handleType=HFree;
+                                    key.inDF=i ? -(times[i]-times[i-1])*fps/3 : 0;
+                                    key.outDF=i+1<tc ? (times[i+1]-times[i])*fps/3 : 0;
+                                    key.inDV=key.inDF/fps*vals[(size_t)i*3*width+axis];
+                                    key.outDV=key.outDF/fps*vals[((size_t)i*3+2)*width+axis];
+                                }
+                                if (!curve.keyframes.empty() && curve.keyframes.back().frame==key.frame) curve.keyframes.back()=key;
+                                else curve.keyframes.push_back(key);
+                                maxFrame=std::max(maxFrame,key.frame);
+                            }
+                        }
+                        target->UpdateFirstLastFrame(); continue;
+                    }
                     // (misma cota que el bloque de huesos: la salida corta no debe desbordar vals[])
                     { const size_t comps = (prop == AnimRotation) ? 4u : 3u;
                       const size_t groupsV = vals.size() / comps;

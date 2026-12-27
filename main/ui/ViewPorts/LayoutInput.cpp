@@ -3855,6 +3855,20 @@ void UpdateActiveEditMesh() {
     if (gCurveInEdit && InteractionMode == EditMode && ActiveObj == (Object*)gCurveInEdit)
         nextEditMesh = (Object*)gCurveInEdit->edit;
     if (LoopCutActive() && nextEditMesh != g_editMesh) LoopCutCancel();
+    // The cage edits an absolute pose. The mesh positions remain the animatable base.
+    if (g_editMesh && g_editMesh != nextEditMesh && W3dObjectLive(g_editMesh) && g_editMesh->getType()==ObjectType::mesh) {
+        Mesh* previous = (Mesh*)g_editMesh;
+        previous->editShape = -2; ++previous->shapeSerial; previous->skinIncOk=false;
+        if (previous->edit) previous->edit->SyncPos();
+    }
+    if (nextEditMesh && nextEditMesh==ActiveObj) {
+        Mesh* m=(Mesh*)nextEditMesh;
+        if (m->activeShape >= (int)m->shapeKeys.size()) m->activeShape=-1;
+        if (m->editShape != m->activeShape) {
+            m->editShape=m->activeShape; ++m->shapeSerial; m->skinIncOk=false;
+            if (m->edit) m->edit->SyncPos();
+        }
+    }
     g_editMesh = nextEditMesh;
     // SPLINES: lo que la maquinaria de malla hizo con el proxy (mover, elegir) pasa a las manijas
     if (CurveBezEditing() && InteractionMode == EditMode && g_editMesh == (Object*)gCurveInEdit->edit)
@@ -8295,12 +8309,13 @@ void EditXformConfirm(){
     // un solo Ctrl+Z: el move Y el keyframe del auto key de vertices (solo si va a haber keyframe: sin auto key el
     // Auto Merge sigue siendo su propio paso)
     extern bool AutoKeyOn;
-    const bool akGroup = AutoKeyOn && ActiveAnimKind == 3 && gEVmesh && (Mesh*)ActiveAnimMesh == gEVmesh;
+    const bool shapeEdit = gEVmesh && gEVmesh->editShape >= 0;
+    const bool akGroup = !shapeEdit && AutoKeyOn && ActiveAnimKind == 3 && gEVmesh && (Mesh*)ActiveAnimMesh == gEVmesh;
     // CON AUTO MERGE el move y la fusion son UN paso: antes la fusion era el suyo y el primer Ctrl+Z la deshacia sola,
     // dejando los vertices encimados (escalar a cero dos esquinas de un quad: la cara doblada sobre si misma, "la
     // malla rota"). SECUENCIAL: la fusion se hizo sobre el resultado del move (deshacer al reves, rehacer al derecho)
-    const bool mergeGroup = g_autoMerge && gEVmesh;
-    const bool normalGroup = gEVmesh && !g_w3dLockNormals;
+    const bool mergeGroup = !shapeEdit && g_autoMerge && gEVmesh;
+    const bool normalGroup = !shapeEdit && gEVmesh && !g_w3dLockNormals;
     bool splitNormals = false;
     const bool slide = gSlideRec.valid;
     if (slide || akGroup || mergeGroup || normalGroup) UndoGroupStart();
@@ -8354,14 +8369,14 @@ void EditXformConfirm(){
                 m->OrientFacesToward(fl, eye, fw, L.ortho);
             }
         }
-        if (g_autoMerge) MergeVertsEdit(m, 3 /*By Distance*/, g_autoMergeThreshold, Vector3(0,0,0), !slide);
+        if (mergeGroup) MergeVertsEdit(m, 3 /*By Distance*/, g_autoMergeThreshold, Vector3(0,0,0), !slide);
         if (!m->modifiers.empty()) m->GenerateMeshModified(); // regen final (toma las normales recalculadas)
     }
     // AUTO KEY de VERTICES: con la vertex anim de ESTA malla activa en el timeline, confirmar
     // el move guarda la malla como keyframe. VA DESPUES de RecalculateNormals: asi el keyframe
     // captura las NORMALES nuevas de la pose deformada (sino la iluminacion quedaba en la vieja).
     { extern bool AutoKeyOn; extern void VertexAnimInsertKeyframe();
-      if (AutoKeyOn && ActiveAnimKind == 3 && gEVmesh && (Mesh*)ActiveAnimMesh == gEVmesh)
+      if (akGroup)
           VertexAnimInsertKeyframe(); }
     if (slide || mergeGroup || splitNormals) UndoGroupSequentialEnd(); else if (akGroup || normalGroup) UndoGroupEnd();
     gEVsnap.clear(); gEVprop.clear(); gEVmesh = NULL;

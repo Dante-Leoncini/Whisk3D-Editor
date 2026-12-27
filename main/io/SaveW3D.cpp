@@ -3195,6 +3195,23 @@ static void WriteObject(std::string& s, Object* o, int ind, CtxSave* cx, bool* f
         CommonFields(s, ind + 1, o);
         if (!nameMesh.empty()) { s += ",\n"; JSang(s, ind + 1); s += "\"mesh\": "; JEsc(s, nameMesh); }
         else { s += ",\n"; JSang(s, ind + 1); s += "\"geometry\": "; JEsc(s, nameGeo); }
+        if (!m->shapeKeys.empty()) {
+            s += ",\n"; JSang(s,ind+1); s += "\"shapeSettings\": [";
+            for (size_t k=0;k<m->shapeKeys.size();++k) {
+                const W3dShapeKey& key=m->shapeKeys[k];
+                if (k) s+=",";
+                s+="{\"name\":"; JEsc(s,key.name);
+                s+=",\"weight\":"; JNum(s,k<m->shapeWeights.size()?m->shapeWeights[k]:0);
+                if (key.minimum!=0) { s+=",\"min\":"; JNum(s,key.minimum); }
+                if (key.maximum!=1) { s+=",\"max\":"; JNum(s,key.maximum); }
+                if (key.relative>=0) { s+=",\"relative\":"; JInt(s,key.relative); }
+                if (!key.visible) s+=",\"visible\":false";
+                if (!key.group.empty()) { s+=",\"group\":"; JEsc(s,key.group); }
+                s+="}";
+            }
+            s+="]";
+            if (m->activeShape>=0) { s+=",\"activeShape\":"; JInt(s,m->activeShape); }
+        }
         // ESCENARIO CERRADO A EDICION: sin esto el reabrir recalculaba bordes
         // (edges 0 -> N) y la malla dejaba de ser identica a la original.
         if (m->noEditable) { s += ",\n"; JSang(s, ind + 1); s += "\"noEditable\": true"; }

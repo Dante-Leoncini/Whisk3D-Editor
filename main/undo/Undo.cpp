@@ -302,6 +302,9 @@ std::string* W3dDestResolve(const W3dRenameDest& d) {
                 case W3dRenameDest::Arm2D:
                     if (d.i < 0 || d.i >= (int)m->armatures2d.size() || !m->armatures2d[d.i]) return NULL;
                     return &m->armatures2d[d.i]->name;
+                case W3dRenameDest::ShapeKey:
+                    if (d.i<0 || d.i>=(int)m->shapeKeys.size()) return NULL;
+                    return &m->shapeKeys[d.i].name;
                 case W3dRenameDest::VertAnim:
                     if (d.i < 0 || d.i >= (int)m->animations.size() || !m->animations[d.i]) return NULL;
                     return &m->animations[d.i]->name;
@@ -657,15 +660,33 @@ private:
     std::vector<GLbyte>  normals;
     std::vector<GLfloat> uvs;   // (vacio salvo que el move cambie el UV: el deslizar con Correct UVs, UndoEditMoveCaptureUV)
 public:
+    std::string shapeName;
+    std::vector<int> shapePoints;
+    std::vector<float> shapeDeltas;
     EditMoveUndo(Mesh* M) : m(M) {
+        if (m && m->editShape>=0 && m->editShape<(int)m->shapeKeys.size()) {
+            const W3dShapeKey& key=m->shapeKeys[m->editShape];
+            shapeName=key.name; shapePoints=key.idx; shapeDeltas=key.d;
+            return;
+        }
         if (m) vpos.Capture(m);
         if (m && m->normals && m->vertexSize > 0) normals.assign(m->normals, m->normals + m->vertexSize * 3);
     }
     void CaptureUV() { if (m && m->uv && m->vertexSize > 0 && uvs.empty()) uvs.assign(m->uv, m->uv + m->vertexSize * 2); }
-    bool IsEmpty() const { return vpos.pos.empty(); }
+    bool IsEmpty() const { return shapeName.empty() && vpos.pos.empty(); }
     void Apply() {
         if (!m) return;
         {
+            if (!shapeName.empty()) {
+                for (size_t k=0;k<m->shapeKeys.size();++k) if (m->shapeKeys[k].name==shapeName) {
+                    shapePoints.swap(m->shapeKeys[k].idx); shapeDeltas.swap(m->shapeKeys[k].d);
+                    ++m->shapeSerial; m->skinIncOk=false;
+                    if (m->edit) m->edit->SyncPos();
+                    m->UninstantiateData(W3DMD_POS);
+                    W3dMeshMarkEdited(m); break;
+                }
+                return;
+            }
             // deshacer/rehacer un move TAMBIEN mueve posiciones: las claves de sharp/seam
             // son los BYTES de la posicion, asi que sin el guard el Ctrl+Z de un move
             // dejaba las marcas ancladas donde ya no hay ningun vertice (antes: se perdian

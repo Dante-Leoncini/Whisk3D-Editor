@@ -1,0 +1,58 @@
+window 960 640
+layoutdefault
+add cube
+shapeproperty base
+shapeproperty add
+mode edit
+mouseview3d
+selmode vert
+select all
+key g
+key x
+text 2
+key Return
+shapeproperty delta 2 0 0
+shapeproperty base
+undo
+shapeproperty delta 0 0 0
+redo
+shapeproperty delta 2 0 0
+mode object
+shapeproperty delta 0 0 0
+shapeproperty weight 0.25
+shapeproperty delta 0.5 0 0
+shapeproperty add
+mode edit
+mouseview3d
+select all
+key g
+key y
+text 4
+key Return
+shapeproperty delta 0 0 4
+mode object
+shapeproperty weight 0.5
+shapeproperty delta 0.5 0 2
+shapeproperty relative 1
+shapeproperty delta -0.5 0 2
+shapeproperty up
+shapeproperty delta -0.5 0 2
+shapeproperty visible 0
+shapeproperty delta 0.5 0 0
+shapeproperty visible 1
+shapeproperty mix
+shapeproperty select 0
+shapeproperty copy
+shapeproperty select 1
+shapeproperty paste
+shapeproperty delta -0.5 0 0
+shapeproperty select 3
+shapeproperty min -2
+shapeproperty max 2
+shapeproperty weight 1.5
+shapeproperty delta -1.25 0 3
+shapeproperty base
+savew3d /tmp/w3d_shape_keys_test.w3d
+openw3d /tmp/w3d_shape_keys_test.w3d
+shapeproperty delta -1.25 0 3
+shapeproperty limits -2 2
