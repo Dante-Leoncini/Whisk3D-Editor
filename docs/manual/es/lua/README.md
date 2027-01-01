@@ -14,6 +14,7 @@ Lo básico del lenguaje y todo lo que Whisk3D le agrega para programar juegos. B
    - [Luces y cámara](api-luces-y-camara.md)
    - [Teclado, mando, táctil y mouse](api-entrada.md)
    - [Interfaz 2D y pantalla](api-interfaz-2d.md)
+     - [Texto 3D, sprites y estilos](../editor/objeto-texto.md)
    - [Escenas y cinemáticas](api-escenas-y-cinematicas.md)
    - [Animación](api-animacion.md)
    - [Vértices, UV y materiales](api-vertices-uv-materiales.md)

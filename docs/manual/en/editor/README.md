@@ -9,6 +9,7 @@ What **Whisk3D Editor** can do, organized by panel and by mode. Draft for review
    - [The 3D Viewport menu bar](vista-3d-barra.md)
    - [Move, rotate and scale](transformar.md)
    - [Object Mode](modo-objeto.md)
+     - [Text objects](objeto-texto.md)
      - [3D Mesh](objeto-malla.md)
        - [Screw](modificador-screw.md)
        - [Mirror](modificador-espejo.md)

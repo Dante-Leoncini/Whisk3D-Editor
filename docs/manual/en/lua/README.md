@@ -14,6 +14,7 @@ The basics of the language and everything Whisk3D adds to it for making games. D
    - [Lights and camera](api-luces-y-camara.md)
    - [Keyboard, gamepad, touch and mouse](api-entrada.md)
    - [2D interface and screen](api-interfaz-2d.md)
+     - [World text, sprites and styles](../editor/objeto-texto.md)
    - [Scenes and cutscenes](api-escenas-y-cinematicas.md)
    - [Animation](api-animacion.md)
    - [Vertices, UVs and materials](api-vertices-uv-materiales.md)

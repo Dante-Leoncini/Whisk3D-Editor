@@ -9,6 +9,7 @@ Qué puede hacer **Whisk3D Editor**, ordenado por panel y por modo. Borrador par
    - [La barra de menús de la Vista 3D](vista-3d-barra.md)
    - [Mover, rotar y escalar](transformar.md)
    - [Modo Objeto](modo-objeto.md)
+     - [Objeto Texto](objeto-texto.md)
      - [Malla 3D](objeto-malla.md)
        - [Tornillo](modificador-screw.md)
        - [Espejo](modificador-espejo.md)
