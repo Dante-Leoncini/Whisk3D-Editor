@@ -1,6 +1,6 @@
 # Objeto Texto
 
-En la Vista 3D, elegí **Añadir → Texto**. Se crea un texto sólido en el cursor 3D. Con el objeto seleccionado, apretá **Tab** o elegí **Editar texto** en sus propiedades. El panel abre un editor de varias líneas. Podés colocar el cursor con un clic, arrastrar para seleccionar, usar las flechas con Mayús o copiar y pegar. En una pantalla táctil se usan los controles de texto del IDE. **Listo** o **Esc** te devuelve a la vista anterior.
+En la Vista 3D, elegí **Añadir → Texto**. Lo reconocés por el ícono de la letra **a**. Con el objeto seleccionado, apretá **Tab** o elegí **Modo edición**. El cursor aparece entre las letras, en la misma vista. En el Editor 2D funciona igual con el texto del lienzo. Hacé clic para colocar el cursor, arrastrá para seleccionar y usá las flechas con Mayús para extender la selección. Podés copiar, cortar y pegar entre líneas. En el teléfono, tocá el texto para mostrar el teclado. **Tab** o **Esc** termina la edición.
 
 ## Sprite o sólido
 

@@ -1,6 +1,6 @@
 # Text objects
 
-Choose **Add → Text** in the 3D View to place solid text at the 3D cursor. Press **Tab** with the object selected or choose **Edit Text** in its properties. Click to place the caret, drag to select, use Shift with the arrow keys, or copy and paste across lines. Touch devices use the IDE’s keyboard controls. **Done** or **Esc** returns to the previous view.
+Choose **Add → Text** in the 3D View. The lowercase **a** icon identifies text objects. Select the object and press **Tab** or choose **Edit Mode**. The caret appears between the letters in the same viewport. Canvas text works the same way in the 2D Editor. Click to place the caret, drag to select, or use Shift with the arrow keys to extend a selection. You can copy, cut and paste across lines. On a phone, tap the text to show the keyboard. Press **Tab** or **Esc** to finish.
 
 ## Appearance and geometry
 
