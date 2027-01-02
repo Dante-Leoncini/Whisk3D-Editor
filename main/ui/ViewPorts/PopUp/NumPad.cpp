@@ -1,3 +1,4 @@
+#include "ViewPorts/TextEdit.h"
 #include "w3dGraphics.h" // abstraccion de graficos (independencia de OpenGL)
 #include "render/RenderOptions.h"   // RenderType / g_redraw: son del editor
 #include "NumPad.h"
@@ -457,11 +458,13 @@ static bool QpInTree(ViewportBase* v, ViewportBase* found){
     return false;
 }
 static IDE* QpIDE(IDE* ide){
+    if(TextEditOwnsBuffer(ide)) return ide;
     return (ide && QpInTree(rootViewport, (ViewportBase*)ide) && ((ViewportBase*)ide)->ViewportKind() == 8) ? ide : NULL;
 }
 // el renglon del cursor del IDE queda ARRIBA del teclado (el teclado de Whisk3D no achica la ventana como el del
 // sistema en Android: sin esto se escribia debajo de las teclas)
 static void QpIDECursorVisible(IDE* ide, int yKeyboard){
+    if(ide && ide->textObject){ide->SyncMemory();return;}
     if (!ide) return;   // (cada edicion del IDE ya acomoda el scroll a su alto; aca, ademas, sobre el teclado)
     int cx = 0, cy = 0;
     ide->TextToPoint(ide->curLin, ide->curCol, &cx, &cy);
@@ -700,7 +703,7 @@ void QwertyOpenIDE(IDE* ide){
     gQwerty->ide = ide;
     gQwerty->prevPopup = (gQwerty->prevPopup && gQwerty->prevPopup->NoModal()) ? gQwerty->prevPopup : NULL;   // (Buscar del IDE)
     const int height = gQwerty->Height();
-    QpIDEArrange(ide, height);   // el IDE maximizado arriba del teclado
+    if(!ide->textObject) QpIDEArrange(ide, height);   // el IDE maximizado arriba del teclado
     QpIDECursorVisible(ide, MenuScreenH - height);
 }
 
@@ -717,13 +720,18 @@ void KeyboardNumberFieldOpen(const std::string& label){
     if (W3dSystemKeyboard()) W3dKeyboardOpen();
     else NumPadOpenField(label);
 }
+void KeyboardForgetIDE(IDE* ide) {
+    if(!gQwerty || gQwerty->ide!=ide) return;
+    if(PopUpActive==gQwerty) gQwerty->Close();
+    gQwerty->ide=NULL;
+}
 void KeyboardIDEOpen(IDE* ide){
     if (W3dSystemKeyboard()) W3dKeyboardOpen();
     else QwertyOpenIDE(ide);
 }
 void KeyboardsWatch(){
     // (la web en un telefono: el teclado del navegador sigue mientras escribe un campo o el IDE activo)
-    W3dKeyboardWebWatch(g_activeTextField != NULL || (viewPortActive && viewPortActive->isLeaf() && viewPortActive->ViewportKind() == 8));
+    W3dKeyboardWebWatch(g_activeTextField != NULL || TextEditBuffer(viewPortActive) || (viewPortActive && viewPortActive->isLeaf() && viewPortActive->ViewportKind() == 8));
     if (!W3dKeyboardIDECurrentHeight() && !gIDEMaxByKeyboard) return;
     if (!(gQwerty && gQwerty->ide && PopUpActive == gQwerty)) QpIDEArrange(NULL, 0);
 }

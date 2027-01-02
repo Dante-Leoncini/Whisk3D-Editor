@@ -1,3 +1,4 @@
+#include "ViewPorts/TextEdit.h"
 #include "w3dGraphics.h" // abstraccion de graficos (independencia de OpenGL)
 #include "ViewPorts/ViewportTabs.h"   // W3dViewCacheRender3D: la pestania activa pegada al contenido
 #include "render/RenderOptions.h"   // RenderType / g_redraw: son del editor
@@ -118,6 +119,7 @@ ViewportBase::ViewportBase()
     s_liveViewports++;
 }
 ViewportBase::~ViewportBase(){
+    TextEditViewDestroyed(this);
     s_liveViewports--;
     BrushBarForgetViewport(this); // no dejar el gesto de la fila del pincel apuntando a un viewport muerto
     // los demas modulos que se guardan punteros a viewports (activo, gesto en curso, menu

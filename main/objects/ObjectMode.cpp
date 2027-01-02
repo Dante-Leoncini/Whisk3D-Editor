@@ -335,13 +335,17 @@ std::vector<AnimProperty>& ActiveCurves(Object* o){
 // valor ACTUAL de un canal (prop, comp) del objeto: lo que se ve ahora (para keyar)
 #include "script/W3dScript.h"
 #include "script/W3dEditorScript.h"
-static float ChannelCurrentValue(Object* o, int prop, int comp){
+static float ChannelCurrentValue(Object* o, int prop, int comp, bool recording = false){
     if (prop==AnimShape && o->getType()==ObjectType::mesh) {
         const Mesh* m=static_cast<const Mesh*>(o);
         return comp>=0 && comp<(int)m->shapeWeights.size()?m->shapeWeights[comp]:0;
     }
     if (prop==AnimConstraint) return W3dConstraintValue(o,comp);
-    if (prop == AnimScript) return W3dScriptChannelValue(o, comp, false);
+    if (prop == AnimText && o->getType() == ObjectType::text2d) {
+        Text2D* t = static_cast<Text2D*>(o);
+        return (float)t->TextIndex(t->text, recording);
+    }
+    if (prop == AnimScript) return W3dScriptChannelValue(o, comp, recording);
     if (prop == AnimElement2D && UI2D_IsElement2D(o)) {
         if (comp >= MediaStride) {
             const W3dVideoModifier* effect = W3dVideoChannel(o, comp);
@@ -432,12 +436,13 @@ int AnimChannelState(Object* o, int prop, int comp, int frame){
 	}
     for (size_t i = 0; i < c->keyframes.size(); ++i) {
         if (c->keyframes[i].frame != frame) continue;
-        if (prop == AnimShape || prop == AnimConstraint || prop == AnimScript || (UI2D_IsElement2D(o) && (prop == AnimElement2D || prop == AnimPosition || prop == AnimScale))) {
+        if (prop == AnimText || prop == AnimShape || prop == AnimConstraint || prop == AnimScript || (UI2D_IsElement2D(o) && (prop == AnimElement2D || prop == AnimPosition || prop == AnimScale))) {
             int components[4];
             const int n = CompsOfChannel(o, prop, comp, components);
             for (int j = 0; j < n; ++j) {
                 const AnimProperty* channel = j ? CurveOf(o, prop, components[j]) : c;
-                if (!channel || fabsf(ChannelCurrentValue(o, prop, components[j]) - channel->Eval(frame, 0)) > 1e-5f) return 3;
+                const float value = ChannelCurrentValue(o, prop, components[j]);
+                if (!channel || (prop == AnimText && value < 0) || fabsf(value - channel->Eval(frame, 0)) > 1e-5f) return 3;
             }
         }
         return 2;
@@ -486,11 +491,11 @@ void AnimChannelToggle(Object* o, int prop, int comp, int frame){
                 o->scriptData->channels[c].previewing = false;
         }
 		else {
-			SetKeyCurve(ap, frame, prop == AnimScript ? W3dScriptChannelValue(o, c, true) : ChannelCurrentValue(o, prop, c), HPlane);
+			SetKeyCurve(ap, frame, ChannelCurrentValue(o, prop, c, true), HPlane);
 			KeyStepIfVa(o, ap, prop, c, frame);
 		}
 	}
-	if (prop == AnimParticle) W3dAnimCurvesInvalidate();
+	if (prop == AnimParticle || prop == AnimText) W3dAnimCurvesInvalidate();
 	g_redraw = true;
 }
 
@@ -531,13 +536,14 @@ static void KeyStepIfVa(Object* o, AnimProperty& ap, int prop, int comp, int fra
 }
 bool AnimChannelInsertKey(Object* o, int prop, int comp, int frame){
 	if (!ChannelEditable(o) || !ShapeKeyTimeline(o, prop, true)) return false;
+    if (prop == AnimText && o->getType() != ObjectType::text2d) return false;
 	int cs[4]; const int n = CompsOfChannel(o, prop, comp, cs);
 	for (int i = 0; i < n; i++){
 		AnimProperty& ap = ListProperty(ActiveCurves(o), prop, cs[i]);
-		SetKeyCurve(ap, frame, prop == AnimScript ? W3dScriptChannelValue(o, cs[i], true) : ChannelCurrentValue(o, prop, cs[i]), HPlane);   // (si ya habia uno, lo actualiza)
+		SetKeyCurve(ap, frame, ChannelCurrentValue(o, prop, cs[i], true), HPlane);   // (si ya habia uno, lo actualiza)
 		KeyStepIfVa(o, ap, prop, cs[i], frame);
 	}
-	if (prop == AnimParticle) W3dAnimCurvesInvalidate();
+	if (prop == AnimParticle || prop == AnimText) W3dAnimCurvesInvalidate();
 	g_redraw = true;
 	return true;
 }
@@ -550,7 +556,7 @@ bool AnimChannelDeleteAll(Object* o, int prop, int comp){
 		for (size_t k = 0; k < P.size(); k++)
 			if (P[k].Property == prop && P[k].component == cs[i] && !P[k].keyframes.empty()){ P[k].keyframes.clear(); something = true; }
 	if (prop == AnimScript && W3dScriptChannelOf(o, comp)) o->scriptData->channels[comp].previewing = false;
-    if (prop == AnimParticle) W3dAnimCurvesInvalidate();
+    if (prop == AnimParticle || prop == AnimText) W3dAnimCurvesInvalidate();
 	g_redraw = true;
 	return something;   // (el objeto se queda con el valor que tenia: ya no hay curva que lo mueva)
 }
@@ -567,18 +573,29 @@ bool AnimChannelCopyKey(Object* o, int prop, int comp, int frame, std::vector<ke
 	}
 	return true;
 }
-bool AnimChannelPasteKey(Object* o, int prop, int comp, int frame, const std::vector<keyFrame>& in){
+bool AnimChannelPasteKey(Object* o, int prop, int comp, int frame, const std::vector<keyFrame>& in, const std::string* text){
 	int cs[4]; const int n = CompsOfChannel(o, prop, comp, cs);
 	if ((int)in.size() != n || !ChannelEditable(o) || !ShapeKeyTimeline(o, prop, true)) return false;
+    float textIndex = 0;
+    if (prop == AnimText) {
+        if (o->getType() != ObjectType::text2d) return false;
+        Text2D* t = static_cast<Text2D*>(o);
+        textIndex = text ? (float)t->TextIndex(*text, true) : in[0].value;
+        if (!t->TextForKey(textIndex)) return false;
+    }
 	for (int i = 0; i < n; i++){
 		AnimProperty& ap = ListProperty(ActiveCurves(o), prop, cs[i]);
 		SetKeyCurve(ap, frame, in[(size_t)i].value, HPlane);
 		for (size_t k = 0; k < ap.keyframes.size(); k++)
-			if (ap.keyframes[k].frame == frame){ keyFrame kf = in[(size_t)i]; kf.frame = frame; ap.keyframes[k] = kf; break; }
+			if (ap.keyframes[k].frame == frame) {
+                keyFrame kf = in[(size_t)i]; kf.frame = frame;
+                if (prop == AnimText) { kf.Interpolation = KfConstant; kf.value = textIndex; }
+                ap.keyframes[k] = kf; break;
+            }
 	}
 	// el objeto toma el valor pegado (ApplyAnimationObjects solo aplica al CAMBIAR de frame: aca no cambio)
 	W3dApplyCurvesInFrame(o, ActiveCurves(o), frame);
-	if (prop == AnimParticle) W3dAnimCurvesInvalidate();
+	if (prop == AnimParticle || prop == AnimText) W3dAnimCurvesInvalidate();
 	g_redraw = true;
 	return true;
 }
@@ -942,6 +959,7 @@ void W3dApplyCurvesInFrame(Object* o, std::vector<AnimProperty>& props, int fram
 		else if (P==AnimLightMisc)hasMisc=true;
         else if (P==AnimSound)   hasCol=true;
         else if (P==AnimConstraint) W3dApplyConstraintValue(o,props[p].component,props[p].Eval(frame,0));
+        else if (P==AnimText && o->getType()==ObjectType::text2d) { static_cast<Text2D*>(o)->ApplyTextKey(props[p],frame); o->posedByCurves=true; }
         else if (P == AnimScript && previewScripts) W3dScriptChannelApply(o, props[p].component, props[p].Eval(frame, 0));
         else if (P==AnimElement2D && UI2D_IsElement2D(o)) o->posedByCurves = true;
 		else if (P==AnimLightIntens)hasCol=true;
@@ -1446,7 +1464,7 @@ bool saveState(){
 void BeginTranslate(){
 	// la UI y sus elementos 2D NO se transforman desde el 3D (la UI es orden de dibujo;
 	// los textos se mueven en el Editor 2D). Borrarlos si esta permitido.
-	if (ActiveObj && (ActiveObj->getType() == ObjectType::ui || ActiveObj->getType() == ObjectType::text2d ||
+	if (ActiveObj && (ActiveObj->getType() == ObjectType::ui || UI2D_IsElement2D(ActiveObj) ||
 	                  ActiveObj->getType() == ObjectType::image2d ||
 	                  ActiveObj->getType() == ObjectType::rect2d ||
 	                  ActiveObj->getType() == ObjectType::cont2d ||
@@ -1798,13 +1816,7 @@ Object* W3dDuplicateOne(Object* src, bool linked) {
         Text2D* st = (Text2D*)src;
         Text2D* d = new Text2D(src->Parent, src->pos);
         CopyBase2D(d, st);
-        d->text = st->text; d->size = st->size;
-        d->alignH = st->alignH; d->alignV = st->alignV;
-        d->source = st->source;
-        d->type = st->type; d->decimals = st->decimals;
-        d->lines = st->lines; d->autoSize = st->autoSize;
-        d->palColor = st->palColor;
-        for (int i = 0; i < 4; i++) d->color[i] = st->color[i];
+        d->CopyText(*st);
         newValue = d;
     }
     else if (src->getType() == ObjectType::image2d) {
@@ -2399,7 +2411,7 @@ void ReparentGroupEnd()     { UndoGroupEnd(); }
 bool UI2D_IsElement2D(Object* o);   // render/UIOverlay.h (no se incluye: es header de render)
 static bool CrossingUIValid(Object* obj, Object* newParent) {
     if (!obj || !newParent) return false;
-    if (!UI2D_IsElement2D(obj)) return true;   // (1) el 3D bajo un 2D si se permite
+    if (obj->getType()==ObjectType::text2d || !UI2D_IsElement2D(obj)) return true;   // (1) el 3D bajo un 2D si se permite
     if (newParent->getType() == ObjectType::ui || UI2D_IsElement2D(newParent)) return true;
     W3dAvisof(true, T("'%s' is a 2D element: it can only hang from its UI scene or from another "
                       "2D element (it was not moved)."), W3dShortName(obj->name).c_str());
@@ -2779,7 +2791,7 @@ void ToggleRotationOrbital(){
 void BeginRotate(){
 	// la UI y sus elementos 2D NO se transforman desde el 3D (la UI es orden de dibujo;
 	// los textos se mueven en el Editor 2D). Borrarlos si esta permitido.
-	if (ActiveObj && (ActiveObj->getType() == ObjectType::ui || ActiveObj->getType() == ObjectType::text2d ||
+	if (ActiveObj && (ActiveObj->getType() == ObjectType::ui || UI2D_IsElement2D(ActiveObj) ||
 	                  ActiveObj->getType() == ObjectType::image2d ||
 	                  ActiveObj->getType() == ObjectType::rect2d ||
 	                  ActiveObj->getType() == ObjectType::cont2d ||
@@ -2854,7 +2866,7 @@ void SetScaleFactor(float f){
 
 void BeginScale(){
 	// la UI y sus elementos 2D NO se transforman desde el 3D (ver BeginTranslate)
-	if (ActiveObj && (ActiveObj->getType() == ObjectType::ui || ActiveObj->getType() == ObjectType::text2d ||
+	if (ActiveObj && (ActiveObj->getType() == ObjectType::ui || UI2D_IsElement2D(ActiveObj) ||
 	                  ActiveObj->getType() == ObjectType::image2d ||
 	                  ActiveObj->getType() == ObjectType::rect2d ||
 	                  ActiveObj->getType() == ObjectType::cont2d ||

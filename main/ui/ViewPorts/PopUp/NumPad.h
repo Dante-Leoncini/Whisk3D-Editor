@@ -121,6 +121,7 @@ void QwertyOpenIDE(IDE* ide);
 void KeyboardTextOpen();                                 // el TextField enfocado (g_activeTextField)
 void KeyboardNumberOpen();                               // el PropFloat en edicion (g_propFloatEditing)
 void KeyboardNumberFieldOpen(const std::string& label);   // un numero suelto enfocado (NumPadOpenField)
+void KeyboardForgetIDE(IDE* ide);
 void KeyboardIDEOpen(IDE* ide);                          // el editor de scripts
 // en cada cuadro, despues de dibujar los popups: EL CAMPO QUE SE EDITA ARRIBA DEL TECLADO DEL SISTEMA (el de Android
 // tapa media pantalla y el campo puede quedar debajo o en un panel que no se ve)

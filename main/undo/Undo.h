@@ -232,6 +232,7 @@ void UndoJoinConfirm();                       // DESPUES: borra los seleccionado
 void UndoApplyStart();                        // ANTES de hornear: snapshot de transforms + geo de los seleccionados
 void UndoApplyConfirm();                      // DESPUES: empaqueta geo+transform en 1 comando
 class Curve;
+void UndoCaptureObjectMaterial(Object* owner, Material** slot);
 void UndoCaptureCurveSettings(Curve* curve);  // antes de editar la forma o el material
 void UndoCaptureColor(float* target, const float* old); // COLOR de material/luz (lo llama el ColorPicker al cerrar)
 void UndoMaterialModStart(Material* m);       // antes de tocar checkbox/shininess de un material (snapshot)

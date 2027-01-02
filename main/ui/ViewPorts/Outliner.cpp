@@ -77,6 +77,7 @@ size_t ObjectIcon(Object* o) {
         case ObjectType::particles: return (size_t)IconType::particles;
         case ObjectType::routine:     return (size_t)W3dRoutineIcon((Routine*)o);   // Rutina: lista de pasos (la de UN paso, el de su grupo)
         case ObjectType::ui:         return (size_t)IconType::texture;   // interfaz 2D
+        case ObjectType::text2d:     return (size_t)IconType::textLetter;
         case ObjectType::image2d:   return (size_t)IconType::photo;      // elemento imagen 2D
         case ObjectType::rect2d:     return (size_t)IconType::plane;     // elemento rectangulo 2D
         case ObjectType::cont2d:     return (size_t)IconType::folder;    // contenedor 2D (ordena hijos)

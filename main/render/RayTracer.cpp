@@ -1,3 +1,4 @@
+#include "WhiskUI/objects/Text2D.h"
 #include "objects/W3dStrip.h"
 // ============================================================================
 //  RayTracer.cpp - trazado de rayos por CPU (ver RayTracer.h). Todo escrito de cero para Whisk3D.
@@ -718,9 +719,9 @@ static void TraverseScene(RTScene& e, Object* o, std::vector<Material*>& seen, b
         !(g_rtOnlyStatic && !o->isStatic) && !(g_rtForProbe && !o->inProbes)) AddMesh(e, (Mesh*)o, seen);
     // una CURVA con forma (tubo / cinta): su malla generada es interna (no esta en el arbol) pero su matriz de
     // mundo es la de la curva, asi que entra como cualquier malla
-    if (o->getType() == ObjectType::curve && !W3dViewLocalOnlyStep(o) && !(g_rtOnlyStatic && !o->isStatic) && !(g_rtForProbe && !o->inProbes)) {
-        Curve* cv = (Curve*)o;
-        if (Mesh* shape = cv->Geometry(finalRender)) AddMesh(e, shape, seen);
+    if ((o->getType() == ObjectType::curve || o->getType()==ObjectType::text2d) && !W3dViewLocalOnlyStep(o) && !(g_rtOnlyStatic && !o->isStatic) && !(g_rtForProbe && !o->inProbes)) {
+        Mesh* shape=o->getType()==ObjectType::curve?static_cast<Curve*>(o)->Geometry(finalRender):static_cast<Text2D*>(o)->Geometry(finalRender);
+        if(shape) AddMesh(e,shape,seen);
     }
     // un LOD: SOLO el hijo que va en el render (antes entraban todos sus niveles juntos, uno encima del otro)
     if (o->getType() == ObjectType::lod) {
@@ -2872,6 +2873,11 @@ static double SignatureView(Viewport3D* vp) {
     // escena: cuantos objetos y donde estan (posiciones de mundo) + luces + version de las mallas
     struct S { static void Rec(Object* o, double& f) { if (!o) return; if (o->getType() == ObjectType::mesh) { Mesh* m = (Mesh*)o; f += m->geoVersion * 0.019 + (m->genValid ? 0.5 : 0.0) + (m->isStatic ? 0.071 : 0.0); }
                  if (o->getType() == ObjectType::curve && ((Curve*)o)->geom) f += ((Curve*)o)->geom->geoVersion * 0.023 + 0.29;   // (el tubo de una curva)
+                 if(o->getType()==ObjectType::text2d) {
+                     Text2D* t=static_cast<Text2D*>(o);
+                     Mesh* m=t->Geometry(false);
+                     if(m) f+=m->serial*0.031+t->color[0]*0.3+t->color[1]*0.5+t->color[2]*0.7+t->color[3];
+                 }
                  const ObjectType t = o->getType();
                  // (las luces van en SignatureLights, la camara en SignatureCamera y donde esta cada malla en SignaturePoses: aca
                  // solo lo que esta y si se ve)
@@ -3248,7 +3254,8 @@ static double SignatureSequence(Viewport3D* vp, const RTScene& e) {
             const Curve* curve = (const Curve*)o;
             if (curve->useRenderResolution) f += 0.17 + curve->renderResolution * 0.0391;
         }
-        if ((t == ObjectType::mesh && !live.count((const Mesh*)o)) || t == ObjectType::curve) {
+        if(t==ObjectType::text2d) { Mesh* m=static_cast<Text2D*>(o)->Geometry(true); if(m) f+=m->serial*0.037; }
+        if ((t == ObjectType::mesh && !live.count((const Mesh*)o)) || t == ObjectType::curve || t==ObjectType::text2d) {
             Matrix4 W; o->GetWorldMatrix(W);
             for (int i = 0; i < 16; i++) f += W.m[i] * (0.013 + i * 0.0007);
         }

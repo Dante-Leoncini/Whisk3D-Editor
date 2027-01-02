@@ -114,11 +114,11 @@ void TextFieldContinueFocus(){
     gFocusOf = g_activeTextField;
     gFocusText = gFocusOf ? gFocusOf->text : std::string();
     gFocusRenderGen = g_renderGen;
-    if (previous && generation == g_renderGen) PropsCommitDestinationText(previous, before);
+    if (previous && generation == g_renderGen) PropsCommitTextField(previous, before);
 }
 void TextFieldCommitDestination(){
     TextFieldContinueFocus();
-    if (gFocusOf && gFocusRenderGen == g_renderGen && PropsCommitDestinationText(gFocusOf, gFocusText)) {
+    if (gFocusOf && gFocusRenderGen == g_renderGen && PropsCommitTextField(gFocusOf, gFocusText)) {
         g_activeTextField = NULL;
         gFocusOf = NULL;
     }

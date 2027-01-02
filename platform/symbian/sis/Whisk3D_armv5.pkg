@@ -32,6 +32,8 @@
 "..\inc\texturas\mouse.png"   -"!:\private\A00D021D\mouse.png"
 ; fuente compartida con PC (mismo asset del skin)
 "..\..\..\res\Skins\Whisk3D\font.png"   -"!:\private\A00D021D\font.png"
+"..\..\..\res\fonts\LiberationSans-Regular.ttf"   -"!:\private\A00D021D\fonts\LiberationSans-Regular.ttf"
+"..\..\..\res\fonts\Liberation-LICENSE.txt"   -"!:\private\A00D021D\fonts\Liberation-LICENSE.txt"
 ; el atlas EXTENDIDO de la fuente (acentos, ss, cirilico...): se carga recien cuando un texto lo necesita
 "..\..\..\res\Skins\Whisk3D\font-ext.png"   -"!:\private\A00D021D\font-ext.png"
 ; las traducciones de la interfaz: el editor carga SOLO la del idioma elegido (ver main/config/W3dLang.h)
@@ -156,6 +158,7 @@
 "..\..\..\res\Skins\Whisk3D\atlas\icons\rotate.png"   -"!:\private\A00D021D\atlas\icons\rotate.png"
 "..\..\..\res\Skins\Whisk3D\atlas\icons\autoMerge.png"   -"!:\private\A00D021D\atlas\icons\autoMerge.png"
 "..\..\..\res\Skins\Whisk3D\atlas\icons\extrude.png"   -"!:\private\A00D021D\atlas\icons\extrude.png"
+"..\..\..\res\Skins\Whisk3D\atlas\icons\textLetter.png"   -"!:\private\A00D021D\atlas\icons\textLetter.png"
 "..\..\..\res\Skins\Whisk3D\atlas\icons\handle_free.png"   -"!:\private\A00D021D\atlas\icons\handle_free.png"
 "..\..\..\res\Skins\Whisk3D\atlas\icons\handle_aligned.png"   -"!:\private\A00D021D\atlas\icons\handle_aligned.png"
 "..\..\..\res\Skins\Whisk3D\atlas\icons\handle_vector.png"   -"!:\private\A00D021D\atlas\icons\handle_vector.png"

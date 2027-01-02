@@ -73,6 +73,7 @@ getScale	getScale() -> f	With no arguments: factor to adapt sizes to the screen 
 getShared	getShared(clave) -> value	Reads the space shared by all scripts.
 getSizePx	getSizePx(obj) -> w, h	Size of a 2D element.
 getStep	getStep(routine, i, field)	Change or read a step of a routine (fields: "on", "n", "color", "ref", "modo", "entero").
+getText	getText(obj) -> string	Returns the current text.
 getType	getType(obj) -> text	What it is: "mesh", "light", "camera", "empty", "armature", "text", "image", "button", "hitbox", "prefab", "rutina"... ("" if it doesn't exist).
 getVelocity	getVelocity(obj, vx [, vy, vz])	You give it a velocity and the engine moves it by itself.
 importW3D	importW3D(path) -> obj | nil	Adds another .w3d file to the scene while the game is running.
@@ -174,6 +175,7 @@ setSizePx	setSizePx(obj, w, h)	Size of a 2D element.
 setSoundObject	setSoundObject(obj, t)	Read / change a Sound object: file (the source), active, volume, pitch, reverb, pan, start, clipStart, clipEnd, loop, positional, radius, range (and duration, playing when reading).
 setStep	setStep(routine, i, field, ...)	Change or read a step of a routine (fields: "on", "n", "color", "ref", "modo", "entero").
 setText	setText(obj, value)	Changes the text of a text or button element, and the font size.
+setTextStyle	setTextStyle(obj, options)	Sets font, geometry, alignment and spacing for text.
 setTexture	setTexture(img, "ruta.png")	Changes the image, crops a part of it (with u1 < u0 or v1 < v0, mirrored), or animates a sprite sheet.
 setTint	setTint(obj, r, g, b [, a])	Changes its color (values from 0 to 1).
 setVertexPos	setVertexPos(m, i, x, y, z)	Read and move vertices one by one.

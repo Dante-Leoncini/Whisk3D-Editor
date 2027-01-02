@@ -49,7 +49,7 @@ void AnimChannelToggle(class Object* o, int prop, int comp, int frame);
 bool AnimChannelInsertKey(class Object* o, int prop, int comp, int frame);
 bool AnimChannelDeleteAll(class Object* o, int prop, int comp);
 bool AnimChannelCopyKey(class Object* o, int prop, int comp, int frame, std::vector<class keyFrame>& out);
-bool AnimChannelPasteKey(class Object* o, int prop, int comp, int frame, const std::vector<class keyFrame>& in);
+bool AnimChannelPasteKey(class Object* o, int prop, int comp, int frame, const std::vector<class keyFrame>& in, const std::string* text = NULL);
 void Remove(bool IncludeCollections = false);
 
 // ===== NOMBRES UNICOS de OBJETO (ver el bloque grande al final de ObjectMode.cpp) =====

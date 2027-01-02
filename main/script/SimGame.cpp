@@ -96,7 +96,11 @@ struct SimEnt {
     // apaga despues de abrirse): Stop tiene que devolverlo como lo dejo el usuario
     bool  isHb, hbActive;
     float hbSize[3];
-    std::string text;
+    std::string text,font,bitmapFont;
+    bool solid,bold,italic;
+    float textSize,depth,resolution,renderResolution,spacing,lineSpacing;
+    int alignH,alignV;
+    Material* textMaterial;
 };
 // ESQUELETOS: el estado de JUEGO de cada armature. animClip / animFrame / animSpeed /
 // animTransition / animLayer de lua lo cambian EN JUEGO, y el clip activo y las capas del mix
@@ -252,7 +256,14 @@ static void Traverse(Object* o, SimSnap* snap, std::vector<Object*>* scripted) {
         } else if (o->getType() == ObjectType::ui) {
             e.width = ((UI*)o)->width; e.height = ((UI*)o)->height;
         }
-        if (e.isText) e.text = ((Text2D*)o)->text;
+        if (e.isText) {
+            Text2D* t=static_cast<Text2D*>(o);
+            e.text=t->text; e.font=t->source; e.bitmapFont=t->fontBitmap;
+            e.textSize=t->size; e.textMaterial=t->material; e.solid=t->solid;
+            e.bold=t->bold; e.italic=t->italic; e.depth=t->depth;
+            e.resolution=t->resolution; e.renderResolution=t->renderResolution; e.spacing=t->spacing;
+            e.lineSpacing=t->lineSpacing; e.alignH=t->alignH; e.alignV=t->alignV;
+        }
         e.isHb = (o->getType() == ObjectType::hitbox);
         e.hbActive = true; e.hbSize[0] = e.hbSize[1] = e.hbSize[2] = 0.0f;
         if (e.isHb) {
@@ -378,7 +389,14 @@ static void Apply(const SimSnap& s) {
         } else if (o->getType() == ObjectType::ui) {
             ((UI*)o)->width = e.width; ((UI*)o)->height = e.height;
         }
-        if (e.isText) ((Text2D*)o)->text = e.text;
+        if (e.isText) {
+            Text2D* t=static_cast<Text2D*>(o);
+            t->text=e.text; t->source=e.font; t->fontBitmap=e.bitmapFont;
+            t->size=e.textSize; t->material=e.textMaterial; t->solid=e.solid;
+            t->bold=e.bold; t->italic=e.italic; t->depth=e.depth;
+            t->resolution=e.resolution; t->renderResolution=e.renderResolution; t->spacing=e.spacing;
+            t->lineSpacing=e.lineSpacing; t->alignH=e.alignH; t->alignV=e.alignV;
+        }
         if (e.isHb) {
             W3dHitboxBase* hb = (W3dHitboxBase*)o;
             hb->active = e.hbActive;

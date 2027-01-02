@@ -78,6 +78,7 @@ bool ScriptObjectsCmd(const std::string& cmd, std::istringstream& ss, std::strin
     if (cmd == "add") {
         std::string prim; ss >> prim;
         // (no son mallas: Agregar > Camara / Luz, como el menu, en el cursor 3D)
+        if (prim == "text") { extern void AddWorldText(); AddWorldText(); return true; }
         if (prim == "camera") { extern void AddCamera(); AddCamera(); return true; }
         if (prim == "light")  { extern void AddLight();  AddLight();  return true; }
         if (prim == "fog")    { extern void AddFog();    AddFog();    return true; }

@@ -46,6 +46,7 @@ enum BarRoleIDE {
 //  El estado de edicion es publico a proposito: el comando de test
 //  'idetest' (main/test/W3dScript.cpp) maneja el buffer por esta API,
 //  headless, sin GL ni teclado.
+class Text2D;
 class IDE : public ViewportBase, public WithBorder, public Scrollable {
     public:
         // 1=3D 2=outliner 3=props 4=UV 5=timeline 6=2D 7=console 8=IDE
@@ -76,7 +77,9 @@ class IDE : public ViewportBase, public WithBorder, public Scrollable {
         int lastLines, lastMaxWidth;
         bool selDrag;                    // arrastre de seleccion con boton izquierdo en curso
 
-        IDE();
+        Text2D* textObject;
+        unsigned textSerial;
+        explicit IDE(Text2D* target=NULL);
         virtual ~IDE();
 
         // ================= API de edicion (headless: la usa idetest) =================

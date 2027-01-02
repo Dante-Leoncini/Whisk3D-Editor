@@ -1,3 +1,4 @@
+#include "WhiskUI/render/UIOverlay.h"
 #include "edit/NormalEdit.h"
 #include "w3dGraphics.h" // abstraccion de graficos (independencia de OpenGL)
 #include "render.h"
@@ -228,7 +229,7 @@ void RenderLinkLines(Object* obj){
     for (size_t c = 0; c < obj->Childrens.size(); c++) {
         Object* objChild = obj->Childrens[c];
         if (!objChild->visible || !objChild->showRelationshipsLines || W3dViewLocalHidden(objChild)) continue;
-        if (objChild->getType() == ObjectType::ui || objChild->getType() == ObjectType::text2d ||
+        if (objChild->getType() == ObjectType::ui || UI2D_IsElement2D(objChild) ||
             objChild->getType() == ObjectType::image2d ||
             objChild->getType() == ObjectType::rect2d ||
             objChild->getType() == ObjectType::cont2d ||

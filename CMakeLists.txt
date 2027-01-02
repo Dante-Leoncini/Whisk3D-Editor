@@ -439,6 +439,7 @@ if(UNIX AND NOT APPLE AND NOT ANDROID)
         PATTERN "*.svg"
         PATTERN "*.ini"
         PATTERN "*.txt"
+        PATTERN "*.ttf"
         PATTERN "*.w3dfnt"
         PATTERN "Skins/*"
         PATTERN "installer" EXCLUDE
@@ -579,6 +580,7 @@ if(WIN32)
         PATTERN "*.ico"
         PATTERN "*.ini"
         PATTERN "*.txt"
+        PATTERN "*.ttf"
         PATTERN "*.w3dfnt"
         PATTERN "Skins/*"
         PATTERN "installer" EXCLUDE

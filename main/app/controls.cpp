@@ -1,3 +1,4 @@
+#include "ViewPorts/TextEdit.h"
 #include "ViewPorts/PopUp/TransformRedoPanel.h"
 #include "ViewPorts/SpatialAnimation.h"
 #include "ViewPorts/LayoutInput.h" // ruteo compartido (menus/barras/paneles)
@@ -1118,6 +1119,7 @@ void InputUserSDL3(SDL_Event &e){
             // OJO ORDEN: SDL sintetiza el MOUSEBUTTONDOWN ANTES de pushear este FINGERDOWN -> el reset del
             // gesto va en el down del mouse (aca borraria los flags recien seteados por ese down).
             fingers[e.tfinger.fingerId] = FingerIn(e.tfinger.x, e.tfinger.y);
+            if(fingers.size()==2) TextEditRelease(false);
             g_lastFingerTicks = SDL_GetTicks();
             if (DispatchEyedropFinger(e)) return;
             if (fingers.size() == 1 && (g_menuDismissButtons & SDL_BUTTON_LMASK)) break;
@@ -1465,6 +1467,7 @@ void InputUserSDL3(SDL_Event &e){
     // viewports (timeline, paneles) el editor sigue normal; SPACE pausa. (g_touchGameVp: file-scope arriba)
 
     if (e.type == SDL_EVENT_MOUSE_MOTION){
+        if(TextEditMotion((int)e.motion.x,(int)e.motion.y)) return;
 #ifndef W3D_SYMBIAN
         // UP PERDIDO: se mueve el MOUSE (no un dedo: ese lo maneja su gesto) y SDL dice que el boton YA NO esta apretado,
         // pero el editor nunca vio el soltar (se solto afuera de la ventana, un evento que se comio algun filtro...). Sin
@@ -2255,6 +2258,8 @@ void InputUserSDL3(SDL_Event &e){
                                    g_poseMode != 0);
             // viewport bajo el click (lo usa el diferido de barra/contenido, abajo)
             ViewportBase* vpDown = FindViewportUnderMouse(rootViewport, (int)e.button.x, (int)e.button.y);
+            if(PopUpLeavesPass() && (!PopUpActive || !PopUpActive->Contains(e.button.x,e.button.y)) &&
+               !LayoutMenuOpen() && !LAltPressed && TextEditPress(vpDown,(int)e.button.x,(int)e.button.y,LShiftPressed,isTouch)) return;
             // ESQUINA: down sobre el boton de menu [0] del viewport -> candidato a redimension por arrastre
             // (el tap sigue abriendo el menu via el diferido de barra). Vale mouse y touch. NO si hay un
             // popup/menu modal abierto (p.ej. el explorador de archivos): esos son duenos del input y el
@@ -2628,6 +2633,9 @@ void InputUserSDL3(SDL_Event &e){
         }
     }
     else if (e.type == SDL_EVENT_MOUSE_BUTTON_UP) {
+        if(e.button.button==SDL_BUTTON_LEFT && TextEditRelease(e.button.which==SDL_TOUCH_MOUSEID)){
+            ViewPortClickDown=leftMouseDown=false;return;
+        }
         if (e.button.which == SDL_TOUCH_MOUSEID && e.button.button == SDL_BUTTON_LEFT)
             SpatialAnimationTouchEnd(viewPortActive);
         if (e.button.which == SDL_TOUCH_MOUSEID && e.button.button == SDL_BUTTON_LEFT && g_dismissingTransformPad) {
@@ -3175,6 +3183,11 @@ void InputUserSDL3(SDL_Event &e){
             }
         }
         if (keyboardFree && e.key.keysym.sym == SDLK_TAB) {
+            if(viewPortActive && viewPortActive->ViewportKind()==6 && !mods && ActiveObj &&
+               ActiveObj->getType()==ObjectType::text2d && !viewPortActive->XformInProgress()) {
+                if(!e.key.repeat) LayoutToggleEditMode();
+                return;
+            }
             if (focus3D && mods == W3dMOD_SHIFT) {
                 if (!e.key.repeat) SnapToggle();
                 shortcutMenu = true;

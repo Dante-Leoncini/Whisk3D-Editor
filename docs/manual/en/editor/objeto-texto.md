@@ -12,7 +12,7 @@ The default resolution is **3 segments per curve in the viewport and 8 in the fi
 
 ## Animate the content
 
-Enter the first string and insert a key with the diamond beside **Text**. Go to another frame, edit the string and insert another key. The **Text** channel appears in the dope sheet. Each string holds until the next key.
+Enter the first string and insert a key with the diamond beside **Text**. Go to another frame, edit the string and insert another key. The **Text** channel appears in the dope sheet. Text keys always use constant interpolation and hold each string until the next key.
 
 ## Lua
 

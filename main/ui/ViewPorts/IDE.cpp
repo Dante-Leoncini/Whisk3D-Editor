@@ -1,3 +1,6 @@
+#include "WhiskUI/objects/Text2D.h"
+#include "io/ProjectChanges.h"
+#include "ViewPorts/TextEdit.h"
 #include "io/W3dWeb.h"   // navegador: guardar = descargar
 #include "ViewPorts/ViewportDrawing.h"
 #include "ViewPorts/PopUp/NumPad.h"   // KeyboardTextOpen / KeyboardNumberOpen: el teclado en pantalla (Ajustes)
@@ -313,7 +316,7 @@ void IDE::RecalculateBlocks() {
     bool b = false;
     for (size_t i = 0; i < lines.size(); i++) {
         blockToStart[i] = b ? 1 : 0;
-        LexLine(lines[i], &b, NULL); // solo avanza el estado
+        if(!textObject) LexLine(lines[i], &b, NULL); // solo avanza el estado
         const int lv = IdeColVisual(lines[i], (int)lines[i].size());
         if (lv > widthMaxCols) widthMaxCols = lv;
     }
@@ -322,7 +325,7 @@ void IDE::RecalculateBlocks() {
 // ---------------------------------------------------------------------------
 //  constructor / buffer
 // ---------------------------------------------------------------------------
-IDE::IDE() {
+IDE::IDE(Text2D* target) : textObject(target), textSerial(target?target->serial:0) {
     dirty = false;
     curLin = 0; curCol = 0;
     hasSel = false; selLin = 0; selCol = 0;
@@ -333,6 +336,7 @@ IDE::IDE() {
     acOpen = false; acSel = 0; acTop = 0; acLin = 0; acStartCol = 0; acBox[0] = acBox[1] = acBox[2] = acBox[3] = 0;
     defHelpLin = 0; defHelpCol = 0;
     lines.push_back(std::string()); // el buffer nunca esta vacio (1 linea vacia)
+    if(target){SetText(target->text); dirty=false; return;}
     BarCreate(); // [0] = icono de getType/split
     // botones por ROL (no por indice), como la barra del 2D/UV
     Button* b;
@@ -381,6 +385,16 @@ static std::string IdeFreeEntry() {
 }
 void IDE::SyncMemory() {
     if (!dirty) return;
+    if(textObject) {
+        if(W3dLiveObjectSerial(textObject,textSerial)) {
+            const std::string value=GetText();
+            if(textObject->text!=value) {
+                TextEditChanging(this);
+                textObject->text=value;W3dTouchedChanges();
+            }
+        }
+        dirty=false; return;
+    }
     if (file.empty()) {
         if (!W3dContainerHasMounted()) return;   // (sin proyecto: queda en el buffer; al cerrar, de borrador)
         file = IdeFreeEntry();
@@ -398,6 +412,7 @@ void IDE::SyncMemory() {
 }
 IDE::~IDE() {
     SyncMemory();
+    if(textObject) return;
     if (dirty && !W3dIsEntryName(file)) gIdeDrafts[file] = GetText();   // (de afuera / sin proyecto)
 }
 
@@ -593,6 +608,7 @@ static void IdeSavedShader(const std::string& file) {
 }
 
 bool IDE::Save(bool force) {
+    if(textObject) { SyncMemory(); return true; }
     if (file.empty()) return false;
     // EXTERNO editado por otro programa desde que se abrio: pisarlo sin avisar borra ese trabajo
     if (!force && hasTextDisk && !W3dIsEntryName(file)) {
@@ -660,6 +676,7 @@ bool IDE::Save(bool force) {
 }
 
 bool IDE::SaveInProject() {
+    if(textObject) { SyncMemory(); extern bool SaveProjectToDisk(); return SaveProjectToDisk(); }
     if (file.empty()) { extern void IDEOpenSaveAs(IDE*); IDEOpenSaveAs(this); return false; }
     if (!W3dIsEntryName(file)) return Save();   // externo: el archivo del disco y listo
     silent = true;
@@ -820,7 +837,7 @@ void IDE::Mutate(int op) {
     dirty = true;
     // UN SCRIPT NUEVO (sin archivo) NACE ADENTRO DEL PROYECTO apenas se empieza a escribir: la biblioteca ya lo lista y
     // se le puede poner a un objeto. Lo que se siga escribiendo queda "sin guardar" ('*'); guardarlo lo pone al dia
-    if (file.empty()) SpawnInProject();
+    if (!textObject && file.empty()) SpawnInProject();
 }
 
 // el nombre libre para un script nuevo: scripts/script.lua, scripts/script.001.lua...
@@ -1164,6 +1181,8 @@ void IDE::Paste() {
 static unsigned int gIdeSwallowSpace = 0;   // cuando se apreto Ctrl+Espacio: el espacio que manda el sistema no se escribe
 bool IDE::KeyEditor(int key, bool repeat) {
     (void)repeat;
+    if(textObject && (key == W3dK_ESCAPE || key == W3dK_TAB)) { if(!repeat) TextEditEnd(); return true; }
+    if(textObject && (key==W3dK_F12 || (LCtrlPressed && (key==W3dK_F || key==W3dK_H)))) return true;
     bool shift = LShiftPressed;
     if (!defHelp.empty() && key != W3dK_F12) { defHelp.clear(); g_redraw = true; }   // (la ayuda se va con cualquier tecla)
     if (acOpen && !LCtrlPressed && CompletionKey(key)) return true;   // la lista del autocompletado, abierta
@@ -1397,6 +1416,7 @@ void IDE::CompletionClose() {
 }
 
 void IDE::CompletionUpdate(bool force) {
+    if(textObject) return;
     if (IdeIsGLSL(file) || hasSel) { CompletionClose(); return; }
     const std::string& s = lines[(size_t)curLin];
     // ni en un comentario ni en un string
@@ -1877,6 +1897,7 @@ void IDE::Resize(int newW, int newH) {
 }
 
 void IDE::EnsureCursorVisible() {
+    if(textObject) return;
     const int lh = (RowHeightGS > 0) ? RowHeightGS : 12;
     int visH = height - BarTopOffset() - marginGS * 2;
     int visW = width - GutterW() - marginGS * 2 - GlobalScale * 9; // colchon de la barra vertical
@@ -2267,7 +2288,7 @@ void IDE::Render() {
 
     // el codigo, por tramos de color del lexer
     gfx::Scissor(x + gutterW, glY, (width > gutterW) ? width - gutterW : 0, hVis);
-    if (file.empty() && n == 1 && lines[0].empty()) {
+    if (!textObject && file.empty() && n == 1 && lines[0].empty()) {
         IdeText(textX0, py0, T("(no .lua scripts or .glsl shaders in the project)"),
                  ColorList[static_cast<int>(ColorID::grayUI)]);
     }
@@ -2280,7 +2301,8 @@ void IDE::Render() {
         IdeSegmentVisible(s, colStart, colCount, &b0, &b1);
         if (b0 >= b1) continue;
         bool blq = (l < (int)blockToStart.size()) ? (blockToStart[l] != 0) : false;
-        LexLine(s, &blq, &types, (size_t)b1);   // el color depende de lo anterior del renglon: hasta lo visible
+        if(textObject) types.assign((size_t)b1,0);
+        else LexLine(s, &blq, &types, (size_t)b1);   // el color depende de lo anterior del renglon: hasta lo visible
         IdeDrawSegment(s, types, b0, b1, colStart, textX0, py0 + l * lh, LW);
     }
 
@@ -2374,6 +2396,7 @@ void IDE::Render() {
 //  captura global (PC): el IDE bajo el foco por hover se queda con el teclado
 // ---------------------------------------------------------------------------
 static IDE* IdeFocused() {
+    if(IDE* text=TextEditBuffer(viewPortActive)) return text;
     if (!viewPortActive || !viewPortActive->isLeaf()) return NULL;
     if (viewPortActive->ViewportKind() != 8) return NULL;
     return (IDE*)viewPortActive;
@@ -2382,13 +2405,20 @@ static IDE* IdeFocused() {
 bool IDEKeyboardCapture(int key, bool repeat) {
     IDE* ide = IdeFocused();
     if (!ide) return false;
-    return ide->KeyEditor(key, repeat);
+    const bool inlineText=ide->textObject!=NULL;
+    bool used=ide->KeyEditor(key, repeat);
+    if(inlineText) {
+        if(TextEditBuffer(viewPortActive)==ide) ide->SyncMemory();
+        return true;
+    }
+    return used;
 }
 
 bool IDETextText(const char* utf8) {
     IDE* ide = IdeFocused();
     if (!ide) return false;
     ide->TextTyped(utf8);
+    if(ide->textObject) ide->SyncMemory();
     return true; // enfocado: el texto es del IDE aunque se haya filtrado todo
 }
 
@@ -2398,7 +2428,7 @@ bool IDETextText(const char* utf8) {
 #include "ViewPorts/PopUp/ConfirmPopup.h"   // descartar lo tipeado pide confirmacion
 static IDE* FirstIDE(ViewportBase* n) {
     if (!n) return NULL;
-    if (n->isLeaf()) return n->ViewportKind() == 8 ? (IDE*)n : NULL;
+    if (n->isLeaf()) return n->ViewportKind() == 8 && !((IDE*)n)->textObject ? (IDE*)n : NULL;
     IDE* a = NULL;
     if (n->ContainerKind() == 1) { a = FirstIDE(((ViewportRow*)n)->childA); return a ? a : FirstIDE(((ViewportRow*)n)->childB); }
     a = FirstIDE(((ViewportColumn*)n)->childA);
@@ -2480,3 +2510,5 @@ bool IDEOpenScript(const std::string& path) {
     g_redraw = true;
     return true;
 }
+
+#include "InlineText.inl"

@@ -2917,3 +2917,14 @@ Meshopt compression	Compresión Meshopt
 Invalid Draco geometry	Geometría Draco inválida
 Invalid meshopt buffer	Datos Meshopt inválidos
 Unsupported required glTF extension	Extensión glTF obligatoria sin soporte
+
+Bold	Negrita
+Italic	Cursiva
+Solid Text	Texto sólido
+Character Spacing	Espaciado entre caracteres
+Line Spacing	Interlineado
+Edit Text	Editar texto
+Cannot read the font atlas	No se pudo leer el atlas de la fuente
+The text has no geometry	El texto no tiene geometría
+Select a curve or text	Seleccioná una curva o un texto
+Unparent the children before converting	Desemparentá los hijos antes de convertir

@@ -73,6 +73,7 @@ getScale	getScale() -> f	Sin argumentos: factor para adaptar tamaños a la panta
 getShared	getShared(clave) -> value	Lee el espacio compartido por todos los scripts.
 getSizePx	getSizePx(obj) -> w, h	Tamaño de un elemento 2D.
 getStep	getStep(routine, i, field)	Cambiar o leer un paso de una rutina (campos: "on", "n", "color", "ref", "modo", "entero").
+getText	getText(obj) -> string	Devuelve el contenido del texto.
 getType	getType(obj) -> text	Qué es: "mesh", "light", "camera", "empty", "armature", "text", "image", "button", "hitbox", "prefab", "rutina"... ("" si no existe).
 getVelocity	getVelocity(obj, vx [, vy, vz])	Le das una velocidad y el motor lo mueve solo.
 importW3D	importW3D(path) -> obj | nil	Agrega a la escena otro archivo .w3d mientras el juego corre.
@@ -174,6 +175,7 @@ setSizePx	setSizePx(obj, w, h)	Tamaño de un elemento 2D.
 setSoundObject	setSoundObject(obj, t)	Leer / cambiar un objeto Sonido: file (la fuente), active, volume, pitch, reverb, pan, start, clipStart, clipEnd, loop, positional, radius, range (y al leer duration, playing).
 setStep	setStep(routine, i, field, ...)	Cambiar o leer un paso de una rutina (campos: "on", "n", "color", "ref", "modo", "entero").
 setText	setText(obj, value)	Cambia el texto de un texto o botón, y el tamaño de letra.
+setTextStyle	setTextStyle(obj, options)	Configura la fuente, la geometría, la alineación y el espaciado del texto.
 setTexture	setTexture(img, "ruta.png")	Cambia la imagen, recorta una parte (con u1 < u0 o v1 < v0, espejada), o anima una hoja de cuadros.
 setTint	setTint(obj, r, g, b [, a])	Le cambia el color (valores de 0 a 1).
 setVertexPos	setVertexPos(m, i, x, y, z)	Leer y mover vértices uno por uno.

@@ -1,3 +1,4 @@
+#include "ViewPorts/TextEdit.h"
 #include "ViewPorts/ButtonDropdown.h"
 #include <algorithm>
 #include "ViewPorts/TextureSourceMenu.h"
@@ -94,6 +95,7 @@
 #include "objects/Particles.h" // Add > Particles (emisor de particulas del Core)
 #include "WhiskUI/objects/UI.h"
 #include "WhiskUI/objects/Text2D.h"
+#include "io/GeneratedTexture.h"
 #include "WhiskUI/objects/Image2D.h"
 #include "WhiskUI/objects/Rect2D.h"
 #include "WhiskUI/objects/Container2D.h"
@@ -2216,6 +2218,12 @@ Curve* AddBezierCircleObj() {
     cv->Tessellate(true);
     return cv;
 }
+void AddWorldText() {
+    Text2D* text = new Text2D(NULL, cursor3D.pos);
+    text->solid = true;
+    text->size = 1.0f;
+    AfterCreateAdd(text);
+}
 void AddBezierCurve()  { AfterCreateAdd(AddBezierCurveObj()); }
 void AddBezierCircle() { AfterCreateAdd(AddBezierCircleObj()); }
 
@@ -2228,28 +2236,55 @@ static bool IsFromLibNotice(Object* o);
 
 bool LayoutConvertCurveToMesh() {
     Curve* cv = (ActiveObj && ActiveObj->getType() == ObjectType::curve) ? (Curve*)ActiveObj : NULL;
-    if (!cv) { Notify(T("Select a curve"), true); return false; }
-    if (IsFromLibNotice(cv) || W3dPrefabIsGeneratedNotice(cv, true)) return false;
-    if (!cv->Childrens.empty()) { Notify(T("The curve has children: unparent them first"), true); return false; }
-    if (gCurveInEdit == cv) { InteractionMode = ObjectMode; UpdateActiveEditMesh(); }   // (vuelca la edicion)
-    if (cv->HasSplines()) cv->Tessellate(true);
-    if (!cv->vertex || cv->vertexSize < 1) { Notify(T("The curve is empty"), true); return false; }
+    Object* source=ActiveObj;
+    Text2D* text=source && source->getType()==ObjectType::text2d?static_cast<Text2D*>(source):NULL;
+    if (!cv && !text) { Notify(T("Select a curve or text"), true); return false; }
+    if (IsFromLibNotice(source) || W3dPrefabIsGeneratedNotice(source, true)) return false;
+    if (!source->Childrens.empty()) { Notify(T("Unparent the children before converting"), true); return false; }
+    if (cv && gCurveInEdit == cv) { InteractionMode = ObjectMode; UpdateActiveEditMesh(); }   // (vuelca la edicion)
+    if (cv && cv->HasSplines()) cv->Tessellate(true);
+    if (cv && (!cv->vertex || cv->vertexSize < 1)) { Notify(T("The curve is empty"), true); return false; }
+    Material* spriteMaterial=NULL;
+    if(text) {
+        const bool canvas=text->InCanvas();
+        bool hasGeometry=false;
+        if(canvas) {
+            bool previous=W3dRootCreating; W3dRootCreating=true;
+            Mesh surface(NULL,Vector3(0,0,0)); W3dRootCreating=previous;
+            hasGeometry=text->BuildTextMesh(&surface,false);
+        } else hasGeometry=text->Geometry(false)!=NULL;
+        if(!hasGeometry) { Notify(T("The text has no geometry"),true); return false; }
+        if(canvas || !text->solid) {
+            std::vector<unsigned char> rgba; int width,height; std::string msg;
+            if(!text->SpritePixels(rgba,width,height)) {Notify(T("Cannot read the font atlas"),true);return false;}
+            std::string path=W3dCreateTextureProjectFromPixels(text->name+" atlas",rgba,width,height,true,msg);
+            if(path.empty()) {Notify(msg,true);return false;}
+            Texture* atlas=TextureTake(path); if(!atlas) {Notify(T("Cannot read the font atlas"),true);return false;}
+            spriteMaterial=FactoryMaterial(new Material(text->name+" atlas"));
+            spriteMaterial->texture=atlas; spriteMaterial->transparent=true; spriteMaterial->lighting=false;
+            spriteMaterial->culling=false; spriteMaterial->repeat=false; spriteMaterial->alphaTest=1.0f/255.0f; spriteMaterial->filtered=!text->source.empty() && text->fontBitmap.empty();
+            for(int i=0;i<4;++i) spriteMaterial->diffuse[i]=text->color[i];
+        }
+    }
     UndoGroupStart();
     UndoCaptureSelection();
-    Object* parent = cv->Parent;
-    Mesh* m = new Mesh(parent, cv->pos);
-    m->SetRotSnapshot(cv->Rot(), cv->rotEuler);
-    m->rotMode = cv->rotMode;
-    m->scale = cv->scale;
-    m->visible = cv->visible;
-    m->renderable = cv->renderable;
-    m->isStatic = cv->isStatic;
-    m->projectsShadow = cv->projectsShadow;
-    m->receivesShadow = cv->receivesShadow;
-    m->bouncesLight = cv->bouncesLight;
-    m->catchesShadows = cv->catchesShadows;
-    m->inProbes = cv->inProbes;
-    if (!cv->BuildShapeMesh(m)) {
+    Object* parent = source->Parent;
+    Mesh* m = new Mesh(parent, source->pos);
+    m->SetRotSnapshot(source->Rot(), source->rotEuler);
+    m->rotMode = source->rotMode;
+    m->scale = source->scale;
+    m->visible = source->visible;
+    m->renderable = source->renderable;
+    m->isStatic = source->isStatic;
+    m->projectsShadow = source->projectsShadow;
+    m->receivesShadow = source->receivesShadow;
+    m->bouncesLight = source->bouncesLight;
+    m->catchesShadows = source->catchesShadows;
+    m->inProbes = source->inProbes;
+    if(text) {
+        text->BuildTextMesh(m,false);
+        if(spriteMaterial) m->materialsGroup[0].material=spriteMaterial;
+    } else if (!cv->BuildShapeMesh(m)) {
         // SIN FORMA: la linea teselada como vertices + aristas sueltas (como un path de malla)
         const int n = cv->vertexSize;
         m->vertexSize = n;
@@ -2268,14 +2303,14 @@ bool LayoutConvertCurveToMesh() {
         m->materialsGroup.push_back(g);
         m->ComputeBorders();
     }
-    const std::string name = cv->name;
+    const std::string name = source->name;
     // la malla nueva, en el lugar de la curva en su padre (el outliner no la manda al final)
     if (W3dMeshSpawnedHook) W3dMeshSpawnedHook();
-    MoveNextTo(m, cv, true);
+    MoveNextTo(m, source, true);
     DeselectAll(); m->Select();
     UndoCaptureCreation();
     // la curva se va (detachada: Ctrl+Z la devuelve)
-    DeselectAll(); cv->Select();
+    DeselectAll(); source->Select();
     UndoCaptureDeleted(false);
     // con la curva afuera, la malla se queda con su nombre
     if (m->FreeName(name) == name) W3dRenameObject(m, name, false);
@@ -2535,6 +2570,7 @@ static const MenuDef ADD[] = {
     { "Particles",  AddParticles,      NULL, ICON(IconType::particles) },
     { "Physics",    AddPhysics,          NULL, ICON(IconType::object) },
     { "Hitbox",     AddHitbox,          NULL, ICON(IconType::hitbox) },
+    { "Text",       AddWorldText,       NULL, ICON(IconType::textLetter) },
     { "Curve",      NULL,               NULL, ICON(IconType::curve),  &MenuCurvesAdd },   // Bezier, circulo y el path de nodos
     { "Armature",   AddArmature,        NULL, ICON(IconType::armature) },
     { "Camera",     AddCamera,          NULL, ICON(IconType::camera) },
@@ -4011,7 +4047,22 @@ static void SelectInitialBone(Armature* arm) {
     BoneSelBone(arm, arm->activeBone, true);
 }
 
+void LayoutEditText() {
+    if (!ActiveObj || ActiveObj->getType()!=ObjectType::text2d || IsFromLibNotice(ActiveObj) || !rootViewport) return;
+    Text2D* text=static_cast<Text2D*>(ActiveObj);
+    const int kind=text->InCanvas()?6:1;
+    ViewportBase* view=viewPortActive;
+    if(!view || view->ViewportKind()!=kind) {
+        std::vector<ViewportBase*> leaves;
+        LayoutCollectLeaves(rootViewport,leaves);
+        view=NULL;
+        for(size_t i=0;i<leaves.size();++i) if(leaves[i]->ViewportKind()==kind) {view=leaves[i];break;}
+    }
+    if(view) TextEditBegin(view,text);
+}
 static void LayoutActionMode(int aId) {
+    if(aId!=EditMode) TextEditEnd();
+    if(aId==EditMode && ActiveObj && ActiveObj->getType()==ObjectType::text2d) { LayoutEditText(); return; }
     if (aId == SpatialAnimationModeItem) {
         if (SpatialAnimationCanEdit(viewPortActive)) {
             LayoutActionMode(ObjectMode);
@@ -4079,10 +4130,10 @@ static void LayoutRebuildMenuMode() {
     MenuMode->Add(T("Object Mode"), ObjectMode, IconType::object);
     if (SpatialAnimationCanEdit(viewPortActive))
         MenuMode->Add(T("Animation"), SpatialAnimationModeItem, IconType::interp_bezier)->green = SpatialAnimationMode(viewPortActive);
-    MenuMode->Add(T("Edit Mode"),   EditMode,   isArm ? IconType::armature : isCurve ? IconType::curve : IconType::mesh);
+    MenuMode->Add(T("Edit Mode"),   EditMode,   (ActiveObj && ActiveObj->getType()==ObjectType::text2d) ? IconType::textLetter : isArm ? IconType::armature : isCurve ? IconType::curve : IconType::mesh);
     if (isArm) {
         MenuMode->Add(T("Pose Mode"), PoseMode, IconType::armature);
-    } else if (!isCurve) {
+    } else if (!isCurve && !(ActiveObj && ActiveObj->getType()==ObjectType::text2d)) {
         MenuMode->Add(T("Edit Normals"), NormalEditModeItem, IconType::normalCustom);
         MenuMode->Add(T("Vertex Paint"),  VertexPaint,  IconType::mesh);
         MenuMode->Add(T("Weight Paint"),  WeightPaint,  IconType::armature);   // (los pesos son de los huesos: el esqueleto)
@@ -4662,7 +4713,7 @@ static void UVSaveSelectTexture(UVEditor* uv) {
     Texture* t = uv ? uv->EditTexture(m) : UVShownTexture(m);
     gUVSavePath = t ? t->path : std::string();
 }
-static bool SaveProjectToDisk();                               // (definidas con el menu Archivo del IDE)
+bool SaveProjectToDisk();                               // (definidas con el menu Archivo del IDE)
 static std::string FolderLibraryOf(int view, const std::string& id);
 static void UVSaveExternalPicked(const std::string& picked) {
     Texture* t = UVSaveTexture(); TextureEditable* te = t ? TexEditGet(t) : NULL;
@@ -4992,7 +5043,7 @@ static void LayoutOpenMenu2DAdd(int x, int y) {
     if (!gMenu2DAdd) gMenu2DAdd = new PopupMenu();
     gMenu2DAdd->Clear();
     gMenu2DAdd->title = T("Add");
-    gMenu2DAdd->Add(T("Text"), 0, (int)IconType::list);
+    gMenu2DAdd->Add(T("Text"), 0, (int)IconType::textLetter);
     gMenu2DAdd->Add(T("Image"), 1, (int)IconType::photo);
     gMenu2DAdd->Add(T("Rectangle"), 2, (int)IconType::plane);
     gMenu2DAdd->Add(T("Container"), 3, (int)IconType::folder);
@@ -5095,6 +5146,7 @@ static void LayoutOpenMenu2DSelect(int x, int y) {
 }
 
 // ---- menu Objeto del Editor 2D: Transformar (G/R/S) + duplicar/emparentar/borrar ----
+static bool gMenu2DNotText=true;
 static PopupMenu* gMenu2DObj = NULL;
 static PopupMenu* gMenu2DXform = NULL;
 static PopupMenu* gMenu2DContext = NULL;
@@ -5104,6 +5156,8 @@ static Editor2D* gEditor2DMenu = NULL;   // el editor que abrio el menu (para G/
 static void LayoutAction2DObject(int id) {
     Editor2D* ed = gEditor2DMenu;
     switch (id) {
+        case 702: LayoutConvertCurveToMesh(); break;
+        case 703: LayoutEditText(); break;
         case 100: if (ed) ed->StartXform2D(1); break;      // Move (G)
         case 101: if (ed) ed->StartXform2D(2); break;      // Rotate (R)
         case 102: if (ed) ed->StartXform2D(3); break;      // Scale (S)
@@ -5162,6 +5216,8 @@ static void LayoutBuildMenu2DObj() {
         gMenu2DObj->Add(T("Transform"), 0, IconType::move, gMenu2DXform);
         gMenu2DObj->Add(T("Snap"), 0, IconType::snap, gMenu2DSnap);
         gMenu2DObj->Add(T("Visibility"), 0, IconType::visible, gMenu2DVisibility);
+        gMenu2DObj->Add(T("Edit Text"),703)->gray=&gMenu2DNotText;
+        gMenu2DObj->Add(T("Convert to Mesh"),702,IconType::mesh)->gray=&gMenu2DNotText;
         gMenu2DObj->Add(T("Duplicate Objects"), 1, IconType::copy)->shortcut = "@2d.duplicate";
         gMenu2DObj->Add(T("Set Parent"), 40);
         gMenu2DObj->Add(T("Clear Parent"), 41);
@@ -5170,6 +5226,7 @@ static void LayoutBuildMenu2DObj() {
 }
 
 static void LayoutOpenMenu2DObj(Editor2D* ed, int x, int y) {
+    gMenu2DNotText=!ActiveObj || ActiveObj->getType()!=ObjectType::text2d;
     gEditor2DMenu = ed;
     LayoutBuildMenu2DObj();
     if (OpenMenu && OpenMenu != gMenu2DObj) OpenMenu->Close();
@@ -5239,6 +5296,8 @@ static void LayoutOpenMenu2DView(Editor2D* ed, int x, int y) {
 // click en la barra del Editor 2D: por ROL (BarRole2D), no por indice -> agregar/reordenar
 // botones no rompe el dispatch (mismo esquema que la barra del 3D).
 static void Layout2DAnimationMode(int id) {
+    if(id==2){LayoutEditText();return;}
+    TextEditEnd();
     if (id) {
         if (!SpatialAnimationCanEdit(viewPortActive)) return;
         LayoutModePick(ObjectMode);
@@ -5258,7 +5317,9 @@ static bool LayoutClickBar2D(Editor2D* ed, int mx, int my) {
         switch (b->role) {
             case BR2D_Mode: {
                 static PopupMenu menu; menu.Clear(); menu.action=Layout2DAnimationMode;
-                menu.Add(T("Object Mode"),0,IconType::object)->green=!SpatialAnimationMode(ed);
+                menu.Add(T("Object Mode"),0,IconType::object)->green=!SpatialAnimationMode(ed) && !TextEditBuffer(ed);
+                if(ActiveObj && ActiveObj->getType()==ObjectType::text2d)
+                    menu.Add(T("Edit Mode"),2,IconType::textLetter)->green=TextEditBuffer(ed)!=NULL;
                 if (SpatialAnimationCanEdit(ed))
                     menu.Add(T("Animation"),1,IconType::interp_bezier)->green=SpatialAnimationMode(ed);
                 if(OpenMenu && OpenMenu!=&menu)OpenMenu->Close(); menu.Open(bx,by,MenuScreenW,MenuScreenH);OpenMenu=&menu;return true;
@@ -5359,7 +5420,7 @@ static std::string FolderLibraryOf(int view, const std::string& id) {
     return std::string();
 }
 // guardar el .w3d del disco (lo que vive ADENTRO recien queda en el archivo despues de esto)
-static bool SaveProjectToDisk() {
+bool SaveProjectToDisk() {
     extern std::string w3dPath;
     return !w3dPath.empty() && W3dContainerHasMounted() && !W3dContainerInMemory() && SaveW3D(w3dPath);
 }
@@ -10037,6 +10098,10 @@ bool LayoutToggleEditMode() {
     if (state != editNavigation) return false; // no en medio de un transform
     if (!ActiveObj) return false;
     if (LoopCutActive()) LoopCutCancel();
+    if(ActiveObj->getType()==ObjectType::text2d) {
+        if(TextEditBuffer(viewPortActive)) TextEditEnd(); else LayoutEditText();
+        return true;
+    }
     // ARMATURE: Tab alterna Object <-> Pose (antes Tab no hacia nada con un esqueleto seleccionado).
     // Desde el EDIT de huesos, Tab tambien sale (a Pose): cierra el grab pendiente y prepara el
     // skin autorado (el rig editado tiene que deformar apenas se posa).

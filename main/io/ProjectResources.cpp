@@ -393,6 +393,14 @@ public:
 // las mallas huerfanas cuyos materiales NO se pudieron leer (entrada rota): no se reintenta por
 // cuadro (por serial; se olvida al invalidar: abrir, guardar)
 static std::set<int> gUnreadableMats;
+Material** W3dObjectMaterialSlot(Object* object) {
+    if (!object) return NULL;
+    switch (object->getType()) {
+        case ObjectType::curve:  return &static_cast<Curve*>(object)->material;
+        case ObjectType::text2d: return &static_cast<Text2D*>(object)->material;
+        default: return NULL;
+    }
+}
 // usuarios de cada material: cada MALLA de la escena que lo usa en alguna parte cuenta una
 // vez, y cada malla HUERFANA del registro (se guarda con sus materiales) tambien
 static void UsersMaterials(std::map<const Material*, int>& count) {
@@ -400,6 +408,10 @@ static void UsersMaterials(std::map<const Material*, int>& count) {
     ObjectsScene(objs);
     std::map<const MeshResource*, int> useMesh;
     for (size_t i = 0; i < objs.size(); i++) {
+        if (Material** slot = W3dObjectMaterialSlot(objs[i])) {
+            if (*slot) ++count[*slot];
+            continue;
+        }
         if (objs[i]->getType() != ObjectType::mesh) continue;
         const Mesh* m = (const Mesh*)objs[i];
         if (m->mesh) useMesh[m->mesh]++;
@@ -486,11 +498,16 @@ Material* W3dMaterialCopyWithUndo(const Material* of, const std::string& base) {
 // material vuelve de su cementerio: W3dResourcesCheckPurged). Rehacer las vuelve a dejar sin el.
 struct UndoRemovedMat {
     Material* m;
+    std::vector<Object*> singleMaterialObjects;
     std::vector<Mesh*> meshes; std::vector<int> parts;
     bool removed;
 };
 static void UndoRemovedMatApply(void* d) {
     UndoRemovedMat* u = (UndoRemovedMat*)d;
+    for (size_t i = 0; i < u->singleMaterialObjects.size(); ++i) {
+        Material** slot = W3dObjectMaterialSlot(u->singleMaterialObjects[i]);
+        if (slot) *slot = u->removed ? u->m : NULL;
+    }
     for (size_t i = 0; i < u->meshes.size(); i++) {
         Mesh* m = u->meshes[i];
         if (!m || u->parts[i] < 0 || u->parts[i] >= (int)m->materialsGroup.size()) continue;
@@ -502,6 +519,8 @@ static void UndoRemovedMatApply(void* d) {
 }
 static void UndoRemovedMatUnlink(void* d, Object* deleted) {
     UndoRemovedMat* u = (UndoRemovedMat*)d;
+    for (size_t i = 0; i < u->singleMaterialObjects.size(); ++i)
+        if (u->singleMaterialObjects[i] == deleted) u->singleMaterialObjects[i] = NULL;
     for (size_t i = 0; i < u->meshes.size(); i++) if ((Object*)u->meshes[i] == deleted) u->meshes[i] = NULL;
 }
 static void UndoRemovedMatFree(void* d) { delete (UndoRemovedMat*)d; }
@@ -582,6 +601,10 @@ public:
         std::vector<Object*> objs;
         ObjectsScene(objs);
         for (size_t i = 0; i < objs.size(); i++) {
+            if (Material** slot = W3dObjectMaterialSlot(objs[i])) {
+                if (*slot == mat) out.push_back(objs[i]);
+                continue;
+            }
             if (objs[i]->getType() != ObjectType::mesh) continue;
             const Mesh* m = (const Mesh*)objs[i];
             bool uses = false;
@@ -611,6 +634,10 @@ public:
         std::vector<Object*> objs;
         ObjectsScene(objs);
         for (size_t i = 0; i < objs.size(); i++) {
+            if (Material** slot = W3dObjectMaterialSlot(objs[i])) {
+                if (*slot == mat) u->singleMaterialObjects.push_back(objs[i]);
+                continue;
+            }
             if (objs[i]->getType() != ObjectType::mesh) continue;
             Mesh* m = (Mesh*)objs[i];
             for (size_t g = 0; g < m->materialsGroup.size(); g++) {
@@ -2512,7 +2539,7 @@ bool W3dBakeOverwritesSource(const std::set<const Texture*>& targets) {
     ObjectsScene(objects);
     std::set<Material*> assigned;
     for (size_t i = 0; i < objects.size(); ++i) {
-        if (objects[i]->getType() == ObjectType::curve) assigned.insert(((Curve*)objects[i])->material);
+        if (Material** slot = W3dObjectMaterialSlot(objects[i])) assigned.insert(*slot);
         if (objects[i]->getType() != ObjectType::mesh) continue;
         Mesh* mesh = (Mesh*)objects[i];
         for (size_t g = 0; g < mesh->materialsGroup.size(); ++g) {

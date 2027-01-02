@@ -18,6 +18,7 @@
  * ==============================================================================
  */
 
+#include "ViewPorts/TextEdit.h"
 #include "w3dlayout.h"
 #include "w3dmouse.h" // cursor virtual (W3dMouseWarp para el ruteo)
 #include <e32keys.h>
@@ -310,6 +311,7 @@ static void W3dLoadTextureIn(Material* aMat) {
 // soft-izq = pasar a la barra); >= 0 = BARRA (script/save/refresh, ver LayoutBarraFoco*). Estas funciones son el
 // puente que usa el container (bloque T9 de OfferKeyEventL) y los hooks del T9 (W3dT9IDE*).
 static IDE* IDEActivePtr() {
+    if(IDE* text=TextEditBuffer(viewPortActive)) return text;
     if (viewPortActive && viewPortActive->isLeaf() && viewPortActive->ViewportKind() == 8) return (IDE*)viewPortActive;
     return 0;
 }
@@ -328,7 +330,7 @@ void W3dLayoutIDEArrow(int aScan, bool shift) {
     else if (aScan == EStdKeyDownArrow)  i->MoveCursor(+1, 0, shift);
     g_redraw = true;
 }
-void W3dLayoutIDEExitEdit() { IDE* i = IDEActivePtr(); if (i) i->barFocusIndex = 0; g_redraw = true; } // -> modo barra
+void W3dLayoutIDEExitEdit() { if(TextEditBuffer(viewPortActive)){TextEditEnd();return;} IDE* i = IDEActivePtr(); if (i) i->barFocusIndex = 0; g_redraw = true; } // -> modo barra
 bool W3dLayoutIDEInBar()      { IDE* i = IDEActivePtr(); return (i && i->barFocusIndex >= 0) ? true : false; }
 void W3dLayoutIDEReturnEdit(){ IDE* i = IDEActivePtr(); if (i) i->barFocusIndex = -1; g_redraw = true; } // barra -> editar
 bool W3dLayoutIDEStartWord() {

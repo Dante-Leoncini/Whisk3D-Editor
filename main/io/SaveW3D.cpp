@@ -1,3 +1,5 @@
+#include "WhiskUI/objects/Text2D.h"
+#include "ViewPorts/IDE.h"
 #include "io/AudioModifiers.h"
 #include "ViewPorts/Editor2D.h"
 // ============================================================================
@@ -2593,6 +2595,10 @@ static void WriteObject(std::string& s, Object* o, int ind, CtxSave* cx, bool* f
         // que conserva la subcarpeta, ej "content/menu.w3dui"). Una UI nueva
         // toma "<nombre>.w3dui", bajo content/ con la estructura nueva.
         UI* u = (UI*)o;
+        const std::vector<Object*>& texts=W3dLiveOfType(ObjectType::text2d);
+        for(size_t i=0;i<texts.size();++i) {
+            Text2D* text=static_cast<Text2D*>(texts[i]); if(text->InCanvas()) MatRegisterOne(text->material);
+        }
         if (gDry || !cx->esc) {
             // (en seco: la escena UI tal como quedo en su entrada; lo que se le edito se ve al guardar)
             JSang(s, ind + 1); s += "\"type\": \"ui\",\n";
@@ -3103,6 +3109,51 @@ static void WriteObject(std::string& s, Object* o, int ind, CtxSave* cx, bool* f
     //  una propiedad del objeto y lo escribe WriteConstraints, que corre para TODOS
     //  los tipos mas abajo. Los .w3d viejos con nodos "constraint" se siguen LEYENDO:
     //  el lector los migra al abrir, ver import_w3d.cpp)
+    else if (t == ObjectType::text2d) {
+        Text2D* text = static_cast<Text2D*>(o);
+        JSang(s, ind + 1); s += "\"type\": \"text\",\n";
+        CommonFields(s, ind + 1, o);
+        s += ",\n"; JSang(s, ind+1); s += "\"size\": "; JNum(s, text->size);
+        s += ",\n"; JSang(s, ind+1); s += "\"depth\": "; JNum(s, text->depth);
+        s += ",\n"; JSang(s, ind+1); s += "\"resolution\": "; JNum(s, text->resolution);
+        s += ",\n"; JSang(s, ind+1); s += "\"renderResolution\": "; JNum(s, text->renderResolution);
+        s += ",\n"; JSang(s, ind+1); s += "\"spacing\": "; JNum(s, text->spacing);
+        s += ",\n"; JSang(s, ind+1); s += "\"lineSpacing\": "; JNum(s, text->lineSpacing);
+        s += ",\n"; JSang(s, ind+1); s += "\"alignH\": "; JNum(s, text->alignH);
+        s += ",\n"; JSang(s, ind+1); s += "\"alignV\": "; JNum(s, text->alignV);
+        s += ",\n"; JSang(s, ind+1); s += "\"decimals\": "; JNum(s, text->decimals);
+        s += ",\n"; JSang(s, ind+1); s += "\"contentType\": "; JNum(s, text->type);
+        s += ",\n"; JSang(s, ind+1); s += "\"lines\": "; JNum(s, text->lines);
+        s += ",\n"; JSang(s, ind+1); s += "\"palColor\": "; JNum(s, text->palColor);
+        s += ",\n"; JSang(s, ind+1); s += "\"solid\": "; s += text->solid ? "true" : "false";
+        s += ",\n"; JSang(s, ind+1); s += "\"bold\": "; s += text->bold ? "true" : "false";
+        s += ",\n"; JSang(s, ind+1); s += "\"italic\": "; s += text->italic ? "true" : "false";
+        s += ",\n"; JSang(s, ind+1); s += "\"autoSize\": "; s += text->autoSize ? "true" : "false";
+        s += ",\n"; JSang(s, ind+1); s += "\"text\": "; JEsc(s, text->text);
+        s += ",\n"; JSang(s, ind+1); s += "\"color\": "; s += "["; for (int i=0;i<4;++i) { if(i) s += ","; JNum(s,text->color[i]); } s += "]";
+        s += ",\n"; JSang(s, ind+1); s += "\"textValues\": "; s += "["; for (size_t i=0;i<text->textValues.size();++i) { if(i) s += ","; JEsc(s,text->textValues[i]); } s += "]";
+        if (!text->fontBitmap.empty()) {
+            std::string sidecar=text->fontBitmap.substr(0,text->fontBitmap.find_last_of('.'))+".json";
+            Asset(cx, sidecar);
+        }
+        if (text->solid && text->source.empty() && text->outlineFallback.empty()) text->outlineFallback=text->OutlinePath();
+        if (!text->outlineFallback.empty() && !gDry) {
+            std::string license=text->DefaultFontFolder()+"Liberation-LICENSE.txt";
+            s += ",\n"; JSang(s,ind+1); s += "\"outlineLicense\": "; JEsc(s,Asset(cx,license));
+        }
+        if (!text->source.empty()) {
+            s += ",\n"; JSang(s, ind+1); s += "\"source\": "; JEsc(s, Asset(cx,text->source));
+        }
+        if (!text->fontBitmap.empty()) {
+            s += ",\n"; JSang(s, ind+1); s += "\"fontBitmap\": "; JEsc(s, Asset(cx,text->fontBitmap));
+        }
+        if (!text->outlineFallback.empty()) {
+            s += ",\n"; JSang(s, ind+1); s += "\"outlineFallback\": "; JEsc(s, Asset(cx,text->outlineFallback));
+        }
+        if (text->material) { MatRegisterOne(text->material);
+            s += ",\n"; JSang(s, ind+1); s += "\"material\": "; JEsc(s,text->material->name);
+        }
+    }
     else if (t == ObjectType::curve) {
         // CURVE cargada de archivo (riel de camara): se referencia su archivo de
         // origen (la rama sin origen ya se conto arriba en gNotCovered)
@@ -3659,6 +3710,7 @@ static void WriteFlipbooks(std::string& s) {
 // ===========================================================================
 namespace {
 struct RestOne {
+    std::string text;
     Object*    o;
     Vector3    pos, scale, rotEuler;
     Quaternion rot;
@@ -3729,6 +3781,7 @@ class RestAnimObjects {
                 const RestOne& g = previous[i];
                 Object* o = g.o;
                 if (!o) continue;
+                if(o->getType()==ObjectType::text2d) static_cast<Text2D*>(o)->text=g.text;
                 o->pos = g.pos; o->scale = g.scale; o->SetRotSnapshot(g.rot, g.rotEuler);
                 o->visible = g.visible; o->renderable = g.renderable;
                 if (UI2D_IsElement2D(o)) {
@@ -3815,6 +3868,7 @@ class RestAnimObjects {
         // la pose de la pantalla de 'o' (el destructor se la devuelve)
         void Snapshot(Object* o) {
             RestOne g = RestOne();
+            if(o->getType()==ObjectType::text2d) g.text=static_cast<Text2D*>(o)->text;
             if (UI2D_IsElement2D(o)) {
                 const Element2D& element = *static_cast<const Element2D*>(o);
                 g.rotation2D = element.rot2d; g.opacity = element.opacity; g.mix = element.mix;

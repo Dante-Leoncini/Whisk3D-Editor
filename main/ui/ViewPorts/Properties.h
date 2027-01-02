@@ -254,6 +254,8 @@ struct PropertiesRows {
     PropBool* propLightIgnOrder;   // "Ignorar orden del arbol" (pre-pase) vs solo lo que sigue en el arbol   // pestania de luz: TODAS las propiedades editables de la luz GL
     // tarjeta del elemento TEXTO 2D (se edita en el Editor 2D)
     GroupPropertie* propText2D;
+    PropBool *textSolid, *textBold, *textItalic;
+    PropFloat *textDepth, *textPreview, *textRender, *textSpacing, *textLineSpacing;
     // las filas COMUNES de cada tipo de elemento 2D (Rows2D: arriba)
     Rows2D rowsT2d, rowsImg, rowsRect, rowsCont, rowsBtn, rowsVid, rowsS9;
     PropButton* propT2dLines;     // desplegable: una linea / por palabras / cualquier parte

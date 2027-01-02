@@ -36,7 +36,7 @@ void ActionRTValues();
 void PostRowsPanel(Properties* panel);
 void SyncFieldsRender(Properties* panel);
 void PropsSetRenderOutputText(bool folder, const std::string& value);
-bool PropsCommitDestinationText(TextField* field, const std::string& before);
+bool PropsCommitTextField(TextField* field, const std::string& before);
 void TextFieldCommitDestination();    // confirma el texto antes de usar el historial o guardar
 void SyncRenderGame(Properties* panel);
 void SyncBackground(Properties* panel);

@@ -14,7 +14,7 @@ La resolución indica cuántos tramos aproximan cada segmento curvo de un glifo 
 
 ## Animar lo que dice
 
-Escribí el contenido que querés mostrar y poné una clave en el rombo de la propiedad **Texto**. Andá a otro fotograma, cambiá el contenido e insertá otra clave. En la hoja de tiempos aparece el canal **Texto**. Por ejemplo, con «Preparados» en el fotograma 1 y «¡Ya!» en el 24, el cambio ocurre exactamente en el 24.
+Escribí el contenido que querés mostrar y poné una clave en el rombo de la propiedad **Texto**. Andá a otro fotograma, cambiá el contenido e insertá otra clave. En la hoja de tiempos aparece el canal **Texto**. Por ejemplo, con «Preparados» en el fotograma 1 y «¡Ya!» en el 24, el cambio ocurre exactamente en el 24. Las claves de texto siempre usan interpolación constante y mantienen la frase hasta la clave siguiente.
 
 ## Cambiar el texto desde Lua
 

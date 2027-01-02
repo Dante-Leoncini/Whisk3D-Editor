@@ -1,3 +1,4 @@
+#include "ViewPorts/TextEdit.h"
 #include "ViewPorts/SpatialAnimation.h"
 #include "ViewPorts/Editor2D.h"
 #include "W3dColors.h"
@@ -626,7 +627,10 @@ void Editor2D::Render() {
 
     // el GIZMO 2D sobre los elementos elegidos (no en la vista de juego ni jugando: ver Gizmo2DPivot)
     if (chrome && SpatialAnimationMode(this)) SpatialAnimationRender(this);
-    if (chrome) Gizmo2DRender(this);
+    if (chrome) {
+        if(TextEditBuffer(this)) TextEditDraw(this);
+        else Gizmo2DRender(this);
+    }
 
     // Shift+D: las copias recien ahora tienen posicion resuelta -> arrancar el mover
     if (moveAfterDuplicate) {
@@ -635,6 +639,10 @@ void Editor2D::Render() {
     }
 
     if(Button* b=BarRoleBtn(BarButtons,BR2D_Mode)){b->text=T(SpatialAnimationMode(this)?"Animation":"Object");b->icon=SpatialAnimationMode(this)?IconType::interp_bezier:IconType::object;}
+    if(TextEditBuffer(this)) {
+        Button* mode=BarRoleBtn(BarButtons,BR2D_Mode);
+        if(mode){ mode->text=T("Editing");mode->icon=IconType::textLetter; }
+    }
     SpatialAnimationBarSync(this, !gameView);
     for(size_t i=0;i<BarButtons.size();++i){Button* b=BarButtons[i];if(b->role==BR2D_Add||b->role==BR2D_Object||b->role==BR2D_Select||b->role==BR2D_Pivot||b->role==BR2D_Orientation)b->visible=!SpatialAnimationMode(this);}
     // el boton View (el del monitor) se pone VERDE mientras la VISTA DE JUEGO esta

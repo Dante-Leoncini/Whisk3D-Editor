@@ -1,3 +1,4 @@
+#include "ViewPorts/TextEdit.h"
 #include "edit/BoneDisplay.h"
 #include "objects/Curve.h"
 #include "app/W3dShortcuts.h"
@@ -4997,7 +4998,7 @@ void Viewport3D::RenderOverlay() {
     // en los modos de pintura el cursor 3D no sirve para nada (no se agrega ni se transforma): se oculta
     const bool paintCursor = W3dBrushMode(InteractionMode);
     if (show3DCursor && !paintCursor) Render3Dcursor();
-    if (showOverlays && !paintCursor) GizmoRender(this);   // gizmo de mover (Overlays > Gizmo)
+    if (showOverlays && !paintCursor && !TextEditBuffer(this)) GizmoRender(this);   // gizmo de mover (Overlays > Gizmo)
     if (showOverlays && NormalEditActive()) NormalEditDraw();
     if (showOverlays && !paintCursor) ProportionalRender(this);   // circulo de influencia del proportional editing
 
@@ -5264,7 +5265,10 @@ void Viewport3D::RenderUI() {
     // estado GL 2D sin resetear). (Usa el viewport ya seteado en Render().)
     {
         State2D();
-        if (!g_pureGame && !(AnimIsGame && GameSimActive()) && SpatialAnimationMode(this)) SpatialAnimationRender(this);
+        if (!g_pureGame && !(AnimIsGame && GameSimActive())) {
+            if(SpatialAnimationMode(this)) SpatialAnimationRender(this);
+            TextEditDraw(this);
+        }
         // la INTERFAZ 2D del juego/programa, dibujada sobre la PANTALLA DEL JUEGO (no sobre
         // el viewport entero, que era lo que la dejaba "aplastada": estirar el lienzo al
         // rect del viewport escala X e Y con factores distintos y ademas descuadra el HUD
@@ -5399,6 +5403,7 @@ void Viewport3D::RenderUI() {
                               (InteractionMode == WeightPaint)  ? (int)IconType::armature :   // (los pesos: el esqueleto)
                               (InteractionMode == TexturePaint) ? (int)IconType::texture : (int)IconType::mesh;
             }
+            if(bMode && TextEditBuffer(this)){bMode->text=T("Editing");bMode->icon=IconType::textLetter;}
             const bool inEdit = isMesh && InteractionMode == EditMode;
             // Las normales usan la misma seleccion, pero tienen su propio menu.
             const bool editGeometry = inEdit && !normals;

@@ -1,3 +1,4 @@
+#include "WhiskUI/objects/Text2D.h"
 #include "ViewPorts/SpatialAnimation.h"
 #include "io/PrefabsEditor.h"
 #include "objects/InstancePrefab.h"
@@ -94,7 +95,7 @@ static bool PickSelectable(Object* obj) {
     { extern bool g_showSounds; if (t == ObjectType::sound && !g_showSounds) return false; }   // (overlay "Sounds")
     if (t == ObjectType::hitbox && !HitboxDraws()) return false;   // la MISMA regla que su dibujo
     if ((t == ObjectType::lightProbe || t == ObjectType::reflectionProbe) && !LightProbeDraws()) return false;
-    return t == ObjectType::mesh || t == ObjectType::curve || t == ObjectType::camera ||
+    return (t == ObjectType::text2d && !static_cast<Text2D*>(obj)->InCanvas()) || t == ObjectType::mesh || t == ObjectType::curve || t == ObjectType::camera ||
            t == ObjectType::light || t == ObjectType::empty ||
            t == ObjectType::instance || t == ObjectType::armature ||
            t == ObjectType::hitbox || t == ObjectType::sound || t == ObjectType::lightProbe || t == ObjectType::reflectionProbe;
@@ -212,6 +213,9 @@ static void PickPaint(Object* obj, bool overlayPass, ScenePickOptions& options) 
         w3dEngine::Color4f((id & 0x1F) / 31.0f, ((id >> 5) & 0x3F) / 63.0f, nearby ? 1.0f : 0.0f, 1.0f);
         if (type == ObjectType::mesh) {
             PickPaintMesh(static_cast<Mesh*>(obj), false);
+        } else if (type == ObjectType::text2d) {
+            Mesh* shape=static_cast<Text2D*>(obj)->Geometry(false);
+            if(shape) PickPaintMesh(shape,false);
         } else if (type == ObjectType::curve) {
             PickPaintCurve(static_cast<Curve*>(obj), options.curveWires);
         } else if (type == ObjectType::armature) {

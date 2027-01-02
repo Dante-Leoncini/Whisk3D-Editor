@@ -316,11 +316,19 @@ static Material* PanelPartMaterial(Properties* panel, Mesh* mesh) {
     Material** layer = LayerMatPlace(mesh, part, LayerPickedMat(mesh, part));
     return layer ? *layer : mesh->materialsGroup[part].material;
 }
+// Curvas y textos sólidos asignan un único material a toda su geometría.
+static Material** SingleMaterialSlot() {
+    if (ActiveObj && ActiveObj->getType() == ObjectType::text2d) {
+        Text2D* text = static_cast<Text2D*>(ActiveObj);
+        if (!text->solid || text->InCanvas()) return NULL;
+    }
+    return W3dObjectMaterialSlot(ActiveObj);
+}
 // material que muestra el panel (el del mesh part activo) -> para el Ctrl+Z de modificacion de material
 static Material* AssignedMaterialUI(){
     Material* rec = ResourceMaterialUI();
     if (rec) return rec;
-    if (ActiveObj && ActiveObj->getType() == ObjectType::curve) return static_cast<Curve*>(ActiveObj)->material;
+    if (Material** slot = SingleMaterialSlot()) return *slot;
     return PanelPartMaterial(PropsActive, MaterialMesh());
 }
 static Material* ActiveMaterialUI() { return AssignedMaterialUI(); }
@@ -822,21 +830,19 @@ static void SyncObjectName(Properties* p){
 
 // TEXTO del elemento 2D: el campo propT2dText muestra t->text y, al perder el foco, escribe lo
 // tipeado. Mismo patron que SyncObjectName (commit al desenfocar + sync de display).
-static std::string* g_t2dEditTarget = NULL;
-static void SyncText2D(Properties* p){
-    if (!p || !p->propT2dText) return;
-    Text2D* t = (ActiveObj && ActiveObj->getType() == ObjectType::text2d) ? (Text2D*)ActiveObj : NULL;
-    PropText* pt = p->propT2dText;
-    bool focus = TextFieldLive(&pt->field);   // (en vivo: un Esc re-escribe el texto de antes)
-    if (focus && !g_t2dEditTarget && t) g_t2dEditTarget = &t->text;
-    if (focus && g_t2dEditTarget && *g_t2dEditTarget != pt->field.text){
-        *g_t2dEditTarget = pt->field.text;   // VISTA PREVIA EN VIVO: cada tecla se ve en el lienzo
-        g_redraw = true;
-    }
-    if (!focus && g_t2dEditTarget){
-        g_t2dEditTarget = NULL;
-    }
-    if (!focus && t && pt->field.text != t->text){ pt->field.SetText(t->text); g_redraw = true; }
+static void SetTextContent(Text2D& text, const std::string& value) {
+    if (text.text == value) return;
+    text.text = value;
+    W3dTouchedChanges();
+    RTInvalidate();
+    g_redraw = true;
+}
+static void SyncText2D(Properties* p) {
+    if (!p || !p->propT2dText || !ActiveObj || ActiveObj->getType() != ObjectType::text2d) return;
+    Text2D& text = *static_cast<Text2D*>(ActiveObj);
+    TextField& field = p->propT2dText->field;
+    if (TextFieldLive(&field) && p->target == ActiveObj) SetTextContent(text, field.text);
+    else if (field.text != text.text) { field.SetText(text.text); g_redraw = true; }
 }
 
 // DISTANCIAS del LOD: el campo muestra "20, 45, 90" y lo tipeado se aplica EN VIVO
@@ -1126,34 +1132,39 @@ static void PropsCurveTilt()   { PropsCurvePointsApply(false); }
 // el MATERIAL: ninguno (el por defecto), uno del proyecto o uno nuevo
 static PopupMenu* gCvMatMenu = NULL;
 static std::vector<Material*> gCvMatList;
+extern void LayoutEditText();
+static void PropsTextModeChanged() {
+    if(PropsActive) PropsActive->target=NULL;
+    PropsLayoutDirty(); RebindMaterialMeshPart(); RTInvalidate(); W3dTouchedChanges(); g_redraw=true;
+}
 static void PropsCurveMatPicked(int id) {
-    Curve* cv = PropsCurveActive();
-    if (!cv) return;
+    Material** slot = SingleMaterialSlot();
+    if (!slot) return;
     Material* material = NULL;
     if (id == 1) material = FactoryMaterial(new Material(FreeMaterialName()));
     else if (id >= 2 && id - 2 < (int)gCvMatList.size()) material = gCvMatList[(size_t)(id - 2)];
     else if (id != 0) return;
-    if (cv->material == material) return;
-    UndoCaptureCurveSettings(cv);
-    cv->material = material;
+    if (*slot == material) return;
+    UndoCaptureObjectMaterial(ActiveObj, slot);
+    *slot = material;
     RebindMaterialMeshPart();
     PropsCurveShape();
 }
 static void PropsCurveMatMenu() {
     PropButton* b = PropButton::running;   // (la fila de ESTE panel que se toco)
     if (!b) return;
-    Curve* cv = PropsCurveActive();
+    Material* assigned=AssignedMaterialUI();
     if (!gCvMatMenu) { gCvMatMenu = new PopupMenu(); gCvMatMenu->action = PropsCurveMatPicked; }
     gCvMatMenu->Clear();
     gCvMatMenu->title = T("Material");
-    gCvMatMenu->Add(T("Default"), 0)->green = (cv && !cv->material);
+    gCvMatMenu->Add(T("Default"), 0)->green = !assigned || assigned == MaterialDefault;
     gCvMatMenu->Add(T("New Material"), 1, IconType::material);
     gCvMatList.clear();
     for (size_t i = (size_t)MaterialsBase(); i < Materials.size(); i++) {
         Material* mt = Materials[i];
         if (!mt || mt == MaterialDefault) continue;
         gCvMatList.push_back(mt);
-        gCvMatMenu->Add(mt->name, (int)gCvMatList.size() + 1)->green = (cv && cv->material == mt);
+        gCvMatMenu->Add(mt->name, (int)gCvMatList.size() + 1)->green = assigned==mt;
     }
     OpenMenuUnderButton(gCvMatMenu, b->button);
 }
@@ -1188,7 +1199,7 @@ static void PropsCurveBuild(Properties* p) {
     r.renderRes = PropsCurveFloat(r.card, "Render Curve Resolution", "", 0.0f, 256.0f,
                                 1.0f, 4.0f, 0.1f, true, PropsCurveShape);
     r.mat = new PropButton(T("Material"));
-    r.mat->withLabel = true; r.mat->inColumn = true;
+    r.mat->withLabel = true;
     r.mat->button->dropdown = true;
     r.mat->action = PropsCurveMatMenu;
     p->propMaterial->properties.insert(p->propMaterial->properties.begin(), r.mat);
@@ -8051,7 +8062,7 @@ static void ActionKfFrame(){
 static void ActionKfValue(){
     if (KfCountPicked() > 1){ DopeKeysSetValue(g_kfValue); KfApplied(); return; }
     int i; AnimProperty* ap = DopeActiveKeyframe(&i); if (!ap) return;
-    if (ap->keyframes[i].value == g_kfValue) return;
+    if (ap->Property == AnimText || ap->keyframes[i].value == g_kfValue) return;
     UndoKeyframesStart(); ap->keyframes[i].value = g_kfValue; UndoKeyframesConfirm(); KfApplied();
 }
 static void ActionKfHandles(){
@@ -8075,7 +8086,7 @@ static void ActionKfOutDV(){ ActionKfHandleField(1, 1, g_kfOutDV); }
 static void ActionMenuKfInterp(int id){
     if (id >= 0 && KfCountPicked() > 1){ DopeKeysSetInterp(id); KfApplied(); id = -1; }
     if (id >= 0){ int i; AnimProperty* ap = DopeActiveKeyframe(&i);
-        if (ap){ UndoKeyframesStart();
+        if (ap && ap->Property != AnimText){ UndoKeyframesStart();
                  int& in = ap->keyframes[i].Interpolation;
                  // 100+ = el EASING (las filas del final); si no, la curva (conserva el easing que tenia)
                  if (id >= 100) { if (KfIsEasing(in)) in = KfInterpWith(KfInterpBase(in), id - 100);
@@ -8448,9 +8459,14 @@ static void SetProjectDestination(const ProjectDestinationUndo& change) {
     UndoPushExternal(command, saved);
 }
 
-bool PropsCommitDestinationText(TextField* field, const std::string& before) {
+bool PropsCommitTextField(TextField* field, const std::string& before) {
     for (size_t i = 0; i < gMeshPartPanels.size(); ++i) {
         Properties* panel = gMeshPartPanels[i];
+        if (panel->propT2dText && field == &panel->propT2dText->field && ActiveObj &&
+            panel->target == ActiveObj && ActiveObj->getType() == ObjectType::text2d) {
+            if (field->text != before) SetTextContent(*static_cast<Text2D*>(ActiveObj), field->text);
+            return true;
+        }
         const bool renderFolder = panel->propRenderPath && field == &panel->propRenderPath->field;
         if (renderFolder || (panel->propRenderOutput && field == &panel->propRenderOutput->field)) {
             if (field->text != before) PropsSetRenderOutputText(renderFolder, field->text);
@@ -8731,7 +8747,7 @@ static void PropKeyToggleHook(int prop, int comp){
         return;
     }
     if (ActiveObj) {
-        const bool element = UI2D_IsElement2D(ActiveObj) || prop == AnimScript || prop==AnimConstraint;
+        const bool element = UI2D_IsElement2D(ActiveObj) || prop == AnimText || prop == AnimScript || prop==AnimConstraint;
         if (element) UndoKeyframesStart();
         AnimChannelToggle(ActiveObj, prop, comp, PropertyFrame());
         if (prop==AnimConstraint) W3dAnimCurvesInvalidate();
@@ -9274,9 +9290,10 @@ void Properties::BuildGroups(){
     // ARRIBA de todo: Nombre y Posicion (los elementos 2D no muestran el tab Objeto; esto
     // era lo unico que se usaba de ahi)
     propText2D = new GroupPropertie(T("Text"));
-    propText2D->icon = (int)IconType::list;
+    propText2D->icon = (int)IconType::textLetter;
     AddHead2D(propText2D, rowsT2d);
     propT2dText = new PropText(T("Text"), "");
+    propT2dText->animProp=AnimText; propT2dText->animComp=AnimX;
     propText2D->properties.push_back(propT2dText);
     // TIPO del contenido (string / number / float) + decimales del float
     propT2dType = new PropButton(T("Type"));
@@ -9287,8 +9304,26 @@ void Properties::BuildGroups(){
     propT2dDec = new PropFloat(T("Decimals"));
     propT2dDec->SetRange(0.0f, 8.0f); propT2dDec->integer = true;
     propText2D->properties.push_back(propT2dDec);
-    propT2dSize = new PropFloat(T("Size"), "px");
-    propT2dSize->SetRange(1.0f, 2000.0f);
+    PropButton* editText = new PropButton(T("Edit Text"));
+    editText->action = LayoutEditText;
+    propText2D->properties.push_back(editText);
+    textSolid = new PropBool(T("Solid Text")); textSolid->onChange=PropsTextModeChanged; propText2D->properties.push_back(textSolid);
+    textBold = new PropBool(T("Bold")); propText2D->properties.push_back(textBold);
+    textItalic = new PropBool(T("Italic")); propText2D->properties.push_back(textItalic);
+    textDepth = new PropFloat(T("Depth")); textDepth->SetRange(0, 10000);
+    propText2D->properties.push_back(textDepth);
+    textPreview = new PropFloat(T("Viewport Resolution")); textPreview->SetRange(1, 32);
+    textPreview->integer = true;
+    propText2D->properties.push_back(textPreview);
+    textRender = new PropFloat(T("Render Resolution")); textRender->SetRange(1, 32);
+    textRender->integer = true;
+    propText2D->properties.push_back(textRender);
+    textSpacing = new PropFloat(T("Character Spacing")); textSpacing->SetRange(0, 100);
+    propText2D->properties.push_back(textSpacing);
+    textLineSpacing = new PropFloat(T("Line Spacing")); textLineSpacing->SetRange(0, 100);
+    propText2D->properties.push_back(textLineSpacing);
+    propT2dSize = new PropFloat(T("Size"));
+    propT2dSize->SetRange(0.001f, 2000.0f);
     propText2D->properties.push_back(propT2dSize);
     // desplegables: label a la IZQUIERDA, el boton del menu a la DERECHA (withLabel)
     // la FUENTE va entre Rotacion y Align X (molestaba entre ancla y alineacion)
@@ -12212,7 +12247,7 @@ static void UpdateCardResource(Properties* p, bool inRec, int view, const std::s
         // salio de la tarjeta con la tarjeta Material bindeada a un material SUELTO: vuelve al mesh part
         if (p->recVersionBind != 0) {
             p->recVersionBind = 0;
-            if (ActiveObj && (ActiveObj->getType() == ObjectType::mesh || PropsCurveActive())) p->Rebind();
+            if (ActiveObj && (ActiveObj->getType() == ObjectType::mesh || SingleMaterialSlot())) p->Rebind();
         }
         return;
     }
@@ -12785,10 +12820,11 @@ void Properties::Rebind(){
     Material* material = NULL;
     Mesh* mesh = NULL;
     Material* recMat = (activeTab == 3) ? W3dActiveResourceMaterial() : NULL;
+    Material** slot = SingleMaterialSlot();
     if (recMat) {
         material = recMat;
-    } else if (PropsCurveActive()) {
-        material = PropsCurveActive()->material;
+    } else if (slot) {
+        material = *slot;
     } else {
         if (!ActiveObj || ActiveObj->getType() != ObjectType::mesh) return;
         PropListMeshParts* list = static_cast<PropListMeshParts*>(propMeshParts->properties[0]);
@@ -12796,14 +12832,14 @@ void Properties::Rebind(){
         if (mesh != ActiveObj || !mesh || mesh->materialsGroup.empty()) return;
         material = PanelPartMaterial(this, mesh);
     }
-    const bool curveSlot = !recMat && PropsCurveActive();
-    PropButton* curvePicker = gCvRows[this].mat;
-    curvePicker->hidden = !curveSlot;
-    if (curveSlot) curvePicker->button->text = material ? material->name : T("Default");
-    propListLayersMat->hidden = curveSlot;
+    const bool singleSlot = !recMat && slot;
+    PropButton* slotPicker = gCvRows[this].mat;
+    slotPicker->hidden = !singleSlot;
+    if (singleSlot) slotPicker->button->text = material && material != MaterialDefault ? material->name : T("Default");
+    propListLayersMat->hidden = singleSlot;
     if (propListLayersMat) propListLayersMat->showEmpty = (recMat == NULL);
-    if (propLayerMatAdd) propLayerMatAdd->hidden = (curveSlot || recMat != NULL || !kCollectionButtonRows);
-    if (propLayerMatChange) propLayerMatChange->hidden = (curveSlot || recMat != NULL || !kCollectionButtonRows);
+    if (propLayerMatAdd) propLayerMatAdd->hidden = (singleSlot || recMat != NULL || !kCollectionButtonRows);
+    if (propLayerMatChange) propLayerMatChange->hidden = (singleSlot || recMat != NULL || !kCollectionButtonRows);
 
     // Tarjeta "Material" (propMaterial): el bind es POR MEMBER (propMatChk/...),
     // reordenar la tarjeta no rompe nada. El material POR DEFECTO no se edita: se ocultan
@@ -13139,8 +13175,9 @@ void Properties::Rebind(){
 void Properties::RefreshPropMeshParts(){
     if (ActiveObj->getType() != ObjectType::mesh){
         propMeshParts->visible = false;
-        if (propMaterial) propMaterial->visible = PropsCurveActive() != NULL;
-        if (PropsCurveActive()) Rebind();
+        const bool hasMaterial = SingleMaterialSlot() != NULL;
+        if (propMaterial) propMaterial->visible = hasMaterial;
+        if (hasMaterial) Rebind();
         static_cast<PropListMeshParts*>(propMeshParts->properties[0])->mesh = NULL;
         return;
     }
@@ -13271,7 +13308,11 @@ void Properties::RefreshTargetProperties(){
       } }
     Object* scriptHost = W3dScriptPanelHost(ActiveObj);
     const unsigned hostSerial = scriptHost ? scriptHost->serial : 0;
-    if (ActiveObj == target && scriptHostSerial == hostSerial) return;
+    Text2D* text = ActiveObj->getType() == ObjectType::text2d ? static_cast<Text2D*>(ActiveObj) : NULL;
+    const bool worldText = text && !text->InCanvas();
+    const bool solidText = worldText && text->solid;
+    if (ActiveObj == target && scriptHostSerial == hostSerial &&
+        (!text || ((textSolid->value != NULL) == worldText && (textDepth->value != NULL) == solidText))) return;
     scriptHostSerial = hostSerial;
     scriptSignature = -1;
     target = ActiveObj;
@@ -13336,21 +13377,33 @@ void Properties::RefreshTargetProperties(){
 
     // TEXTO 2D: bindea la tarjeta (NULL/labels segun el activo sea o no un Text2D)
     if (propText2D && propT2dSize){
-        Text2D* t = (ActiveObj && ActiveObj->getType() == ObjectType::text2d) ? (Text2D*)ActiveObj : NULL;
-        propT2dSize->value  = t ? &t->size   : NULL;
-        propT2dColor->value = (t && t->palColor < 0) ? t->color : NULL;
-        propT2dColor->palRef = t ? &t->palColor : NULL; propT2dColor->palObj = t;
-        if (propT2dPal && t) propT2dPal->button->text = PalName(t, t->palColor);
-        Bind2D(rowsT2d, t);
-        if (propT2dDec)  propT2dDec->value  = (t && t->type == 2) ? &t->decimals : NULL;
-        if (propT2dAutoSize) propT2dAutoSize->value = t ? &t->autoSize : NULL;
-        if (propT2dLines && t) propT2dLines->button->text = T2dLineName(t->lines);
-        if (t){
-            propT2dText->field.SetText(t->text);
-            propT2dAlignH->button->text = T2dAlignName(t->alignH, true);
-            propT2dAlignV->button->text = T2dAlignName(t->alignV, false);
-            propT2dFont->button->text   = Font2DName(t->source);
-            if (propT2dType) propT2dType->button->text = T2dTypeName(t->type);
+        const bool canvasText = text && !worldText;
+        const bool ownTint = text && !solidText && (worldText || text->palColor < 0);
+        propT2dSize->unit=worldText?"":"px";
+        PropsCurveBindB(textSolid,worldText?&text->solid:NULL);
+        textBold->value=text?&text->bold:NULL;
+        textItalic->value=text?&text->italic:NULL;
+        PropsCurveBindF(textDepth,solidText?&text->depth:NULL);
+        PropsCurveBindF(textPreview,solidText?&text->resolution:NULL);
+        PropsCurveBindF(textRender,solidText?&text->renderResolution:NULL);
+        textSpacing->value=text?&text->spacing:NULL;
+        textLineSpacing->value=text?&text->lineSpacing:NULL;
+        propT2dSize->value  = text ? &text->size   : NULL;
+        propT2dColor->value = ownTint ? text->color : NULL;
+        propT2dColor->palRef = canvasText ? &text->palColor : NULL;
+        propT2dColor->palObj = canvasText ? text : NULL;
+        HiddenIfChanges(propT2dPal, !canvasText);
+        if (canvasText) propT2dPal->button->text = PalName(text, text->palColor);
+        Bind2D(rowsT2d, worldText?NULL:text);
+        if (propT2dDec)  propT2dDec->value  = (text && text->type == 2) ? &text->decimals : NULL;
+        if (propT2dAutoSize) propT2dAutoSize->value = text ? &text->autoSize : NULL;
+        if (propT2dLines && text) propT2dLines->button->text = T2dLineName(text->lines);
+        if (text){
+            propT2dText->field.SetText(text->text);
+            propT2dAlignH->button->text = T2dAlignName(text->alignH, true);
+            propT2dAlignV->button->text = T2dAlignName(text->alignV, false);
+            propT2dFont->button->text   = Font2DName(text->source);
+            if (propT2dType) propT2dType->button->text = T2dTypeName(text->type);
         }
     }
     // IMAGEN 2D: bindea la tarjeta (NULL/labels segun el activo sea o no una Image2D)
@@ -14137,6 +14190,9 @@ void Properties::UpdateTabs(){
     bool isInst  = (type == (int)ObjectType::instance);
     bool isArm   = (type == (int)ObjectType::armature);
     bool isT2d   = (type == (int)ObjectType::text2d);
+    Text2D* text = isT2d ? static_cast<Text2D*>(ActiveObj) : NULL;
+    const bool worldText = text && !text->InCanvas();
+    const bool solidText = worldText && text->solid;
     bool isImg   = (type == (int)ObjectType::image2d);
     bool isRect  = (type == (int)ObjectType::rect2d);
     bool isCont  = (type == (int)ObjectType::cont2d);
@@ -14167,7 +14223,7 @@ void Properties::UpdateTabs(){
     bool isCurve = (type == (int)ObjectType::curve);   // (la tarjeta Curve: la forma y el material)
     // Collection REAL (no la raiz Scene, que comparte el tipo pero no tiene Parent)
     bool isColl = (type == (int)ObjectType::collection && ActiveObj && ActiveObj->Parent);
-    bool hasTab3 = isMesh || isLight || isCam || isInst || isArm || isT2d || isImg || isRect || isCont || isS9 || isBtn || isExp || isVid || isUI || isScript || isLOD || isCull || isColl || isPart || isMirror || isFog || isSound || isEmpty || isLz || isRc || isHb || isSl || isPf || isPx || isRu || isPost || isSr || isCurve ||
+    bool hasTab3 = isMesh || isLight || isCam || isInst || isArm || (isT2d && (!worldText || solidText)) || isImg || isRect || isCont || isS9 || isBtn || isExp || isVid || isUI || isScript || isLOD || isCull || isColl || isPart || isMirror || isFog || isSound || isEmpty || isLz || isRc || isHb || isSl || isPf || isPx || isRu || isPost || isSr || isCurve ||
                    W3dPanelsHasCard(panels, 2, ActiveObj);
 
     if (BarTabs.size() >= 3){
@@ -14177,7 +14233,7 @@ void Properties::UpdateTabs(){
         else if (isCam)  icon = (int)IconType::camera;
         else if (isArm)  icon = (int)IconType::armature;      // esqueleto: pestania Animation
         else if (isInst) icon = (int)ObjectIcon(ActiveObj); // instance/array/mirror
-        else if (isT2d)  icon = (int)IconType::list;            // elemento de texto 2D
+        else if (isT2d)  icon = (int)(solidText ? IconType::material : IconType::textLetter);
         else if (isImg)  icon = (int)IconType::photo;           // elemento de imagen 2D
         else if (isRect) icon = (int)IconType::plane;           // elemento rectangulo 2D
         else if (isCont) icon = (int)IconType::folder;          // contenedor 2D
@@ -14210,7 +14266,7 @@ void Properties::UpdateTabs(){
     // los objetos 2D no muestran el tab Objeto (su Nombre y Posicion viven arriba de su
     // tarjeta contextual, que era lo unico que se usaba de ahi). Sin objeto activo
     // TAMPOCO hay tab Objeto: estaria vacio (todas sus tarjetas piden seleccion).
-    bool es2D = isT2d || isImg || isRect || isCont || isS9 || isBtn || isExp || isVid || isUI;
+    bool es2D = (isT2d && !worldText) || isImg || isRect || isCont || isS9 || isBtn || isExp || isVid || isUI;
     // la RUTINA tampoco: no tiene posicion, rotacion ni escala (sus pasos mueven lo que dibuja)
     if (BarTabs.size() >= 2) BarTabs[1]->visible = ActiveObj != NULL && !es2D && !isScript && !isRu;
     if (activeTab == 1 && (es2D || isScript || isRu)) activeTab = 2;
@@ -14224,11 +14280,13 @@ void Properties::UpdateTabs(){
     if (hasExt) recView = extIt.type;
     const bool hasRec = hasRecProj || hasExt;
     if (BarTabs.size() >= 4) {
-        BarTabs[3]->visible = isMesh || isCurve || hasRec;
-        BarTabs[3]->icon = hasRec ? W3dIconView(recView) : (int)(isCurve ? IconType::curve : IconType::mesh);
+        BarTabs[3]->visible = isMesh || isCurve || worldText || hasRec;
+        const IconType dataIcon = worldText ? IconType::textLetter : (isCurve ? IconType::curve : IconType::mesh);
+        BarTabs[3]->icon = hasRec ? W3dIconView(recView) : (int)dataIcon;
     }
     // pestaña Modifiers: los de la MALLA activa y/o los de la CURVA activa del timeline (los modificadores de curva)
-    const bool hasCurveMods = (DopeActiveCurve(NULL, false) != NULL);
+    AnimProperty* selectedCurve = DopeActiveCurve(NULL, false);
+    const bool hasCurveMods = selectedCurve && selectedCurve->Property != AnimText;
     const bool hasImageMods = !hasRec && isImg && !static_cast<Image2D*>(ActiveObj)->texture.empty();
     const bool hasTextureMods = (hasRecProj && recView == W3D_VIEW_TEXTURES) || hasImageMods;
     const bool soundResource = hasRecProj && recView == W3D_VIEW_SOUNDS;
@@ -14269,8 +14327,8 @@ void Properties::UpdateTabs(){
     const bool vrmTabOk = ActiveObj && ActiveObj->getType() == ObjectType::armature;
     if (BarTabs.size() >= 12) BarTabs[11]->visible = vrmTabOk;
     if (activeTab == 11 && !vrmTabOk) activeTab = ActiveObj ? 1 : 0;
-    if (activeTab == 2 && !hasTab3) activeTab = 1;
-    if (activeTab == 3 && !isMesh && !isCurve && !hasRec) activeTab = 1;
+    if (activeTab == 2 && !hasTab3) activeTab = worldText ? 3 : 1;
+    if (activeTab == 3 && !isMesh && !isCurve && !worldText && !hasRec) activeTab = es2D ? 2 : 1;
     if (activeTab == 4 && !hasModifiers) activeTab = es2D ? 2 : 1;
     if (activeTab == 5 && !transTabOk) activeTab = 1; // salir de Edit Mode cae a Objeto
     // salir de la edicion de huesos 2D (o del Edit Mode) parado en la 6 cae a Objeto, como la 5
@@ -14382,6 +14440,10 @@ void Properties::UpdateTabs(){
         if (nc > 0){
             if (nc == 1) propCurve->name = std::string(T("Curve")) + (ns[0].empty() ? std::string() : std::string(" - ") + ns[0]);
             else { char b[96]; snprintf(b, sizeof b, T("%d curves selected"), nc); propCurve->name = b; }
+            bool hasNumericCurve = false;
+            for (size_t q = 0; q < cs.size(); ++q) if (cs[q]->Property != AnimText) hasNumericCurve = true;
+            if (gCuInterp) gCuInterp->gray = !hasNumericCurve;
+            HiddenIfChanges(gCuHandle, !hasNumericCurve);
             const int in = CuCommon(0), ht = CuCommon(1);
             if (gCuInterp) gCuInterp->button->text = (in < 0) ? std::string("-") : std::string(KfInterpName(in));
             if (gCuHandle) gCuHandle->button->text = (ht < 0) ? std::string("-") : std::string(T(KfHandleName(ht)));
@@ -14390,7 +14452,7 @@ void Properties::UpdateTabs(){
     // MODIFICADORES DE CURVA (pestania Modifiers): la pila de la curva activa y el modificador elegido
     if (propCurveMods){
         std::string channel;
-        AnimProperty* cap = (activeTab == 4) ? DopeActiveCurve(&channel, false) : NULL;
+        AnimProperty* cap = (activeTab == 4 && hasCurveMods) ? DopeActiveCurve(&channel, false) : NULL;
         propCurveMods->visible = (cap != NULL);
         const bool hasMod = cap && !cap->mods.empty();
         if (cap){
@@ -14416,6 +14478,8 @@ void Properties::UpdateTabs(){
             KfUpdateSpeed(0,kc,kix,false);
             KfUpdateSpeed(1,kc,kix,false);
             const keyFrame& k   = kap->keyframes[ki];
+            if (gKfValue) gKfValue->value = kap->Property == AnimText ? NULL : &g_kfValue;
+            if (gKfInterp) gKfInterp->gray = kap->Property == AnimText;
             std::string channel = DopeActiveKeyframeChannel();
             if (nk > 1){ char b[96]; snprintf(b, sizeof b, T("%d keyframes selected"), nk); propKeyframe->name = b; }
             else propKeyframe->name = channel.empty() ? std::string(T("Keyframe")) : (std::string(T("Keyframe")) + " - " + channel);
@@ -14582,7 +14646,7 @@ void Properties::UpdateTabs(){
             if (propObjRetarget->button->text != t) { propObjRetarget->button->text = t; g_redraw = true; }
         }
     }
-    if (propText2D)   propText2D->visible   = (activeTab == 2 && isT2d);
+    if (propText2D)   propText2D->visible   = isT2d && (worldText ? (activeTab == 3 && !hasRec) : activeTab == 2);
     if (propImage2D)  propImage2D->visible  = (activeTab == 2 && isImg);
     if (propRect2D)    propRect2D->visible    = (activeTab == 2 && isRect);
     if (propCont2D)    propCont2D->visible    = (activeTab == 2 && isCont);
@@ -14679,7 +14743,7 @@ void Properties::UpdateTabs(){
         }
     }
     // (con un material elegido en la biblioteca, la tarjeta Material de la pestania 3 edita ESE material)
-    if (propMaterial)  propMaterial->visible  = (activeTab == 2 && (isMesh || isCurve)) ||
+    if (propMaterial)  propMaterial->visible  = (activeTab == 2 && (isMesh || isCurve || solidText)) ||
                                                 (activeTab == 3 && hasRec && W3dActiveResourceMaterial() != NULL);
     propBakedCard->visible = propMaterial->visible && !propBakedShader->hidden;
     if (propLight)     propLight->visible     = (activeTab == 2 && isLight);
@@ -16521,6 +16585,7 @@ void Properties::ClickIn(int mx, int my) {
     PropsActive = this; // este panel pasa a ser el activo
     if (PropsRoutineGrabbing()) { PropsRoutineGrabEnd(true); g_redraw = true; return; }   // (un paso agarrado: queda ahi)
     g_activeTextField = NULL; // cualquier click des-enfoca; abajo se re-enfoca si es texto
+    TextFieldContinueFocus();
     const ButtonDropdownClick click(mx);
     if (editing) {
         // un click mientras se edita ACEPTA el cambio
@@ -16989,6 +17054,8 @@ static int gCarrierType = -1;
 static float gCarrierVal[4];
 // el de KEYFRAMES: las claves del canal en el frame (1, o 3 en un color)
 static std::vector<keyFrame> gCarrierKeys;
+static bool gCarrierHasTextKey = false;
+static std::string gCarrierKeyText;
 
 // el valor de FABRICA, si se sabe: el transform (0 / 0 / 1) y visible / renderizable (si). El resto no lo guarda nadie
 static bool PropDefault(PropertieBase* p, float& v){
@@ -17147,7 +17214,7 @@ static void ActionPropCtx(int id){
         switch (id) {
             case PCTX_KEY_INSERT: UndoKeyframesStart(); AnimMatChannelInsertKey(mm, ap, ac, CurrentFrame); UndoKeyframesConfirm(); break;
             case PCTX_KEY_DELETE: UndoKeyframesStart(); AnimMatChannelDeleteAll(mm, ap, ac); UndoKeyframesConfirm(); break;
-            case PCTX_KEY_COPY:   if (AnimMatChannelCopyKey(mm, ap, ac, CurrentFrame, gCarrierKeys)) Notify(T("Copied"), false); break;
+            case PCTX_KEY_COPY:   gCarrierHasTextKey = false; if (AnimMatChannelCopyKey(mm, ap, ac, CurrentFrame, gCarrierKeys)) Notify(T("Copied"), false); break;
             case PCTX_KEY_PASTE:  UndoKeyframesStart(); AnimMatChannelPasteKey(mm, ap, ac, CurrentFrame, gCarrierKeys); UndoKeyframesConfirm(); break;
         }
         PropertiesLayoutDirty = true; g_redraw = true; RTInvalidate();
@@ -17206,10 +17273,23 @@ static void ActionPropCtx(int id){
         case PCTX_KEY_DELETE:
             UndoKeyframesStart(); AnimChannelDeleteAll(ActiveObj, ap, ac); UndoKeyframesConfirm(); break;
         case PCTX_KEY_COPY:
-            if (AnimChannelCopyKey(ActiveObj, ap, ac, PropertyFrame(), gCarrierKeys)) Notify(T("Copied"), false);
+            gCarrierHasTextKey = false;
+            if (AnimChannelCopyKey(ActiveObj, ap, ac, PropertyFrame(), gCarrierKeys)) {
+                if (ap == AnimText) {
+                    const std::string* value = static_cast<Text2D*>(ActiveObj)->TextForKey(gCarrierKeys.front().value);
+                    if (!value) { gCarrierKeys.clear(); break; }
+                    gCarrierKeyText = *value;
+                    gCarrierHasTextKey = true;
+                }
+                Notify(T("Copied"), false);
+            }
             break;
         case PCTX_KEY_PASTE:
-            UndoKeyframesStart(); AnimChannelPasteKey(ActiveObj, ap, ac, PropertyFrame(), gCarrierKeys); UndoKeyframesConfirm(); break;
+            if (gCarrierKeys.empty() || gCarrierHasTextKey != (ap == AnimText)) break;
+            UndoKeyframesStart();
+            AnimChannelPasteKey(ActiveObj, ap, ac, PropertyFrame(), gCarrierKeys, ap == AnimText ? &gCarrierKeyText : NULL);
+            UndoKeyframesConfirm();
+            break;
     }
     PropertiesLayoutDirty = true; g_redraw = true;
 }
@@ -17476,7 +17556,8 @@ bool Properties::MenuContext(int mx, int my, int menuX, int menuY){
         }
         type = CtxMapIsColor() ? (int)PropertyType::Color : (int)PropertyType::Float;
     }
-    if (type != PropertyType::Float && type != PropertyType::Bool && type != PropertyType::Color) return false;
+    const bool textChannel = p == propT2dText && ActiveObj && ActiveObj->getType() == ObjectType::text2d;
+    if (!textChannel && type != PropertyType::Float && type != PropertyType::Bool && type != PropertyType::Color) return false;
     PropsActive = this;
     gCtxProp = p;
     if (!gMenuPropCtx) { gMenuPropCtx = new PopupMenu(); gMenuPropCtx->action = ActionPropCtx; }
@@ -17484,29 +17565,31 @@ bool Properties::MenuContext(int mx, int my, int menuX, int menuY){
     gMenuPropCtx->title = (gCtxMap == W3D_MAP_BASE) ? std::string(T("Base Color")) : p->name;
     // (los items en gris: 'gris' apunta a "se puede")
     static bool sReset, sPaste, sKeyDelete, sKeyCopy, sKeyPaste, sYes = true;
-    float d = 0;
-    { float dm[4]; sReset = (gCtxMap >= 0) ? CtxMapDefault(dm) : PropDefault(p, d); }
-    float n = 0;
-    sPaste = (gCarrierType == type) || (type == PropertyType::Float && SystemNumber(n));
     MenuItem* it;
-    it = gMenuPropCtx->Add(T("Reset"), PCTX_RESET, (int)IconType::undo); it->gray = &sReset;
-    it = gMenuPropCtx->Add(T("Copy"), PCTX_COPY, (int)IconType::copy);  it->gray = &sYes;
-    it = gMenuPropCtx->Add(T("Paste"), PCTX_PASTE, (int)IconType::paste);   it->gray = &sPaste;
-    if (NormalEditActive() && type == PropertyType::Float && static_cast<PropFloat*>(p)->onChange == ActionEditPos)
-        LayoutAddNormalClipboard(gMenuPropCtx);
-    // COPIAR A LOS SELECCIONADOS: solo si el valor es del objeto y hay otros seleccionados que lo tienen
-    if (gCtxMap < 0) {
-        size_t off = 0, size = 0;
-        std::vector<Object*> ds;
-        if (RowField(p, off, size)) CopyDestinations(off, size, ds);
-        static bool sSel; sSel = !ds.empty();
-        if (RowField(p, off, size) && ObjSelects.size() > 1) {
-            it = gMenuPropCtx->Add(T("Copy to Selected"), PCTX_A_SELECTION, (int)IconType::selection); it->gray = &sSel;
+    if (!textChannel) {
+        float d = 0;
+        { float dm[4]; sReset = (gCtxMap >= 0) ? CtxMapDefault(dm) : PropDefault(p, d); }
+        float n = 0;
+        sPaste = (gCarrierType == type) || (type == PropertyType::Float && SystemNumber(n));
+        it = gMenuPropCtx->Add(T("Reset"), PCTX_RESET, (int)IconType::undo); it->gray = &sReset;
+        it = gMenuPropCtx->Add(T("Copy"), PCTX_COPY, (int)IconType::copy);  it->gray = &sYes;
+        it = gMenuPropCtx->Add(T("Paste"), PCTX_PASTE, (int)IconType::paste);   it->gray = &sPaste;
+        if (NormalEditActive() && type == PropertyType::Float && static_cast<PropFloat*>(p)->onChange == ActionEditPos)
+            LayoutAddNormalClipboard(gMenuPropCtx);
+        // COPIAR A LOS SELECCIONADOS: solo si el valor es del objeto y hay otros seleccionados que lo tienen
+        if (gCtxMap < 0) {
+            size_t off = 0, size = 0;
+            std::vector<Object*> ds;
+            if (RowField(p, off, size)) CopyDestinations(off, size, ds);
+            static bool sSel; sSel = !ds.empty();
+            if (RowField(p, off, size) && ObjSelects.size() > 1) {
+                it = gMenuPropCtx->Add(T("Copy to Selected"), PCTX_A_SELECTION, (int)IconType::selection); it->gray = &sSel;
+            }
         }
-    }
-    if (gCtxTex) {   // (la fila del color base con su textura: tambien actualizarla)
-        it = gMenuPropCtx->Add(T("Reload Texture"), PCTX_UPDATE_TEX, (int)IconType::reload);
-        it->lineUp = true;
+        if (gCtxTex) {   // (la fila del color base con su textura: tambien actualizarla)
+            it = gMenuPropCtx->Add(T("Reload Texture"), PCTX_UPDATE_TEX, (int)IconType::reload);
+            it->lineUp = true;
+        }
     }
     // ANIMACION: solo si la fila es un canal (tiene rombo) y hay un objeto activo (la camara activa es otra cosa)
     const int ap = p->AnimProp(), ac = p->AnimComp();
@@ -17516,9 +17599,9 @@ bool Properties::MenuContext(int mx, int my, int menuX, int menuY){
         const int est = matCh ? AnimMatChannelState(ActiveMaterialUI(), ap, ac, CurrentFrame) : AnimChannelState(ActiveObj, ap, ac, PropertyFrame());
         sKeyDelete = est != 0;
         sKeyCopy   = est == 2;
-        sKeyPaste = !gCarrierKeys.empty() && gCarrierKeys.size() == (matCh ? (size_t)W3dMatChannelComps(ap, ac, cs) : ChannelCurves(ap, ac));
+        sKeyPaste = !gCarrierKeys.empty() && gCarrierHasTextKey == textChannel && gCarrierKeys.size() == (matCh ? (size_t)W3dMatChannelComps(ap, ac, cs) : ChannelCurves(ap, ac));
         it = gMenuPropCtx->Add(T("Insert Keyframe"), PCTX_KEY_INSERT, (int)IconType::keyframe); it->gray = &sYes;
-        it->lineUp = true;
+        it->lineUp = !textChannel;
         it = gMenuPropCtx->Add(T("Delete All Keyframes"), PCTX_KEY_DELETE, (int)IconType::trash); it->gray = &sKeyDelete;
         it = gMenuPropCtx->Add(T("Copy Keyframe"), PCTX_KEY_COPY, (int)IconType::copy); it->gray = &sKeyCopy;
         it = gMenuPropCtx->Add(T("Paste Keyframe"), PCTX_KEY_PASTE, (int)IconType::paste); it->gray = &sKeyPaste;

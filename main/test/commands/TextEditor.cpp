@@ -1,4 +1,10 @@
+#include "ViewPorts/TextEdit.h"
+#include "ViewPorts/PopUp/NumPad.h"
+#include "ViewPorts/Editor2D.h"
+#include "WhiskUI/io/TextCarets.h"
 #include "Helpers.h"
+#include "WhiskUI/objects/Text2D.h"
+#include "WhiskUI/objects/UI.h"
 #include "config/W3dProfile.h"
 #include "WhiskUI/widgets/PopupMenu.h"
 #include "ViewPorts/PopUp/ConfirmPopup.h"
@@ -16,12 +22,14 @@
 #include "WhiskUI/Propieties/GroupPropertie.h"
 #include "ViewPorts/Properties.h"
 #include "ViewPorts/ViewPort3D.h"
+#include "ViewPorts/Timeline.h"
 #include "ViewPorts/PopUp/PopUpBase.h"
 #include "ViewPorts/IDE.h"
 #include "w3dTexture.h"
 #include "io/W3dZip.h"
 #include "base/W3dConfig.h"
 #include "io/W3dContainer.h"
+#include "io/ProjectResources.h"
 #include "WhiskUI/Propieties/PropertieBase.h"
 #include "objects/Empty.h"
 #include <SDL2/SDL.h>
@@ -46,6 +54,290 @@ bool ScriptTextEditorCmd(const std::string& cmd, std::istringstream& ss, std::st
     //    3) al guardar el proyecto, el .w3d nuevo lleva los bytes EDITADOS y no los
     //       del zip viejo (que es el reenvasado byte a byte que hace el guardado).
     // ============================================================================
+    if (cmd == "worldtextfocus") {
+        rootViewport->Render();
+        Viewport3D* view = Viewport3DActive;
+        if (!view) { err = "missing 3D view"; return false; }
+        Empty* parent = new Empty(NULL, Vector3(6, -4, 3));
+        parent->SetRotEuler(Vector3(10, -17, 5));
+        parent->scale = Vector3(1.5f, 0.6f, 1.2f);
+        Text2D* text = new Text2D(parent, Vector3(-2, 3, 1));
+        text->size = 1.0f;
+        text->depth = 0.8f;
+        text->SetRotEuler(Vector3(3, 24, -14));
+        text->scale = Vector3(-0.8f, 1.3f, 1.0f);
+        DeselectAll();
+        text->Select();
+        for (int solid = 0; solid <= 1; ++solid) {
+            text->solid = solid != 0;
+            text->alignH = solid ? 0 : 2;
+            text->alignV = solid ? 2 : 0;
+            text->text = "Whisk3D con una linea larga\ny otra corta";
+            for (int ortho = 0; ortho <= 1; ++ortho) {
+                view->orthographic = ortho != 0;
+                view->FocusObject();
+                Mesh* mesh = text->Geometry(false);
+                if (!mesh || !mesh->aabbOk) { err = "missing glyph bounds"; return false; }
+                const Vector3 center = text->LocalToWorld((mesh->aabbMin + mesh->aabbMax) * 0.5f);
+                if ((view->pivot - center).Length() > 0.001f) { err = "view missed glyph center"; return false; }
+                for (int v = 0; v < mesh->vertexSize; ++v) {
+                    const float* p = &mesh->vertex[v * 3];
+                    float x, y;
+                    if (!view->ProjectPoint(text->LocalToWorld(Vector3(p[0],p[1],p[2])), x, y) ||
+                        x < 0 || y < 0 || x > view->width || y > view->height) {
+                        err = "framed glyph outside viewport"; return false;
+                    }
+                }
+            }
+            const float longDistance = view->orbitDistance;
+            text->text = "i";
+            view->FocusObject();
+            if (view->orbitDistance >= longDistance * 0.5f) { err = "stale text focus after edit"; return false; }
+        }
+        text->text.clear();
+        view->FocusObject();
+        if ((view->pivot - text->GetGlobalPosition()).Length() > 0.001f || text->FocusRadius() != 0) {
+            err = "empty text focus"; return false;
+        }
+        return true;
+    }
+    if(cmd=="worldtexttest") {
+        std::string destination; ss>>destination;
+        if(destination.empty()) { err="worldtexttest <scratch.w3d>"; return false; }
+        extern void AddWorldText(); extern bool SaveW3D(const std::string&);
+        extern void OpenProjectNow(const std::string&);
+        extern std::vector<AnimProperty>& ActiveCurves(Object*);
+        AddWorldText();
+        Text2D* t=static_cast<Text2D*>(ActiveObj);
+        Properties* textPanel=ScriptProps();
+        if(!textPanel) {err="missing text properties panel";return false;}
+        textPanel->RefreshTargetProperties();
+        if(textPanel->propT2dColor->Selectable() || !textPanel->propT2dPal->hidden) {
+            err="solid text exposes a separate tint";return false;
+        }
+        textPanel->activeTab = 2;
+        textPanel->UpdateTabs();
+        PropButton* picker = static_cast<PropButton*>(textPanel->propMaterial->properties.front());
+        if (!textPanel->BarTabs[2]->visible || textPanel->BarTabs[2]->icon != (int)IconType::material ||
+            !textPanel->propMaterial->visible || textPanel->propText2D->visible || textPanel->propMeshParts->visible ||
+            !textPanel->propListLayersMat->hidden || picker->hidden || picker->button->text != T("Default")) {
+            err="solid text must show a single default material in the material tab"; return false;
+        }
+        auto pickMaterial = [picker](const std::string& name) {
+            picker->EditPropertie();
+            PopupMenu* menu = OpenMenu;
+            if (!menu) return false;
+            for (size_t i=0; i<menu->items.size(); ++i) {
+                if (menu->items[i]->text != name) continue;
+                int id = menu->items[i]->id;
+                menu->Close();
+                return menu->Run(id);
+            }
+            menu->Close();
+            return false;
+        };
+        if (!pickMaterial(T("New Material")) || !t->material) {err="create text material"; return false;}
+        Material* created = t->material;
+        const std::string materialName = created->name;
+        W3dResourceItem item;
+        if (!W3dViewRecInfo(W3D_VIEW_MATERIALS, materialName, &item) || item.users != 1) {
+            err="text material counted as unused"; return false;
+        }
+        if (picker->button->text != materialName || textPanel->propMatChk[1]->value != &created->transparent) {
+            err="text material editor binding"; return false;
+        }
+        if (W3dViewRecDelete(W3D_VIEW_MATERIALS, materialName, NULL) ||
+            !W3dViewRecDeleteForced(W3D_VIEW_MATERIALS, materialName, NULL) || t->material) {
+            err="removing a material used only by text"; return false;
+        }
+        UndoUndo();
+        if (t->material != created) {err="restore removed text material"; return false;}
+        textPanel->Rebind();
+        textPanel->propMatChk[1]->EditPropertie();
+        const bool transparent = created->transparent;
+        if (!pickMaterial(T("Default")) || t->material || picker->button->text != T("Default")) {
+            err="restore default text material"; return false;
+        }
+        UndoUndo();
+        if (t->material != created || picker->button->text != materialName) {err="undo text material"; return false;}
+        UndoRedo();
+        if (t->material || !pickMaterial(materialName) || t->material != created ||
+            t->Geometry(false)->materialsGroup.front().material != created) {err="reuse existing text material"; return false;}
+        textPanel->activeTab = 3;
+        textPanel->UpdateTabs();
+        if (!textPanel->BarTabs[3]->visible || textPanel->BarTabs[3]->icon != (int)IconType::textLetter ||
+            !textPanel->propText2D->visible || textPanel->propMaterial->visible) {err="text data tab"; return false;}
+        t->solid=false;
+        textPanel->RefreshTargetProperties();
+        textPanel->activeTab = 2;
+        textPanel->UpdateTabs();
+        if (textPanel->BarTabs[2]->visible || textPanel->activeTab != 3 || !textPanel->propText2D->visible) {
+            err="world sprite text tab"; return false;
+        }
+        if(textPanel->propT2dColor->value!=t->color || !textPanel->propT2dPal->hidden) {
+            err="world sprite tint";return false;
+        }
+        t->solid=true;
+        textPanel->RefreshTargetProperties();
+        if(textPanel->propT2dColor->value) {err="sprite tint visible after switching back to solid";return false;}
+        t->SetNameObj("TextTest"); t->text="O";
+        Mesh* coarse=t->Geometry(false); Mesh* fine=t->Geometry(true);
+        if(!coarse || !fine || coarse==fine || fine->facesSize<=coarse->facesSize || coarse!=t->Geometry(false)) {
+            err="preview/render resolution or geometry cache"; return false;
+        }
+        rootViewport->Render();
+        ViewportBase* previous=Viewport3DActive;
+        viewPortActive=previous;
+        if(!previous || !LayoutToggleEditMode() || viewPortActive!=previous || previous->ViewportKind()!=1) {
+            err="text editing must keep the 3D viewport";return false;
+        }
+        IDE* editor=TextEditBuffer(previous);
+        if(!editor){err="inline text buffer";return false;}
+        editor->SelectAll(); IDETextText("Línea");
+        editor->Enter(); IDETextText("dos");
+        if(t->text!="Línea\ndos") { err="live multiline editing"; return false; }
+        const std::vector<TextCaret>& stops=WorldTextCarets(*t);
+        if(stops.size()!=10 || stops.back().offset!=t->text.size() || stops.back().row!=1) {
+            err="UTF-8 and multiline caret layout";return false;
+        }
+        QwertyOpenIDE(editor);
+        if(!PopUpActive || !PopUpActive->IsKeyboard() || viewPortActive!=previous || TextEditBuffer(previous)!=editor) {
+            err="virtual keyboard changed the viewport";return false;
+        }
+        PopUpActive->Close();
+        IDEKeyboardCapture(W3dK_ESCAPE,false);
+        if(viewPortActive!=previous || TextEditBuffer(previous)) {err="exit text editing";return false;}
+        if(!W3dContainerEnsure() || !W3dContainerWriteEntry("scripts/text-test.lua","-- test",7)) {err="text test script";return false;}
+        t->scriptData=new W3dScriptData(); W3dScriptEntry game; game.path="scripts/text-test.lua"; t->scriptData->scripts.push_back(game);
+        if(!W3dScriptLoad(t)) {err=W3dScriptLastError();return false;}
+        if(!W3dScriptRun(t,"setText(self(),'Uno'); setTextStyle(self(),{bold=true, italic=true, spacing=1.25, depth=0.3}); assert(getText(self())=='Uno')",err)) return false;
+        W3dScriptUnloadAll();
+        textPanel->activeTab = 3;
+        textPanel->propText2D->open = true;
+        textPanel->UpdateTabs();
+        textPanel->Resize(textPanel->width, textPanel->height);
+        const auto seek = [](int frame) { CurrentFrame = frame; ApplyAnimationObjects(); };
+        const auto keyText = [&](int frame, const std::string& value, bool contextMenu) {
+            seek(frame);
+            textPanel->RefreshTargetProperties();
+            PropText* row = textPanel->propT2dText;
+            const int right = textPanel->x + textPanel->PosX + borderGS + textPanel->propText2D->width - bordersGS;
+            const int x = right - textPanel->propText2D->keyBtnCol / 2;
+            for (int y = textPanel->y; y < textPanel->y + textPanel->height; ++y) {
+                if (textPanel->PropInPoint(x, y) != row) continue;
+                row->EditPropertie();
+                row->field.SelectAll();
+                row->field.InsertText(value);
+                if (contextMenu) {
+                    g_activeTextField = NULL;
+                    TextFieldContinueFocus();
+                    if (!textPanel->MenuContext(x, y) || !OpenMenu) return false;
+                    PopupMenu* menu = OpenMenu;
+                    int insert = -1;
+                    for (size_t m=0; m<menu->items.size(); ++m)
+                        if (menu->items[m]->text == T("Insert Keyframe")) insert = menu->items[m]->id;
+                    menu->Close();
+                    if (insert < 0 || !menu->Run(insert)) return false;
+                } else textPanel->ClickIn(x, y);
+                return W3dKeyframeState(AnimText, AnimX) == 2;
+            }
+            return false;
+        };
+        if (!keyText(1, "Uno", false) || !keyText(10, "Dos", false) || !keyText(10, "Última frase", true)) { err="text property diamond"; return false; }
+        seek(9);
+        if (t->text != "Uno") { err="text before second key"; return false; }
+        seek(10);
+        if (t->text != "Última frase") { err="text on second key"; return false; }
+        AnimProperty& channel = ActiveCurves(t).back();
+        if (channel.Property != AnimText || channel.keyframes.size() != 2 ||
+            channel.keyframes.Interp(0) != KfConstant || channel.keyframes.Interp(1) != KfConstant) {
+            err="text keys must be constant"; return false;
+        }
+        {
+            Timeline timeline;
+            timeline.Resize(900, 300);
+            timeline.BuildDopeRows();
+            int row = -1;
+            for (size_t i = 0; i < timeline.dopeRows.size(); ++i)
+                if (timeline.dopeRows[i].propId == AnimText) row = (int)i;
+            if (row < 0) { err = "text keys missing in timeline"; return false; }
+            timeline.DopeSegmentPick(row, 0, false);
+            PopupMenu interpolationMenu;
+            timeline.BuildMenuInterp(&interpolationMenu);
+            if (interpolationMenu.items.size() != 1 || interpolationMenu.items[0]->text != T("Constant")) {
+                err = "text interpolation menu"; return false;
+            }
+            timeline.SetInterpolationSel(KfBezier);
+            timeline.SetInterpolationSel(KfLinear);
+            if (channel.keyframes.Interp(0) != KfConstant || channel.keyframes.Interp(1) != KfConstant) {
+                err = "timeline changed text interpolation"; return false;
+            }
+        }
+        t->ApplyTextKey(channel, 9.99f);
+        if (t->text != "Uno") { err="text must hold between keys"; return false; }
+        if(!SaveW3D(destination)) {err="save world text";return false;}
+        OpenProjectNow(destination);
+        const std::vector<Object*>& texts=W3dLiveOfType(ObjectType::text2d);
+        t=NULL;
+        for(size_t i=0;i<texts.size();++i) if(texts[i]->name=="TextTest") t=static_cast<Text2D*>(texts[i]);
+        if(!t || !t->solid || !t->bold || !t->italic || t->spacing!=1.25f || t->textValues.size()!=3 ||
+           !t->Geometry(false)) {err="world text round trip";return false;}
+        if (!t->material || t->material->name != materialName || t->material->transparent != transparent ||
+            t->Geometry(true)->materialsGroup.front().material != t->material) {err="saved text material"; return false;}
+        std::vector<AnimProperty>& props=ActiveCurves(t);
+        seek(10);
+        if (t->text != "Última frase") { err="last saved text key"; return false; }
+        seek(1);
+        if (t->text != "Uno") { err="first saved text key"; return false; }
+        W3dApplyCurvesGame(t, props, 10.0f);
+        if (t->text != "Última frase") { err="text key in game"; return false; }
+        W3dApplyCurvesGame(t, props, 9.99f);
+        if (t->text != "Uno") { err="subframe text in game"; return false; }
+        DeselectAll();t->Select();
+        if(!LayoutConvertCurveToMesh() || !ActiveObj || ActiveObj->getType()!=ObjectType::mesh) {err="solid conversion";return false;}
+        AddWorldText(); t=static_cast<Text2D*>(ActiveObj); t->solid=false;
+        if(!t->Geometry(false) || !LayoutConvertCurveToMesh()) {err="sprite conversion";return false;}
+        UI* canvas=new UI(NULL,Vector3()); Text2D* overlay=new Text2D(canvas);
+        if(!overlay->InCanvas() || overlay->Geometry(false)) {err="canvas text must draw once";return false;}
+        DeselectAll();overlay->Select();
+        textPanel=ScriptProps();
+        textPanel->RefreshTargetProperties();
+        if(textPanel->propT2dPal->hidden || textPanel->propT2dColor->value!=overlay->color ||
+           textPanel->propT2dColor->palRef!=&overlay->palColor) {err="canvas text color and palette";return false;}
+        rootViewport->Render();
+        LayoutChangeViewportType(Viewport3DActive,5);
+        if(!viewPortActive || viewPortActive->ViewportKind()!=6) {err="open canvas";return false;}
+        Editor2D* ed=static_cast<Editor2D*>(viewPortActive);
+        const std::string original=overlay->text;
+        canvas->equalScaleEditor=false;canvas->scaleGlobal=1.25f;
+        overlay->alignH=1; overlay->rot2d=12;
+        if(!LayoutToggleEditMode() || !TextEditBuffer(ed)) {err="enter canvas text editing";return false;}
+        TextEditBuffer(ed)->SelectAll(); IDETextText("Oído");
+        IDEKeyboardCapture(W3dK_RETURN,false);IDETextText("Radio");
+        rootViewport->Render();
+        const UI2DPos* placement=NULL;
+        for(size_t i=0;i<ed->positions.size();++i) if(ed->positions[i].obj==overlay) placement=&ed->positions[i];
+        if(!placement) {err="canvas text layout";return false;}
+        std::vector<TextCaret> marks;CanvasTextCarets(*overlay,*placement,ed->lastEsc,marks);
+        if(marks.size()!=11 || marks[4].offset!=5 || marks.back().row!=1) {err="canvas caret metrics";return false;}
+        const float angle=overlay->rot2d*0.01745329252f;
+        int pointX[2],pointY[2];
+        for(int i=0;i<2;++i){
+            const TextCaret& mark=marks[(size_t)i*3];
+            const float dx=mark.x-placement->sx,dy=mark.y+mark.height*0.5f-placement->sy;
+            pointX[i]=ed->x+(int)std::floor(placement->sx+std::cos(angle)*dx-std::sin(angle)*dy+0.5f);
+            pointY[i]=ed->y+(int)std::floor(placement->sy+std::sin(angle)*dx+std::cos(angle)*dy+0.5f);
+        }
+        if(!TextEditPress(ed,pointX[0],pointY[0],false,false) ||
+           !TextEditMotion(pointX[1],pointY[1]) || !TextEditRelease(false) ||
+           TextEditBuffer(ed)->TextSelected()!="Oíd") {err="drag across rotated canvas text";return false;}
+        IDETextText("Eco");IDEKeyboardCapture(W3dK_TAB,false);
+        if(ed!=viewPortActive || overlay->text!="Ecoo\nRadio" || TextEditBuffer(ed)) {err="replace canvas selection";return false;}
+        UndoUndo();if(overlay->text!=original) {err="undo in-place edit";return false;}
+        UndoRedo();if(overlay->text!="Ecoo\nRadio"){err="redo in-place edit";return false;}
+        if(!LayoutConvertCurveToMesh() || ActiveObj->Parent!=canvas) {err="convert canvas text";return false;}
+        return true;
+    }
     if (cmd == "idelua") {
         extern std::string w3dPath;
         extern bool SaveW3D(const std::string&);

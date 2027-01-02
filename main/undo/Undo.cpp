@@ -1036,6 +1036,25 @@ static bool MaterialLive(const Material* m) {
     for (size_t i = 0; i < Materials.size(); i++) if (Materials[i] == m || (Materials[i] && Materials[i]->baked.data == m)) return true;
     return false;
 }
+extern void PropsRebindMaterialPanels();
+
+class ObjectMaterialUndo : public UndoCmd {
+    Object* owner;
+    Material** slot;
+    Material* previous;
+public:
+    ObjectMaterialUndo(Object* object, Material** field) : owner(object), slot(field), previous(*field) {}
+    void Apply() {
+        if (!owner) return;
+        if (previous && !MaterialLive(previous)) previous = NULL;
+        std::swap(*slot, previous);
+        PropsRebindMaterialPanels();
+        RTInvalidate();
+    }
+    void UnlinkDetached(Object* deleted) { if (owner == deleted) owner = NULL; }
+    W3D_UNDO_NO_INDICES
+};
+
 class CurveSettingsUndo : public UndoCmd {
     Curve* curve;
     float resolution, renderResolution, bevelDepth, bevelResolution, extrude;
@@ -4454,6 +4473,9 @@ void UndoEditMoveCancel() {
 }
 
 // COLOR (lo llama el ColorPicker al cerrar): pushea solo si el color cambio (cancelar restaura -> no pushea)
+void UndoCaptureObjectMaterial(Object* owner, Material** slot) {
+    if (owner && slot) Push(new ObjectMaterialUndo(owner, slot));
+}
 void UndoCaptureCurveSettings(Curve* curve) {
     if (curve) Push(new CurveSettingsUndo(curve));
 }

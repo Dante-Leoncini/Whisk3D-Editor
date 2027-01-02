@@ -1,3 +1,4 @@
+#include "WhiskUI/objects/Text2D.h"
 #include "ViewPorts/SpatialAnimation.h"
 #include "script/ScriptChannels.h"
 #include "WhiskUI/render/UIOverlay.h"
@@ -790,7 +791,8 @@ static VertexAnimation* VertexChannelTemp(const std::string& ownerKey, AnimPrope
 // COMPARTIDO, el armature pasa antes a clips propios (copy-on-write, animation/W3dAnimSet.h). El
 // dibujo, el hit-test, el encuadre y la tarjeta Keyframe cuando solo MUESTRA piden editar=false:
 // mirar un clip compartido no lo copia (en el editor eso era memoria de mas por cada rig mirado).
-static AnimProperty* DopeResolveProp(const std::string& ownerKey, int propId, int compId, bool edit = true){
+static AnimProperty* DopeResolveProp(const std::string& ownerKey, int propId, int compId, bool edit = true, Object** owner = NULL){
+    if (owner) *owner = NULL;
     if (ownerKey.compare(0,8,"camact:e")==0){          // pista "Camara activa" de la escena (solo la ACTIVA)
         if (propId != AnimCamActive || compId != AnimX) return NULL;
         if (atoi(ownerKey.c_str()+8) != ActiveSceneAnim) return NULL;
@@ -831,6 +833,7 @@ static AnimProperty* DopeResolveProp(const std::string& ownerKey, int propId, in
         }
         for (size_t i=0;i<AnimationObjects.size();i++){
             if (!AnimationObjects[i].obj || DopeIdOwner(AnimationObjects[i].obj) != n) continue;
+            if (owner) *owner = AnimationObjects[i].obj;
             for (size_t p=0;p<AnimationObjects[i].Properties.size();p++)
                 if (AnimationObjects[i].Properties[p].Property==propId && AnimationObjects[i].Properties[p].component==compId)
                     return &AnimationObjects[i].Properties[p];
@@ -903,7 +906,7 @@ static void DopeJoin(std::vector<int>& dst, const std::vector<int>& src){
 }
 // UNION de los frames de las 3 propiedades (lo que marca la fila PADRE, este o no desplegada)
 static std::vector<int> DopeUnionProps(const std::vector<AnimProperty>& props){
-    const int propId[] = { AnimPosition, AnimRotation, AnimScale, AnimVisible, AnimRender, AnimSound, AnimElement2D, AnimScript, AnimConstraint, AnimSceneBoneRotation };
+    const int propId[] = { AnimPosition, AnimRotation, AnimScale, AnimVisible, AnimRender, AnimSound, AnimElement2D, AnimScript, AnimConstraint, AnimSceneBoneRotation, AnimText };
     std::vector<int> uni;
     for (size_t g = 0; g < sizeof propId / sizeof propId[0]; ++g){ std::vector<int> ks; DopeKeysOfProp(props, propId[g], ks); DopeJoin(uni, ks); }
     return uni;
@@ -960,9 +963,9 @@ static void DopeChannels(const std::vector<AnimProperty>& props, std::vector<Tim
         }
     }
     // canales de UNA sola componente (curvas 0/1): Visible y Renderizar
-    const int propOne[2] = { AnimVisible, AnimRender };
-    const char* nameOne[2] = { "Visible", "Renderable" };
-    for (int u=0; u<2; u++){
+    const int propOne[] = { AnimVisible, AnimRender, AnimText };
+    const char* nameOne[] = { "Visible", "Renderable", "Text" };
+    for (size_t u=0; u<sizeof(propOne)/sizeof(propOne[0]); ++u){
         std::vector<int> ks; DopeCurveKeys(props, propOne[u], AnimX, ks);
         if (ks.empty()) continue;
         Timeline::DopeRow r; r.type=3; r.level=level; r.name=T(nameOne[u]); r.icon=-1; r.keys=ks;
@@ -2260,7 +2263,7 @@ void Timeline::HandlePos(const AnimProperty* ap, size_t i, bool output, float& h
 //   handle de SALIDA de K  -> tramo [K, K+1]   -> manda K
 //   handle de ENTRADA de K -> tramo [K-1, K]   -> manda K-1
 static bool HandleVisible(const AnimProperty* ap, size_t i, bool output){
-    if (!g_tlShowHandles) return false;   // Vista > Mostrar handles apagado
+    if (!g_tlShowHandles || ap->Property == AnimText) return false;   // Vista > Mostrar handles apagado
     const std::vector<keyFrame>& k = ap->keyframes;
     if (output) return (i+1 < k.size()) && k[i].Interpolation == KfBezier;
     return (i > 0) && k[i-1].Interpolation == KfBezier;
@@ -2989,7 +2992,7 @@ static void HandleBake(AnimProperty* ap, size_t i){
 }
 // Entrada y salida son pendientes en unidades del canal por fotograma.
 bool AnimationHasTangent(const AnimProperty& curve, int left) {
-    if (left < 0 || (size_t)(left+1) >= curve.keyframes.size()) return false;
+    if (curve.Property == AnimText || left < 0 || (size_t)(left+1) >= curve.keyframes.size()) return false;
     const int kind = curve.keyframes.Interp(left);
     return (kind == KfBezier || kind == KfLinear) && curve.keyframes.Frame(left+1) > curve.keyframes.Frame(left);
 }
@@ -3206,6 +3209,7 @@ void Timeline::ToolbarSync(){
     // lo que tienen los keyframes elegidos: si TODOS comparten la interpolacion / el handle / el ease, ese boton
     // queda VERDE. El grupo del EASE sale con un TRAMO elegido (sus dos puntas) o con una curva de easing.
     int interp = -2, handle = -2, ease = -2; bool segment = false;
+    std::set<std::string>::size_type textKeyCount = 0;
     for (size_t r=0;r<dopeRows.size();r++){
         const DopeRow& d = dopeRows[r]; if (d.propId < 0 || DopeVertexAnimOf(d.ownerKey)) continue;
         const AnimProperty* ap = DopeResolveProp(d.ownerKey, d.propId, d.compId, false); if (!ap) continue;
@@ -3213,6 +3217,7 @@ void Timeline::ToolbarSync(){
         for (size_t i=0;i<n;i++){
             const keyFrame k = ap->keyframes.Key(i);
             if (!g_dopeKeySel.count(DopeKeyId(d.ownerKey, d.propId, d.compId, k.frame))) continue;
+            if (d.propId == AnimText) ++textKeyCount;
             const int b = KfInterpBase(k.Interpolation);
             interp = (interp == -2 || interp == b) ? b : -1;
             handle = (handle == -2 || handle == k.handleType) ? k.handleType : -1;
@@ -3247,6 +3252,7 @@ void Timeline::ToolbarSync(){
         if (r >= TL_TB_EASE0)        { b->visible = hasKeys && segment; on = (r - TL_TB_EASE0 == ease); }
         else if (r >= TL_TB_HANDLE0) { on = (r - TL_TB_HANDLE0 == handle); }
         else if (r >= TL_TB_INTERP0) { on = (r - TL_TB_INTERP0 == interp); }
+        if (textKeyCount && textKeyCount == g_dopeKeySel.size() && r >= TL_TB_INTERP0 && r < TL_TB_UNDO) b->visible = r == TL_TB_INTERP0 + KfConstant;
         b->tint = on ? TbGreenBg() : NULL;
         b->textColor = on ? green : NULL;
     }
@@ -3276,7 +3282,7 @@ void Timeline::ToolbarActionRole(int role){
 static void SetHandleTypeSelRows(const std::vector<Timeline::DopeRow>& dopeRows, int type, const std::set<std::string>& selected = g_dopeKeySel){
     UndoKeyframesStart();
     for (size_t r=0;r<dopeRows.size();r++){
-        const Timeline::DopeRow& d = dopeRows[r]; if (d.propId<0) continue;
+        const Timeline::DopeRow& d = dopeRows[r]; if (d.propId < 0 || d.propId == AnimText) continue;
         AnimProperty* ap = DopeResolveProp(d.ownerKey, d.propId, d.compId); if (!ap) continue;
         for (size_t i=0;i<ap->keyframes.size();i++){
             if (!selected.count(DopeKeyId(d.ownerKey,d.propId,d.compId,ap->keyframes[i].frame))) continue;
@@ -3300,7 +3306,7 @@ void Timeline::SetHandleTypeSel(int type){ SetHandleTypeSelRows(dopeRows, type);
 static void SetInterpolationSelRows(const std::vector<Timeline::DopeRow>& dopeRows, int interp, const std::set<std::string>& selected = g_dopeKeySel){
     UndoKeyframesStart();
     for (size_t r=0;r<dopeRows.size();r++){
-        const Timeline::DopeRow& d = dopeRows[r]; if (d.propId<0) continue;
+        const Timeline::DopeRow& d = dopeRows[r]; if (d.propId < 0 || d.propId == AnimText) continue;
         // filas VERTICES/UV: la interpolacion vive en el VertexFrame (no en un AnimProperty).
         // Solo se tocan los frames de la capa seleccionada.
         VertexAnimation* van = DopeVertexAnimOf(d.ownerKey);
@@ -3380,7 +3386,7 @@ static void VertexEaseBezier(VertexAnimation& van, size_t k, int layer, int ease
 static void SetEasingSelRows(const std::vector<Timeline::DopeRow>& dopeRows, int ease, const std::set<std::string>& selected = g_dopeKeySel){
     UndoKeyframesStart();
     for (size_t r=0;r<dopeRows.size();r++){
-        const Timeline::DopeRow& d = dopeRows[r]; if (d.propId<0) continue;
+        const Timeline::DopeRow& d = dopeRows[r]; if (d.propId < 0 || d.propId == AnimText) continue;
         VertexAnimation* van = DopeVertexAnimOf(d.ownerKey);
         if (van){
             int layer = DopeVertexLayerOf(d.ownerKey);
@@ -3602,7 +3608,7 @@ void Timeline::DopeDeleteSelection(){
 // su curva y su frame RELATIVO al primero; pegar los pone desde el frame ACTUAL. Si la curva de origen ya no esta (se
 // eligio otro objeto), va a la curva IGUAL (misma propiedad y componente) de lo que muestra el timeline: asi se copia
 // la animacion de un objeto a otro. Los frames de vertices/UV no entran (no son curvas: son mallas enteras).
-struct DopeClipKey { std::string ownerKey; int propId, compId, rel; keyFrame k; };
+struct DopeClipKey { std::string ownerKey, text; int propId, compId, rel; keyFrame k; };
 static std::vector<DopeClipKey> g_dopeClip;
 
 bool Timeline::DopeCopySelection(){
@@ -3614,10 +3620,17 @@ bool Timeline::DopeCopySelection(){
         if (d.propId < 0 || DopeVertexAnimOf(d.ownerKey)) continue;
         char id[32]; sprintf(id, "|%d|%d", d.propId, d.compId);
         if (!views.insert(d.ownerKey + id).second) continue;     // (la misma curva puede estar en 2 filas)
-        AnimProperty* ap = DopeResolveProp(d.ownerKey, d.propId, d.compId, false); if (!ap) continue;
+        Object* source = NULL;
+        AnimProperty* ap = DopeResolveProp(d.ownerKey, d.propId, d.compId, false, &source); if (!ap) continue;
         for (size_t k=0;k<ap->keyframes.size();k++){
             if (!g_dopeKeySel.count(DopeKeyId(d.ownerKey, d.propId, d.compId, ap->keyframes[k].frame))) continue;
             DopeClipKey c; c.ownerKey = d.ownerKey; c.propId = d.propId; c.compId = d.compId; c.rel = 0; c.k = ap->keyframes[k];
+            if (d.propId == AnimText) {
+                if (!source || source->getType() != ObjectType::text2d) continue;
+                const std::string* value = static_cast<Text2D*>(source)->TextForKey(c.k.value);
+                if (!value) continue;
+                c.text = *value;
+            }
             clip.push_back(c);
             if (c.k.frame < mn) mn = c.k.frame;
         }
@@ -3636,16 +3649,22 @@ void Timeline::DopePaste(){
     for (size_t i=0;i<g_dopeClip.size();i++){
         const DopeClipKey& c = g_dopeClip[i];
         std::string owner = c.ownerKey;
-        AnimProperty* ap = DopeResolveProp(owner, c.propId, c.compId);
+        Object* target = NULL;
+        AnimProperty* ap = DopeResolveProp(owner, c.propId, c.compId, true, &target);
         if (!ap){   // la curva de origen no esta: la igual de lo que se ve
             for (size_t r=0;r<dopeRows.size() && !ap;r++){ const DopeRow& d=dopeRows[r];
                 if (d.propId != c.propId || d.compId != c.compId || DopeVertexAnimOf(d.ownerKey)) continue;
-                ap = DopeResolveProp(d.ownerKey, d.propId, d.compId);
+                ap = DopeResolveProp(d.ownerKey, d.propId, d.compId, true, &target);
                 if (ap) owner = d.ownerKey;
             }
         }
         if (!ap) continue;
         keyFrame k = c.k; k.frame = CurrentFrame + c.rel;
+        if (c.propId == AnimText) {
+            if (!target || target->getType() != ObjectType::text2d) continue;
+            k.value = (float)static_cast<Text2D*>(target)->TextIndex(c.text, true);
+            k.Interpolation = KfConstant;
+        }
         for (size_t j=ap->keyframes.size(); j-- > 0; ) if (ap->keyframes[j].frame == k.frame){
             DopeOverwrittenAnnotate(owner, c.propId, c.compId, ap->keyframes[j]);   // (vuelve si lo pegado se corre: ver arriba)
             ap->keyframes.erase(ap->keyframes.begin()+j);
@@ -4064,7 +4083,7 @@ void Timeline::DopeXformApply(){
             }
             keyFrame kf = mp.orig[k]; kf.frame = (int)floorf(fn + 0.5f);                    // frames ENTEROS
             if (mp.orig[k].frame == mp.activeFrame) activeFrame = kf.frame;
-            if (curves) kf.value = vn;                            // el VALOR es continuo: no se redondea
+            if (curves && ap->Property != AnimText) kf.value = vn;                            // el VALOR es continuo: no se redondea
             // ESCALAR tambien escala los HANDLES (los que se guardan: los calculados se recalculan solos): escalar en
             // Y a cero aplana la curva entera, handles incluidos. El brazo no cruza al otro lado del keyframe.
             if (g_dopeMovMode == DOPE_ESC){
@@ -4606,7 +4625,8 @@ void DopeKeysSetValue(float v){
     std::vector<AnimProperty*> cs; std::vector<int> ix;
     if (!DopeKeysPicked(cs, ix, true)) return;
     UndoKeyframesStart();
-    for (size_t q=0;q<ix.size();q++) cs[q]->keyframes[(size_t)ix[q]].value = v;
+    for (size_t q=0;q<ix.size();q++)
+        if (cs[q]->Property != AnimText) cs[q]->keyframes[(size_t)ix[q]].value = v;
     UndoKeyframesConfirm(); InvalidateAnimAndRedraw();
 }
 // el FRAME tipeado: cada keyframe elegido va a ese frame (en su curva gana el que llega, como al arrastrarlo; dos
@@ -5110,6 +5130,18 @@ void Timeline::TransportAction(int i){
 
 // ---- Aperturas de menu COMPARTIDAS por el boton de la barra y el atajo de teclado: los dos llaman aca, asi no
 //      pueden divergir (era facil que el menu del boton tuviera opciones que el atajo no).
+static bool OnlyTextKeysSelected(const std::vector<Timeline::DopeRow>& rows) {
+    if (g_dopeKeySel.empty()) return false;
+    size_t count = 0;
+    for (size_t i = 0; i < rows.size(); ++i) {
+        const Timeline::DopeRow& row = rows[i];
+        if (row.propId != AnimText) continue;
+        for (size_t k = 0; k < row.keys.size(); ++k)
+            count += g_dopeKeySel.count(DopeKeyId(row.ownerKey, AnimText, row.compId, row.keys[k]));
+    }
+    return count == g_dopeKeySel.size();
+}
+
 void Timeline::OpenMenuKey(int mx, int my){
     if (!g_tlMenuKey){
         g_tlMenuKey   = new PopupMenu(); g_tlMenuKey->action   = TL_menuKeyAction; 
@@ -5133,12 +5165,12 @@ void Timeline::OpenMenuKey(int mx, int my){
     g_tlMenuKey->Add(T("Transform"), -1, -1, g_tlMenuKeyXf);
     g_tlMenuKey->Add(T("Interpolation Mode"), -1, IconType::interp_bezier, g_tlMenuKeyIn)->shortcut = "@tl.interp";
     // el EASING de las curvas de easing (Ctrl+E): otro submenu
-    { static PopupMenu* sEase = NULL;
+    if (!OnlyTextKeysSelected(dopeRows)) { static PopupMenu* sEase = NULL;
       if (!sEase){ sEase = new PopupMenu(); sEase->action = TL_menuKeyAction; }
       W3dMenuEasings(sEase, TL_KEY_EASE0, -1);
       g_tlMenuKey->Add(T("Easing Type"), -1, IconType::ease_auto, sEase)->shortcut = "@tl.easing"; }
     // los handles solo existen en CURVAS: en el dope sheet no hay nada que ajustar
-    if (mode == TL_MODE_CURVES) g_tlMenuKey->Add(T("Handle Type"), -1, -1, g_tlMenuHandle)->shortcut = "@tl.handle";
+    if (mode == TL_MODE_CURVES && !OnlyTextKeysSelected(dopeRows)) g_tlMenuKey->Add(T("Handle Type"), -1, -1, g_tlMenuHandle)->shortcut = "@tl.handle";
     g_tlMenuKey->Add(T("Smart Euler"), TL_KEY_SMARTEULER);
     g_tlMenuKey->Add(T("Cut"), TL_KEY_CUT, (int)IconType::scissors)->shortcut = "@tl.cut";
     g_tlMenuKey->items.back()->lineUp = true;
@@ -5180,10 +5212,16 @@ void W3dMenuEasings(PopupMenu* m, int idBase, int current){
     for (int e = 0; e < 4; e++){ MenuItem* it = m->Add(T(kNameEase[e]), idBase + e, kIconEase[e]); it->green = (e == current); it->shortcut = "@tl.easing"; }
 }
 void Timeline::BuildMenuInterp(PopupMenu* m){
+    if (OnlyTextKeysSelected(dopeRows)) {
+        m->Clear();
+        m->Add(T("Constant"), TL_KEY_INTERP0 + KfConstant, IconType::interp_constant)->green = true;
+        return;
+    }
     W3dMenuInterpolations(m, TL_KEY_INTERP0, -1);
     for (size_t i = 0; i < m->items.size(); i++) m->items[i]->shortcut = "@tl.interp";
 }
 void Timeline::OpenMenuEasing(int mx, int my){
+    if (OnlyTextKeysSelected(dopeRows)) return;
     if (!g_tlMenuEase){ g_tlMenuEase = new PopupMenu(); g_tlMenuEase->action = TL_menuKeyAction; }
     g_tlMenuEase->title = T("Set Keyframe Easing Type");
     W3dMenuEasings(g_tlMenuEase, TL_KEY_EASE0, -1);
@@ -5321,6 +5359,7 @@ void Timeline::BuildMenuHandle(PopupMenu* m){
     m->Add(T("Flat"), TL_KEY_HANDLE0 + HPlane, IconType::handle_flat);
 }
 void Timeline::OpenMenuHandle(int mx, int my){
+    if (OnlyTextKeysSelected(dopeRows)) return;
     if (!g_tlMenuHandle){
         g_tlMenuHandle = new PopupMenu(); g_tlMenuHandle->action = TL_menuKeyAction;
         g_tlMenuHandle->title = T("Set Keyframe Handle Type");
